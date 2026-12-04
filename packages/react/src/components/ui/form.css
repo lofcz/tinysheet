@@ -254,7 +254,11 @@
   text-transform: uppercase;
 }
 
-:where(.ts-dialog, .fortune-side-pane) :where(legend) + * {
+/* What is not the heading starts below it: the heading floats (see above).
+ * Not `legend + *`: a sibling selector with no class, id or attribute on either side makes
+ * Blink restyle the parent's whole subtree whenever an element is put in front of a sibling,
+ * and it does so for the whole host document while this sheet is loaded. */
+:where(.ts-dialog, .fortune-side-pane) :where(fieldset) > :where(:not(legend)) {
   clear: both;
 }
 
