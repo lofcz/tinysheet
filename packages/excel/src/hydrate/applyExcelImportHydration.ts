@@ -14,10 +14,14 @@ import {
 import { getcellrange } from "../common/method";
 import type { ExcelImportResult } from "../parse/types";
 
+/** "'It''s'!$A$1" -> "It's!A1"; the sheet's own name is left as it is. */
 function normalizeReference(reference: string) {
-  let normalized = reference.replace(/\$/g, "");
-  normalized = normalized.replace(/^'([^']+)'!/, "$1!");
-  return normalized;
+  const bang = reference.lastIndexOf("!");
+  const cells = reference.slice(bang + 1).replace(/\$/g, "");
+  if (bang < 0) return cells;
+  const sheet = reference.slice(0, bang);
+  const quoted = /^'(.*)'$/s.exec(sheet);
+  return `${quoted ? quoted[1].replace(/''/g, "'") : sheet}!${cells}`;
 }
 
 function cellToChartValue(cell: any): ChartCellValue {
@@ -77,9 +81,12 @@ export function createContextChartCellResolver(
     const target = targetIndex >= 0 ? ctx.luckysheetfile[targetIndex] : sheet;
     const data = target.data;
     const values: ChartCellValue[] = [];
+    // a reference may name the whole grid; nothing is stored past the data
+    const lastRow = Math.min(range.row[1], (data?.length ?? 0) - 1);
+    const lastColumn = Math.min(range.column[1], (data?.[0]?.length ?? 0) - 1);
 
-    for (let r = range.row[0]; r <= range.row[1]; r++) {
-      for (let c = range.column[0]; c <= range.column[1]; c++) {
+    for (let r = range.row[0]; r <= lastRow; r++) {
+      for (let c = range.column[0]; c <= lastColumn; c++) {
         values.push(cellToChartValue(data?.[r]?.[c]));
       }
     }
