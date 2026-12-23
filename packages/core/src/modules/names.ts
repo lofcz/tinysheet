@@ -686,8 +686,17 @@ export function getNameDependencies(
   const key = `${sheetId}|${expanded}`;
   let deps = index.deps.get(key);
   if (!deps) {
-    deps = extractStaticReferences(ctx, expanded, sheetId);
+    deps = extractStaticReferences(ctx, expanded, sheetId, {
+      rows: MAX_ROWS,
+      cols: MAX_COLS,
+    });
     index.deps.set(key, deps);
+  }
+  // whole columns and rows end where the sheet does now
+  if (
+    deps.some((d) => d.row[1] === MAX_ROWS - 1 || d.column[1] === MAX_COLS - 1)
+  ) {
+    return extractStaticReferences(ctx, expanded, sheetId);
   }
   return deps;
 }

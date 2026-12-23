@@ -116,16 +116,18 @@ export function getSheetIndexCached(ctx: Context, id: string | undefined) {
   return null;
 }
 
+/** Sheet id by name; sheet names are compared ignoring case, as in Excel. */
 export function getSheetIdByNameCached(ctx: Context, name: string) {
   const files = peek(peek(ctx).luckysheetfile);
   if (!files) return null;
+  const lower = name.toLowerCase();
   const cached = sheetNameCache.get(name);
-  if (cached != null && peek(files[cached])?.name === name) {
+  if (cached != null && peek(files[cached])?.name?.toLowerCase() === lower) {
     return peek(files[cached]).id;
   }
   for (let i = 0; i < files.length; i += 1) {
     const file = peek(files[i]);
-    if (file?.name === name) {
+    if (file?.name?.toLowerCase() === lower) {
       sheetNameCache.set(name, i);
       return file.id;
     }
@@ -162,7 +164,7 @@ export const SHEET_FULL = 2;
 export type SheetState = 0 | 1 | 2;
 
 const VOLATILE_RE =
-  /(?:^|[^A-Za-z0-9_.])(?:NOW|TODAY|RAND|RANDBETWEEN|RANDARRAY|OFFSET|INDIRECT|CELL|SUBTOTAL)\s*\(/i;
+  /(?:^|[^A-Za-z0-9_.]|_xlfn\.)(?:NOW|TODAY|RAND|RANDBETWEEN|RANDARRAY|OFFSET|INDIRECT|CELL|SUBTOTAL)\s*\(/i;
 
 /**
  * Volatile functions are recalculated on every recalculation pass, like in
@@ -440,8 +442,8 @@ export class DependencyGraph {
   /**
    * Topologically orders every formula reachable from `roots` through the
    * dependents relation. Iterative DFS (no recursion limit on long chains);
-   * back edges mark the formulas on the cycle as circular and are otherwise
-   * ignored, so evaluation always terminates.
+   * back edges are ignored, so evaluation always terminates, and the formulas
+   * on a cycle are reported in `cyclic`.
    *
    * `beforeVisit(key)` runs before a node's dependents are collected (used to
    * lazily index a sheet on first touch). `origin` is the edited cell itself:
@@ -456,24 +458,17 @@ export class DependencyGraph {
     const ACTIVE = 1;
     const state = new Map<string, number>();
     const post: string[] = [];
-    const cyclic = new Set<string>();
+    let hasCycle = false;
     const stackKeys: string[] = [];
     const stackChildren: string[][] = [];
     const stackPos: number[] = [];
-    const stackIndex = new Map<string, number>();
 
     const push = (key: string) => {
       beforeVisit?.(key);
       state.set(key, ACTIVE);
-      stackIndex.set(key, stackKeys.length);
       stackKeys.push(key);
       stackChildren.push(this.dependentsOfNode(key));
       stackPos.push(0);
-    };
-    const markCycle = (fromIndex: number) => {
-      for (let i = fromIndex; i < stackKeys.length; i += 1) {
-        cyclic.add(stackKeys[i]);
-      }
     };
 
     const rootIt = roots[Symbol.iterator]();
@@ -481,7 +476,7 @@ export class DependencyGraph {
       const root = next.value;
       if (root === origin) {
         // the origin reads itself
-        cyclic.add(root);
+        hasCycle = true;
       } else if (!state.has(root) && this.nodes.has(root)) {
         push(root);
         while (stackKeys.length > 0) {
@@ -490,22 +485,16 @@ export class DependencyGraph {
           if (stackPos[top] < children.length) {
             const child = children[stackPos[top]];
             stackPos[top] += 1;
-            if (child === origin) {
-              markCycle(0);
-              cyclic.add(child);
-            } else {
-              const s = state.get(child);
-              if (s === undefined) {
-                if (this.nodes.has(child)) push(child);
-              } else if (s === ACTIVE) {
-                markCycle(stackIndex.get(child)!);
-              }
+            const s = state.get(child);
+            if (child === origin || s === ACTIVE) {
+              hasCycle = true;
+            } else if (s === undefined && this.nodes.has(child)) {
+              push(child);
             }
           } else {
             const key = stackKeys.pop()!;
             stackChildren.pop();
             stackPos.pop();
-            stackIndex.delete(key);
             state.set(key, DONE);
             post.push(key);
           }
@@ -513,6 +502,67 @@ export class DependencyGraph {
       }
     }
     post.reverse();
-    return { order: post, cyclic };
+    return {
+      order: post,
+      cyclic: hasCycle
+        ? this.cyclicNodes(origin == null ? post : [origin, ...post])
+        : new Set<string>(),
+    };
+  }
+
+  /**
+   * The members of `keys` that lie on a cycle among them: strongly connected
+   * components of more than one formula, and formulas reading themselves
+   * (Tarjan's algorithm, iterative).
+   */
+  private cyclicNodes(keys: string[]) {
+    const cyclic = new Set<string>();
+    const members = new Set(keys);
+    const index = new Map<string, number>();
+    const low = new Map<string, number>();
+    const open: string[] = [];
+    const isOpen = new Set<string>();
+    const path: { key: string; children: string[]; pos: number }[] = [];
+    const enter = (key: string) => {
+      index.set(key, index.size);
+      low.set(key, index.size - 1);
+      open.push(key);
+      isOpen.add(key);
+      path.push({ key, children: this.dependentsOfNode(key), pos: 0 });
+    };
+    const lower = (key: string, value: number) => {
+      if (value < low.get(key)!) low.set(key, value);
+    };
+    for (let k = 0; k < keys.length; k += 1) {
+      if (!index.has(keys[k])) enter(keys[k]);
+      while (path.length > 0) {
+        const top = path[path.length - 1];
+        const { key, children } = top;
+        if (top.pos < children.length) {
+          const child = children[top.pos];
+          top.pos += 1;
+          if (child === key) cyclic.add(key);
+          else if (members.has(child)) {
+            if (!index.has(child)) enter(child);
+            else if (isOpen.has(child)) lower(key, index.get(child)!);
+          }
+        } else {
+          path.pop();
+          if (path.length > 0) {
+            lower(path[path.length - 1].key, low.get(key)!);
+          }
+          if (low.get(key) === index.get(key)) {
+            const alone = open[open.length - 1] === key;
+            let member: string;
+            do {
+              member = open.pop()!;
+              isOpen.delete(member);
+              if (!alone) cyclic.add(member);
+            } while (member !== key);
+          }
+        }
+      }
+    }
+    return cyclic;
   }
 }

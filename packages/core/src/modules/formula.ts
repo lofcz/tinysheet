@@ -67,6 +67,8 @@ import {
 } from "./formulaFunctions";
 // eslint-disable-next-line import/no-cycle
 import { settleSpillGrowth } from "./spill";
+// eslint-disable-next-line import/no-cycle
+import { bracketEnd } from "./names";
 
 // public: formula cells detected on a reference cycle (for a UI warning)
 export { getCircularReferences, getDirectDependents } from "./formulaHelper";
@@ -558,7 +560,7 @@ export function getcellrange(
       .replace(/''/g, "'");
 
     _.forEach(luckysheetfile, (f) => {
-      if (sheettxt === f.name) {
+      if (sheettxt.toLowerCase() === f.name?.toLowerCase()) {
         sheetId = f.id;
         sheetdata = f.data;
         return false;
@@ -1149,49 +1151,28 @@ export function delFunctionGroup(
   }
 }
 
+/**
+ * Whether a formula has as many opening as closing parentheses, not counting
+ * those in strings, quoted sheet names and table column names.
+ */
 function checkBracketNum(fp: string) {
-  const bra_l = fp.match(/\(/g);
-  const bra_r = fp.match(/\)/g);
-  const bra_tl_txt = fp.match(/(['"])(?:(?!\1).)*?\1/g);
-  const bra_tr_txt = fp.match(/(['"])(?:(?!\1).)*?\1/g);
-
-  let bra_l_len = 0;
-  let bra_r_len = 0;
-  if (!_.isNil(bra_l)) {
-    bra_l_len += bra_l.length;
+  let open = 0;
+  let i = 0;
+  while (i < fp.length) {
+    const ch = fp[i];
+    if (ch === '"' || ch === "'") {
+      let end = fp.indexOf(ch, i + 1);
+      while (end >= 0 && fp[end + 1] === ch) end = fp.indexOf(ch, end + 2);
+      if (end < 0) break;
+      i = end;
+    } else if (ch === "[") {
+      const end = bracketEnd(fp, i);
+      if (end > 0) i = end - 1;
+    } else if (ch === "(") open += 1;
+    else if (ch === ")") open -= 1;
+    i += 1;
   }
-  if (!_.isNil(bra_r)) {
-    bra_r_len += bra_r.length;
-  }
-
-  let bra_tl_len = 0;
-  let bra_tr_len = 0;
-  if (!_.isNil(bra_tl_txt)) {
-    for (let i = 0; i < bra_tl_txt.length; i += 1) {
-      const bra_tl = bra_tl_txt[i].match(/\(/g);
-      if (!_.isNil(bra_tl)) {
-        bra_tl_len += bra_tl.length;
-      }
-    }
-  }
-
-  if (!_.isNil(bra_tr_txt)) {
-    for (let i = 0; i < bra_tr_txt.length; i += 1) {
-      const bra_tr = bra_tr_txt[i].match(/\)/g);
-      if (!_.isNil(bra_tr)) {
-        bra_tr_len += bra_tr.length;
-      }
-    }
-  }
-
-  bra_l_len -= bra_tl_len;
-  bra_r_len -= bra_tr_len;
-
-  if (bra_l_len !== bra_r_len) {
-    return false;
-  }
-
-  return true;
+  return open === 0;
 }
 
 export function insertUpdateFunctionGroup(
@@ -1256,10 +1237,6 @@ export function execfunction(
   isrefresh?: boolean,
   notInsertFunc?: boolean
 ) {
-  if (txt.indexOf(error.r) > -1) {
-    return [false, error.r, txt];
-  }
-
   if (!checkBracketNum(txt)) {
     txt += ")";
   }
@@ -1281,8 +1258,12 @@ export function execfunction(
     column: c,
   });
 
-  const { error: formulaError } = parsedResponse;
-  let { result } = parsedResponse;
+  let { error: formulaError, result } = parsedResponse;
+  // a deleted reference where the grammar takes none (#REF!A1, A1:#REF!)
+  if (formulaError === "#ERROR!" && expression.indexOf(error.r) > -1) {
+    formulaError = error.r;
+    result = null;
+  }
 
   // https://stackoverflow.com/a/643827/8200626
   // https://github.com/ruilisi/fortune-sheet/issues/551
@@ -1549,7 +1530,7 @@ export function createRangeHightlight(
     let sheetId: string | undefined | null =
       ctx.formulaEditOrigin?.sheetId ?? ctx.currentSheetId;
     if (ref.sheetName != null) {
-      sheetId = ctx.luckysheetfile.find((f) => f.name === ref.sheetName)?.id;
+      sheetId = getSheetIdByNameCached(ctx, ref.sheetName);
     }
     if (sheetId !== ctx.currentSheetId) return;
     const row = ref.row ?? [0, ctx.visibledatarow.length - 1];

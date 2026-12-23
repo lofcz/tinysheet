@@ -288,7 +288,9 @@ export function parseReference(
   defaultSheetId: string,
   a1 = true,
   baseR = 0,
-  baseC = 0
+  baseC = 0,
+  /** where whole columns and rows end (default: the sheet's current size) */
+  extent?: { rows: number; cols: number }
 ): RefRange | null {
   if (!_.isString(text)) return null;
   let rest = text.trim();
@@ -324,7 +326,7 @@ export function parseReference(
   if ((p1.r == null) !== (p2.r == null) || (p1.c == null) !== (p2.c == null)) {
     return null;
   }
-  const { rows, cols } = sheetSize(ctx, sheetId);
+  const { rows, cols } = extent ?? sheetSize(ctx, sheetId);
   const r1 = p1.r ?? 0;
   const r2 = p2.r ?? Math.max(rows - 1, 0);
   const c1 = p1.c ?? 0;
@@ -648,17 +650,21 @@ export function rewriteReferenceArgs(
   return env.changed ? out : expr;
 }
 
-/** All references written in a formula, as dependency ranges. */
+/**
+ * All references written in a formula, as dependency ranges. Whole columns and
+ * rows end with the sheet, or at `extent`.
+ */
 export function extractStaticReferences(
   ctx: Context,
   formula: string,
-  sheetId: string
+  sheetId: string,
+  extent?: { rows: number; cols: number }
 ): FormulaDependency[] {
   const expr = formula.startsWith("=") ? formula.slice(1) : formula;
   const deps: FormulaDependency[] = [];
   tokenizeFormula(expr).forEach((tok) => {
     if (tok.t !== "ref") return;
-    const ref = parseReference(ctx, tok.s, sheetId);
+    const ref = parseReference(ctx, tok.s, sheetId, true, 0, 0, extent);
     if (ref) deps.push(refToDependency(ref));
   });
   return deps;

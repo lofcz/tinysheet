@@ -274,7 +274,8 @@ function extractReferences(
       token.charAt(token.length - 1) === "#" ? token.slice(0, -1) : token;
     const first = t.charCodeAt(0);
     // a token starting with a digit can only be a row range like 1:3
-    if (first >= 48 && first <= 57 && t.indexOf(":") === -1) return;
+    // (or, with a "!", a sheet name like 2024)
+    if (first >= 48 && first <= 57 && !/[:!]/.test(t)) return;
     const single = ownSheetOk ? SINGLE_REF.exec(t) : null;
     const range = ownSheetOk && !single ? RANGE_REF.exec(t) : null;
     if (single) {
@@ -282,28 +283,27 @@ function extractReferences(
       const c = columnCharToIndex(single[1]);
       formulaDependency.push({ row: [r, r], column: [c, c], sheetId: id });
     } else if (range) {
+      // B2:A1 is the same range as A1:B2
       const r0 = parseInt(range[2], 10) - 1;
       const r1 = parseInt(range[4], 10) - 1;
       const c0 = columnCharToIndex(range[1]);
       const c1 = columnCharToIndex(range[3]);
-      if (r0 <= r1 && c0 <= c1) {
-        formulaDependency.push({
-          row: [r0, r1],
-          column: [c0, c1],
-          sheetId: id,
-        });
-      }
+      formulaDependency.push({
+        row: [Math.min(r0, r1), Math.max(r0, r1)],
+        column: [Math.min(c0, c1), Math.max(c0, c1)],
+        sheetId: id,
+      });
     } else {
       // sheet-qualified references, whole rows / columns
       const dep = iscelldata(t)
         ? getcellrange(ctx, t, id, data || undefined)
         : null;
       if (!_.isNil(dep)) formulaDependency.push(dep);
-      else if (t.indexOf("!") > -1) needParser = true;
+      else if (/[:!]/.test(t)) needParser = true;
     }
   });
   if (needParser) {
-    // forms the scanner does not resolve (e.g. Sheet2!A:A): ask the parser
+    // forms the scanner does not resolve (e.g. Sheet2!A:A, C:A): ask the parser
     // eslint-disable-next-line no-use-before-define
     formulaDependency.push(...referencesFromParser(ctx, calc_funcStr, id));
   }
