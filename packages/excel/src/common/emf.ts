@@ -1,3 +1,5 @@
+import { SvgCanvas } from "./svgCanvas";
+
 export let UDOC: any = {};
 
 UDOC.G = {
@@ -447,513 +449,476 @@ UDOC.getFont = function () {
 
 export let FromEMF: any = function () {};
 
+type EmfState = { gst: any; prms: any; cmds: number; crds: number };
+
+/** Saved device contexts kept; deeper ones are only counted. */
+const MAX_SAVED_STATES = 4096;
+
+const IDENTITY = [1, 0, 0, 1, 0, 0];
+
+function product(...matrices: number[][]) {
+  const out = IDENTITY.slice();
+  matrices.forEach((m) => UDOC.M.concat(out, m));
+  return out;
+}
+
+const COLOR_WHITE = [1, 1, 1];
+const COLOR_BLACK = [0, 0, 0];
+
+/** Stock objects ([MS-EMF] 2.1.31): brushes, pens; fonts change nothing. */
+const STOCK_OBJECTS: Record<number, any> = {
+  0x80000000: { t: "b", clr: COLOR_WHITE },
+  0x80000001: { t: "b", clr: [0.75, 0.75, 0.75] },
+  0x80000002: { t: "b", clr: [0.5, 0.5, 0.5] },
+  0x80000003: { t: "b", clr: [0.25, 0.25, 0.25] },
+  0x80000004: { t: "b", clr: COLOR_BLACK },
+  0x80000005: { t: "b", none: true },
+  0x80000006: { t: "p", wid: 0, clr: COLOR_WHITE },
+  0x80000007: { t: "p", wid: 0, clr: COLOR_BLACK },
+  0x80000008: { t: "p", none: true },
+  0x80000012: { t: "b", clr: COLOR_WHITE },
+  0x80000013: { t: "p", wid: 0, clr: COLOR_BLACK },
+};
+
+/** Units per inch of the metric and English map modes. */
+const UNITS_PER_INCH: Record<number, number> = {
+  2: 254, // LOMETRIC
+  3: 2540, // HIMETRIC
+  4: 100, // LOENGLISH
+  5: 1000, // HIENGLISH
+  6: 1440, // TWIPS
+};
+
+/**
+ * Plays an enhanced metafile on `genv`. The file is untrusted: every record
+ * is read inside its own bytes (reads past them give zero), counts are
+ * limited by the bytes that hold the items, and what is malformed or not
+ * supported is passed over; playing stops at a record that has no valid size.
+ */
 FromEMF.Parse = function (buff: any, genv: any) {
   buff = new Uint8Array(buff);
-  var off = 0;
-  //console.log(buff.slice(0,32));
-  var prms: any = {
-      fill: false,
-      strk: false,
-      bb: [0, 0, 1, 1],
-      wbb: [0, 0, 1, 1],
-      fnt: { nam: "Arial", hgh: 25, und: false, orn: 0 },
-      tclr: [0, 0, 0],
-      talg: 0,
-    },
-    gst,
-    tab = [],
-    sts = [];
-
-  var rI = FromEMF.B.readShort,
+  const rI = FromEMF.B.readShort,
     rU = FromEMF.B.readUshort,
     rI32 = FromEMF.B.readInt,
     rU32 = FromEMF.B.readUint,
     rF32 = FromEMF.B.readFloat;
 
-  var opn = 0;
-  while (true) {
-    var fnc = rU32(buff, off);
-    off += 4;
-    var fnm = FromEMF.K[fnc];
-    var siz = rU32(buff, off);
-    off += 4;
+  // the objects a new device context has selected: a white brush, a black
+  // one-pixel pen
+  let prms: any = {
+    fill: true,
+    strk: true,
+    evenOdd: true,
+    bb: [0, 0, 1, 1],
+    dpi: [96, 96],
+    fnt: { nam: "Arial", hgh: 25, und: false, orn: 0 },
+    tclr: COLOR_BLACK,
+    talg: 0,
+    mode: 0,
+    world: IDENTITY,
+    windowOrg: [0, 0],
+    windowExt: null,
+    viewOrg: [0, 0],
+    viewExt: null,
+  };
+  let gst = UDOC.getState(null);
+  gst.colr = COLOR_WHITE;
+  gst.lwidth = 0;
+  const objects = new Map<number, any>();
+  const saved: EmfState[] = [];
+  let savedBeyond = 0;
+  let inPath = false;
+  let started = false;
 
-    //if(gst && isNaN(gst.ctm[0])) throw "e";
-    //console.log(fnc,fnm,siz);
+  const color = (r: any, p: number) => [
+    r[p] / 255,
+    r[p + 1] / 255,
+    r[p + 2] / 255,
+  ];
+  const updateCtm = () => FromEMF._updateCtm(prms, gst);
 
-    var loff = off;
-
-    //if(opn++==253) break;
-    var obj: any = null,
-      oid = 0;
-    //console.log(fnm, siz);
-
-    if (false) {
-    } else if (fnm == "EOF") {
-      break;
-    } else if (fnm == "HEADER") {
-      prms.bb = FromEMF._readBox(buff, loff);
-      loff += 16; //console.log(fnm, prms.bb);
-      genv.StartPage(prms.bb[0], prms.bb[1], prms.bb[2], prms.bb[3]);
-      gst = UDOC.getState(prms.bb);
-    } else if (fnm == "SAVEDC")
-      sts.push(JSON.stringify(gst), JSON.stringify(prms));
-    else if (fnm == "RESTOREDC") {
-      var dif = rI32(buff, loff);
-      loff += 4;
-      while (dif < -1) {
-        sts.pop();
-        sts.pop();
-      }
-      prms = JSON.parse(sts.pop());
-      gst = JSON.parse(sts.pop());
-    } else if (fnm == "SELECTCLIPPATH") {
-      gst.cpth = JSON.parse(JSON.stringify(gst.pth));
-    } else if (
-      [
-        "SETMAPMODE",
-        "SETPOLYFILLMODE",
-        "SETBKMODE" /*,"SETVIEWPORTEXTEX"*/,
-        "SETICMMODE",
-        "SETROP2",
-        "EXTSELECTCLIPRGN",
-      ].indexOf(fnm) != -1
-    ) {
-    }
-    //else if(fnm=="INTERSECTCLIPRECT") {  var r=prms.crct=FromEMF._readBox(buff, loff);  /*var y0=r[1],y1=r[3]; if(y0>y1){r[1]=y1; r[3]=y0;}*/ console.log(prms.crct);  }
-    else if (fnm == "SETMITERLIMIT") gst.mlimit = rU32(buff, loff);
-    else if (fnm == "SETTEXTCOLOR")
-      prms.tclr = [
-        buff[loff] / 255,
-        buff[loff + 1] / 255,
-        buff[loff + 2] / 255,
-      ];
-    else if (fnm == "SETTEXTALIGN") prms.talg = rU32(buff, loff);
-    else if (fnm == "SETVIEWPORTEXTEX" || fnm == "SETVIEWPORTORGEX") {
-      if (prms.vbb == null) prms.vbb = [];
-      var coff = fnm == "SETVIEWPORTORGEX" ? 0 : 2;
-      prms.vbb[coff] = rI32(buff, loff);
-      loff += 4;
-      prms.vbb[coff + 1] = rI32(buff, loff);
-      loff += 4;
-      //console.log(prms.vbb);
-      if (fnm == "SETVIEWPORTEXTEX") FromEMF._updateCtm(prms, gst);
-    } else if (fnm == "SETWINDOWEXTEX" || fnm == "SETWINDOWORGEX") {
-      var coff = fnm == "SETWINDOWORGEX" ? 0 : 2;
-      prms.wbb[coff] = rI32(buff, loff);
-      loff += 4;
-      prms.wbb[coff + 1] = rI32(buff, loff);
-      loff += 4;
-      if (fnm == "SETWINDOWEXTEX") FromEMF._updateCtm(prms, gst);
-    }
-    //else if(fnm=="SETMETARGN") {}
-    else if (fnm == "COMMENT") {
-      var ds = rU32(buff, loff);
-      loff += 4;
-    } else if (fnm == "SELECTOBJECT") {
-      var ind = rU32(buff, loff);
-      loff += 4;
-      //console.log(ind.toString(16), tab, tab[ind]);
-      if (ind == 0x80000000) {
-        prms.fill = true;
-        gst.colr = [1, 1, 1];
-      } // white brush
-      else if (ind == 0x80000005) {
-        prms.fill = false;
-      } // null brush
-      else if (ind == 0x80000007) {
-        prms.strk = true;
-        prms.lwidth = 1;
-        gst.COLR = [0, 0, 0];
-      } // black pen
-      else if (ind == 0x80000008) {
-        prms.strk = false;
-      } // null  pen
-      else if (ind == 0x8000000d) {
-      } // system font
-      else if (ind == 0x8000000e) {
-      } // device default font
-      else {
-        var co: any = tab[ind]; //console.log(ind, co);
-        if (co.t == "b") {
-          prms.fill = co.stl != 1;
-          if (co.stl == 0) {
-          } else if (co.stl == 1) {
-          } else throw co.stl + " e";
-          gst.colr = co.clr;
-        } else if (co.t == "p") {
-          prms.strk = co.stl != 5;
-          gst.lwidth = co.wid;
-          gst.COLR = co.clr;
-        } else if (co.t == "f") {
-          prms.fnt = co;
-          gst.font.Tf = co.nam;
-          gst.font.Tfs = Math.abs(co.hgh);
-          gst.font.Tun = co.und;
-        } else throw "e";
-      }
-    } else if (fnm == "DELETEOBJECT") {
-      var ind = rU32(buff, loff);
-      loff += 4;
-      if (tab[ind] != null) tab[ind] = null;
-      else throw "e";
-    } else if (fnm == "CREATEBRUSHINDIRECT") {
-      oid = rU32(buff, loff);
-      loff += 4;
-      obj = { t: "b" };
-      obj.stl = rU32(buff, loff);
-      loff += 4;
-      obj.clr = [buff[loff] / 255, buff[loff + 1] / 255, buff[loff + 2] / 255];
-      loff += 4;
-      obj.htc = rU32(buff, loff);
-      loff += 4;
-      //console.log(oid, obj);
-    } else if (fnm == "CREATEPEN" || fnm == "EXTCREATEPEN") {
-      oid = rU32(buff, loff);
-      loff += 4;
-      obj = { t: "p" };
-      if (fnm == "EXTCREATEPEN") {
-        loff += 16;
-        obj.stl = rU32(buff, loff);
-        loff += 4;
-        obj.wid = rU32(buff, loff);
-        loff += 4;
-        //obj.stl = rU32(buff, loff);
-        loff += 4;
-      } else {
-        obj.stl = rU32(buff, loff);
-        loff += 4;
-        obj.wid = rU32(buff, loff);
-        loff += 4;
-        loff += 4;
-      }
-      obj.clr = [buff[loff] / 255, buff[loff + 1] / 255, buff[loff + 2] / 255];
-      loff += 4;
-    } else if (fnm == "EXTCREATEFONTINDIRECTW") {
-      oid = rU32(buff, loff);
-      loff += 4;
-      obj = { t: "f", nam: "" };
-      obj.hgh = rI32(buff, loff);
-      loff += 4;
-      loff += 4 * 2;
-      obj.orn = rI32(buff, loff) / 10;
-      loff += 4;
-      var wgh = rU32(buff, loff);
-      loff += 4; //console.log(fnm, obj.orn, wgh);
-      //console.log(rU32(buff,loff), rU32(buff,loff+4), buff.slice(loff,loff+8));
-      obj.und = buff[loff + 1];
-      obj.stk = buff[loff + 2];
-      loff += 4 * 2;
-      while (rU(buff, loff) != 0) {
-        obj.nam += String.fromCharCode(rU(buff, loff));
-        loff += 2;
-      }
-      if (wgh > 500) obj.nam += "-Bold";
-      //console.log(wgh, obj.nam);
-    } else if (fnm == "EXTTEXTOUTW") {
-      //console.log(buff.slice(loff-8, loff-8+siz));
-      loff += 16;
-      var mod = rU32(buff, loff);
-      loff += 4; //console.log(mod);
-      var scx = rF32(buff, loff);
-      loff += 4;
-      var scy = rF32(buff, loff);
-      loff += 4;
-      var rfx = rI32(buff, loff);
-      loff += 4;
-      var rfy = rI32(buff, loff);
-      loff += 4;
-      //console.log(mod, scx, scy,rfx,rfy);
-
-      gst.font.Tm = [1, 0, 0, -1, 0, 0];
-      UDOC.M.rotate(gst.font.Tm, (prms.fnt.orn * Math.PI) / 180);
-      UDOC.M.translate(gst.font.Tm, rfx, rfy);
-
-      var alg = prms.talg; //console.log(alg.toString(2));
-      if ((alg & 6) == 6) gst.font.Tal = 2;
-      else if ((alg & 7) == 0) gst.font.Tal = 0;
-      else throw alg + " e";
-      if ((alg & 24) == 24) {
-      } // baseline
-      else if ((alg & 24) == 0) UDOC.M.translate(gst.font.Tm, 0, gst.font.Tfs);
-      else throw "e";
-
-      var crs = rU32(buff, loff);
-      loff += 4;
-      var ofs = rU32(buff, loff);
-      loff += 4;
-      var ops = rU32(buff, loff);
-      loff += 4; //if(ops!=0) throw "e";
-      //console.log(ofs,ops,crs);
-      loff += 16;
-      var ofD = rU32(buff, loff);
-      loff += 4; //console.log(ops, ofD, loff, ofs+off-8);
-      ofs += off - 8; //console.log(crs, ops);
-      var str = "";
-      for (var i = 0; i < crs; i++) {
-        var cc = rU(buff, ofs + i * 2);
-        str += String.fromCharCode(cc);
-      }
-      var oclr = gst.colr;
-      gst.colr = prms.tclr;
-      //console.log(str, gst.colr, gst.font.Tm);
-      //var otfs = gst.font.Tfs;  gst.font.Tfs *= 1/gst.ctm[0];
-      genv.PutText(gst, str, str.length * gst.font.Tfs * 0.5);
-      gst.colr = oclr;
-      //gst.font.Tfs = otfs;
-      //console.log(rfx, rfy, scx, ops, rcX, rcY, rcW, rcH, offDx, str);
-    } else if (fnm == "BEGINPATH") {
+  /**
+   * Draws figures: into the path between BEGINPATH and ENDPATH, else at once.
+   * `moves`: the figure starts at the current position and changes it.
+   */
+  const figure = (draw: () => void, filled: boolean, moves = false) => {
+    const position = gst.cpos;
+    if (inPath) {
+      if (moves && needsStart()) startAtPosition();
+      draw();
+    } else {
+      const path = gst.pth;
       UDOC.G.newPath(gst);
-    } else if (fnm == "ENDPATH") {
-    } else if (fnm == "CLOSEFIGURE") UDOC.G.closePath(gst);
-    else if (fnm == "MOVETOEX") {
-      UDOC.G.moveTo(gst, rI32(buff, loff), rI32(buff, loff + 4));
-    } else if (fnm == "LINETO") {
-      if (gst.pth.cmds.length == 0) {
-        var im = gst.ctm.slice(0);
-        UDOC.M.invert(im);
-        var p = UDOC.M.multPoint(im, gst.cpos);
-        UDOC.G.moveTo(gst, p[0], p[1]);
-      }
-      UDOC.G.lineTo(gst, rI32(buff, loff), rI32(buff, loff + 4));
-    } else if (
-      fnm == "POLYGON" ||
-      fnm == "POLYGON16" ||
-      fnm == "POLYLINE" ||
-      fnm == "POLYLINE16" ||
-      fnm == "POLYLINETO" ||
-      fnm == "POLYLINETO16"
-    ) {
-      loff += 16;
-      var ndf = fnm.startsWith("POLYGON"),
-        isTo = fnm.indexOf("TO") != -1;
-      var cnt = rU32(buff, loff);
-      loff += 4;
-      if (!isTo) UDOC.G.newPath(gst);
-      loff = FromEMF._drawPoly(
-        buff,
-        loff,
-        cnt,
-        gst,
-        fnm.endsWith("16") ? 2 : 4,
-        ndf,
-        isTo
-      );
-      if (!isTo) FromEMF._draw(genv, gst, prms, ndf);
-      //console.log(prms, gst.lwidth);
-      //console.log(JSON.parse(JSON.stringify(gst.pth)));
-    } else if (fnm == "POLYPOLYGON16") {
-      loff += 16;
-      var ndf = fnm.startsWith("POLYPOLYGON"),
-        isTo = fnm.indexOf("TO") != -1;
-      var nop = rU32(buff, loff);
-      loff += 4;
-      loff += 4;
-      var pi = loff;
-      loff += nop * 4;
+      if (moves) startAtPosition();
+      draw();
+      FromEMF._draw(genv, gst, prms, filled);
+      gst.pth = path;
+    }
+    if (!moves) gst.cpos = position;
+  };
+  const needsStart = () => {
+    const { cmds } = gst.pth;
+    return cmds.length === 0 || cmds[cmds.length - 1] === "Z";
+  };
+  const startAtPosition = () => {
+    gst.pth.cmds.push("M");
+    gst.pth.crds.push(gst.cpos[0], gst.cpos[1]);
+  };
 
-      if (!isTo) UDOC.G.newPath(gst);
-      for (var i = 0; i < nop; i++) {
-        var ppp = rU(buff, pi + i * 4);
-        loff = FromEMF._drawPoly(
-          buff,
-          loff,
-          ppp,
+  let off = 0;
+  while (off + 8 <= buff.length) {
+    const fnm = FromEMF.K[rU32(buff, off)];
+    const siz = rU32(buff, off + 4);
+    if (siz < 8 || siz > buff.length - off) break;
+    // offsets in a record count from its start
+    const rec = buff.subarray(off, off + siz);
+    off += siz;
+    if (fnm == "EOF") break;
+
+    switch (fnm) {
+      case "HEADER": {
+        if (started) break;
+        started = true;
+        prms.bb = FromEMF._readBox(rec, 8);
+        const dpi = (px: number, mm: number) =>
+          px > 0 && mm > 0 ? (px * 25.4) / mm : 96;
+        prms.dpi = [
+          dpi(rI32(rec, 72), rI32(rec, 80)),
+          dpi(rI32(rec, 76), rI32(rec, 84)),
+        ];
+        const [x0, y0, x1, y1] = prms.bb;
+        genv.StartPage(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
+        updateCtm();
+        break;
+      }
+      case "SAVEDC":
+        if (saved.length < MAX_SAVED_STATES) {
+          saved.push({
+            gst: { ...gst },
+            prms: { ...prms },
+            cmds: gst.pth.cmds.length,
+            crds: gst.pth.crds.length,
+          });
+        } else savedBeyond += 1;
+        break;
+      case "RESTOREDC": {
+        // the state to go back to, counted from the current one
+        let back = -rI32(rec, 8);
+        if (back <= 0 || back > saved.length + savedBeyond) break;
+        const beyond = Math.min(back, savedBeyond);
+        savedBeyond -= beyond;
+        back -= beyond;
+        if (back === 0) break;
+        const state = saved[saved.length - back];
+        saved.length -= back;
+        ({ gst, prms } = state);
+        // points added since belong to the restored path object too
+        gst.pth.cmds.length = Math.min(gst.pth.cmds.length, state.cmds);
+        gst.pth.crds.length = Math.min(gst.pth.crds.length, state.crds);
+        break;
+      }
+      case "SETMITERLIMIT":
+        gst.mlimit = rU32(rec, 8);
+        break;
+      case "SETPOLYFILLMODE":
+        prms.evenOdd = rU32(rec, 8) !== 2;
+        break;
+      case "SETTEXTCOLOR":
+        prms.tclr = color(rec, 8);
+        break;
+      case "SETTEXTALIGN":
+        prms.talg = rU32(rec, 8);
+        break;
+      case "SETMAPMODE":
+        prms.mode = rU32(rec, 8);
+        updateCtm();
+        break;
+      case "SETVIEWPORTORGEX":
+        prms.viewOrg = [rI32(rec, 8), rI32(rec, 12)];
+        updateCtm();
+        break;
+      case "SETWINDOWORGEX":
+        prms.windowOrg = [rI32(rec, 8), rI32(rec, 12)];
+        updateCtm();
+        break;
+      case "SETVIEWPORTEXTEX":
+      case "SETWINDOWEXTEX": {
+        const ext = [rI32(rec, 8), rI32(rec, 12)];
+        if (!ext[0] || !ext[1]) break;
+        prms[fnm == "SETWINDOWEXTEX" ? "windowExt" : "viewExt"] = ext;
+        updateCtm();
+        break;
+      }
+      case "SETWORLDTRANSFORM":
+      case "MODIFYWORLDTRANSFORM": {
+        const mat: number[] = [];
+        for (let i = 0; i < 6; i++) mat.push(rF32(rec, 8 + i * 4));
+        if (!mat.every(Number.isFinite)) break;
+        const mode = fnm == "SETWORLDTRANSFORM" ? 4 : rU32(rec, 32);
+        if (mode == 1) prms.world = IDENTITY;
+        else if (mode == 2) prms.world = product(mat, prms.world);
+        else if (mode == 3) prms.world = product(prms.world, mat);
+        else if (mode == 4) prms.world = mat;
+        updateCtm();
+        break;
+      }
+      case "SELECTOBJECT": {
+        const id = rU32(rec, 8);
+        const obj = STOCK_OBJECTS[id] ?? objects.get(id);
+        if (!obj) break;
+        if (obj.t == "b") {
+          prms.fill = !obj.none;
+          if (!obj.none) gst.colr = obj.clr;
+        } else if (obj.t == "p") {
+          prms.strk = !obj.none;
+          if (!obj.none) {
+            gst.lwidth = obj.wid;
+            gst.COLR = obj.clr;
+          }
+        } else {
+          prms.fnt = obj;
+          gst.font = {
+            ...gst.font,
+            Tf: obj.nam,
+            Tfs: Math.abs(obj.hgh),
+            Tun: obj.und,
+          };
+        }
+        break;
+      }
+      case "DELETEOBJECT":
+        objects.delete(rU32(rec, 8));
+        break;
+      case "CREATEBRUSHINDIRECT":
+        objects.set(rU32(rec, 8), {
+          t: "b",
+          none: rU32(rec, 12) == 1,
+          clr: color(rec, 16),
+        });
+        break;
+      case "CREATEPEN":
+        objects.set(rU32(rec, 8), {
+          t: "p",
+          none: (rU32(rec, 12) & 15) == 5,
+          wid: Math.abs(rI32(rec, 16)),
+          clr: color(rec, 24),
+        });
+        break;
+      case "EXTCREATEPEN": {
+        const style = rU32(rec, 28);
+        objects.set(rU32(rec, 8), {
+          t: "p",
+          none: (style & 15) == 5 || rU32(rec, 36) == 1,
+          // cosmetic pens are one device pixel wide
+          wid: (style & 0xf0000) == 0x10000 ? rU32(rec, 32) : 0,
+          clr: color(rec, 40),
+        });
+        break;
+      }
+      case "EXTCREATEFONTINDIRECTW": {
+        const weight = rU32(rec, 28);
+        let nam = "";
+        for (let i = 0; i < 32; i++) {
+          const code = rU(rec, 40 + i * 2);
+          if (code == 0) break;
+          nam += String.fromCharCode(code);
+        }
+        if (weight > 500) nam += "-Bold";
+        objects.set(rU32(rec, 8), {
+          t: "f",
+          nam,
+          hgh: rI32(rec, 12),
+          orn: rI32(rec, 24) / 10,
+          und: rec[33],
+          stk: rec[34],
+        });
+        break;
+      }
+      case "EXTTEXTOUTW": {
+        const at = [rI32(rec, 36), rI32(rec, 40)];
+        const start = rU32(rec, 48);
+        const count = Math.min(
+          rU32(rec, 44),
+          Math.max(0, Math.floor((rec.length - start) / 2))
+        );
+        let str = "";
+        for (let i = 0; i < count; i++)
+          str += String.fromCharCode(rU(rec, start + i * 2));
+
+        const { talg } = prms;
+        const size = gst.font.Tfs;
+        const down = (talg & 24) == 24 ? 0 : (talg & 24) == 8 ? 0 : size;
+        const text = {
+          ...gst,
+          colr: prms.tclr,
+          font: {
+            ...gst.font,
+            Tal: (talg & 6) == 6 ? 2 : (talg & 6) == 2 ? 1 : 0,
+            Tm: product(
+              [1, 0, 0, -1, 0, 0],
+              [1, 0, 0, 1, 0, down],
+              rotation((prms.fnt.orn * Math.PI) / 180),
+              [1, 0, 0, 1, at[0], at[1]]
+            ),
+          },
+        };
+        genv.PutText(text, str, str.length * size * 0.5);
+        break;
+      }
+      case "BEGINPATH":
+        inPath = true;
+        UDOC.G.newPath(gst);
+        break;
+      case "ENDPATH":
+        inPath = false;
+        break;
+      case "ABORTPATH":
+        inPath = false;
+        UDOC.G.newPath(gst);
+        break;
+      case "CLOSEFIGURE":
+        if (inPath && !needsStart()) UDOC.G.closePath(gst);
+        break;
+      case "SELECTCLIPPATH":
+        gst.cpth = gst.pth;
+        UDOC.G.newPath(gst);
+        break;
+      // these take the path: it is gone afterwards
+      case "FILLPATH":
+      case "STROKEPATH":
+      case "STROKEANDFILLPATH": {
+        const filled = fnm != "STROKEPATH";
+        const stroked = fnm != "FILLPATH";
+        FromEMF._draw(
+          genv,
           gst,
-          fnm.endsWith("16") ? 2 : 4,
-          ndf,
+          { ...prms, strk: prms.strk && stroked },
+          filled
+        );
+        UDOC.G.newPath(gst);
+        break;
+      }
+      case "MOVETOEX":
+        gst.cpos = UDOC.M.multPoint(gst.ctm, [rI32(rec, 8), rI32(rec, 12)]);
+        if (inPath) startAtPosition();
+        break;
+      case "LINETO":
+        figure(
+          () => UDOC.G.lineTo(gst, rI32(rec, 8), rI32(rec, 12)),
+          false,
+          true
+        );
+        break;
+      case "POLYGON":
+      case "POLYGON16":
+      case "POLYLINE":
+      case "POLYLINE16":
+      case "POLYLINETO":
+      case "POLYLINETO16": {
+        const nl = fnm.endsWith("16") ? 2 : 4;
+        const closed = fnm.startsWith("POLYGON");
+        const isTo = fnm.indexOf("TO") != -1;
+        const count = Math.min(
+          rU32(rec, 24),
+          Math.floor((rec.length - 28) / (2 * nl))
+        );
+        if (count < 1) break;
+        figure(
+          () => FromEMF._drawPoly(rec, 28, count, gst, nl, closed, isTo),
+          closed,
           isTo
         );
+        break;
       }
-      if (!isTo) FromEMF._draw(genv, gst, prms, ndf);
-    } else if (
-      fnm == "POLYBEZIER" ||
-      fnm == "POLYBEZIER16" ||
-      fnm == "POLYBEZIERTO" ||
-      fnm == "POLYBEZIERTO16"
-    ) {
-      loff += 16;
-      var is16 = fnm.endsWith("16"),
-        rC = is16 ? rI : rI32,
-        nl = is16 ? 2 : 4;
-      var cnt = rU32(buff, loff);
-      loff += 4;
-      if (fnm.indexOf("TO") == -1) {
-        UDOC.G.moveTo(gst, rC(buff, loff), rC(buff, loff + nl));
-        loff += 2 * nl;
-        cnt--;
+      case "POLYPOLYGON":
+      case "POLYPOLYGON16":
+      case "POLYPOLYLINE":
+      case "POLYPOLYLINE16": {
+        const nl = fnm.endsWith("16") ? 2 : 4;
+        const closed = fnm.startsWith("POLYPOLYGON");
+        const polygons = rU32(rec, 24);
+        let at = 32 + polygons * 4;
+        if (at > rec.length) break;
+        figure(() => {
+          for (let i = 0; i < polygons; i++) {
+            const count = Math.min(
+              rU32(rec, 32 + i * 4),
+              Math.floor((rec.length - at) / (2 * nl))
+            );
+            if (count < 1) continue;
+            at = FromEMF._drawPoly(rec, at, count, gst, nl, closed, false);
+          }
+        }, closed);
+        break;
       }
-      while (cnt > 0) {
-        UDOC.G.curveTo(
-          gst,
-          rC(buff, loff),
-          rC(buff, loff + nl),
-          rC(buff, loff + 2 * nl),
-          rC(buff, loff + 3 * nl),
-          rC(buff, loff + 4 * nl),
-          rC(buff, loff + 5 * nl)
+      case "POLYBEZIER":
+      case "POLYBEZIER16":
+      case "POLYBEZIERTO":
+      case "POLYBEZIERTO16": {
+        const nl = fnm.endsWith("16") ? 2 : 4;
+        const read = nl == 2 ? rI : rI32;
+        const isTo = fnm.indexOf("TO") != -1;
+        const count = Math.min(
+          rU32(rec, 24),
+          Math.floor((rec.length - 28) / (2 * nl))
         );
-        loff += 6 * nl;
-        cnt -= 3;
+        const at = (i: number) => read(rec, 28 + i * nl);
+        figure(
+          () => {
+            let first = 0;
+            if (!isTo) {
+              UDOC.G.moveTo(gst, at(0), at(1));
+              first = 1;
+            }
+            for (let i = first; i + 3 <= count; i += 3) {
+              const c = i * 2;
+              UDOC.G.curveTo(
+                gst,
+                at(c),
+                at(c + 1),
+                at(c + 2),
+                at(c + 3),
+                at(c + 4),
+                at(c + 5)
+              );
+            }
+          },
+          false,
+          isTo
+        );
+        break;
       }
-      //console.log(JSON.parse(JSON.stringify(gst.pth)));
-    } else if (fnm == "RECTANGLE" || fnm == "ELLIPSE") {
-      UDOC.G.newPath(gst);
-      var bx = FromEMF._readBox(buff, loff);
-      if (fnm == "RECTANGLE") {
-        UDOC.G.moveTo(gst, bx[0], bx[1]);
-        UDOC.G.lineTo(gst, bx[2], bx[1]);
-        UDOC.G.lineTo(gst, bx[2], bx[3]);
-        UDOC.G.lineTo(gst, bx[0], bx[3]);
-      } else {
-        var x = (bx[0] + bx[2]) / 2,
-          y = (bx[1] + bx[3]) / 2;
-        UDOC.G.arc(gst, x, y, (bx[2] - bx[0]) / 2, 0, 2 * Math.PI, false);
-      }
-      UDOC.G.closePath(gst);
-      FromEMF._draw(genv, gst, prms, true);
-      //console.log(prms, gst.lwidth);
-    } else if (fnm == "FILLPATH") genv.Fill(gst, false);
-    else if (fnm == "STROKEPATH") genv.Stroke(gst);
-    else if (fnm == "STROKEANDFILLPATH") {
-      genv.Fill(gst, false);
-      genv.Stroke(gst);
-    } else if (fnm == "SETWORLDTRANSFORM" || fnm == "MODIFYWORLDTRANSFORM") {
-      var mat = [];
-      for (var i = 0; i < 6; i++) mat.push(rF32(buff, loff + i * 4));
-      loff += 24;
-      //console.log(fnm, gst.ctm.slice(0), mat);
-      if (fnm == "SETWORLDTRANSFORM") gst.ctm = mat;
-      else {
-        var mod = rU32(buff, loff);
-        loff += 4;
-        if (mod == 2) {
-          var om = gst.ctm;
-          gst.ctm = mat;
-          UDOC.M.concat(gst.ctm, om);
-        } else throw "e";
-      }
-    } else if (fnm == "SETSTRETCHBLTMODE") {
-      var sm = rU32(buff, loff);
-      loff += 4;
-    } else if (fnm == "STRETCHDIBITS") {
-      var bx = FromEMF._readBox(buff, loff);
-      loff += 16;
-      var xD = rI32(buff, loff);
-      loff += 4;
-      var yD = rI32(buff, loff);
-      loff += 4;
-      var xS = rI32(buff, loff);
-      loff += 4;
-      var yS = rI32(buff, loff);
-      loff += 4;
-      var wS = rI32(buff, loff);
-      loff += 4;
-      var hS = rI32(buff, loff);
-      loff += 4;
-      var ofH = rU32(buff, loff) + off - 8;
-      loff += 4;
-      var szH = rU32(buff, loff);
-      loff += 4;
-      var ofB = rU32(buff, loff) + off - 8;
-      loff += 4;
-      var szB = rU32(buff, loff);
-      loff += 4;
-      var usg = rU32(buff, loff);
-      loff += 4;
-      if (usg != 0) throw "e";
-      var bop = rU32(buff, loff);
-      loff += 4;
-      var wD = rI32(buff, loff);
-      loff += 4;
-      var hD = rI32(buff, loff);
-      loff += 4; //console.log(bop, wD, hD);
-
-      //console.log(ofH, szH, ofB, szB, ofH+40);
-      //console.log(bx, xD,yD,wD,hD);
-      //console.log(xS,yS,wS,hS);
-      //console.log(ofH,szH,ofB,szB,usg,bop);
-
-      var hl = rU32(buff, ofH);
-      ofH += 4;
-      var w = rU32(buff, ofH);
-      ofH += 4;
-      var h = rU32(buff, ofH);
-      ofH += 4;
-      if (w != wS || h != hS) throw "e";
-      var ps = rU(buff, ofH);
-      ofH += 2;
-      var bc = rU(buff, ofH);
-      ofH += 2;
-      if (bc != 8 && bc != 24 && bc != 32) throw bc + " e";
-      var cpr = rU32(buff, ofH);
-      ofH += 4;
-      if (cpr != 0) throw cpr + " e";
-      var sz = rU32(buff, ofH);
-      ofH += 4;
-      var xpm = rU32(buff, ofH);
-      ofH += 4;
-      var ypm = rU32(buff, ofH);
-      ofH += 4;
-      var cu = rU32(buff, ofH);
-      ofH += 4;
-      var ci = rU32(buff, ofH);
-      ofH += 4; //console.log(hl, w, h, ps, bc, cpr, sz, xpm, ypm, cu, ci);
-
-      //console.log(hl,w,h,",",xS,yS,wS,hS,",",xD,yD,wD,hD,",",xpm,ypm);
-
-      var rl = Math.floor(((w * ps * bc + 31) & ~31) / 8);
-      var img = new Uint8Array(w * h * 4);
-      if (bc == 8) {
-        for (var y = 0; y < h; y++)
-          for (var x = 0; x < w; x++) {
-            var qi = (y * w + x) << 2,
-              ind: any = buff[ofB + (h - 1 - y) * rl + x] << 2;
-            img[qi] = buff[ofH + ind + 2];
-            img[qi + 1] = buff[ofH + ind + 1];
-            img[qi + 2] = buff[ofH + ind + 0];
-            img[qi + 3] = 255;
+      case "RECTANGLE":
+      case "ELLIPSE": {
+        const box = FromEMF._readBox(rec, 8);
+        figure(() => {
+          if (fnm == "ELLIPSE") FromEMF._ellipse(gst, box);
+          else {
+            UDOC.G.moveTo(gst, box[0], box[1]);
+            UDOC.G.lineTo(gst, box[2], box[1]);
+            UDOC.G.lineTo(gst, box[2], box[3]);
+            UDOC.G.lineTo(gst, box[0], box[3]);
           }
+          UDOC.G.closePath(gst);
+        }, true);
+        break;
       }
-      if (bc == 24) {
-        for (var y = 0; y < h; y++)
-          for (var x = 0; x < w; x++) {
-            var qi = (y * w + x) << 2,
-              ti = ofB + (h - 1 - y) * rl + x * 3;
-            img[qi] = buff[ti + 2];
-            img[qi + 1] = buff[ti + 1];
-            img[qi + 2] = buff[ti + 0];
-            img[qi + 3] = 255;
-          }
+      case "STRETCHDIBITS": {
+        const image = FromEMF._readDib(rec);
+        if (!image) break;
+        const [x, y, w, h] = image.dest;
+        genv.PutImage(
+          { ...gst, ctm: product([w, 0, 0, -h, x, y + h], gst.ctm) },
+          image.data,
+          image.width,
+          image.height
+        );
+        break;
       }
-      if (bc == 32) {
-        for (var y = 0; y < h; y++)
-          for (var x = 0; x < w; x++) {
-            var qi = (y * w + x) << 2,
-              ti = ofB + (h - 1 - y) * rl + x * 4;
-            img[qi] = buff[ti + 2];
-            img[qi + 1] = buff[ti + 1];
-            img[qi + 2] = buff[ti + 0];
-            img[qi + 3] = buff[ti + 3];
-          }
-      }
-
-      var ctm = gst.ctm.slice(0);
-      gst.ctm = [1, 0, 0, 1, 0, 0];
-      UDOC.M.scale(gst.ctm, wD, -hD);
-      UDOC.M.translate(gst.ctm, xD, yD + hD);
-      UDOC.M.concat(gst.ctm, ctm);
-      genv.PutImage(gst, img, w, h);
-      gst.ctm = ctm;
-    } else {
-      console.log(fnm, siz);
+      default:
+        break;
     }
-
-    if (obj != null) tab[oid] = obj;
-
-    off += siz - 8;
   }
-  //genv.Stroke(gst);
   genv.ShowPage();
   genv.Done();
 };
@@ -963,27 +928,108 @@ FromEMF._readBox = function (buff: any, off: any) {
   return b;
 };
 
+function rotation(a: number) {
+  return [Math.cos(a), -Math.sin(a), Math.sin(a), Math.cos(a), 0, 0];
+}
+
+/** World to page to device units; the picture starts at its bounds' corner. */
 FromEMF._updateCtm = function (prms: any, gst: any) {
-  var mat = [1, 0, 0, 1, 0, 0];
-  var wbb = prms.wbb,
-    bb = prms.bb,
-    vbb = prms.vbb && prms.vbb.length == 4 ? prms.vbb : prms.bb;
-
-  //var y0 = bb[1], y1 = bb[3];  bb[1]=Math.min(y0,y1);  bb[3]=Math.max(y0,y1);
-
-  UDOC.M.translate(mat, -wbb[0], -wbb[1]);
-  UDOC.M.scale(mat, 1 / wbb[2], 1 / wbb[3]);
-
-  UDOC.M.scale(mat, vbb[2], vbb[3]);
-  //UDOC.M.scale(mat, vbb[2]/(bb[2]-bb[0]), vbb[3]/(bb[3]-bb[1]));
-
-  //UDOC.M.scale(mat, bb[2]-bb[0],bb[3]-bb[1]);
-
-  gst.ctm = mat;
+  const { bb, mode, dpi, windowOrg, windowExt, viewOrg, viewExt } = prms;
+  let sx = 1;
+  let sy = 1;
+  if (UNITS_PER_INCH[mode]) {
+    sx = dpi[0] / UNITS_PER_INCH[mode];
+    sy = -dpi[1] / UNITS_PER_INCH[mode];
+  } else if (mode != 1) {
+    const view = viewExt ??
+      (windowExt && [bb[2] - bb[0], bb[3] - bb[1]]) ?? [1, 1];
+    const window = windowExt ?? [1, 1];
+    sx = view[0] / window[0];
+    sy = view[1] / window[1];
+    if (mode == 7) {
+      const s = Math.min(Math.abs(sx), Math.abs(sy));
+      sx = Math.sign(sx) * s;
+      sy = Math.sign(sy) * s;
+    }
+  }
+  gst.ctm = product(
+    prms.world,
+    [1, 0, 0, 1, -windowOrg[0], -windowOrg[1]],
+    [sx, 0, 0, sy, viewOrg[0] - bb[0], viewOrg[1] - bb[1]]
+  );
 };
 FromEMF._draw = function (genv: any, gst: any, prms: any, needFill: any) {
-  if (prms.fill && needFill) genv.Fill(gst, false);
-  if (prms.strk && gst.lwidth != 0) genv.Stroke(gst);
+  if (gst.pth.cmds.length == 0) return;
+  if (prms.fill && needFill) genv.Fill(gst, prms.evenOdd);
+  if (!prms.strk) return;
+  // a width of zero is one pixel, whatever the scale
+  const scale = UDOC.M.getScale(gst.ctm) || 1;
+  genv.Stroke(gst.lwidth ? gst : { ...gst, lwidth: 1 / scale });
+};
+FromEMF._ellipse = function (gst: any, box: any) {
+  const x = (box[0] + box[2]) / 2,
+    y = (box[1] + box[3]) / 2,
+    rx = (box[2] - box[0]) / 2,
+    ry = (box[3] - box[1]) / 2;
+  // control points of a quarter circle
+  const k = (4 / 3) * (Math.SQRT2 - 1);
+  UDOC.G.moveTo(gst, x + rx, y);
+  for (let i = 0; i < 4; i++) {
+    const c = [1, 0, -1, 0][i],
+      s = [0, 1, 0, -1][i];
+    UDOC.G.curveTo(
+      gst,
+      x + rx * (c - k * s),
+      y + ry * (s + k * c),
+      x + rx * (k * c - s),
+      y + ry * (k * s + c),
+      x - rx * s,
+      y + ry * c
+    );
+  }
+};
+/** The source part of a STRETCHDIBITS bitmap as RGBA (null: not readable). */
+FromEMF._readDib = function (rec: any) {
+  const rI32 = FromEMF.B.readInt,
+    rU32 = FromEMF.B.readUint,
+    rU = FromEMF.B.readUshort;
+  const info = rU32(rec, 48);
+  const bits = rU32(rec, 56);
+  const headerSize = rU32(rec, info);
+  const stored = [rI32(rec, info + 4), rI32(rec, info + 8)];
+  const depth = rU(rec, info + 14);
+  const compression = rU32(rec, info + 16);
+  const w = stored[0];
+  // a negative height: rows from the top down
+  const h = Math.abs(stored[1]);
+  if (rU32(rec, 64) != 0 || compression != 0 || headerSize < 40) return null;
+  if (depth != 8 && depth != 24 && depth != 32) return null;
+  const stride = Math.floor((w * depth + 31) / 32) * 4;
+  if (w < 1 || h < 1 || bits + stride * h > rec.length) return null;
+  const x0 = Math.max(0, rI32(rec, 32)),
+    y0 = Math.max(0, rI32(rec, 36));
+  const width = Math.min(w - x0, rI32(rec, 40)),
+    height = Math.min(h - y0, rI32(rec, 44));
+  if (width < 1 || height < 1) return null;
+  const palette = info + headerSize;
+  const data = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    // the source rectangle counts rows from the bottom one
+    const line = y0 + height - 1 - y;
+    const row = bits + (stored[1] < 0 ? h - 1 - line : line) * stride;
+    for (let x = 0; x < width; x++) {
+      let at = row + (x0 + x) * (depth / 8);
+      if (depth == 8) at = palette + rec[at] * 4;
+      const to = (y * width + x) * 4;
+      data[to] = rec[at + 2];
+      data[to + 1] = rec[at + 1];
+      data[to + 2] = rec[at];
+      // the fourth byte of a pixel is not used
+      data[to + 3] = 255;
+    }
+  }
+  const dest = [rI32(rec, 24), rI32(rec, 28), rI32(rec, 72), rI32(rec, 76)];
+  return { data, width, height, dest };
 };
 FromEMF._drawPoly = function (
   buff: any,
@@ -1186,8 +1232,15 @@ FromEMF.K = [];
 //     for(var p in inp) out[inp[p]] = p.slice(stt);
 // }  )();
 
+/** Limits of a drawn page: canvases beyond them fail in browsers. */
+const MAX_PAGE_SIDE = 8192;
+const MAX_PAGE_PIXELS = 4096 * 4096;
+
 export let ToContext2D: any = function (needPage: any, scale: any) {
-  this.canvas = document.createElement("canvas");
+  this.canvas =
+    typeof document === "undefined"
+      ? new SvgCanvas()
+      : document.createElement("canvas");
   this.ctx = this.canvas.getContext("2d");
   this.bb = null;
   this.currPage = 0;
@@ -1197,14 +1250,18 @@ export let ToContext2D: any = function (needPage: any, scale: any) {
 ToContext2D.prototype.StartPage = function (x: any, y: any, w: any, h: any) {
   if (this.currPage != this.needPage) return;
   this.bb = [x, y, w, h];
-  var scl = this.scale,
-    dpr = window.devicePixelRatio;
+  var scl = Math.min(
+      this.scale,
+      MAX_PAGE_SIDE / w,
+      MAX_PAGE_SIDE / h,
+      Math.sqrt(MAX_PAGE_PIXELS / (w * h))
+    ),
+    dpr = globalThis.devicePixelRatio || 1;
   var cnv = this.canvas,
     ctx = this.ctx;
-  cnv.width = Math.round(w * scl);
-  cnv.height = Math.round(h * scl);
-  ctx.translate(0, h * scl);
-  ctx.scale(scl, -scl);
+  cnv.width = Math.max(1, Math.round(w * scl));
+  cnv.height = Math.max(1, Math.round(h * scl));
+  ctx.scale(scl, scl);
   cnv.setAttribute(
     "style",
     "border:1px solid; width:" +
@@ -1220,7 +1277,7 @@ ToContext2D.prototype.Fill = function (gst: any, evenOdd: any) {
   ctx.beginPath();
   this._setStyle(gst, ctx);
   this._draw(gst.pth, ctx);
-  ctx.fill();
+  ctx.fill(evenOdd ? "evenodd" : "nonzero");
 };
 ToContext2D.prototype.Stroke = function (gst: any) {
   if (this.currPage != this.needPage) return;
@@ -1241,6 +1298,7 @@ ToContext2D.prototype.PutText = function (gst: any, str: any, stw: any) {
   this._concat(m, gst.ctm);
   //console.log(str, m, gst);  throw "e";
   ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
+  ctx.textAlign = ["left", "right", "center"][gst.font.Tal];
   ctx.fillText(str, 0, 0);
   ctx.restore();
 };
@@ -1259,20 +1317,22 @@ ToContext2D.prototype.PutImage = function (
     if (msk && msk.length == w * h * 4)
       for (var i = 0; i < buff.length; i += 4) buff[i + 3] = msk[i + 1];
 
-    var cnv = document.createElement("canvas"),
-      cctx = cnv.getContext("2d");
-    cnv.width = w;
-    cnv.height = h;
-    var imgd = cctx.createImageData(w, h);
-    for (var i = 0; i < buff.length; i++) imgd.data[i] = buff[i];
-    cctx.putImageData(imgd, 0, 0);
-
     ctx.save();
     var m = [1, 0, 0, 1, 0, 0];
     this._concat(m, [1 / w, 0, 0, -1 / h, 0, 1]);
     this._concat(m, gst.ctm);
     ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
-    ctx.drawImage(cnv, 0, 0);
+    if (ctx.drawPixels) ctx.drawPixels(buff, w, h);
+    else {
+      var cnv = document.createElement("canvas"),
+        cctx = cnv.getContext("2d");
+      cnv.width = w;
+      cnv.height = h;
+      var imgd = cctx.createImageData(w, h);
+      imgd.data.set(buff);
+      cctx.putImageData(imgd, 0, 0);
+      ctx.drawImage(cnv, 0, 0);
+    }
     ctx.restore();
   }
 };
