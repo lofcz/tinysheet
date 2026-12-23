@@ -1,7 +1,7 @@
 import _ from "lodash";
 import { checkDeleteRowCol, checkProtection } from "./protection";
 import { Context } from "../context";
-import { Sheet } from "../types";
+import { Cell, CellMatrix, Sheet } from "../types";
 import { getSheetIndex } from "../utils";
 import { adjustReferences, recalcAfterStructuralChange } from "./refAdjust";
 import { adjustFrozenForDelete, adjustFrozenForInsert } from "./freeze";
@@ -107,7 +107,8 @@ export function insertRowCol(
             cs,
           };
         } else {
-          merge_new[`${r}_${c}`] = { r, c, rs: rs + count, cs };
+          // a row below a merge of one row is outside of it
+          merge_new[`${r}_${c}`] = { r, c, rs: rs > 1 ? rs + count : rs, cs };
         }
       } else if (index < r + rs - 1) {
         merge_new[`${r}_${c}`] = { r, c, rs: rs + count, cs };
@@ -137,7 +138,7 @@ export function insertRowCol(
             cs,
           };
         } else {
-          merge_new[`${r}_${c}`] = { r, c, rs, cs: cs + count };
+          merge_new[`${r}_${c}`] = { r, c, rs, cs: cs > 1 ? cs + count : cs };
         }
       } else if (index < c + cs - 1) {
         merge_new[`${r}_${c}`] = { r, c, rs, cs: cs + count };
@@ -500,7 +501,6 @@ export function insertRowCol(
 
     if (cfg.rowlen != null) {
       const rowlen_new: any = {};
-      const rowReadOnly_new: Record<number, number> = {};
 
       _.forEach(cfg.rowlen, (v, rstr) => {
         const r = parseFloat(rstr);
@@ -517,39 +517,20 @@ export function insertRowCol(
           rowlen_new[r + count] = cfg.rowlen![r];
         }
       });
-      _.forEach(cfg.rowReadOnly, (v, rstr) => {
-        const r = parseFloat(rstr);
-        if (r < index) {
-          rowReadOnly_new[r] = cfg.rowReadOnly![r];
-        } else if (r > index) {
-          rowReadOnly_new[r + count] = cfg.rowReadOnly![r];
-        }
-      });
 
       cfg.rowlen = rowlen_new;
-      cfg.rowReadOnly = rowReadOnly_new;
     }
 
-    if (cfg.customHeight != null) {
-      const customHeight_new: any = {};
+    if (cfg.rowReadOnly != null) {
+      const rowReadOnly_new: Record<number, number> = {};
 
-      _.forEach(cfg.customHeight, (v, rstr) => {
+      _.forEach(cfg.rowReadOnly, (v, rstr) => {
         const r = parseFloat(rstr);
-
-        if (r < index) {
-          customHeight_new[r] = cfg.customHeight![r];
-        } else if (r === index) {
-          if (direction === "lefttop") {
-            customHeight_new[r + count] = cfg.customHeight![r];
-          } else if (direction === "rightbottom") {
-            customHeight_new[r] = cfg.customHeight![r];
-          }
-        } else {
-          customHeight_new[r + count] = cfg.customHeight![r];
-        }
+        const moves = direction === "lefttop" ? r >= index : r > index;
+        rowReadOnly_new[moves ? r + count : r] = v;
       });
 
-      cfg.customHeight = customHeight_new;
+      cfg.rowReadOnly = rowReadOnly_new;
     }
 
     if (cfg.customHeight != null) {
@@ -606,9 +587,8 @@ export function insertRowCol(
           cell.mc.rs += count;
         }
         templateCell = { ...cell };
-        if (!d?.[index + 1]?.[c]?.mc) {
-          templateCell.mc = undefined;
-        }
+        // refreshLocalMergeData marks the new cells that lie in a merge
+        delete templateCell.mc;
         delete templateCell.v;
         delete templateCell.m;
         delete templateCell.ps;
@@ -695,9 +675,10 @@ export function insertRowCol(
       cfg.borderInfo = borderInfo;
     }
 
-    const arr = [];
+    const template = JSON.stringify(row);
+    const newRows: CellMatrix = [];
     for (let r = 0; r < count; r += 1) {
-      arr.push(JSON.stringify(row));
+      newRows.push(JSON.parse(template));
 
       if (cellBorderConfig.length) {
         const cellBorderConfigCopy = _.cloneDeep(cellBorderConfig);
@@ -712,24 +693,13 @@ export function insertRowCol(
       }
     }
 
-    if (direction === "lefttop") {
-      if (index === 0) {
-        new Function("d", `return d.unshift(${arr.join(",")})`)(d);
-      } else {
-        new Function("d", `return d.splice(${index}, 0, ${arr.join(",")})`)(d);
-      }
-    } else {
-      new Function("d", `return d.splice(${index + 1}, 0, ${arr.join(",")})`)(
-        d
-      );
-    }
+    d.splice(direction === "lefttop" ? index : index + 1, 0, ...newRows);
   } else {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     type1 = "c";
 
     if (cfg.columnlen != null) {
       const columnlen_new: any = {};
-      const columnReadOnly_new: any = {};
 
       _.forEach(cfg.columnlen, (v, cstr) => {
         const c = parseFloat(cstr);
@@ -747,39 +717,19 @@ export function insertRowCol(
         }
       });
 
-      _.forEach(cfg.colReadOnly, (v, cstr) => {
-        const c = parseFloat(cstr);
-        if (c < index) {
-          columnReadOnly_new[c] = cfg.colReadOnly![c];
-        } else if (c > index) {
-          columnReadOnly_new[c + count] = cfg.colReadOnly![c];
-        }
-      });
-
       cfg.columnlen = columnlen_new;
-      cfg.colReadOnly = columnReadOnly_new;
     }
 
-    if (cfg.customWidth != null) {
-      const customWidth_new: any = {};
+    if (cfg.colReadOnly != null) {
+      const colReadOnly_new: Record<number, number> = {};
 
-      _.forEach(cfg.customWidth, (v, cstr) => {
+      _.forEach(cfg.colReadOnly, (v, cstr) => {
         const c = parseFloat(cstr);
-
-        if (c < index) {
-          customWidth_new[c] = cfg.customWidth![c];
-        } else if (c === index) {
-          if (direction === "lefttop") {
-            customWidth_new[c + count] = cfg.customWidth![c];
-          } else if (direction === "rightbottom") {
-            customWidth_new[c] = cfg.customWidth![c];
-          }
-        } else {
-          customWidth_new[c + count] = cfg.customWidth![c];
-        }
+        const moves = direction === "lefttop" ? c >= index : c > index;
+        colReadOnly_new[moves ? c + count : c] = v;
       });
 
-      cfg.customWidth = customWidth_new;
+      cfg.colReadOnly = colReadOnly_new;
     }
 
     if (cfg.customWidth != null) {
@@ -826,7 +776,7 @@ export function insertRowCol(
       cfg.colhidden = colhidden_new;
     }
 
-    const col = [];
+    const col: (Cell | null)[] = [];
     const curd = [...d];
     for (let r = 0; r < d.length; r += 1) {
       const cell = curd[r][index];
@@ -836,9 +786,7 @@ export function insertRowCol(
           cell.mc.cs += count;
         }
         templateCell = { ...cell };
-        if (!curd?.[r]?.[index + 1]?.mc) {
-          templateCell.mc = undefined;
-        }
+        delete templateCell.mc;
         delete templateCell.v;
         delete templateCell.m;
         delete templateCell.ps;
@@ -942,17 +890,8 @@ export function insertRowCol(
     for (let r = 0; r < d.length; r += 1) {
       const row = d[r];
 
-      for (let i = 0; i < count; i += 1) {
-        if (direction === "lefttop") {
-          if (index === 0) {
-            row.unshift(col[r]);
-          } else {
-            row.splice(index, 0, col[r]);
-          }
-        } else {
-          row.splice(index + 1, 0, col[r]);
-        }
-      }
+      const cells = _.times(count, () => (col[r] ? { ...col[r] } : null));
+      row.splice(direction === "lefttop" ? index : index + 1, 0, ...cells);
     }
   }
 
@@ -1182,6 +1121,9 @@ export function deleteRowCol(
       }
     }
   });
+  // one remaining cell is no merge
+  const unmerged = _.filter(merge_new, (mc) => mc.rs === 1 && mc.cs === 1);
+  unmerged.forEach((mc) => delete merge_new[`${mc.r}_${mc.c}`]);
   cfg.merge = merge_new;
 
   // ranges shrink, references to deleted cells become #REF!), then drop or
@@ -1559,25 +1501,7 @@ export function deleteRowCol(
       }
     });
 
-    if (cfg.customHeight == null) {
-      cfg.customHeight = {};
-
-      const customHeight_new: any = {};
-      _.forEach(cfg.customHeight, (v, rstr) => {
-        const r = parseFloat(rstr);
-        if (r < start) {
-          customHeight_new[r] = cfg.customHeight![r];
-        } else if (r > end) {
-          customHeight_new[r - slen] = cfg.customHeight![r];
-        }
-      });
-
-      cfg.customHeight = customHeight_new;
-    }
-
-    if (cfg.customHeight == null) {
-      cfg.customHeight = {};
-
+    if (cfg.customHeight != null) {
       const customHeight_new: any = {};
       _.forEach(cfg.customHeight, (v, rstr) => {
         const r = parseFloat(rstr);
@@ -1695,9 +1619,7 @@ export function deleteRowCol(
     cfg.columnlen = columnlen_new;
     cfg.colReadOnly = columnReadOnly_new;
 
-    if (cfg.customWidth == null) {
-      cfg.customWidth = {};
-
+    if (cfg.customWidth != null) {
       const customWidth_new: any = {};
       _.forEach(cfg.customWidth, (v, rstr) => {
         const r = parseFloat(rstr);
@@ -1808,6 +1730,9 @@ export function deleteRowCol(
   file.hyperlink = newHyperlink;
 
   refreshLocalMergeData(merge_new, file);
+  unmerged.forEach(({ r, c }) => {
+    if (d[r]?.[c]?.mc) d[r][c] = _.omit(d[r][c], "mc") as Cell;
+  });
   recalcAfterStructuralChange(ctx);
 
   if (file.id === ctx.currentSheetId) {
