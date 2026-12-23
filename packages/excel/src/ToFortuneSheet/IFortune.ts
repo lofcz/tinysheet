@@ -377,6 +377,7 @@ export type IfortunesheetDataVerificationType =
   | "text_content"
   | "text_length"
   | "date"
+  | "time"
   | "validity";
 
 export interface IfortunesheetHyperlink {

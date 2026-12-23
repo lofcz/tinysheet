@@ -630,7 +630,7 @@ export class FortuneFile {
     if (names.length === 0) return;
     const order = this.readXml
       .getElementsByTagName("sheets/sheet", workBookFile)
-      .map((el) => el.attributeList.name);
+      .map((el) => escapeCharacter(el.attributeList.name));
     importDefinedNames(names, order).forEach((list, sheetName) => {
       const sheet = sheets.find((s) => s.name === sheetName) ?? sheets[0];
       if (sheet) {

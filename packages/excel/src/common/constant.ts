@@ -279,6 +279,7 @@ export const DATA_VERIFICATION_MAP: IDataVerificationMap = {
   custom: "text_content",
   textLength: "text_length",
   date: "date",
+  time: "time",
   unknown1: "number", // no match yet
   unknown2: "checkbox", // no match yet
   unknown3: "validity", // no match yet

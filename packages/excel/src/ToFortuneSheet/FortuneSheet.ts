@@ -34,8 +34,6 @@ import {
   getPxByEMUs,
   getMultiSequenceToNum,
   getTransR1C1ToSequence,
-  getPeelOffX14,
-  getMultiFormulaValue,
   escapeCharacter,
 } from "../common/method";
 import {
@@ -56,7 +54,7 @@ import {
   FortuneSheetCelldataValue,
 } from "./FortuneBase";
 import { ImageList } from "./FortuneImage";
-import { scanElements, scanRows } from "./xmlScan";
+import { childElement, scanElements, scanRows } from "./xmlScan";
 import { sourceRangeLookup } from "../parse/sourceRanges";
 import { readSheetConditionalFormats } from "./FortuneConditionFormat";
 import {
@@ -280,8 +278,17 @@ export class FortuneSheet extends FortuneSheetBase {
       this.frozen = frozenFromPane(sheetView[0].getInnerElements("pane"));
       let selections = sheetView[0].getInnerElements("selection");
       if (selections != null && selections.length > 0) {
+        // every pane has a selection; the active pane's is the sheet's
+        const activePane =
+          sheetView[0].getInnerElements("pane")?.[0].attributeList.activePane ??
+          "topLeft";
+        const selection =
+          selections.find(
+            ({ attributeList }) =>
+              (attributeList.pane ?? "topLeft") == activePane
+          ) ?? selections[0];
         activeCell = getXmlAttibute(
-          selections[0].attributeList,
+          selection.attributeList,
           "activeCell",
           "A1"
         );
@@ -290,13 +297,13 @@ export class FortuneSheet extends FortuneSheetBase {
           this.sheetList,
           sheetId
         );
-        this.luckysheet_select_save = [];
-        this.luckysheet_select_save.push(range);
+        if (range != null) this.luckysheet_select_save = [range];
       }
     }
     this.showGridLines = showGridLines;
-    this.status = tabSelected;
-    this.zoomRatio = parseInt(zoomScale) / 100;
+    this.status = isTrue(tabSelected) ? "1" : "0";
+    const zoom = parseInt(zoomScale);
+    this.zoomRatio = zoom > 0 ? zoom / 100 : 1;
 
     let tabColors = this.readXml.getElementsByTagName(
       "sheetPr/tabColor",
@@ -2424,19 +2431,19 @@ export class FortuneSheet extends FortuneSheetBase {
       }
       let operator = getXmlAttibute(attrList, "operator", null) || "between",
         sqref = "",
-        sqrefIndexArr: string[] = [],
-        valueArr: string[] = [];
+        sqrefIndexArr: string[] = [];
 
-      // x14 processing
-      const formulaReg = new RegExp(/<x14:formula1>|<xm:sqref>/g);
-      if (formulaReg.test(formulaValue)) {
-        const peelOffData = getPeelOffX14(formulaValue);
-        sqref = peelOffData?.sqref;
-        valueArr = getMultiFormulaValue(peelOffData?.formula);
-      } else {
-        sqref = getXmlAttibute(attrList, "sqref", null);
-        valueArr = getMultiFormulaValue(formulaValue);
-      }
+      // the 2010 extension has its formulas and range in elements
+      const formula = (name: string) => {
+        const el =
+          childElement(formulaValue, name) ??
+          childElement(formulaValue, `x14:${name}`);
+        const text = el ? (childElement(el.inner, "xm:f") ?? el).inner : "";
+        return escapeCharacter(text);
+      };
+      sqref =
+        childElement(formulaValue, "xm:sqref")?.inner ??
+        getXmlAttibute(attrList, "sqref", null);
       sqrefIndexArr = getMultiSequenceToNum(sqref, bounds);
 
       let _type: string = DATA_VERIFICATION_MAP[type];
@@ -2444,8 +2451,8 @@ export class FortuneSheet extends FortuneSheetBase {
         continue;
       }
       let _type2: string | null = null;
-      let _value1: string | number = valueArr?.length >= 1 ? valueArr[0] : "";
-      let _value2: string | number = valueArr?.length >= 2 ? valueArr[1] : "";
+      let _value1: string | number = formula("formula1");
+      let _value2: string | number = formula("formula2");
       let _hint = escapeCharacter(getXmlAttibute(attrList, "prompt", null));
       let _hintTitle = escapeCharacter(
         getXmlAttibute(attrList, "promptTitle", null)
@@ -2482,7 +2489,7 @@ export class FortuneSheet extends FortuneSheetBase {
         _type2 = DV_DATE_OPERATORS[operator] || "between";
         const toDate = (value: string | number) => {
           let serial = Number(value);
-          if (value === "" || !isFinite(serial)) return value;
+          if (value === "" || !isFinite(serial)) return asBound(value);
           if (this.workbookInfo.date1904) serial += 1462;
           // Excel dates have no timezone. Using today's timezone offset here
           // shifts winter bounds by a day when imported during summer time.
@@ -2493,6 +2500,18 @@ export class FortuneSheet extends FortuneSheetBase {
         };
         _value1 = toDate(_value1);
         _value2 = toDate(_value2);
+      } else if (_type === "time") {
+        _type2 = DV_DATE_OPERATORS[operator] || "between";
+        // a time of day in whole seconds reads as one
+        const toTime = (value: string | number) => {
+          const seconds = value === "" ? NaN : Number(value) * 86400;
+          const whole = Math.round(seconds);
+          return whole >= 0 && whole < 86400 && Math.abs(seconds - whole) < 1e-4
+            ? new Date(whole * 1000).toISOString().slice(11, 19)
+            : asBound(value);
+        };
+        _value1 = toTime(_value1);
+        _value2 = toTime(_value2);
       } else if (_type === "dropdown") {
         // "a,b,c" -> a,b,c ; ranges stay references
         const list = String(_value1).replace(/^=/, "");
@@ -2603,21 +2622,16 @@ export class FortuneSheet extends FortuneSheetBase {
         _display = escapeCharacter(getXmlAttibute(attrList, "display", null)),
         _address = escapeCharacter(getXmlAttibute(attrList, "location", null)),
         _tooltip = escapeCharacter(getXmlAttibute(attrList, "tooltip", null));
-      let _type: IfortunesheetHyperlinkType = _address
-        ? "cellrange"
-        : "webpage";
+      const relationship = relationships.get(attrList["r:id"]);
+      const _type: IfortunesheetHyperlinkType =
+        _address && !relationship ? "cellrange" : "webpage";
 
-      // external hyperlink
-      if (!_address) {
-        const relationship = relationships.get(attrList["r:id"]);
-
-        if (relationship) {
-          _address = escapeCharacter(relationship["Target"]);
-          const type = relationship["TargetMode"]?.toLowerCase();
-          if (type === "external") {
-            _type = "webpage";
-          }
-        }
+      // external hyperlink; its location is a place in the target
+      if (relationship) {
+        const target = escapeCharacter(relationship["Target"]) ?? "";
+        _address = _address
+          ? `${target}#${_address.replace(/^#/, "")}`
+          : target;
       }
 
       if (_address && _type === "cellrange") {
@@ -2626,7 +2640,7 @@ export class FortuneSheet extends FortuneSheetBase {
 
       // match R1C1
       const addressReg = new RegExp(/^.*!R([\d$])+C([\d$])*$/g);
-      if (addressReg.test(_address)) {
+      if (_type === "cellrange" && addressReg.test(_address)) {
         _address = getTransR1C1ToSequence(_address);
       }
 

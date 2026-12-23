@@ -1126,65 +1126,6 @@ export function getTransR1C1ToSequence(value: string): string {
   return `${valueArr[0]}!${column}${row}`;
 }
 
-/**
- * strip x14 format data
- *
- * @param {string} value
- * @returns {Object} - { formula, sqref }
- */
-export function getPeelOffX14(value: string): { [key: string]: any } {
-  if (!value || value?.length <= 0) return {};
-
-  // formula
-  const formulaReg = new RegExp("</x14:formula[^]>", "g");
-  const lastIndex = value.match(formulaReg)?.length;
-  const lastValue = `</x14:formula${lastIndex}>`;
-  const lastValueEnd = value.indexOf(lastValue);
-  let formulaValue = value.substring(0, lastValueEnd + lastValue.length);
-  formulaValue = formulaValue
-    .replace(/<xm:f>/g, "")
-    .replace(/<\/xm:f>/g, "")
-    .replace(/x14:/g, "")
-    .replace(/\/x14:/g, "");
-  const formula = formulaValue;
-
-  // sqref
-  const xmSqrefLen = "<xm:sqref>".length;
-  const sqrefStart = value.indexOf("<xm:sqref>");
-  const sqrefEnd = value.indexOf("</xm:sqref>");
-  const sqref = value.substring(sqrefStart + xmSqrefLen, sqrefEnd);
-
-  return {
-    formula,
-    sqref,
-  };
-}
-
-/**
- * get the value in the formula
- *
- * @param {string} value - extracted value
- * @returns {string[]}
- */
-export function getMultiFormulaValue(value: string): string[] {
-  if (!value || value?.length <= 0) return [];
-
-  const lenReg = new RegExp("formula", "g");
-  const len = (value.match(lenReg)?.length || 0) / 2;
-
-  if (len === 0) return [];
-
-  let retArr: any = [];
-  for (let i = 1; i <= len; i++) {
-    const startLen = `<formula${i}>`?.length;
-    const start = value.indexOf(`<formula${i}>`);
-    const end = value.indexOf(`</formula${i}>`);
-    const _value = value.substring(start + startLen, end);
-    retArr.push(escapeCharacter(_value));
-  }
-  return retArr;
-}
-
 export var setMerge = function (luckyMerge = {}, worksheet: Xlsx.Worksheet) {
   const mergearr = Object.values(luckyMerge);
   mergearr.forEach(function (elem: any) {

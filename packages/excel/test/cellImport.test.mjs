@@ -482,3 +482,76 @@ test("only calendar dates move between the date systems", async () => {
     ]
   );
 });
+
+test("validation formulas are read from their elements", async () => {
+  const { dataVerification: dv } = await importSheet({
+    sheet: `<sheetData/><dataValidations>
+<dataValidation type="time" operator="greaterThan" sqref="A1"><formula1>0.75</formula1></dataValidation>
+<dataValidation type="whole" operator="lessThan" sqref="A2"><formula1 xml:space="preserve">5</formula1></dataValidation>
+<dataValidation type="list" sqref="A3"><formula1>"formula1,&lt;formula2&gt;,formula3"</formula1></dataValidation>
+<dataValidation type="date" sqref="A4"><formula1>44013</formula1><formula2>TODAY()</formula2></dataValidation>
+</dataValidations><extLst><ext xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:dataValidations xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:dataValidation type="whole" operator="between"><x14:formula1><xm:f>Other!$A$1</xm:f></x14:formula1><x14:formula2><xm:f>9</xm:f></x14:formula2><xm:sqref>B1</xm:sqref></x14:dataValidation></x14:dataValidations></ext></extLst>`,
+  });
+  const rule = (key) => [
+    dv[key].type,
+    dv[key].type2,
+    dv[key].value1,
+    dv[key].value2,
+  ];
+  assert.deepEqual(rule("0_0"), ["time", "laterThan", "18:00:00", ""]);
+  assert.deepEqual(rule("1_0"), ["number_integer", "lessThan", "5", ""]);
+  assert.equal(dv["2_0"].value1, "formula1,<formula2>,formula3");
+  assert.equal(dv["2_0"].value2, "");
+  assert.deepEqual(rule("3_0"), ["date", "between", "2020-07-01", "=TODAY()"]);
+  assert.deepEqual(rule("0_1"), [
+    "number_integer",
+    "between",
+    "=Other!$A$1",
+    "9",
+  ]);
+});
+
+test("the location of an external link is a place in its target", async () => {
+  const { hyperlink } = await importSheet({
+    sheet:
+      '<sheetData/><hyperlinks><hyperlink ref="A1" r:id="rId1" location="part"/><hyperlink ref="A2" location="S!B2"/><hyperlink ref="A3" r:id="rId1"/></hyperlinks>',
+    rels: `<Relationship Id="rId1" Type="${REL}/hyperlink" Target="https://example.com/a?x=1&amp;y=2" TargetMode="External"/>`,
+  });
+  const link = (key) => [hyperlink[key].linkType, hyperlink[key].linkAddress];
+  assert.deepEqual(link("0_0"), [
+    "webpage",
+    "https://example.com/a?x=1&y=2#part",
+  ]);
+  assert.deepEqual(link("1_0"), ["cellrange", "S!B2"]);
+  assert.deepEqual(link("2_0"), ["webpage", "https://example.com/a?x=1&y=2"]);
+});
+
+test("the selection is the one of the active pane", async () => {
+  const sheet = await importSheet({
+    sheet:
+      '<sheetViews><sheetView tabSelected="true" zoomScale="0" workbookViewId="0"><pane xSplit="1" ySplit="1" topLeftCell="B2" activePane="bottomRight" state="frozen"/><selection pane="topRight" activeCell="B1"/><selection pane="bottomLeft" activeCell="A2"/><selection pane="bottomRight" activeCell="D9" sqref="D9"/></sheetView></sheetViews><sheetData/>',
+  });
+  assert.deepEqual(sheet.luckysheet_select_save[0].row, [8, 8]);
+  assert.deepEqual(sheet.luckysheet_select_save[0].column, [3, 3]);
+  assert.equal(sheet.status, "1");
+  assert.equal(sheet.zoomRatio, 1);
+  const bad = await importSheet({
+    sheet:
+      '<sheetViews><sheetView workbookViewId="0"><selection activeCell=""/></sheetView></sheetViews><sheetData/>',
+  });
+  assert.equal(bad.luckysheet_select_save, undefined);
+});
+
+test("a local name belongs to its sheet when the sheet name is escaped", async () => {
+  const { sheets } = await importBook({
+    sheets: [
+      ["First", "<sheetData/>"],
+      ["R&amp;D", "<sheetData/>"],
+    ],
+    names:
+      '<definedNames><definedName name="rate" localSheetId="1">1</definedName></definedNames>',
+  });
+  assert.equal(sheets[0].definedNames, undefined);
+  assert.equal(sheets[1].name, "R&D");
+  assert.equal(sheets[1].definedNames[0].name, "rate");
+});
