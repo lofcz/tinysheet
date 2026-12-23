@@ -8,6 +8,8 @@ import type {
 } from "@lofcz/tinysheet-core";
 import { ReadXml, IStyleCollections, Element, getColor } from "./ReadXml";
 import { stylesFile } from "../common/constant";
+import { escapeCharacter } from "../common/method";
+import { elementContent, parseAttributes, scanElements } from "./xmlScan";
 
 /*
  * Conditional formatting from xlsx: <conditionalFormatting> rules of a sheet,
@@ -25,24 +27,7 @@ export interface XNode {
   text: string;
 }
 
-function decode(s: string) {
-  return s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (m, e) => {
-    const k = e.toLowerCase();
-    if (k === "amp") return "&";
-    if (k === "lt") return "<";
-    if (k === "gt") return ">";
-    if (k === "quot") return '"';
-    if (k === "apos") return "'";
-    if (k.startsWith("#x"))
-      return String.fromCharCode(parseInt(k.slice(2), 16));
-    if (k.startsWith("#")) return String.fromCharCode(parseInt(k.slice(1), 10));
-    return m;
-  });
-}
-
-const TOKEN_RE =
-  /<!\[CDATA\[([\s\S]*?)\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<(\/?)([\w:.-]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/g;
-const ATTR_RE = /([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+const TAG_NAME_RE = /<(\/?)([\w:.-]+)/y;
 
 /** Parse an XML fragment into a tree (the returned root has no name). */
 export function parseXmlTree(xml: string): XNode {
@@ -54,38 +39,73 @@ export function parseXmlTree(xml: string): XNode {
     text: "",
   };
   const stack: XNode[] = [root];
-  TOKEN_RE.lastIndex = 0;
-  let m: RegExpExecArray | null = TOKEN_RE.exec(xml);
-  while (m) {
+  // Forward only: a construct that never ends takes the rest of the text.
+  let at = 0;
+  while (at < xml.length) {
     const top = stack[stack.length - 1];
-    if (m[1] !== undefined) {
-      top.text += m[1];
-    } else if (m[3]) {
-      if (m[2] === "/") {
-        if (stack.length > 1) stack.pop();
-      } else {
-        const attrs: Record<string, string> = {};
-        ATTR_RE.lastIndex = 0;
-        let a: RegExpExecArray | null = ATTR_RE.exec(m[4] ?? "");
-        while (a) {
-          attrs[a[1]] = decode(a[2] ?? a[3] ?? "");
-          a = ATTR_RE.exec(m[4] ?? "");
-        }
-        const name = m[3];
-        const node: XNode = {
-          name,
-          local: name.includes(":") ? name.split(":")[1] : name,
-          attrs,
-          children: [],
-          text: "",
-        };
-        top.children.push(node);
-        if (m[5] !== "/") stack.push(node);
-      }
-    } else if (m[6] !== undefined) {
-      top.text += decode(m[6]);
+    if (xml.charCodeAt(at) !== 60) {
+      const next = xml.indexOf("<", at);
+      const end = next < 0 ? xml.length : next;
+      top.text += escapeCharacter(xml.slice(at, end));
+      at = end;
+      continue;
     }
-    m = TOKEN_RE.exec(xml);
+    if (xml.startsWith("<![CDATA[", at)) {
+      const end = xml.indexOf("]]>", at + 9);
+      if (end < 0) break;
+      top.text += xml.slice(at + 9, end);
+      at = end + 3;
+      continue;
+    }
+    if (xml.startsWith("<!--", at)) {
+      const end = xml.indexOf("-->", at + 4);
+      if (end < 0) break;
+      at = end + 3;
+      continue;
+    }
+    if (xml.startsWith("<?", at)) {
+      const end = xml.indexOf("?>", at + 2);
+      if (end < 0) break;
+      at = end + 2;
+      continue;
+    }
+    TAG_NAME_RE.lastIndex = at;
+    const tag = TAG_NAME_RE.exec(xml);
+    if (!tag) {
+      at += 1;
+      continue;
+    }
+    const from = TAG_NAME_RE.lastIndex;
+    let quote = 0;
+    let end = from;
+    for (; end < xml.length; end += 1) {
+      const ch = xml.charCodeAt(end);
+      if (quote) {
+        if (ch === quote) quote = 0;
+      } else if (ch === 34 || ch === 39) quote = ch;
+      else if (ch === 62) break;
+    }
+    if (end === xml.length) break;
+    at = end + 1;
+    if (tag[1]) {
+      if (stack.length > 1) stack.pop();
+      continue;
+    }
+    const selfClosing = xml.charCodeAt(end - 1) === 47;
+    const attrs = parseAttributes(xml.slice(from, selfClosing ? end - 1 : end));
+    for (const key of Object.keys(attrs)) {
+      attrs[key] = escapeCharacter(attrs[key]);
+    }
+    const name = tag[2];
+    const node: XNode = {
+      name,
+      local: name.includes(":") ? name.split(":")[1] : name,
+      attrs,
+      children: [],
+      text: "",
+    };
+    top.children.push(node);
+    if (!selfClosing) stack.push(node);
   }
   return root;
 }
@@ -121,44 +141,46 @@ function colorOf(node: XNode | undefined, resolve?: CFColorResolver) {
 
 /** Differential formats (<dxfs>) of styles.xml as CFStyle list. */
 export function readDxfStyles(stylesXml: string, resolve?: CFColorResolver) {
-  const m = /<dxfs\b[\s\S]*?<\/dxfs>/.exec(stylesXml ?? "");
-  if (!m) return [] as CFStyle[];
-  const dxfs = kid(parseXmlTree(m[0]), "dxfs");
-  return kids(dxfs, "dxf").map((dxf) => {
-    const style: CFStyle = {};
-    const font = kid(dxf, "font");
-    if (font) {
-      const on = (local: string) => {
-        const n = kid(font, local);
-        return !!n && n.attrs.val !== "0" && n.attrs.val !== "false";
-      };
-      if (on("b")) style.bold = true;
-      if (on("i")) style.italic = true;
-      if (on("strike")) style.strikethrough = true;
-      const u = kid(font, "u");
-      if (u && u.attrs.val !== "none") style.underline = true;
-      const color = colorOf(kid(font, "color"), resolve);
-      if (color) style.textColor = color;
-    }
-    const pattern = kid(kid(dxf, "fill"), "patternFill");
-    if (pattern && pattern.attrs.patternType !== "none") {
-      const color =
-        colorOf(kid(pattern, "bgColor"), resolve) ??
-        colorOf(kid(pattern, "fgColor"), resolve);
-      if (color) style.cellColor = color;
-    }
-    const border = kid(dxf, "border");
-    if (border) {
-      const side = ["left", "right", "top", "bottom"]
-        .map((s) => kid(border, s))
-        .find((s) => s && s.attrs.style && s.attrs.style !== "none");
-      if (side)
-        style.borderColor = colorOf(kid(side, "color"), resolve) ?? "#000000";
-    }
-    const numFmt = kid(dxf, "numFmt");
-    if (numFmt?.attrs.formatCode) style.numberFormat = numFmt.attrs.formatCode;
-    return style;
-  });
+  const content = elementContent(stylesXml ?? "", "dxfs");
+  if (!content) return [] as CFStyle[];
+  const dxfs = parseXmlTree(stylesXml.slice(content.from, content.until));
+  return kids(dxfs, "dxf").map((dxf) => styleOfDxf(dxf, resolve));
+}
+
+function styleOfDxf(dxf: XNode, resolve?: CFColorResolver): CFStyle {
+  const style: CFStyle = {};
+  const font = kid(dxf, "font");
+  if (font) {
+    const on = (local: string) => {
+      const n = kid(font, local);
+      return !!n && n.attrs.val !== "0" && n.attrs.val !== "false";
+    };
+    if (on("b")) style.bold = true;
+    if (on("i")) style.italic = true;
+    if (on("strike")) style.strikethrough = true;
+    const u = kid(font, "u");
+    if (u && u.attrs.val !== "none") style.underline = true;
+    const color = colorOf(kid(font, "color"), resolve);
+    if (color) style.textColor = color;
+  }
+  const pattern = kid(kid(dxf, "fill"), "patternFill");
+  if (pattern && pattern.attrs.patternType !== "none") {
+    const color =
+      colorOf(kid(pattern, "bgColor"), resolve) ??
+      colorOf(kid(pattern, "fgColor"), resolve);
+    if (color) style.cellColor = color;
+  }
+  const border = kid(dxf, "border");
+  if (border) {
+    const side = ["left", "right", "top", "bottom"]
+      .map((s) => kid(border, s))
+      .find((s) => s && s.attrs.style && s.attrs.style !== "none");
+    if (side)
+      style.borderColor = colorOf(kid(side, "color"), resolve) ?? "#000000";
+  }
+  const numFmt = kid(dxf, "numFmt");
+  if (numFmt?.attrs.formatCode) style.numberFormat = numFmt.attrs.formatCode;
+  return style;
 }
 
 const AUTO_MIN_RE = /^MIN\(0,MIN\([^()]*\)\)$/i;
@@ -191,11 +213,24 @@ function operandFromFormula(f: string | undefined): any {
   return `=${s}`;
 }
 
+/** The formulas of a rule; an x14 rule has them as <xm:f>. */
+function formulasOf(rule: XNode) {
+  return rule.children
+    .filter((c) => c.local === "formula" || c.local === "f")
+    .map((c) => c.text);
+}
+
+/**
+ * What a text rule looks for: its text, or the reference that stands in the
+ * formula instead: NOT(ISERROR(SEARCH($C$1,A1))), LEFT(A1,LEN($C$1))=$C$1.
+ */
 function textOperand(rule: XNode) {
   if (rule.attrs.text !== undefined) return rule.attrs.text;
-  const f = kid(rule, "formula")?.text ?? "";
+  const f = formulasOf(rule)[0] ?? "";
   const q = /"((?:[^"]|"")*)"/.exec(f);
-  return q ? q[1].replace(/""/g, '"') : "";
+  if (q) return q[1].replace(/""/g, '"');
+  const ref = /\bSEARCH\(([^,()]+),|\bLEN\(([^()]+)\)/i.exec(f);
+  return ref ? `=${(ref[1] ?? ref[2]).trim()}` : "";
 }
 
 const CELL_IS = new Set([
@@ -211,7 +246,7 @@ const CELL_IS = new Set([
 
 function highlightOf(rule: XNode): Partial<CFRule> | null {
   const { type } = rule.attrs;
-  const formulas = kids(rule, "formula").map((f) => f.text);
+  const formulas = formulasOf(rule);
   switch (type) {
     case "cellIs": {
       const op = rule.attrs.operator ?? "equal";
@@ -345,14 +380,10 @@ export function readConditionalFormats(
   const parsed: Parsed[] = [];
   const byExtId = new Map<string, Parsed>();
 
-  const blocks =
-    sheetXml.match(
-      /<conditionalFormatting\b[\s\S]*?<\/conditionalFormatting>/g
-    ) ?? [];
-  blocks.forEach((block) => {
-    const cf = kid(parseXmlTree(block), "conditionalFormatting");
-    const ranges = parseSqref(cf?.attrs.sqref ?? "");
-    if (!cf || !ranges) return;
+  scanElements(sheetXml, "conditionalFormatting", (block) => {
+    const ranges = parseSqref(block.attrs.sqref ?? "");
+    if (!block.inner || !ranges) return;
+    const cf = parseXmlTree(block.inner);
     kids(cf, "cfRule").forEach((node) => {
       const priority = Number(node.attrs.priority ?? 0);
       const stopIfTrue = bool(node.attrs.stopIfTrue, false) || undefined;
@@ -421,12 +452,10 @@ export function readConditionalFormats(
   });
 
   // Excel 2010 extensions
-  const ext =
-    /<(\w+:)?conditionalFormattings\b[\s\S]*?<\/(\w+:)?conditionalFormattings>/.exec(
-      sheetXml
-    );
+  const name = /<((?:\w+:)?conditionalFormattings)[\s>]/.exec(sheetXml)?.[1];
+  const ext = name ? elementContent(sheetXml, name) : null;
   if (ext) {
-    const root = kid(parseXmlTree(ext[0]), "conditionalFormattings");
+    const root = parseXmlTree(sheetXml.slice(ext.from, ext.until));
     kids(root, "conditionalFormatting").forEach((cf) => {
       const ranges = parseSqref(kid(cf, "sqref")?.text ?? "");
       kids(cf, "cfRule").forEach((node) => {
@@ -473,6 +502,22 @@ export function readConditionalFormats(
               rule: { type: "icons", cellrange: ranges, iconSet: set },
             });
           }
+          return;
+        }
+        // rules that refer to another sheet stand here alone, with a format
+        // of their own
+        const hl = target || !ranges ? null : highlightOf(node);
+        if (hl) {
+          const dxf = kid(node, "dxf");
+          const rule: CFRule = {
+            type: "default",
+            cellrange: ranges,
+            conditionRange: [],
+            format: dxf ? styleOfDxf(dxf, resolve) : {},
+            ...hl,
+          };
+          if (bool(node.attrs.stopIfTrue, false)) rule.stopIfTrue = true;
+          parsed.push({ priority: Number(node.attrs.priority ?? 0), rule });
         }
       });
     });

@@ -184,3 +184,70 @@ test("a tint on a system colour without its last value does not stop the import"
   });
   assert.equal(cellMap(sheet).get("0_0").v, 7);
 });
+
+test("conditional formatting rules of the 2010 extension are read", async () => {
+  // Excel stores a rule there when it refers to another sheet.
+  const sheet = await importSheet({
+    sheet:
+      '<sheetData/><conditionalFormatting sqref="A1:A9"><cfRule type="cellIs" priority="1" operator="lessThan"><formula>5</formula></cfRule></conditionalFormatting><extLst><ext xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}"><x14:conditionalFormattings><x14:conditionalFormatting xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:cfRule type="cellIs" priority="2" operator="greaterThan" id="{1}"><xm:f>Other!$A$1</xm:f><x14:dxf><font><b/><color rgb="FFFF0000"/></font></x14:dxf></x14:cfRule><xm:sqref>B1:B4 D1</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst>',
+  });
+  const [other, own] = sheet.luckysheet_conditionformat_save;
+  assert.equal(own.conditionName, "lessThan");
+  assert.equal(other.conditionName, "greaterThan");
+  assert.deepEqual(other.conditionValue, ["=Other!$A$1"]);
+  assert.deepEqual(other.format, { bold: true, textColor: "#FF0000" });
+  assert.deepEqual(
+    other.cellrange.map((x) => [x.row, x.column]),
+    [
+      [
+        [0, 3],
+        [1, 1],
+      ],
+      [
+        [0, 0],
+        [3, 3],
+      ],
+    ]
+  );
+});
+
+test("a text rule keeps the reference it looks for", async () => {
+  const rule = (type, priority, formula) =>
+    `<cfRule type="${type}" priority="${priority}"><formula>${formula}</formula></cfRule>`;
+  const sheet = await importSheet({
+    sheet: `<sheetData/><conditionalFormatting sqref="A1:A9">${rule(
+      "containsText",
+      3,
+      "NOT(ISERROR(SEARCH($C$1,A1)))"
+    )}${rule("beginsWith", 2, "LEFT(A1,LEN($C$1))=$C$1")}${rule(
+      "endsWith",
+      1,
+      'RIGHT(A1,LEN("x"))="x"'
+    )}</conditionalFormatting>`,
+  });
+  assert.deepEqual(
+    sheet.luckysheet_conditionformat_save.map((x) => x.conditionValue),
+    [["=$C$1"], ["=$C$1"], ["x"]]
+  );
+});
+
+for (const [label, xml] of [
+  ["blocks", "<conditionalFormatting>".repeat(60000)],
+  [
+    "extension blocks",
+    `<conditionalFormatting/>${"<x14:conditionalFormattings>".repeat(60000)}`,
+  ],
+  [
+    "comments",
+    `<conditionalFormatting sqref="A1">${"<!--".repeat(200000)}</conditionalFormatting>`,
+  ],
+]) {
+  test(`unclosed conditional formatting ${label} import without delay`, () =>
+    quickly({ sheet: `<sheetData/>${xml}` }));
+}
+
+test("unclosed differential styles import without delay", () =>
+  quickly({
+    sheet: "<sheetData/><conditionalFormatting/>",
+    styles: "<dxfs>".repeat(200000),
+  }));
