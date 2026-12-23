@@ -244,6 +244,21 @@ function excelSheetName(name: string, used: Set<string>) {
   return candidate;
 }
 
+/** The tab the workbook opens on: the current sheet, else the first visible. */
+function activeTabIndex(
+  workbook: Xlsx.Workbook,
+  sheets: any[],
+  worksheets: (Xlsx.Worksheet | null)[]
+) {
+  const current = worksheets.find(
+    (worksheet, i) =>
+      worksheet?.state === "visible" && Number(sheets[i]?.status) === 1
+  );
+  return current
+    ? workbook.worksheets.indexOf(current)
+    : workbook.worksheets.findIndex((ws) => ws.state === "visible");
+}
+
 export type BuiltWorkbook = {
   workbook: Xlsx.Workbook;
   post: XlsxPostProcessInfo;
@@ -310,6 +325,7 @@ export function buildExcelWorkbookWithInfo(
     workbook.worksheets[0].state = "visible";
   }
   if (workbook.worksheets.length === 0) workbook.addWorksheet("Sheet1");
+  workbook.view.activeTab = activeTabIndex(workbook, ordered, worksheets);
 
   const wbCtx: WorkbookExportContext = {
     workbook,

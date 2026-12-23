@@ -102,3 +102,30 @@ test("package helpers insert text literally", () => {
   assert.match(xml, /Target="x\$'y"/);
   assert.equal(xml.match(/<\/Relationships>/g).length, 1);
 });
+
+test("only the current sheet is selected, also behind a hidden one", async () => {
+  const selected = async (bytes, count) => {
+    const out = [];
+    for (let i = 1; i <= count; i += 1) {
+      const xml = await zipText(bytes, `xl/worksheets/sheet${i}.xml`);
+      if (/tabSelected="1"/.test(xml)) out.push(i - 1);
+    }
+    const workbook = await zipText(bytes, "xl/workbook.xml");
+    const active = Number(/activeTab="(\d+)"/.exec(workbook)?.[1] ?? 0);
+    return { active, selected: out };
+  };
+  const third = await exportToXlsx([
+    sheet({ name: "A", status: 0 }),
+    sheet({ name: "B", status: 0 }),
+    sheet({ name: "C", status: 1 }),
+  ]);
+  assert.deepEqual(await selected(third, 3), { active: 2, selected: [2] });
+  const hiddenFirst = await exportToXlsx([
+    sheet({ name: "A", hide: 1, status: 1 }),
+    sheet({ name: "B", status: 0 }),
+  ]);
+  assert.deepEqual(await selected(hiddenFirst, 2), {
+    active: 1,
+    selected: [1],
+  });
+});

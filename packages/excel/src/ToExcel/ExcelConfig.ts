@@ -104,7 +104,6 @@ export function writeSheetViews(ctx: SheetExportContext) {
   if (Number.isFinite(zoom) && zoom > 0 && zoom !== 1) {
     view.zoomScale = Math.max(10, Math.min(400, Math.round(zoom * 100)));
   }
-  if (Number(sheet.status) === 1) view.tabSelected = true;
   const sel = sheet.luckysheet_select_save?.[0];
   if (sel?.row?.length && sel?.column?.length) {
     view.activeCell = cellAddress(sel.row[0], sel.column[0]);
@@ -114,7 +113,6 @@ export function writeSheetViews(ctx: SheetExportContext) {
   if (view.showRowColHeaders === false) extra.showRowColHeaders = "0";
   if (view.rightToLeft) extra.rightToLeft = "1";
   if (view.zoomScale) extra.zoomScale = String(view.zoomScale);
-  if (view.tabSelected) extra.tabSelected = "1";
   const fixups = (ctx.post.sheetXmlFixups ||= {});
   (fixups[worksheet.id] ||= []).push((xml) => {
     let out = xml.replace(/<sheetView\b[^>]*>/, (tag) =>
