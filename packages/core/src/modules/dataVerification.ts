@@ -241,8 +241,10 @@ export function getDataVerificationListSource(
   anchor?: { r: number; c: number } | null
 ): ListSource {
   const out: ListSource = { display: [], raw: [] };
+  const seen = new Set<string>();
   const add = (display: string, raw: any) => {
-    if (display === "" || out.display.includes(display)) return;
+    if (display === "" || seen.has(display)) return;
+    seen.add(display);
     out.display.push(display);
     out.raw.push(raw);
   };
@@ -451,7 +453,9 @@ function compareWithOperator(
   b2: number | null
 ): boolean {
   const o = DATE_OPERATOR_ALIASES[op] ?? op;
-  const eps = 1e-9;
+  // Excel compares 15 significant digits
+  const eps =
+    1e-14 * Math.max(Math.abs(v), Math.abs(b1 ?? 0), Math.abs(b2 ?? 0));
   if (b1 == null) return true; // nothing to compare with
   switch (o) {
     case "between":
@@ -529,7 +533,10 @@ export function validateCellData(
   ) {
     const v = toNumberValue(cellValue);
     if (v == null) return false;
-    if (type === "number_integer" && Math.abs(v - Math.round(v)) > 1e-9) {
+    if (
+      type === "number_integer" &&
+      Math.abs(v - Math.round(v)) > 1e-14 * Math.abs(v)
+    ) {
       return false;
     }
     const b1 = resolveBound(ctx, item.value1, r, c, anchor);

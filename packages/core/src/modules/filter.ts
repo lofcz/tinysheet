@@ -813,16 +813,29 @@ export function wildcardRegExp(
   pattern: string,
   anchor: "full" | "start" | "end" | "any"
 ) {
+  // The first match of the text between two stars is as good as any later one,
+  // so each is an atomic group (?=(...))\n and a failure never backtracks.
+  const parts: string[] = [];
   let src = "";
   for (let i = 0; i < pattern.length; i += 1) {
     const ch = pattern[i];
     if (ch === "~" && i + 1 < pattern.length) {
       src += _.escapeRegExp(pattern[i + 1]);
       i += 1;
-    } else if (ch === "*") src += ".*";
-    else if (ch === "?") src += ".";
+    } else if (ch === "*") {
+      if (i === 0 || src !== "" || parts.length === 0) parts.push(src);
+      src = "";
+    } else if (ch === "?") src += ".";
     else src += _.escapeRegExp(ch);
   }
+  parts.push(src);
+  src = parts
+    .map((part, i) => {
+      if (i === 0) return part;
+      if (i === parts.length - 1) return `.*${part}`;
+      return `(?=(.*?${part}))\\${i}`;
+    })
+    .join("");
   if (anchor === "full") src = `^${src}$`;
   else if (anchor === "start") src = `^${src}`;
   else if (anchor === "end") src = `${src}$`;
@@ -878,7 +891,10 @@ export function matchFilterOperator(
       let eq: boolean;
       if (crit.text === "") eq = blank;
       else if (crit.num != null && isNum) {
-        eq = Math.abs((cell!.v as number) - crit.num) < 1e-9;
+        const v = cell!.v as number;
+        eq =
+          Math.abs(v - crit.num) <=
+          1e-14 * Math.max(Math.abs(v), Math.abs(crit.num));
       } else {
         eq = !blank && filterMatcher(crit.text, "full").test(text);
       }

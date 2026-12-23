@@ -357,12 +357,22 @@ function infer(node: Node, lookup: FormatLookup): Inferred {
     case "un":
       return infer(node.a, lookup);
     case "bin": {
-      const a = infer(node.a, lookup);
-      const b = infer(node.b, lookup);
-      if (node.op === "-" && a?.cls === "date" && b?.cls === "date") {
-        return null; // difference of two dates: a number of days
+      // a+b+c+... nests to the left as deep as the formula is long
+      const chain: Extract<Node, { k: "bin" }>[] = [];
+      let left: Node = node;
+      while (left.k === "bin") {
+        chain.push(left);
+        left = left.a;
       }
-      return a ?? b;
+      let a = infer(left, lookup);
+      for (let i = chain.length - 1; i >= 0; i -= 1) {
+        const { op, b: right } = chain[i];
+        const b = infer(right, lookup);
+        // difference of two dates: a number of days
+        if (op === "-" && a?.cls === "date" && b?.cls === "date") a = null;
+        else a = a ?? b;
+      }
+      return a;
     }
     case "fn": {
       const dateFa = FORMULA_RESULT_FORMATS[node.name];

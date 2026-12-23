@@ -248,39 +248,50 @@ export function getSortRegion(data: CellMatrix, r: number, c: number) {
   const cols = data[0]?.length ?? 0;
   const filled = (rr: number, cc: number) =>
     rr >= 0 && cc >= 0 && rr < rows && cc < cols && !isBlankCell(data[rr][cc]);
-  const lineFilled = (
-    fixed: number,
-    from: number,
-    to: number,
-    horizontal: boolean
-  ) => {
-    for (let i = from; i <= to; i += 1) {
-      if (horizontal ? filled(fixed, i) : filled(i, fixed)) return true;
-    }
-    return false;
+  // Each side of the block looks at one line beyond it. As the block grows
+  // only the cells not seen before are read, so a tall block stays linear.
+  const side = (horizontal: boolean) => {
+    let line = -1;
+    let from = 0;
+    let to = -1;
+    return (at: number, lo: number, hi: number) => {
+      if (at !== line) {
+        line = at;
+        from = lo;
+        to = lo - 1;
+      }
+      const hit = (i: number) => (horizontal ? filled(at, i) : filled(i, at));
+      while (from > lo) {
+        from -= 1;
+        if (hit(from)) return true;
+      }
+      while (to < hi) {
+        to += 1;
+        if (hit(to)) return true;
+      }
+      return false;
+    };
   };
+  const above = side(true);
+  const below = side(true);
+  const before = side(false);
+  const after = side(false);
   let grew = true;
   while (grew) {
     grew = false;
-    if (r1 > 0 && lineFilled(r1 - 1, Math.max(c1 - 1, 0), c2 + 1, true)) {
+    if (r1 > 0 && above(r1 - 1, Math.max(c1 - 1, 0), c2 + 1)) {
       r1 -= 1;
       grew = true;
     }
-    if (
-      r2 < rows - 1 &&
-      lineFilled(r2 + 1, Math.max(c1 - 1, 0), c2 + 1, true)
-    ) {
+    if (r2 < rows - 1 && below(r2 + 1, Math.max(c1 - 1, 0), c2 + 1)) {
       r2 += 1;
       grew = true;
     }
-    if (c1 > 0 && lineFilled(c1 - 1, Math.max(r1 - 1, 0), r2 + 1, false)) {
+    if (c1 > 0 && before(c1 - 1, Math.max(r1 - 1, 0), r2 + 1)) {
       c1 -= 1;
       grew = true;
     }
-    if (
-      c2 < cols - 1 &&
-      lineFilled(c2 + 1, Math.max(r1 - 1, 0), r2 + 1, false)
-    ) {
+    if (c2 < cols - 1 && after(c2 + 1, Math.max(r1 - 1, 0), r2 + 1)) {
       c2 += 1;
       grew = true;
     }
