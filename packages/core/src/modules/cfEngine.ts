@@ -18,6 +18,7 @@ import {
   shiftCFFormula,
 } from "./cfFormula";
 import { peek, peekSheet } from "./dependencyGraph";
+import { createWildcardMatcher } from "./wildcard";
 
 /*
  * Conditional-formatting evaluation.
@@ -606,6 +607,17 @@ function evalHighlight(env: EvalEnv, rule: CFRule, emit: Emit) {
     case "textNotContains":
     case "textBeginsWith":
     case "textEndsWith": {
+      // "contains" is SEARCH() (ECMA-376, ST_CfType) and so takes wildcards;
+      // the other two compare LEFT() and RIGHT()
+      let search: ReturnType<typeof createWildcardMatcher> | null = null;
+      let searched = "";
+      const contains = (text: string, needle: string) => {
+        if (!search || searched !== needle) {
+          search = createWildcardMatcher(needle);
+          searched = needle;
+        }
+        return search.test(text);
+      };
       forEachCell(env, ranges, (r, c, cell) => {
         const v = cfCellValue(cell);
         if (isCFError(v)) return;
@@ -615,9 +627,9 @@ function evalHighlight(env: EvalEnv, rule: CFRule, emit: Emit) {
           : values[0];
         const needle = _.isNil(raw) ? "" : `${raw}`.toLowerCase();
         let ok: boolean;
-        if (name === "textContains") ok = text !== "" && text.includes(needle);
+        if (name === "textContains") ok = text !== "" && contains(text, needle);
         else if (name === "textNotContains")
-          ok = !text.includes(needle) || text === "";
+          ok = text === "" || !contains(text, needle);
         else if (name === "textBeginsWith")
           ok = text !== "" && text.startsWith(needle);
         else ok = text !== "" && text.endsWith(needle);
