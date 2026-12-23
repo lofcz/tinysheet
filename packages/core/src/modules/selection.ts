@@ -1,6 +1,6 @@
 import _ from "lodash";
 import { checkProtection, checkProtectionAllSelected } from "./protection";
-import type { Sheet as SheetType, Freezen, Range } from "../types";
+import type { Sheet as SheetType, Freezen, Range, Selection } from "../types";
 import { Context, getFlowdata } from "../context";
 import {
   getCellValue,
@@ -405,10 +405,11 @@ export function pasteHandlerOfPaintModel(
 
           if (c_dataVerification[`${c_r1 + h - mth}_${c_c1 + c - mtc}`]) {
             if (dataVerification == null) {
-              dataVerification = _.cloneDeep(
-                ctx.luckysheetfile[getSheetIndex(ctx, ctx.currentSheetId)!]
-                  .dataVerification
-              );
+              dataVerification =
+                _.cloneDeep(
+                  ctx.luckysheetfile[getSheetIndex(ctx, ctx.currentSheetId)!]
+                    .dataVerification
+                ) ?? {};
             }
 
             dataVerification[`${h}_${c}`] =
@@ -454,9 +455,9 @@ export function pasteHandlerOfPaintModel(
           }
 
           if (value != null) {
-            delete value.v;
-            delete value.m;
-            delete value.f;
+            ["v", "m", "f", "qp", "ps", "hl", "img"].forEach((content) => {
+              delete value[content];
+            });
 
             if (value.ct && value.ct.t === "inlineStr") {
               delete value.ct;
@@ -517,7 +518,7 @@ export function pasteHandlerOfPaintModel(
 
   const currFile = ctx.luckysheetfile[getSheetIndex(ctx, ctx.currentSheetId)!];
   currFile.config = cfg;
-  currFile.dataVerification = dataVerification;
+  if (dataVerification) currFile.dataVerification = dataVerification;
 
   let cdformat: any = null;
   const copyIndex = getSheetIndex(ctx, copySheetIndex);
@@ -2138,30 +2139,18 @@ export function selectIsOverlap(ctx: Context, range?: any) {
   if (range == null) {
     range = ctx.luckysheet_select_save;
   }
-  range = _.cloneDeep(range);
 
-  let overlap = false;
-  const map: any = {};
-
-  for (let s = 0; s < range.length; s += 1) {
-    const str_r = range[s].row[0];
-    const end_r = range[s].row[1];
-    const str_c = range[s].column[0];
-    const end_c = range[s].column[1];
-
-    for (let r = str_r; r <= end_r; r += 1) {
-      for (let c = str_c; c <= end_c; c += 1) {
-        if (`${r}_${c}` in map) {
-          overlap = true;
-          break;
-        } else {
-          map[`${r}_${c}`] = 0;
-        }
-      }
-    }
-  }
-
-  return overlap;
+  return range.some((a: Selection, i: number) =>
+    range
+      .slice(i + 1)
+      .some(
+        (b: Selection) =>
+          a.row[0] <= b.row[1] &&
+          b.row[0] <= a.row[1] &&
+          a.column[0] <= b.column[1] &&
+          b.column[0] <= a.column[1]
+      )
+  );
 }
 
 export function selectAll(ctx: Context) {

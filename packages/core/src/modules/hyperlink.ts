@@ -4,12 +4,14 @@ import { Context, getFlowdata } from "../context";
 import { getSheetIndex, isAllowEdit } from "../utils";
 import { mergeBorder } from "./cell";
 import { peekCell } from "./dependencyGraph";
-import { getcellrange, iscelldata } from "./formula";
+import { delFunctionGroup, getcellrange, iscelldata } from "./formula";
+import { selectRangesOnSheet } from "./goTo";
+import { getInlineStringNoStyle, isInlineStringCell } from "./inline-string";
 import { colLocation, rowLocation } from "./location";
-import { normalizeSelection } from "./selection";
+import type { SimpleRange } from "./navigation";
 import { changeSheet } from "./sheet";
 import { locale } from "../locale";
-import { GlobalCache } from "../types";
+import { CellMatrix, GlobalCache } from "../types";
 
 export function getCellRowColumn(
   ctx: Context,
@@ -47,6 +49,13 @@ export function getCellHyperlink(ctx: Context, r: number, c: number) {
   return undefined;
 }
 
+/** The text a cell offers as the text of its link. */
+function linkTextOf(data: CellMatrix, r: number, c: number) {
+  const cell = peekCell(data, r, c);
+  if (isInlineStringCell(cell)) return getInlineStringNoStyle(r, c, data);
+  return cell?.v == null ? "" : `${cell.v}`;
+}
+
 export function saveHyperlink(
   ctx: Context,
   r: number,
@@ -59,6 +68,7 @@ export function saveHyperlink(
   const sheetIndex = getSheetIndex(ctx, ctx.currentSheetId);
   const flowdata = getFlowdata(ctx);
   if (sheetIndex != null && flowdata != null && linkType && linkAddress) {
+    const shown = linkTextOf(flowdata, r, c);
     let cell = flowdata[r][c];
     if (cell == null) cell = {};
     _.set(ctx.luckysheetfile[sheetIndex], ["hyperlink", `${r}_${c}`], {
@@ -67,13 +77,33 @@ export function saveHyperlink(
     });
     cell.fc = "rgb(0, 0, 255)";
     cell.un = 1;
-    cell.v = linkText || linkAddress;
-    cell.m = linkText || linkAddress;
+    // an unchanged text keeps the number, formula or rich text behind it
+    if (shown === "" || linkText !== shown) {
+      const text = linkText || linkAddress;
+      if (cell.f) delFunctionGroup(ctx, r, c);
+      delete cell.f;
+      if (isInlineStringCell(cell)) cell.ct = { fa: "General", t: "g" };
+      cell.v = text;
+      cell.m = text;
+    }
     cell.hl = { r, c, id: ctx.currentSheetId };
     flowdata[r][c] = cell;
     ctx.linkCard = undefined;
   }
 }
+
+/** What a cell keeps when its link and the link's formatting are removed. */
+const LINK_CELL_CONTENT = [
+  "v",
+  "m",
+  "f",
+  "ct",
+  "qp",
+  "mc",
+  "ps",
+  "img",
+  "cb",
+] as const;
 
 export function removeHyperlink(ctx: Context, r: number, c: number) {
   if (!checkProtection(ctx, "insertHyperlinks")) return;
@@ -89,7 +119,7 @@ export function removeHyperlink(ctx: Context, r: number, c: number) {
     _.set(ctx.luckysheetfile[sheetIndex], "hyperlink", hyperlink);
     const cell = flowdata[r][c];
     if (cell != null) {
-      flowdata[r][c] = { v: cell.v, m: cell.m };
+      flowdata[r][c] = _.pick(cell, LINK_CELL_CONTENT);
     }
   }
   ctx.linkCard = undefined;
@@ -106,7 +136,7 @@ export function showLinkCard(
   if (`${r}_${c}` === ctx.linkCard?.rc) return;
   const link = getCellHyperlink(ctx, r, c);
   // read without drafting: a draft row read makes immer copy every row
-  const cell = peekCell(getFlowdata(ctx), r, c);
+  const flowdata = getFlowdata(ctx);
   if (
     !isEditing &&
     link == null &&
@@ -129,7 +159,7 @@ export function showLinkCard(
       r,
       c,
       rc: `${r}_${c}`,
-      originText: cell?.v == null ? "" : `${cell.v}`,
+      originText: flowdata ? linkTextOf(flowdata, r, c) : "",
       originType: link?.linkType || "webpage",
       originAddress: link?.linkAddress || "",
       position: {
@@ -141,14 +171,36 @@ export function showLinkCard(
   }
 }
 
+/**
+ * The URL a web link opens: http, https, mailto and ftp addresses as they
+ * are, others with https://. Null for an address with another scheme or
+ * that is no URL.
+ */
+function webLinkUrl(address: string): string | null {
+  const text = address.trim();
+  const hasScheme = /^(?:https?|ftp):\/\/|^mailto:/i.test(text);
+  if (!hasScheme && /^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return null;
+  const url = hasScheme ? text : `https://${text}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol === "mailto:") return parsed.pathname ? url : null;
+  // (the host is in its ASCII form)
+  const host = /^(?:\[[0-9a-f:.]+\]|[\w.-]*[a-z0-9][\w.-]*)$/i;
+  return host.test(parsed.hostname) ? url : null;
+}
+
 export function goToLink(
   ctx: Context,
   r: number,
   c: number,
   linkType: string,
   linkAddress: string,
-  scrollbarX: HTMLDivElement,
-  scrollbarY: HTMLDivElement
+  _scrollbarX?: HTMLDivElement,
+  _scrollbarY?: HTMLDivElement
 ) {
   const currSheetIndex = getSheetIndex(ctx, ctx.currentSheetId);
   if (currSheetIndex == null) return;
@@ -156,14 +208,12 @@ export function goToLink(
     return;
   }
   if (linkType === "webpage") {
-    if (!/^http[s]?:\/\//.test(linkAddress)) {
-      linkAddress = `https://${linkAddress}`;
-    }
-    window.open(linkAddress);
+    const url = webLinkUrl(linkAddress);
+    if (url) window.open(url, "_blank", "noopener");
   } else if (linkType === "sheet") {
     let sheetId;
     _.forEach(ctx.luckysheetfile, (f) => {
-      if (linkAddress === f.name) {
+      if (linkAddress.toLowerCase() === f.name.toLowerCase()) {
         sheetId = f.id;
       }
     });
@@ -171,16 +221,9 @@ export function goToLink(
   } else {
     const range = _.cloneDeep(getcellrange(ctx, linkAddress));
     if (range == null) return;
-    const row_pre =
-      range.row[0] - 1 === -1 ? 0 : ctx.visibledatarow[range.row[0] - 1];
-    const col_pre =
-      range.column[0] - 1 === -1
-        ? 0
-        : ctx.visibledatacolumn[range.column[0] - 1];
-    scrollbarX.scrollLeft = col_pre;
-    scrollbarY.scrollLeft = row_pre;
-    ctx.luckysheet_select_save = normalizeSelection(ctx, [range]);
-    changeSheet(ctx, range.sheetId || ctx.currentSheetId);
+    selectRangesOnSheet(ctx, range.sheetId || ctx.currentSheetId, [
+      range as SimpleRange,
+    ]);
   }
   ctx.linkCard = undefined;
 }
@@ -193,15 +236,7 @@ export function isLinkValid(
   if (!linkAddress) return { isValid: false, tooltip: "" };
   const { insertLink } = locale(ctx);
   if (linkType === "webpage") {
-    if (!/^http[s]?:\/\//.test(linkAddress)) {
-      linkAddress = `https://${linkAddress}`;
-    }
-    if (
-      // eslint-disable-next-line no-useless-escape
-      !/^http[s]?:\/\/([\w\-\.]+)+[\w-]*([\w\-\.\/\?%&=]+)?$/gi.test(
-        linkAddress
-      )
-    )
+    if (!webLinkUrl(linkAddress))
       return { isValid: false, tooltip: insertLink.tooltipInfo1 };
   }
   if (linkType === "cellrange" && !iscelldata(linkAddress)) {

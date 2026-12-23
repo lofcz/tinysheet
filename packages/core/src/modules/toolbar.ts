@@ -17,7 +17,9 @@ import {
   createFormulaRangeSelect,
 } from "./formula";
 import {
+  getInlineStringNoStyle,
   inlineStyleAffectAttribute,
+  isInlineStringCell,
   updateInlineStringFormat,
   updateInlineStringFormatOutside,
 } from "./inline-string";
@@ -70,6 +72,11 @@ export function updateFormatCell(
 
       for (let c = col_st; c <= col_ed; c += 1) {
         const cell = d[r][c];
+        if (isInlineStringCell(cell)) {
+          // a number format does not change rich text
+          cell!.ct!.fa = foucsStatus;
+          continue;
+        }
         let value;
 
         if (_.isPlainObject(cell)) {
@@ -644,6 +651,8 @@ function singleFormulaInput(
     return false;
   }
   if (isNum && noNum) {
+    // no room for the result after the last row / column
+    if (ed_m + 1 >= (type === "c" ? d.length : d[0].length)) return false;
     let cell = null;
 
     if (type === "c") {
@@ -925,10 +934,12 @@ export function cancelPaintModel(ctx: Context) {
     selectionCopyShow(ctx.luckysheet_selection_range, ctx);
   } else {
     if (!ctx.luckysheet_copy_save) return;
+    // null: the sheet was deleted, or nothing was copied
     const index = getSheetIndex(ctx, ctx.luckysheet_copy_save.dataSheetId);
-    if (!index) return;
     // ctx.luckysheetfile[getSheetIndex(ctx.luckysheet_copy_save["dataSheetIndex"])].luckysheet_selection_range = [];
-    ctx.luckysheetfile[index].luckysheet_selection_range = [];
+    if (index != null) {
+      ctx.luckysheetfile[index].luckysheet_selection_range = [];
+    }
   }
 
   ctx.luckysheet_copy_save = {
@@ -1197,6 +1208,19 @@ export function handleFormatPainter(ctx: Context) {
   startFormatPainter(ctx, false);
 }
 
+/** The fields of a cell that are not formats. */
+const CELL_CONTENT = [
+  "v",
+  "m",
+  "mc",
+  "f",
+  "ct",
+  "qp",
+  "ps",
+  "hl",
+  "img",
+] as const;
+
 export function handleClearFormat(ctx: Context) {
   if (ctx.allowEdit === false) return;
   if (!checkProtection(ctx, "formatCells")) return;
@@ -1212,14 +1236,19 @@ export function handleClearFormat(ctx: Context) {
       for (let c = colSt; c <= colEd; c += 1) {
         const cell = flowdata[r][c];
         if (!cell) continue;
-        flowdata[r][c] = _.pick(cell, "v", "m", "mc", "f", "ct");
+        const next: Cell = _.pick(cell, CELL_CONTENT);
+        if (isInlineStringCell(next)) {
+          // rich text: one run without formats
+          const text = getInlineStringNoStyle(r, c, flowdata);
+          next.ct = { ...next.ct, s: [{ v: text }] };
+        }
+        flowdata[r][c] = next;
       }
     }
 
     const index = getSheetIndex(ctx, ctx.currentSheetId);
     if (index == null) return false;
 
-    if (ctx.config.borderInfo == null) return false;
     const cfg = ctx.config || {};
     if (cfg.borderInfo && cfg.borderInfo.length > 0) {
       const source_borderInfo = [];
