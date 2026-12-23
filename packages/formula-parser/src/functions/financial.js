@@ -2,25 +2,49 @@
 // ODDFPRICE, ODDFYIELD, ODDLPRICE, ODDLYIELD.
 // See ./index.js for the calling convention.
 //
-// VDB, AMORLINC and AMORDEGRC follow the published algorithms (the ones
-// LibreOffice documents as Excel-compatible). The odd-period bond functions
-// implement Microsoft's quasi-coupon formulas: the odd period is split into
-// quasi-coupon periods (NC), each contributing DCi/NLi to the odd coupon
-// and Ai/NLi to the accrued interest; ODDFYIELD solves ODDFPRICE for the
-// yield numerically.
+// VDB follows the published algorithm (the one LibreOffice documents as
+// Excel-compatible). The odd-period bond functions implement Microsoft's
+// quasi-coupon formulas: the odd period is split into quasi-coupon periods
+// (NC), each contributing DCi/NLi to the odd coupon and Ai/NLi to the accrued
+// interest; ODDFYIELD solves ODDFPRICE for the yield numerically. Where the
+// documentation is silent or differs from Excel 16 (AMORDEGRC's periods, the
+// day counts of the odd periods), the results of Excel are followed.
 
-import { ERROR_NUM, ERROR_VALUE } from "../error";
+import { ERROR_NOT_AVAILABLE, ERROR_NUM, ERROR_VALUE } from "../error";
 import {
   MAX_SERIAL,
+  clean15,
   daysInMonth,
   fail,
   optNumber,
+  scalar,
   serialFromYMD,
   toBoolean,
   toNumber,
   ymdFromSerial,
 } from "./math-stats";
 import { functionByName } from "./eta";
+
+/**
+ * Argument of the functions Excel took over from the Analysis ToolPak: a
+ * logical value or an empty text is no number.
+ */
+function strictNumber(v) {
+  const x = scalar(v);
+  if (typeof x === "boolean" || x === "") fail(ERROR_VALUE);
+  return toNumber(x);
+}
+
+/** An argument of such a function that is written but left empty is #N/A. */
+function withRequired(fn, count) {
+  return (...args) => {
+    if (args.length < count) fail(ERROR_VALUE);
+    for (let i = 0; i < count; i++) {
+      if (args[i] === undefined) fail(ERROR_NOT_AVAILABLE);
+    }
+    return fn(...args);
+  };
+}
 
 function required(...values) {
   values.forEach((v) => {
@@ -29,19 +53,19 @@ function required(...values) {
 }
 
 function day(v) {
-  const n = Math.floor(toNumber(v));
+  const n = Math.floor(strictNumber(v));
   if (n < 0 || n > MAX_SERIAL) fail(ERROR_NUM);
   return n;
 }
 
 function basisArg(v) {
-  const b = Math.trunc(optNumber(v, 0));
+  const b = v === undefined ? 0 : Math.floor(strictNumber(v));
   if (b < 0 || b > 4) fail(ERROR_NUM);
   return b;
 }
 
 function frequencyArg(v) {
-  const f = Math.trunc(toNumber(v));
+  const f = Math.trunc(strictNumber(v));
   if (![1, 2, 4].includes(f)) fail(ERROR_NUM);
   return f;
 }
@@ -63,6 +87,9 @@ function ddbPeriod(cost, salvage, life, period, factor) {
   const ddb = newValue < salvage ? oldValue - salvage : oldValue - newValue;
   return ddb < 0 ? 0 : ddb;
 }
+
+// VDB adds up period by period; a longer life is not evaluated.
+const MAX_PERIODS = 1000000;
 
 // Depreciation over [0, period] switching to straight line when larger.
 function interVdb(cost, salvage, life, life1, period, factor) {
@@ -123,7 +150,8 @@ function VDB(
     cost < 0 ||
     salvage < 0 ||
     factor <= 0 ||
-    life <= 0
+    life <= 0 ||
+    end > MAX_PERIODS
   ) {
     fail(ERROR_NUM);
   }
@@ -193,17 +221,12 @@ function DB(costArg, salvageArg, lifeArg, periodArg, monthArg) {
   }
   if (cost === 0) return 0;
   const rate = Math.round((1 - (salvage / cost) ** (1 / life)) * 1000) / 1000;
-  let total = (cost * rate * month) / 12;
-  if (period === 1) return total;
-  let depreciation = 0;
-  for (let p = 2; p <= period; p++) {
-    depreciation =
-      p === Math.floor(life) + 1
-        ? ((cost - total) * rate * (12 - month)) / 12
-        : (cost - total) * rate;
-    total += depreciation;
-  }
-  return depreciation;
+  const first = cost * rate * (month / 12);
+  if (period === 1) return first;
+  const depreciation = (cost - first) * (1 - rate) ** (period - 2) * rate;
+  return period === Math.floor(life) + 1
+    ? (depreciation * (12 - month)) / 12
+    : depreciation;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -211,18 +234,17 @@ function DB(costArg, salvageArg, lifeArg, periodArg, monthArg) {
 /* -------------------------------------------------------------------------- */
 
 function amorArgs(cost, purchased, firstPeriod, salvage, period, rate, basis) {
-  required(cost, purchased, firstPeriod, salvage, period, rate);
   const args = {
-    cost: toNumber(cost),
+    cost: strictNumber(cost),
     purchased: day(purchased),
     first: day(firstPeriod),
-    salvage: toNumber(salvage),
-    period: Math.trunc(toNumber(period)),
-    rate: toNumber(rate),
+    salvage: strictNumber(salvage),
+    period: strictNumber(period),
+    rate: strictNumber(rate),
     basis: basisArg(basis),
   };
   if (
-    args.cost < 0 ||
+    args.cost <= 0 ||
     args.salvage < 0 ||
     args.salvage > args.cost ||
     args.period < 0 ||
@@ -232,54 +254,71 @@ function amorArgs(cost, purchased, firstPeriod, salvage, period, rate, basis) {
   ) {
     fail(ERROR_NUM);
   }
-  args.yearFrac = functionByName("YEARFRAC")(
-    args.purchased,
-    args.first,
-    args.basis
-  );
+  // Bought on 29 February, an asset is counted from the 28th.
+  const [, month, dayOfMonth] = ymdFromSerial(args.purchased);
+  const leapDay = args.basis % 2 === 1 && month === 2 && dayOfMonth === 29;
+  // Bought on the last day of the first period, it is charged a whole period.
+  args.yearFrac =
+    functionByName("YEARFRAC")(
+      args.purchased - (leapDay ? 1 : 0),
+      args.first,
+      args.basis
+    ) || 1;
   return args;
 }
 
-function AMORLINC(...params) {
-  const { cost, salvage, period, rate, yearFrac } = amorArgs(...params);
-  const oneRate = cost * rate;
-  const firstRate = yearFrac * rate * cost;
-  const fullPeriods = Math.floor((cost - salvage - firstRate) / oneRate);
-  let result = 0;
-  if (period === 0) result = firstRate;
-  else if (period <= fullPeriods) result = oneRate;
-  else if (period === fullPeriods + 1)
-    result = cost - salvage - oneRate * fullPeriods - firstRate;
-  return result > 0 ? result : 0;
+/** First-period charge: at most what there is to depreciate. */
+function firstCharge({ cost, salvage, yearFrac }, rate) {
+  const charge = yearFrac * rate * cost;
+  return Math.min(
+    Number.isFinite(charge) ? charge : rate * cost,
+    cost - salvage
+  );
 }
 
+function AMORLINC(...params) {
+  const args = amorArgs(...params);
+  const { cost, salvage, period, rate } = args;
+  const oneRate = cost * rate;
+  const firstRate = firstCharge(args, rate);
+  const left = cost - salvage - firstRate;
+  const fullPeriods = Math.floor(left / oneRate);
+  if (period === 0) return firstRate;
+  if (period <= fullPeriods) return oneRate;
+  if (period === fullPeriods + 1) return left - oneRate * fullPeriods;
+  return 0;
+}
+
+/** Rounded to a whole number after cleaning to 15 digits, as Excel does. */
 function roundHalfUp(x) {
-  return Math.sign(x) * Math.floor(Math.abs(x) + 0.5);
+  const clean = Math.abs(clean15(x));
+  return Math.sign(x) * (clean < 1e15 ? Math.floor(clean + 0.5) : clean);
 }
 
 function AMORDEGRC(...params) {
   const args = amorArgs(...params);
-  let { cost, rate } = args;
-  const { salvage, period, yearFrac } = args;
-  const usePeriods = 1 / rate;
-  let coefficient;
-  if (usePeriods < 3) coefficient = 1;
-  else if (usePeriods < 5) coefficient = 1.5;
-  else if (usePeriods <= 6) coefficient = 2;
-  else coefficient = 2.5;
-  rate *= coefficient;
-  let depreciation = roundHalfUp(yearFrac * rate * cost);
-  cost -= depreciation;
-  let rest = cost - salvage;
-  for (let n = 0; n < period; n++) {
-    depreciation = roundHalfUp(rate * cost);
-    rest -= depreciation;
-    if (rest < 0) {
-      return period - n <= 1 ? roundHalfUp(cost * 0.5) : 0;
+  const { cost, salvage, period } = args;
+  const life = clean15(1 / args.rate);
+  if (life <= 2) fail(ERROR_NUM);
+  let coefficient = 2.5;
+  if (life <= 4) coefficient = 1.5;
+  else if (life <= 6) coefficient = 2;
+  const rate = args.rate * coefficient;
+  let charge = roundHalfUp(firstCharge(args, rate));
+  if (period === 0) return charge;
+  // The rate grows to 50% in the last but one period and 100% in the last.
+  const last = Math.ceil(life) - 1;
+  const wanted = Math.trunc(period);
+  if (wanted < 1 || wanted > last) return 0;
+  let book = cost - charge;
+  for (let n = 1; n <= wanted; n++) {
+    if (book < salvage || charge === 0) return 0;
+    if (n < last) {
+      charge = roundHalfUp(book * (n === last - 1 ? 0.5 : rate));
+      book -= charge;
     }
-    cost -= depreciation;
   }
-  return depreciation;
+  return charge;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -310,10 +349,17 @@ function dayCount(start, end, basis) {
   return (y2 - y1) * 360 + (m2 - m1) * 30 + (d2 - d1);
 }
 
-/** Coupon date `k` periods of 12/f months from `anchor` (end-of-month aware). */
-function couponDate(anchor, f, k) {
+function isEndOfMonth(serial) {
+  const [y, m, d] = ymdFromSerial(serial);
+  return d === daysInMonth(y, m);
+}
+
+/**
+ * Date `k` periods of 12/f months from `anchor`; with `endOfMonth` the last
+ * day of its month.
+ */
+function couponDate(anchor, f, k, endOfMonth) {
   const [y, m, d] = ymdFromSerial(anchor);
-  const endOfMonth = d === daysInMonth(y, m);
   const t = m + k * (12 / f);
   const yy = y + Math.floor((t - 1) / 12);
   const mm = ((((t - 1) % 12) + 12) % 12) + 1;
@@ -321,21 +367,19 @@ function couponDate(anchor, f, k) {
   return serialFromYMD(yy, mm, endOfMonth ? dim : Math.min(d, dim));
 }
 
-function periodLength(start, end, f, basis) {
-  if (basis === 1) return end - start;
-  if (basis === 3) return 365 / f;
-  return 360 / f;
-}
-
-function overlap(a1, a2, b1, b2, basis) {
-  const s = Math.max(a1, b1);
-  const e = Math.min(a2, b2);
-  return e > s ? dayCount(s, e, basis) : 0;
+/**
+ * Days of [from, to] as a fraction of the quasi-coupon period [start, end] of
+ * `length` days; a whole period is 1 whatever its days add up to.
+ */
+function share(from, to, start, end, length, basis) {
+  const a = Math.max(from, start);
+  const b = Math.min(to, end);
+  if (b <= a) return 0;
+  return a === start && b === end ? 1 : dayCount(a, b, basis) / length;
 }
 
 /** Everything ODDFPRICE needs apart from rate and yield. */
 function oddFirst(settlement, maturity, issue, firstCoupon, frequency, basis) {
-  required(settlement, maturity, issue, firstCoupon, frequency);
   const s = day(settlement);
   const m = day(maturity);
   const iss = day(issue);
@@ -343,31 +387,62 @@ function oddFirst(settlement, maturity, issue, firstCoupon, frequency, basis) {
   const f = frequencyArg(frequency);
   const b = basisArg(basis);
   if (!(m > fc && fc > s && s > iss)) fail(ERROR_NUM);
-  // Quasi-coupon periods covering the odd first period.
-  let k = 0;
-  while (couponDate(fc, f, -k - 1) > iss) k++;
-  const nc = k + 1;
+  // Regular coupons after the first one, counted back from maturity; the
+  // first coupon has to be one of their dates.
+  const maturityAtEnd = isEndOfMonth(m);
+  let n = 0;
+  let date = m;
+  while (date > fc) date = couponDate(m, f, -++n, maturityAtEnd);
+  if (date !== fc) fail(ERROR_NUM);
+
+  const lengthOf = (start, end) => {
+    if (b === 1) return end - start;
+    return (b === 3 ? 365 : 360) / f;
+  };
+  const firstAtEnd = isEndOfMonth(fc);
+  const regularStart = couponDate(fc, f, -1, firstAtEnd);
+  const short = regularStart <= iss;
   let dcSum = 0;
   let aSum = 0;
-  let nq = 0;
-  let dsc = 0;
-  let e = 0;
-  for (let i = nc; i >= 1; i--) {
-    const qs = couponDate(fc, f, -i);
-    const qe = couponDate(fc, f, -i + 1);
-    const nl = periodLength(qs, qe, f, b);
-    dcSum += overlap(iss, fc, qs, qe, b) / nl;
-    aSum += overlap(iss, s, qs, qe, b) / nl;
-    if (s >= qs && s < qe) {
-      e = nl;
-      dsc = b === 0 || b === 4 ? nl - dayCount(qs, s, b) : qe - s;
-      nq = i - 1;
+  if (short) {
+    const length = lengthOf(regularStart, fc);
+    dcSum = dayCount(iss, fc, b) / length;
+    aSum = dayCount(iss, s, b) / length;
+  } else {
+    // Quasi-coupon periods covering the long first period. Each start is
+    // taken from the date after it, so a day lost to a short month stays
+    // lost.
+    for (let end = fc; end > iss;) {
+      const start = couponDate(end, f, -1, false);
+      const length = lengthOf(start, end);
+      dcSum += share(iss, fc, start, end, length, b);
+      aSum += share(iss, s, start, end, length, b);
+      end = start;
     }
   }
-  // Regular coupons after the first coupon.
-  let n = 0;
-  while (couponDate(fc, f, n + 1) <= m) n++;
-  return { f, dcSum, aSum, nq, dsc, e, n };
+  // Settlement to first coupon: whole periods and the rest of one.
+  let nq = 0;
+  let end = fc;
+  let start = regularStart;
+  while (start > s) {
+    nq++;
+    end = start;
+    start = couponDate(fc, f, -nq - 1, firstAtEnd);
+  }
+  const length = lengthOf(start, end);
+  const dsc = b === 0 || b === 4 ? length - dayCount(start, s, b) : end - s;
+  // Excel counts one period more to a first coupon at a month end when the
+  // settlement is neither at one nor in the days a shorter month cut off.
+  if (
+    !short &&
+    firstAtEnd &&
+    maturityAtEnd &&
+    !isEndOfMonth(s) &&
+    !(nq > 0 && s >= couponDate(fc, f, -nq, false))
+  ) {
+    nq++;
+  }
+  return { f, dcSum, aSum, nq, dsc, e: length, n };
 }
 
 function oddFirstPrice(o, rate, yld, redemption) {
@@ -391,7 +466,6 @@ function ODDFPRICE(
   frequency,
   basis
 ) {
-  required(rate, yld, redemption);
   const o = oddFirst(
     settlement,
     maturity,
@@ -400,9 +474,9 @@ function ODDFPRICE(
     frequency,
     basis
   );
-  const r = toNumber(rate);
-  const y = toNumber(yld);
-  const red = toNumber(redemption);
+  const r = strictNumber(rate);
+  const y = strictNumber(yld);
+  const red = strictNumber(redemption);
   if (r < 0 || y < 0 || red <= 0) fail(ERROR_NUM);
   return oddFirstPrice(o, r, y, red);
 }
@@ -418,7 +492,6 @@ function ODDFYIELD(
   frequency,
   basis
 ) {
-  required(rate, price, redemption);
   const o = oddFirst(
     settlement,
     maturity,
@@ -427,9 +500,9 @@ function ODDFYIELD(
     frequency,
     basis
   );
-  const r = toNumber(rate);
-  const pr = toNumber(price);
-  const red = toNumber(redemption);
+  const r = strictNumber(rate);
+  const pr = strictNumber(price);
+  const red = strictNumber(redemption);
   if (r < 0 || pr <= 0 || red <= 0) fail(ERROR_NUM);
   // Price decreases with the yield: bracket, then bisect/secant.
   let lo = -o.f + 1e-9;
@@ -448,7 +521,6 @@ function ODDFYIELD(
 }
 
 function oddLast(settlement, maturity, lastInterest, frequency, basis) {
-  required(settlement, maturity, lastInterest, frequency);
   const s = day(settlement);
   const m = day(maturity);
   const li = day(lastInterest);
@@ -458,13 +530,14 @@ function oddLast(settlement, maturity, lastInterest, frequency, basis) {
   let dcSum = 0;
   let aSum = 0;
   let dscSum = 0;
-  for (let i = 1; couponDate(li, f, i - 1) < m; i++) {
-    const qs = couponDate(li, f, i - 1);
-    const qe = couponDate(li, f, i);
-    const nl = periodLength(qs, qe, f, b);
-    dcSum += overlap(li, m, qs, qe, b) / nl;
-    aSum += overlap(li, s, qs, qe, b) / nl;
-    dscSum += overlap(s, m, qs, qe, b) / nl;
+  for (let start = li; start < m;) {
+    const end = couponDate(start, f, 1, false);
+    // Excel uses the actual days for the bases 2 and 3 as well.
+    const length = b === 0 || b === 4 ? 360 / f : end - start;
+    dcSum += share(li, m, start, end, length, b);
+    aSum += share(li, s, start, end, length, b);
+    dscSum += share(s, m, start, end, length, b);
+    start = end;
   }
   return { f, dcSum, aSum, dscSum };
 }
@@ -479,11 +552,10 @@ function ODDLPRICE(
   frequency,
   basis
 ) {
-  required(rate, yld, redemption);
   const o = oddLast(settlement, maturity, lastInterest, frequency, basis);
-  const r = toNumber(rate);
-  const y = toNumber(yld);
-  const red = toNumber(redemption);
+  const r = strictNumber(rate);
+  const y = strictNumber(yld);
+  const red = strictNumber(redemption);
   if (r < 0 || y < 0 || red <= 0) fail(ERROR_NUM);
   const coupon = (100 * r) / o.f;
   return (
@@ -501,13 +573,13 @@ function ODDLYIELD(
   frequency,
   basis
 ) {
-  required(rate, price, redemption);
   const o = oddLast(settlement, maturity, lastInterest, frequency, basis);
-  const r = toNumber(rate);
-  const pr = toNumber(price);
-  const red = toNumber(redemption);
+  const r = strictNumber(rate);
+  const pr = strictNumber(price);
+  const red = strictNumber(redemption);
   if (r < 0 || pr <= 0 || red <= 0) fail(ERROR_NUM);
   const coupon = (100 * r) / o.f;
+  if (o.dscSum === 0) return 0;
   const paid = pr + coupon * o.aSum;
   return ((red + coupon * o.dcSum - paid) / paid) * (o.f / o.dscSum);
 }
@@ -515,10 +587,10 @@ function ODDLYIELD(
 export default {
   DB,
   VDB,
-  AMORLINC,
-  AMORDEGRC,
-  ODDFPRICE,
-  ODDFYIELD,
-  ODDLPRICE,
-  ODDLYIELD,
+  AMORLINC: withRequired(AMORLINC, 6),
+  AMORDEGRC: withRequired(AMORDEGRC, 6),
+  ODDFPRICE: withRequired(ODDFPRICE, 8),
+  ODDFYIELD: withRequired(ODDFYIELD, 8),
+  ODDLPRICE: withRequired(ODDLPRICE, 7),
+  ODDLYIELD: withRequired(ODDLYIELD, 7),
 };
