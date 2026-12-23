@@ -1,99 +1,73 @@
-var getImagePosition = function (num: number, arr: number[]) {
-  let index = 0;
-  let minIndex;
-  let maxIndex;
-  for (let i = 0; i < arr.length; i++) {
-    if (num < arr[i]) {
-      index = i;
-      break;
-    }
+import type * as Xlsx from "@lofcz/ts-xlsx/core";
+import { pixelToCell } from "../chart/exportXlsx";
+
+const EMU_PER_PX = 9525;
+const MAX_ROWS = 1048576;
+const MAX_COLUMNS = 16384;
+
+const DATA_IMAGE_RE = /^data:image\/([a-z0-9.+-]+)(?:;[a-z0-9=.+-]+)*;base64,/i;
+
+/** Bytes and file kind of a base64 image data URL, null for anything else. */
+export function decodeImageDataUrl(
+  src: unknown
+): { buffer: Uint8Array; extension: string } | null {
+  const text = String(src ?? "");
+  const head = DATA_IMAGE_RE.exec(text);
+  if (!head) return null;
+  const subtype = head[1].toLowerCase();
+  let binary: string;
+  try {
+    binary = atob(text.slice(head[0].length).replace(/\s/g, ""));
+  } catch {
+    return null;
   }
+  return {
+    buffer: Uint8Array.from(binary, (ch) => ch.charCodeAt(0)),
+    extension:
+      { "svg+xml": "svg", jpg: "jpeg", "x-ms-bmp": "bmp" }[subtype] ?? subtype,
+  };
+}
 
-  if (index == 0) {
-    minIndex = 0;
-    maxIndex = 1;
-    return Math.abs((num - 0) / (arr[maxIndex] - arr[minIndex])) + index;
-  } else if (index == arr.length - 1) {
-    minIndex = arr.length - 2;
-    maxIndex = arr.length - 1;
-  } else {
-    minIndex = index - 1;
-    maxIndex = index;
-  }
-  let min = arr[minIndex];
-  let max = arr[maxIndex];
-  let radio = Math.abs((num - min) / (max - min)) + index;
-  return radio;
-};
+/** Kinds Excel shows as pictures; SVG needs a PNG next to it. */
+const PICTURE_KINDS = new Set(["png", "jpeg", "gif", "bmp", "webp"]);
 
-var setImages = function (table: any, worksheet: any, workbook: any) {
-  const localTable = { ...table };
-  let { images, visibledatacolumn, visibledatarow } = localTable;
-  if (typeof images != "object") return;
-  for (let key in images) {
-    const myBase64Image = images[key].src;
+/** Floating pictures, anchored at the cell under their top-left corner. */
+export function setImages(
+  sheet: any,
+  worksheet: Xlsx.Worksheet,
+  workbook: Xlsx.Workbook
+) {
+  if (sheet?.images == null || typeof sheet.images !== "object") return;
+  const config = sheet.config ?? {};
+  const columnWidth = (c: number) =>
+    Number(config.columnlen?.[c] ?? sheet.defaultColWidth ?? 73);
+  const rowHeight = (r: number) =>
+    Number(config.rowlen?.[r] ?? sheet.defaultRowHeight ?? 19);
+  const columnHidden = (c: number) => config.colhidden?.[c] != null;
+  const rowHidden = (r: number) => config.rowhidden?.[r] != null;
+  const px = (value: unknown) => Math.max(0, Number(value) || 0);
 
-    const item = images[key];
-    // Charts (chartSpec) are exported by the chart feature; SVG and remote
-    // images cannot be embedded as pictures.
-    const mime = /^data:image\/(png|jpe?g|gif);base64,/i.exec(
-      String(myBase64Image || "")
+  Object.values<any>(sheet.images).forEach((item) => {
+    // charts (chartSpec) are exported by the chart feature
+    if (!item || item.chartSpec) return;
+    const image = decodeImageDataUrl(item.src);
+    if (!image || !PICTURE_KINDS.has(image.extension)) return;
+    const column = pixelToCell(
+      px(item.left),
+      columnWidth,
+      columnHidden,
+      MAX_COLUMNS - 1
     );
-    if (item?.chartSpec || !mime) continue;
-    const imageId = workbook.addImage({
-      buffer: Uint8Array.from(atob(myBase64Image.slice(mime[0].length)), (ch) =>
-        ch.charCodeAt(0)
-      ),
-      extension: mime[1].toLowerCase().replace("jpg", "jpeg") as any,
+    const row = pixelToCell(px(item.top), rowHeight, rowHidden, MAX_ROWS - 1);
+    // a fixed size keeps the aspect ratio whatever the cells below measure
+    worksheet.addImage(workbook.addImage(image), {
+      tl: {
+        col: column.index,
+        colOff: Math.round(column.offsetPx * EMU_PER_PX),
+        row: row.index,
+        rowOff: Math.round(row.offsetPx * EMU_PER_PX),
+      },
+      ext: { width: px(item.width), height: px(item.height) },
     });
-
-    if (!visibledatacolumn || !visibledatarow) {
-      const defaultColWidth = localTable.defaultColWidth || 73;
-      const defaultRowHeight = localTable.defaultRowHeight || 19;
-
-      const rowCount = Math.max(localTable.data?.length || 0, 200);
-      const colCount = Math.max(localTable.data?.[0]?.length || 0, 60);
-
-      visibledatacolumn = [];
-      visibledatarow = [];
-
-      let lastVal = 0;
-      for (let i = 0; i < rowCount; i++) {
-        const rowHeight = localTable.config?.rowlen?.[i] || defaultRowHeight;
-        const rowPosition = lastVal + rowHeight;
-
-        visibledatarow.push(rowPosition);
-        lastVal = rowPosition;
-      }
-
-      lastVal = 0;
-      for (let i = 0; i < colCount; i++) {
-        const colWidth = localTable.config?.columnlen?.[i] || defaultColWidth;
-        const colPosition = lastVal + colWidth;
-
-        visibledatacolumn.push(colPosition);
-        lastVal = colPosition;
-      }
-    }
-
-    const col_st = getImagePosition(item.left, visibledatacolumn);
-    const row_st = getImagePosition(item.top, visibledatarow);
-
-    // Preserve the image origin and aspect ratio; its far edge may land in a different cell.
-    worksheet.addImage(imageId, {
-      tl: { col: col_st, row: row_st },
-      ext: { width: item.width, height: item.height },
-    });
-    // Preserve all four cell anchors, allowing the image aspect ratio to change.
-    // const w_ed = item.default.left+item.default.width;
-    // const h_ed = item.default.top+item.default.height;
-    // const col_ed = getImagePosition(w_ed,visibledatacolumn);
-    // const row_ed = getImagePosition(h_ed,visibledatarow);
-    // worksheet.addImage(imageId, {
-    //   tl: { col: col_st, row: row_st},
-    //   br: { col: col_ed, row: row_ed},
-    // });
-  }
-};
-
-export { setImages };
+  });
+}

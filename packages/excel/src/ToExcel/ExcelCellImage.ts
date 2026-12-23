@@ -1,8 +1,7 @@
 import type { SheetExportContext } from "./buildWorkbook";
 import { cellAddress, toExcelFormula } from "../common/formulaText";
+import { decodeImageDataUrl } from "./ExcelImage";
 import { xmlText } from "./xlsxParts";
-
-const DATA_IMAGE_RE = /^data:image\/([a-z0-9.+-]+)(?:;[a-z0-9=.+-]+)*;base64,/i;
 
 function quote(s: string) {
   return `"${s.replace(/"/g, '""')}"`;
@@ -26,15 +25,14 @@ export function writeCellImages(ctx: SheetExportContext) {
       }
       const alt = img.alt == null ? "" : xmlText(String(img.alt));
       const target = worksheet.getCell(cellAddress(r, c));
-      if (DATA_IMAGE_RE.test(img.src)) {
-        const match = DATA_IMAGE_RE.exec(img.src)!;
-        const subtype = match[1].toLowerCase();
-        const extension =
-          subtype === "svg+xml" ? "svg" : subtype === "jpg" ? "jpeg" : subtype;
-        const binary = atob(img.src.slice(match[0].length).replace(/\s/g, ""));
-        const buffer = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-        const id = ctx.workbook.addImage({ buffer, extension });
-        worksheet.addCellImage(id, cellAddress(r, c), alt);
+      if (/^data:/i.test(img.src)) {
+        const image = decodeImageDataUrl(img.src);
+        if (!image) continue;
+        worksheet.addCellImage(
+          ctx.workbook.addImage(image),
+          cellAddress(r, c),
+          alt
+        );
       } else {
         const args = [quote(xmlText(img.src))];
         if (alt || (img.sizing && img.sizing !== 0)) args.push(quote(alt));

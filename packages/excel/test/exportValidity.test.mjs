@@ -276,3 +276,69 @@ test("sheet names follow Excel's rules after they were cut", async () => {
     ]
   );
 });
+
+const PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+test("pictures are anchored at the cell they lie on", async () => {
+  // columns: A 200 px, others 73; rows: 2 60 px, 4 hidden, others 19; every
+  // cell is followed by a 1 px grid line
+  const expected = [
+    [0, 0, [0, 0, 0, 0]],
+    [100, 100, [0, 100, 2, 19]],
+    [1000, 2000, [11, 59, 98, 19]],
+    [7000, 9000, [92, 65, 448, 19]],
+  ];
+  const bytes = await exportToXlsx([
+    sheet({
+      images: expected.map(([left, top], i) => ({
+        id: `i${i}`,
+        src: PNG,
+        left,
+        top,
+        width: 50,
+        height: 40,
+      })),
+      config: { columnlen: { 0: 200 }, rowlen: { 1: 60 }, rowhidden: { 3: 0 } },
+    }),
+  ]);
+  const xml = await zipText(bytes, "xl/drawings/drawing1.xml");
+  const anchors = [...xml.matchAll(/<xdr:from>(.*?)<\/xdr:from>/gs)].map((m) =>
+    ["col", "colOff", "row", "rowOff"].map((tag) => {
+      const value = Number(new RegExp(`<xdr:${tag}>(\\d+)<`).exec(m[1])[1]);
+      return tag.endsWith("Off") ? value / 9525 : value;
+    })
+  );
+  assert.deepEqual(
+    anchors,
+    expected.map((x) => x[2])
+  );
+  const { images } = (await importXlsx(bytes)).sheets[0];
+  images.forEach((image) => {
+    assert.ok(Math.abs(image.width - 50) < 0.01);
+    assert.ok(Math.abs(image.height - 40) < 0.01);
+  });
+});
+
+test("a damaged picture is left out, the rest is exported", async () => {
+  const picture = { left: 5, top: 5, width: 10, height: 10 };
+  const bytes = await exportToXlsx([
+    sheet({
+      celldata: [
+        cell(0, 0, "x"),
+        { r: 1, c: 0, v: { img: { src: "data:image/png;base64,@@@" } } },
+      ],
+      images: [
+        { id: "a", src: "data:image/png;base64,@@@", ...picture },
+        { id: "b", src: PNG, ...picture, left: undefined },
+        { id: "c", src: "data:image/webp;base64,UklGRg==", ...picture },
+      ],
+    }),
+  ]);
+  const drawing = await zipText(bytes, "xl/drawings/drawing1.xml");
+  assert.equal(drawing.match(/<xdr:pic>/g).length, 2);
+  assert.match(
+    await zipText(bytes, "[Content_Types].xml"),
+    /Extension="webp" ContentType="image\/webp"/
+  );
+});
