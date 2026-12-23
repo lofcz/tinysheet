@@ -1,3 +1,4 @@
+import { toExcelFormula } from "../common/formulaText";
 import {
   formatSqref,
   normalizeRule,
@@ -44,8 +45,8 @@ export function cfStyleToDxf(format: CFStyle | undefined) {
   if (f.strikethrough) font.strike = true;
   if (f.underline) font.underline = true;
   if (Object.keys(font).length) style.font = font;
-  if (f.cellColor) {
-    const color = argb(f.cellColor);
+  const color = argb(f.cellColor);
+  if (color) {
     style.fill = {
       type: "pattern",
       pattern: "solid",
@@ -79,7 +80,7 @@ function operandFormula(v: any): string {
     return `${v}`.toUpperCase();
   }
   const s = `${v ?? ""}`;
-  if (s.trim().startsWith("=")) return s.trim().substring(1);
+  if (s.trim().startsWith("=")) return toExcelFormula(s).formula;
   if (s.trim() !== "" && !Number.isNaN(Number(s))) return s.trim();
   return `"${s.replace(/"/g, '""')}"`;
 }
@@ -103,15 +104,18 @@ function cfvo(
     case "max":
       return { type };
     case "formula": {
-      const f = `${vo?.value ?? ""}`.trim();
-      return { type: "formula", value: f.startsWith("=") ? f.substring(1) : f };
+      return {
+        type: "formula",
+        value: toExcelFormula(`${vo?.value ?? ""}`).formula,
+      };
     }
     default: {
       const raw = vo?.value;
       if (typeof raw === "string" && raw.trim().startsWith("=")) {
-        return { type: "formula", value: raw.trim().substring(1) };
+        return { type: "formula", value: toExcelFormula(raw).formula };
       }
-      return { type, value: Number(raw ?? 0) };
+      const value = Number(raw ?? 0);
+      return { type, value: Number.isFinite(value) ? value : 0 };
     }
   }
 }
@@ -127,18 +131,25 @@ const CELL_IS: Record<string, string> = {
   notBetween: "notBetween",
 };
 
-const TIME_PERIODS = new Set([
-  "yesterday",
-  "today",
-  "tomorrow",
-  "last7Days",
-  "lastWeek",
-  "thisWeek",
-  "nextWeek",
-  "lastMonth",
-  "thisMonth",
-  "nextMonth",
-]);
+const inMonth = (offset: number) => (cell: string) =>
+  `AND(MONTH(${cell})=MONTH(EDATE(TODAY(),${offset})),YEAR(${cell})=YEAR(EDATE(TODAY(),${offset})))`;
+
+/** The formula Excel stores with each "dates occurring" rule and requires. */
+const TIME_PERIODS: Record<string, (cell: string) => string> = {
+  yesterday: (c) => `FLOOR(${c},1)=TODAY()-1`,
+  today: (c) => `FLOOR(${c},1)=TODAY()`,
+  tomorrow: (c) => `FLOOR(${c},1)=TODAY()+1`,
+  last7Days: (c) => `AND(TODAY()-FLOOR(${c},1)<=6,FLOOR(${c},1)<=TODAY())`,
+  lastWeek: (c) =>
+    `AND(TODAY()-ROUNDDOWN(${c},0)>=(WEEKDAY(TODAY())),TODAY()-ROUNDDOWN(${c},0)<(WEEKDAY(TODAY())+7))`,
+  thisWeek: (c) =>
+    `AND(TODAY()-ROUNDDOWN(${c},0)<=WEEKDAY(TODAY())-1,ROUNDDOWN(${c},0)-TODAY()<=7-WEEKDAY(TODAY()))`,
+  nextWeek: (c) =>
+    `AND(ROUNDDOWN(${c},0)-TODAY()>(7-WEEKDAY(TODAY())),ROUNDDOWN(${c},0)-TODAY()<(15-WEEKDAY(TODAY())))`,
+  lastMonth: inMonth(-1),
+  thisMonth: (c) => `AND(MONTH(${c})=MONTH(TODAY()),YEAR(${c})=YEAR(TODAY()))`,
+  nextMonth: inMonth(1),
+};
 
 function dateSerialToExcel(text: string) {
   const m = /^\s*(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\s*$/.exec(text);
@@ -249,7 +260,7 @@ export function cfRuleToExcel(raw: CFRule): any | null {
       };
     case "textBeginsWith":
       return {
-        type: "containsText",
+        type: "beginsWith",
         operator: "beginsWith",
         text: `${values[0] ?? ""}`,
         formulae: [`LEFT(${tl},LEN(${quote(values[0])}))=${quote(values[0])}`],
@@ -258,7 +269,7 @@ export function cfRuleToExcel(raw: CFRule): any | null {
       };
     case "textEndsWith":
       return {
-        type: "containsText",
+        type: "endsWith",
         operator: "endsWith",
         text: `${values[0] ?? ""}`,
         formulae: [`RIGHT(${tl},LEN(${quote(values[0])}))=${quote(values[0])}`],
@@ -277,8 +288,14 @@ export function cfRuleToExcel(raw: CFRule): any | null {
       return expression(`NOT(ISERROR(${tl}))`);
     case "occurrenceDate": {
       const period = `${values[0] ?? ""}`;
-      if (TIME_PERIODS.has(period)) {
-        return { type: "timePeriod", timePeriod: period, style, stopIfTrue };
+      if (Object.hasOwn(TIME_PERIODS, period)) {
+        return {
+          type: "timePeriod",
+          timePeriod: period,
+          formulae: [TIME_PERIODS[period](tl)],
+          style,
+          stopIfTrue,
+        };
       }
       const parts = period.split(/\s+[-~]\s+|\s*~\s*/);
       const a = dateSerialToExcel(parts[0] ?? "");
@@ -300,15 +317,19 @@ export function cfRuleToExcel(raw: CFRule): any | null {
     case "top10":
     case "top10_percent":
     case "last10":
-    case "last10_percent":
+    case "last10_percent": {
+      const percent = name.endsWith("_percent");
+      const rank = Math.round(Number(values[0] ?? 10));
       return {
         type: "top10",
-        rank: Number(values[0] ?? 10),
-        percent: name.endsWith("_percent"),
+        // Excel's dialog takes 1-1000 items or 1-100 %
+        rank: Math.min(Math.max(rank || 10, 1), percent ? 100 : 1000),
+        percent,
         bottom: name.startsWith("last"),
         style,
         stopIfTrue,
       };
+    }
     case "aboveAverage":
     case "belowAverage": {
       const above = name === "aboveAverage";
@@ -330,7 +351,7 @@ export function cfRuleToExcel(raw: CFRule): any | null {
     case "formula": {
       const f = `${values[0] ?? ""}`.trim();
       if (!f) return null;
-      return expression(f.startsWith("=") ? f.substring(1) : f);
+      return expression(toExcelFormula(f).formula);
     }
     default:
       return null;

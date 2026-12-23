@@ -342,3 +342,88 @@ test("a damaged picture is left out, the rest is exported", async () => {
     /Extension="webp" ContentType="image\/webp"/
   );
 });
+
+async function formats(rules) {
+  const range = [{ row: [0, 3], column: [0, 0] }];
+  const bytes = await exportToXlsx([
+    sheet({
+      luckysheet_conditionformat_save: rules.map((rule) => ({
+        type: "default",
+        cellrange: range,
+        format: { textColor: "#ff0000" },
+        ...rule,
+      })),
+    }),
+  ]);
+  const xml = await zipText(bytes, SHEET1);
+  return {
+    bytes,
+    rules: xml.match(/<cfRule [^>]*\/>|<cfRule [\s\S]*?<\/cfRule>/g) ?? [],
+    imported: (await importXlsx(bytes)).sheets[0]
+      .luckysheet_conditionformat_save,
+  };
+}
+
+test("text rules keep their kind", async () => {
+  const names = ["textContains", "textBeginsWith", "textEndsWith"];
+  const { rules, imported } = await formats(
+    names.map((conditionName) => ({ conditionName, conditionValue: ["ab"] }))
+  );
+  assert.deepEqual(
+    rules.map((rule) => / type="(\w+)"/.exec(rule)[1]),
+    ["containsText", "beginsWith", "endsWith"]
+  );
+  assert.deepEqual(
+    imported.map((rule) => rule.conditionName).sort(),
+    [...names].sort()
+  );
+});
+
+test("dates occurring rules carry the formula Excel requires", async () => {
+  const periods =
+    "yesterday today tomorrow last7Days lastWeek thisWeek nextWeek lastMonth thisMonth nextMonth";
+  const { rules, imported } = await formats(
+    periods.split(" ").map((period) => ({
+      conditionName: "occurrenceDate",
+      conditionValue: [period],
+    }))
+  );
+  rules.forEach((rule) => assert.match(rule, /<formula>[^<]*A1[^<]*TODAY\(\)/));
+  assert.match(
+    rules[1],
+    /timePeriod="today"><formula>FLOOR\(A1,1\)=TODAY\(\)</
+  );
+  assert.deepEqual(
+    imported.map((rule) => rule.conditionValue[0]).sort(),
+    periods.split(" ").sort()
+  );
+});
+
+test("format rules with unusable numbers and colours stay valid", async () => {
+  const { bytes, rules } = await formats([
+    { conditionName: "top10", conditionValue: ["5000"] },
+    { conditionName: "top10_percent", conditionValue: ["x"] },
+    {
+      conditionName: "formula",
+      conditionValue: ["=LET(a,A1,a>1)"],
+      format: { cellColor: "none" },
+    },
+    {
+      type: "dataBar",
+      dataBar: {
+        min: { type: "num", value: "x" },
+        max: { type: "max" },
+        color: "#638ec6",
+      },
+    },
+  ]);
+  assert.match(rules[0], /rank="1000"/);
+  assert.match(rules[1], /rank="10"/);
+  assert.match(rules[2], /_xlfn\.LET\(_xlpm\.a,A1,_xlpm\.a&gt;1\)/);
+  assert.match(rules[3], /<cfvo type="num" val="0"\/>/);
+  // a solid fill without a colour is painted black
+  assert.doesNotMatch(
+    /<dxfs[\s\S]*<\/dxfs>/.exec(await zipText(bytes, "xl/styles.xml"))[0],
+    /<fill>/
+  );
+});
