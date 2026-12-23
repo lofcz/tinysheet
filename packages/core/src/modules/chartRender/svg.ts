@@ -31,28 +31,53 @@ export const DEFAULT_LABELS: ChartRenderLabels = {
 
 export { n, escapeXml };
 
+/** Width of a character in units of the font size. */
+function charUnits(str: string, i: number) {
+  if (str.charCodeAt(i) > 0x2e80) return 1;
+  if ("iljtfI.,:;'!| ".indexOf(str[i]) >= 0) return 0.32;
+  if ("mwMW".indexOf(str[i]) >= 0) return 0.85;
+  return str[i] >= "A" && str[i] <= "Z" ? 0.64 : 0.54;
+}
+const ELLIPSIS_UNITS = 0.54;
+
 /** Rough text width for Calibri/Arial-like fonts (no DOM measuring). */
 export function estimateTextWidth(str: string, fontSize: number) {
   let units = 0;
-  for (let i = 0; i < str.length; i += 1) {
-    const code = str.charCodeAt(i);
-    if (code > 0x2e80) units += 1;
-    else if ("iljtfI.,:;'!| ".indexOf(str[i]) >= 0) units += 0.32;
-    else if ("mwMW".indexOf(str[i]) >= 0) units += 0.85;
-    else if (str[i] >= "A" && str[i] <= "Z") units += 0.64;
-    else units += 0.54;
-  }
+  for (let i = 0; i < str.length; i += 1) units += charUnits(str, i);
   return units * fontSize;
+}
+
+/** The widest of the texts, at least `least`. */
+export function widestText(
+  texts: string[],
+  fontSize: number,
+  least = -Infinity
+) {
+  let widest = least;
+  texts.forEach((text) => {
+    widest = Math.max(widest, estimateTextWidth(text, fontSize));
+  });
+  return widest;
+}
+
+/** `out.push(...items)` for any number of items. */
+export function pushAll<T>(out: T[], items: T[]) {
+  items.forEach((item) => out.push(item));
 }
 
 export function truncateText(str: string, maxWidth: number, fontSize: number) {
   if (maxWidth <= 0) return "";
-  if (estimateTextWidth(str, fontSize) <= maxWidth) return str;
-  let out = str;
-  while (out.length > 1 && estimateTextWidth(`${out}…`, fontSize) > maxWidth) {
-    out = out.slice(0, -1);
+  let units = 0;
+  // the longest beginning that leaves room for the ellipsis
+  let fits = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    units += charUnits(str, i);
+    if ((units + ELLIPSIS_UNITS) * fontSize <= maxWidth) fits = i + 1;
+    if (units * fontSize > maxWidth) {
+      return fits <= 1 ? "" : `${str.slice(0, fits)}…`;
+    }
   }
-  return out.length <= 1 ? "" : `${out}…`;
+  return str;
 }
 
 /** Excel "General"-like number text for data labels. */
@@ -186,11 +211,10 @@ export function labelVisible(
   i: number
 ) {
   if (!model.dataLabelOptions?.lastPointOnly) return true;
-  let last = -1;
-  series.values.forEach((v, k) => {
-    if (v != null && Number.isFinite(v)) last = k;
-  });
-  return i === last;
+  if (!finite(series.values[i])) return false;
+  for (let k = i + 1; k < series.values.length; k += 1)
+    if (finite(series.values[k])) return false;
+  return true;
 }
 
 export function dataLabelText(

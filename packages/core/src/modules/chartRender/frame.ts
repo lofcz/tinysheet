@@ -9,7 +9,6 @@ import { effectsAttr, legacyShadowEffects } from "./effects";
 import {
   AXIS_TITLE_SIZE,
   escapeXml,
-  estimateTextWidth,
   formatWithCode,
   LABEL_SIZE,
   line,
@@ -17,6 +16,7 @@ import {
   Rect,
   svgText,
   truncateText,
+  widestText,
 } from "./svg";
 import type {
   ChartFormats,
@@ -247,16 +247,13 @@ export function layoutCategoryFrame(
   const valueLabels = pScale.ticks.map((t) => o.primary.format(t));
   const valueLabelW = o.hideValueAxis
     ? 0
-    : Math.max(...valueLabels.map((l) => estimateTextWidth(l, LABEL_SIZE)), 8);
+    : widestText(valueLabels, LABEL_SIZE, 8);
   const sScale = o.secondary?.scale;
   const secondaryLabels = sScale
     ? sScale.ticks.map((t) => o.secondary!.format(t))
     : [];
   const secondaryLabelW = sScale
-    ? Math.max(
-        ...secondaryLabels.map((l) => estimateTextWidth(l, LABEL_SIZE)),
-        8
-      )
+    ? widestText(secondaryLabels, LABEL_SIZE, 8)
     : 0;
 
   const catTitle = o.categoryTitle?.trim() || "";
@@ -269,10 +266,7 @@ export function layoutCategoryFrame(
   const catLabelsShown = !hideCat && !o.bottomReserve;
   let leftLabelW: number;
   if (horizontal) {
-    const maxCat = Math.max(
-      ...o.labels.map((l) => estimateTextWidth(l, LABEL_SIZE)),
-      8
-    );
+    const maxCat = widestText(o.labels, LABEL_SIZE, 8);
     leftLabelW = hideCat ? 0 : Math.min(maxCat, area.width * 0.3);
   } else {
     leftLabelW = valueLabelW;
@@ -419,10 +413,7 @@ export function layoutCategoryFrame(
   // Category labels
   if (count > 0 && catLabelsShown) {
     const maxLabel = horizontal ? leftLabelW : band - 2;
-    const needed = Math.max(
-      ...o.labels.map((l) => estimateTextWidth(l, LABEL_SIZE)),
-      0
-    );
+    const needed = widestText(o.labels, LABEL_SIZE, 0);
     const every = horizontal
       ? Math.max(1, Math.ceil((LABEL_SIZE + 2) / Math.max(1, band)))
       : Math.max(1, Math.ceil(Math.min(needed, 80) / Math.max(1, band - 2)));
@@ -516,9 +507,7 @@ export function layoutXYFrame(
   const family = theme.fontFamily;
   const yLabels = o.y.scale.ticks.map((t) => o.y.format(t));
   const xLabels = o.x.scale.ticks.map((t) => o.x.format(t));
-  const yLabelW = o.hideYAxis
-    ? 0
-    : Math.max(...yLabels.map((l) => estimateTextWidth(l, LABEL_SIZE)), 8);
+  const yLabelW = o.hideYAxis ? 0 : widestText(yLabels, LABEL_SIZE, 8);
   const leftTitle = o.yTitle?.trim() || "";
   const bottomTitle = o.xTitle?.trim() || "";
   const leftTitleW = leftTitle ? AXIS_TITLE_SIZE + 8 : 0;

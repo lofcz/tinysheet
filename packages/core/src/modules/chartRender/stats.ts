@@ -340,9 +340,8 @@ export function computeHistogramBins(
     });
   }
   if (inner.length > 0) {
-    let min = underflow ?? Math.min(...inner);
-    const max = overflow ?? Math.max(...inner);
-    if (underflow == null) min = Math.min(...inner);
+    const min = underflow ?? inner.reduce((a, v) => Math.min(a, v), Infinity);
+    const max = overflow ?? inner.reduce((a, v) => Math.max(a, v), -Infinity);
     let width: number;
     if (binning.mode === "width" && isNum(binning.width) && binning.width > 0) {
       ({ width } = binning);

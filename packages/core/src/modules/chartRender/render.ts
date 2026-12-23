@@ -47,6 +47,7 @@ import {
   n,
   PAD,
   pointColor,
+  pushAll,
   rect,
   Rect,
   renderLabels,
@@ -54,6 +55,7 @@ import {
   TITLE_SIZE,
   truncateText,
   labelVisible,
+  widestText,
 } from "./svg";
 import { chartThemes } from "./theme";
 import {
@@ -375,12 +377,15 @@ function layoutLegend(
     );
   };
   if (position === "right" || position === "left") {
-    const maxText = Math.max(
-      ...items.map((it) => estimateTextWidth(it.label, LEGEND_SIZE))
+    const maxText = widestText(
+      items.map((it) => it.label),
+      LEGEND_SIZE
     );
-    const swatchW = Math.max(
-      ...items.map((it) => renderLegendSwatch(it, 0, 0).width)
-    );
+    const swatchW = items.some(
+      (it) => it.kind.startsWith("line") || it.kind === "dotted"
+    )
+      ? 16
+      : 8;
     const legendW = Math.min(maxText + swatchW + 12, area.width * 0.4);
     const visibleRows = Math.max(1, Math.floor(area.height / rowH));
     const shown = items.slice(0, visibleRows);
@@ -442,7 +447,7 @@ function layoutLegend(
     position === "top"
       ? area.y + rowH / 2
       : area.y + area.height - legendH + rowH / 2 + 2;
-  const widest = Math.max(...shownRows.map((r) => r.width), 0);
+  const widest = shownRows.reduce((w, r) => Math.max(w, r.width), 0);
   box({
     x: area.x + Math.max(0, (area.width - widest) / 2) - 3,
     y: y - rowH / 2 - 1,
@@ -948,10 +953,10 @@ function renderCategory(
     }
   }
 
-  out.push(...overlays);
-  out.push(...frame.post);
+  pushAll(out, overlays);
+  pushAll(out, frame.post);
   drawTrendNotes(out, tc);
-  out.push(...dataLabels);
+  pushAll(out, dataLabels);
 }
 
 /** The data table under a category chart's plot (Add Chart Element). */
@@ -1199,10 +1204,10 @@ function renderXY(
     );
     drawTrendlines(overlays, s, xs, s.values, (x, y) => [xPos(x), yPos(y)], tc);
   });
-  out.push(...overlays);
-  out.push(...frame.post);
+  pushAll(out, overlays);
+  pushAll(out, frame.post);
   drawTrendNotes(out, tc);
-  out.push(...labels);
+  pushAll(out, labels);
 }
 
 // ---------------------------------------------------------------------------
@@ -1322,7 +1327,7 @@ function renderPie(
     });
     out.push(tagged(seriesEl(s, ri), slices, seriesFx(s)));
   });
-  out.push(...labels);
+  pushAll(out, labels);
 }
 
 // ---------------------------------------------------------------------------

@@ -11,7 +11,6 @@ import {
   circle,
   dataLabelText,
   escapeXml,
-  estimateTextWidth,
   fillExtra,
   finite,
   formatChartNumber,
@@ -19,10 +18,12 @@ import {
   line,
   n,
   pointColor,
+  pushAll,
   rect,
   Rect,
   svgText,
   truncateText,
+  widestText,
 } from "./svg";
 import type { ChartRenderModel, ChartRenderSeries, ChartTheme } from "./types";
 
@@ -74,10 +75,7 @@ export function renderRadar(
   const family = theme.fontFamily;
   const labels: string[] = [];
   for (let i = 0; i < count; i += 1) labels.push(categoryLabel(model, i));
-  const labelW = Math.min(
-    area.width * 0.25,
-    Math.max(...labels.map((l) => estimateTextWidth(l, LABEL_SIZE)))
-  );
+  const labelW = Math.min(area.width * 0.25, widestText(labels, LABEL_SIZE));
   const cx = area.x + area.width / 2;
   const cy = area.y + area.height / 2;
   const R = Math.max(
@@ -193,7 +191,7 @@ export function renderRadar(
       });
     }
   });
-  out.push(...dataLabels);
+  pushAll(out, dataLabels);
 }
 
 // ---------------------------------------------------------------------------
@@ -298,7 +296,8 @@ export function renderWaterfall(
       );
     }
   });
-  out.push(...frame.post, ...dataLabels);
+  pushAll(out, frame.post);
+  pushAll(out, dataLabels);
 }
 
 // ---------------------------------------------------------------------------
@@ -429,7 +428,8 @@ export function renderHistogram(
     );
     pts.forEach(([x, y]) => out.push(circle(x, y, 3, color)));
   }
-  out.push(...frame.post, ...dataLabels);
+  pushAll(out, frame.post);
+  pushAll(out, dataLabels);
 }
 
 // ---------------------------------------------------------------------------
@@ -449,10 +449,7 @@ export function renderFunnel(
   const family = theme.fontFamily;
   const labels: string[] = [];
   for (let i = 0; i < count; i += 1) labels.push(categoryLabel(model, i));
-  const labelW = Math.min(
-    area.width * 0.3,
-    Math.max(...labels.map((l) => estimateTextWidth(l, LABEL_SIZE)), 8)
-  );
+  const labelW = Math.min(area.width * 0.3, widestText(labels, LABEL_SIZE, 8));
   const plot: Rect = {
     x: area.x + labelW + 10,
     y: area.y + 4,
