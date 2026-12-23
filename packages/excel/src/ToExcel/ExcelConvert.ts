@@ -5,6 +5,9 @@ import { xmlText } from "./xlsxParts";
 /** TinySheet's legacy numeric font ids (locale fontarray, English). */
 const NUMERIC_FONTS = ["Times New Roman", "Arial", "Tahoma", "Verdana"];
 
+/** Excel takes font sizes from 1 to 409 points. */
+const MAX_FONT_SIZE = 409;
+
 const UNDERLINE: Record<number, Xlsx.Font["underline"]> = {
   1: "single",
   2: "double",
@@ -32,9 +35,8 @@ export function fontConvert(style: any): Partial<Xlsx.Font> | undefined {
   const font: { -readonly [K in keyof Xlsx.Font]?: Xlsx.Font[K] } = {};
   const name = fontName(style.ff);
   if (name) font.name = name;
-  if (style.fs != null && style.fs !== "" && !Number.isNaN(Number(style.fs))) {
-    font.size = Number(style.fs);
-  }
+  const size = Number(style.fs);
+  if (size > 0) font.size = Math.min(Math.max(size, 1), MAX_FONT_SIZE);
   const color = colorToArgb(style.fc);
   if (color) font.color = { argb: color };
   if (isOn(style.bl)) font.bold = true;
@@ -72,6 +74,9 @@ const ROTATION: Record<string, number> = {
   "5": 180,
 };
 
+/** ST_TextRotation: 0-180, or 255 for stacked text; 0 is no rotation. */
+const isTextRotation = (rt: number) => (rt > 0 && rt <= 180) || rt === 255;
+
 /**
  * TinySheet alignment -> Excel. `rt` holds Excel's textRotation encoding
  * (0-90 up, 91-180 down); `tr` is the legacy preset (1: 45, 2: -45,
@@ -101,13 +106,8 @@ export function alignmentConvert(
   }
   if (String(cell.tr) === "3") {
     alignment.textRotation = 255;
-  } else if (
-    cell.rt != null &&
-    !Number.isNaN(Number(cell.rt)) &&
-    Number(cell.rt)
-  ) {
-    const rt = Number(cell.rt);
-    alignment.textRotation = rt;
+  } else if (isTextRotation(Math.round(Number(cell.rt)))) {
+    alignment.textRotation = Math.round(Number(cell.rt));
   } else if (cell.tr != null && ROTATION[String(cell.tr)] != null) {
     alignment.textRotation = ROTATION[String(cell.tr)];
   }

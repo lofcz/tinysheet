@@ -127,7 +127,7 @@ export function writeTables(ctx: SheetExportContext) {
       return f === "custom" && !col?.totalFormula ? "none" : f;
     };
     const buttons = headerRow && table.filterButton !== false;
-    worksheet.addTable({
+    const written = worksheet.addTable({
       name: table.name,
       ref: cellAddress(r1, c1),
       headerRow,
@@ -140,18 +140,17 @@ export function writeTables(ctx: SheetExportContext) {
         showColumnStripes: !!table.bandedColumns,
       },
       columns: columns.map((col, j) => ({
-        name: String(col?.name ?? `Column${j + 1}`),
+        name: String(col?.name || `Column${j + 1}`),
         totalsRowFunction: fn(col),
         totalsRowLabel: col?.totalLabel || undefined,
       })) as any,
       rowCount: dataEnd - dataStart + 1,
       autoFilter: buttons,
     });
+    // Excel repairs a table whose header cells differ from its columns
     if (headerRow)
-      columns.forEach((col, j) => {
-        worksheet.getCell(cellAddress(r1, c1 + j)).value = String(
-          col?.name ?? `Column${j + 1}`
-        );
+      written.columns.forEach((col, j) => {
+        worksheet.getCell(cellAddress(r1, c1 + j)).value = col.name;
       });
 
     if (insertRow) {

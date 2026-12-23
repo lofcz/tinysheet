@@ -39,6 +39,9 @@ const ERROR_VALUES = new Set([
   "#UNKNOWN!",
 ]);
 
+const MAX_ROW = 1048576;
+const MAX_COLUMN = 16384;
+
 /** Excel's limit for the text of one cell. */
 export const MAX_CELL_TEXT = 32767;
 
@@ -131,7 +134,8 @@ function quoteSheet(name: string) {
   if (/^'.*'$/.test(name)) return name;
   if (
     /^[A-Za-z_][A-Za-z0-9_.]*$/.test(name) &&
-    !/^[A-Za-z]{1,3}\d+$/.test(name)
+    // names that read as a reference (AB12, R1C1, RC) or a boolean
+    !/^(?:[A-Za-z]{1,3}\d+|r\d*(?:c\d*)?|c\d*|true|false)$/i.test(name)
   )
     return name;
   return `'${name.replace(/'/g, "''")}'`;
@@ -157,6 +161,20 @@ export function hyperlinkTarget(link: any, sheetName: string): string | null {
   if (/^[a-z][a-z0-9+.-]*:/i.test(address)) return address;
   if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) return `mailto:${address}`;
   return `https://${address}`;
+}
+
+/** Office's limits for a hyperlink ([MS-OI29500] 18.3.1.47, Excel's 2079). */
+const MAX_LINK_TARGET = 2079;
+const MAX_LINK_TOOLTIP = 255;
+
+/** The link as Excel accepts it; null when its target is too long. */
+function excelLink(link: any, sheetName: string) {
+  const target = hyperlinkTarget(link, sheetName);
+  if (!target || target.length > MAX_LINK_TARGET) return null;
+  const tooltip = link.linkTooltip
+    ? xmlText(String(link.linkTooltip).slice(0, MAX_LINK_TOOLTIP))
+    : "";
+  return { target, ...(tooltip ? { tooltip } : {}) };
 }
 
 function spillRef(cell: any, r: number, c: number) {
@@ -215,17 +233,13 @@ function writeCell(ctx: SheetExportContext, cell: any, r: number, c: number) {
   }
 
   const link = sheet.hyperlink?.[`${r}_${c}`];
-  const target_ = link ? hyperlinkTarget(link, worksheet.name) : null;
-  if (target_) {
+  const written = link ? excelLink(link, worksheet.name) : null;
+  if (written) {
     const text = plainCellValue(cell);
     target.value = clampText(
       text == null ? String(link.linkAddress) : String(text)
     );
-    worksheet.addHyperlink({
-      ref: target.address,
-      target: target_,
-      ...(link.linkTooltip ? { tooltip: String(link.linkTooltip) } : {}),
-    });
+    worksheet.addHyperlink({ ref: target.address, ...written });
     return;
   }
 
@@ -246,10 +260,10 @@ function writeCell(ctx: SheetExportContext, cell: any, r: number, c: number) {
 /** Values, formulas, styles and hyperlinks of every cell. */
 export function writeCells(ctx: SheetExportContext) {
   const { data } = ctx;
-  for (let r = 0; r < data.length; r += 1) {
+  for (let r = 0; r < Math.min(data.length, MAX_ROW); r += 1) {
     const row = data[r];
     if (!row) continue;
-    for (let c = 0; c < row.length; c += 1) {
+    for (let c = 0; c < Math.min(row.length, MAX_COLUMN); c += 1) {
       const cell = row[c];
       if (cell == null || typeof cell !== "object") continue;
       writeCell(ctx, cell, r, c);
@@ -285,14 +299,9 @@ function collectLinksWithoutValue(ctx: SheetExportContext) {
       if (mc && (mc.r !== r || mc.c !== c)) return;
       if (cell.f == null || String(cell.f).trim() === "") return;
     }
-    const target = hyperlinkTarget(links[key], worksheet.name);
-    if (!target) return;
-    const tooltip = links[key]?.linkTooltip;
-    pending.push({
-      ref: cellAddress(r, c),
-      target,
-      ...(tooltip ? { tooltip: String(tooltip) } : {}),
-    });
+    if (r >= MAX_ROW || c >= MAX_COLUMN) return;
+    const link = excelLink(links[key], worksheet.name);
+    if (link) pending.push({ ref: cellAddress(r, c), ...link });
   });
   if (pending.length === 0) return;
   const features = (post.features ||= {});

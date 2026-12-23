@@ -10,6 +10,26 @@ import { cellAddress } from "../common/formulaText";
 
 const DEFAULT_COLUMN_WIDTH_PX = 73;
 
+/** Excel's grid and size limits ("Excel specifications and limits"). */
+const MAX_ROW = 1048576;
+const MAX_COLUMN = 16384;
+const MAX_COLUMN_WIDTH = 255;
+const MAX_ROW_HEIGHT = 409.5;
+
+const clamp = (value: number, max: number) => Math.min(Math.max(value, 0), max);
+
+/** The row or column numbers (1-based) a config record has entries for. */
+function eachIndex(
+  record: Record<string, any> | undefined,
+  max: number,
+  fn: (index: number, value: any) => void
+) {
+  Object.entries(record ?? {}).forEach(([key, value]) => {
+    const index = Number(key) + 1;
+    if (Number.isInteger(index) && index >= 1 && index <= max) fn(index, value);
+  });
+}
+
 export function writeColumnsAndRows(ctx: SheetExportContext) {
   const { sheet, worksheet, options } = ctx;
   const config = sheet.config || {};
@@ -18,21 +38,24 @@ export function writeColumnsAndRows(ctx: SheetExportContext) {
   const defaultWidth = options.defaultColumnWidth ?? DEFAULT_COLUMN_WIDTH_PX;
   worksheet.properties.defaultColWidth = pxToExcelWidth(defaultWidth);
 
-  Object.keys(config.columnlen || {}).forEach((key) => {
-    const px = Number(config.columnlen[key]);
+  eachIndex(config.columnlen, MAX_COLUMN, (index, value) => {
+    const px = Number(value);
     if (!Number.isFinite(px)) return;
-    worksheet.getColumn(Number(key) + 1).width = pxToExcelWidth(px);
+    worksheet.getColumn(index).width = clamp(
+      pxToExcelWidth(px),
+      MAX_COLUMN_WIDTH
+    );
   });
-  Object.keys(config.rowlen || {}).forEach((key) => {
-    const px = Number(config.rowlen[key]);
+  eachIndex(config.rowlen, MAX_ROW, (index, value) => {
+    const px = Number(value);
     if (!Number.isFinite(px)) return;
-    worksheet.getRow(Number(key) + 1).height = pxToPoints(px);
+    worksheet.getRow(index).height = clamp(pxToPoints(px), MAX_ROW_HEIGHT);
   });
-  Object.keys(config.colhidden || {}).forEach((key) => {
-    worksheet.getColumn(Number(key) + 1).hidden = true;
+  eachIndex(config.colhidden, MAX_COLUMN, (index) => {
+    worksheet.getColumn(index).hidden = true;
   });
-  Object.keys(config.rowhidden || {}).forEach((key) => {
-    const row = worksheet.getRow(Number(key) + 1);
+  eachIndex(config.rowhidden, MAX_ROW, (index) => {
+    const row = worksheet.getRow(index);
     row.hidden = true;
     // Keep row settings even when the row has no cells or explicit height.
     if (!row.height) {
