@@ -125,7 +125,10 @@ export function genarate(
       ];
     default: {
       let { fa } = parsed;
-      const plainDecimal = /^\s*[+-]?\d*\.(\d+)\s*$/.exec(str);
+      const plainDecimal =
+        SSF.get_separators().decimal === ","
+          ? /^\s*[+-]?\d*[.,](\d+)\s*$/.exec(str)
+          : /^\s*[+-]?\d*\.(\d+)\s*$/.exec(str);
       if (fa === "General" && plainDecimal) {
         fa = `0.${"0".repeat(Math.min(plainDecimal[1].length, 9))}`;
       }

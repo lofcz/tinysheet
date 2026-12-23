@@ -17,6 +17,8 @@ export type ParsedInput =
 export type ParseOptions = {
   /** Reference date used for inputs without a year (e.g. "3/15"). */
   now?: Date;
+  /** Order of day and month in "3/4/2024" (default: the locale's). */
+  dayFirst?: boolean;
 };
 
 export const GENERAL = "General";
@@ -74,6 +76,22 @@ const WEEKDAYS_EN = [
   "saturday",
 ];
 
+/** Czech, Slovak and Polish months as written after a day and on their own. */
+const MONTHS_LOCAL = [
+  ["ledna", "leden", "januára", "január", "stycznia", "styczeń"],
+  ["února", "únor", "februára", "február", "lutego", "luty"],
+  ["března", "březen", "marca", "marec", "marzec"],
+  ["dubna", "duben", "apríla", "apríl", "kwietnia", "kwiecień"],
+  ["května", "květen", "mája", "máj", "maja", "maj"],
+  ["června", "červen", "júna", "jún", "czerwca", "czerwiec"],
+  ["července", "červenec", "júla", "júl", "lipca", "lipiec"],
+  ["srpna", "srpen", "augusta", "sierpnia", "sierpień"],
+  ["září", "septembra", "września", "wrzesień"],
+  ["října", "říjen", "októbra", "október", "października", "październik"],
+  ["listopadu", "novembra", "listopada"],
+  ["prosince", "prosinec", "decembra", "grudnia", "grudzień"],
+];
+
 let extraMonthNames: string[][] = [];
 
 /** Locale separators of typed numbers (see format.ts setNumberSeparators). */
@@ -83,33 +101,38 @@ export function setInputSeparators(seps: { decimal: string; group: string }) {
   separators = { decimal: seps.decimal || ".", group: seps.group ?? "," };
 }
 
+/** Locales with a decimal comma write the day before the month. */
+function dayFirst() {
+  return separators.decimal === ",";
+}
+
 /** Currency words written after the number ("12 000 Kč"). */
-const CURRENCY_WORDS = /\s*(Kč|CZK|EUR|USD)$/i;
+const CURRENCY_WORDS = /(Kč|CZK|EUR|USD|zł|PLN)$/i;
 
 /**
  * Typed text in a comma-decimal locale → the en-US text the parser reads:
- * "12 000,5" → "12000.5", "1.234,5" → "1234.5". Text that is not a number in
- * that locale (dates such as "18.10.2026") is returned unchanged.
+ * "12 000,5 €" → "12,000.5 €", "-1,5 %" → "-1.5 %". Text whose digits are not
+ * a number in that locale (dates such as "18.10.2026") is returned unchanged.
  */
 function delocalize(s: string): string {
   if (separators.decimal === "." && separators.group === ",") return s;
-  let t = s.trim();
-  let currency = "";
-  const word = CURRENCY_WORDS.exec(t);
-  if (word) {
-    currency = word[1];
-    t = t.slice(0, word.index).trim();
-  }
-  const body = /^([-+(]?)(.*?)([%)]?)$/.exec(t);
-  if (!body) return s;
-  let num = body[2].replace(/(\d)[ \u00a0\u202f'](?=\d{3}(?:\D|$))/g, "$1");
+  const start = s.search(/[\d.,]/);
+  let end = s.length;
+  while (end > start && !/[\d.,]/.test(s[end - 1])) end -= 1;
+  if (start < 0) return s;
+  let num = s.slice(start, end);
   if (separators.decimal === ",") {
-    if (/^\d{1,3}(?:\.\d{3})+(?:,\d*)?$/.test(num))
-      num = num.replace(/\./g, "");
-    if (/^\d*,\d*$/.test(num) && num !== ",") num = num.replace(",", ".");
+    const m = /^([^,eE]*)(?:,(\d*))?([eE][+-]?\d+)?$/.exec(num);
+    // an en-US "12.5" stays, only "1.234" and "1.234,5" have groups
+    if (!m || (m[2] !== undefined && /\.\d{0,2}$/.test(m[1]))) return s;
+    const whole = m[1].replace(/(\d)\.(?=\d{3}(?:\D|$))/g, "$1,");
+    num = `${whole}${m[2] === undefined ? "" : `.${m[2]}`}${m[3] ?? ""}`;
   }
-  if (!/^(\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(num)) return s;
-  return `${body[1]}${num}${body[3]}${currency ? ` ${currency}` : ""}`;
+  num = num.replace(/(\d)[ \u00a0\u202f'](?=\d{3}(?:\D|$))/g, "$1,");
+  if (!/^[\d,]*\.?\d*(?:[eE][+-]?\d+)?$/.test(num)) return s;
+  // "1234 567" is a number too, but its spaces are no thousands separators
+  if (!/^\d{1,3}(?:,\d{3})*(?![\d,])/.test(num)) num = num.replace(/,/g, "");
+  return s.slice(0, start) + num + s.slice(end);
 }
 
 /**
@@ -127,6 +150,7 @@ function monthFromName(name: string): number {
   for (let i = 0; i < 12; i += 1) {
     if (MONTHS_EN[i].includes(n)) return i + 1;
     const extra = extraMonthNames[i];
+    if (dayFirst() && MONTHS_LOCAL[i].includes(n)) return i + 1;
     if (extra && (extra.includes(n) || extra.includes(`${n}.`))) return i + 1;
   }
   return 0;
@@ -240,6 +264,7 @@ function currencyFormat(symbol: string, trailing: boolean, decimals: boolean) {
   // currency words are written apart from the number ("12 000 Kč")
   if (symbol.length > 1)
     return trailing ? `${num} ${quoted}` : `${quoted} ${num}`;
+  if (trailing && dayFirst()) return `${num} ${quoted}`;
   return trailing ? `${num}${quoted}` : `${quoted}${num}`;
 }
 
@@ -351,7 +376,11 @@ function parseFraction(s: string): ParsedInput | null {
 
 type TimeParts = { value: number; fa: string };
 
-function parseTime(s: string): TimeParts | null {
+function parseTime(text: string): TimeParts | null {
+  const s =
+    separators.decimal === ","
+      ? text.replace(/(:\d{1,2}),(\d+)/, "$1.$2")
+      : text;
   // mm:ss.0 (minutes and fractional seconds)
   let m = /^(\d{1,2}):(\d{1,2}\.\d+)$/.exec(s);
   if (m) {
@@ -406,7 +435,11 @@ function makeDate(
   return { serial: dateToSerial(y, mo, d), fa };
 }
 
-function parseDatePart(input: string, now: Date): DateParts | null {
+function parseDatePart(
+  input: string,
+  now: Date,
+  order: boolean
+): DateParts | null {
   // Drop a leading weekday name ("Friday, March 15, 2024").
   let s = input;
   const wd = /^([A-Za-z]+)\.?,?\s+(.*)$/.exec(s);
@@ -424,6 +457,23 @@ function parseDatePart(input: string, now: Date): DateParts | null {
       +m[4],
       m[2] === "-" ? "yyyy-mm-dd" : "yyyy/m/d"
     );
+  }
+
+  // Day first: 15.3.2024, 15. 3. 2024, 15.3., 15/3/2024, 2024.3.15
+  if (order) {
+    m = /^(\d{1,2})\.\s*(\d{1,2})\.(?:\s*(\d{2}|\d{4}))?$/.exec(s);
+    if (m) {
+      return m[3] === undefined
+        ? makeDate(curYear, +m[2], +m[1], "d.m.")
+        : makeDate(expandYear(m[3]), +m[2], +m[1], "d.m.yyyy");
+    }
+    m = /^(\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})\.?$/.exec(s);
+    if (m) return makeDate(+m[1], +m[2], +m[3], "yyyy.m.d");
+    m = /^(\d{1,2})([-/])(\d{1,2})\2(\d{2}|\d{4})$/.exec(s);
+    if (m) return makeDate(expandYear(m[4]), +m[3], +m[1], "d/m/yyyy");
+    m = /^(\d{1,2})[-/](\d{1,2})$/.exec(s);
+    if (m && isValidDate(curYear, +m[2], +m[1]))
+      return makeDate(curYear, +m[2], +m[1], "d-mmm");
   }
 
   // Month first (en-US): 3/15/2024, 3-15-24
@@ -486,11 +536,15 @@ function timeSuffix(fa: string) {
   return fa === "[h]:mm:ss" || fa === "mm:ss.0" ? null : fa;
 }
 
-function parseDateTime(s: string, now: Date): ParsedInput | null {
+function parseDateTime(
+  s: string,
+  now: Date,
+  order: boolean
+): ParsedInput | null {
   const time = parseTime(s);
   if (time) return { type: "date", v: time.value, fa: time.fa };
 
-  const date = parseDatePart(s, now);
+  const date = parseDatePart(s, now, order);
   if (date) return { type: "date", v: date.serial, fa: date.fa };
 
   // Date followed by a time ("2024-03-15 13:45", "3/15/2024 9:30 PM",
@@ -509,7 +563,7 @@ function parseDateTime(s: string, now: Date): ParsedInput | null {
     const t = parseTime(tPart);
     if (t) {
       const suffix = timeSuffix(t.fa);
-      const d = suffix ? parseDatePart(dPart, now) : null;
+      const d = suffix ? parseDatePart(dPart, now, order) : null;
       if (d && suffix) {
         return { type: "date", v: d.serial + t.value, fa: `${d.fa} ${suffix}` };
       }
@@ -552,7 +606,11 @@ export function parseInput(
   const frac = parseFraction(s);
   if (frac) return frac;
 
-  const dt = parseDateTime(s, opts.now || new Date());
+  const dt = parseDateTime(
+    s,
+    opts.now || new Date(),
+    opts.dayFirst ?? dayFirst()
+  );
   if (dt) return dt;
 
   return { type: "text", v: text };
@@ -605,6 +663,18 @@ export function formatHasTime(fa: string | null | undefined) {
   return /[hs]/.test(f) || /am\/pm|a\/p/.test(f);
 }
 
+/** Whether a format shows the day before the month; undefined without both. */
+function formatDayFirst(fa: string | null | undefined): boolean | undefined {
+  if (!fa) return undefined;
+  const f = stripLiterals(fa.split(";")[0])
+    .toLowerCase()
+    .replace(/h+[^a-z0-9]*m+/g, "")
+    .replace(/m+[^a-z0-9]*s/g, "");
+  const day = f.search(/(^|[^d])dd?($|[^d])/);
+  const month = f.search(/(^|[^m])mm?($|[^m])/);
+  return day < 0 || month < 0 ? undefined : day < month;
+}
+
 export type TypedCellValue = {
   v: number | string | boolean;
   /** Number format code to store in ct.fa. */
@@ -635,7 +705,11 @@ export function resolveTypedInput(
   if (isTextFormat(currentFa)) {
     return { v: String(raw), fa: "@", t: "s" };
   }
-  const parsed = parseInput(raw, opts);
+  // a cell is edited as it is shown, so its format tells 3/4 from 4/3
+  const parsed = parseInput(raw, {
+    dayFirst: formatDayFirst(currentFa),
+    ...opts,
+  });
   const keep = !isGeneralFormat(currentFa);
   const cur = currentFa as string;
 
