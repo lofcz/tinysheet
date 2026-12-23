@@ -40,7 +40,7 @@
 // * An aggregation that returns an error keeps the error in its cell; empty
 //   PIVOTBY intersections are blank; no data left → #CALC!.
 
-import { ERROR_CALC, ERROR_VALUE } from "../error";
+import { ERROR_CALC, ERROR_DIV_ZERO, ERROR_NUM, ERROR_VALUE } from "../error";
 import {
   compare,
   isErrorString,
@@ -87,11 +87,28 @@ function toElement(value) {
   return value;
 }
 
+const totals = new WeakMap();
+
+/** PERCENTOF, adding up the values shared by all groups only once. */
+function percentOf(subset, all) {
+  const sum = functionByName("SUM");
+  const part = sum(subset);
+  if (!totals.has(all)) totals.set(all, sum(all));
+  const total = totals.get(all);
+  if (total === 0) fail(ERROR_DIV_ZERO);
+  return part / total;
+}
+
 function aggregatorFrom(item) {
+  const named = isLambda(item) ? item.functionName : item;
+  if (typeof named === "string" && named.trim().toUpperCase() === "PERCENTOF") {
+    return { name: "PERCENTOF", twoArgs: true, call: percentOf };
+  }
   if (isLambda(item)) {
     const twoArgs = item.params.length >= 2;
     return {
       name: item.functionName || "LAMBDA",
+      twoArgs,
       call: (subset, all) => (twoArgs ? item(subset, all) : item(subset)),
     };
   }
@@ -99,11 +116,7 @@ function aggregatorFrom(item) {
     const fn = functionByName(item);
     if (!fn) return null;
     const name = item.trim().toUpperCase();
-    const twoArgs = name === "PERCENTOF";
-    return {
-      name,
-      call: (subset, all) => (twoArgs ? fn(subset, all) : fn(subset)),
-    };
+    return { name, twoArgs: false, call: (subset) => fn(subset) };
   }
   return null;
 }
@@ -135,9 +148,10 @@ function aggregators(fnArg) {
   return aggs;
 }
 
+/** `all` returns the values the group is relative to. */
 function runAggregate(agg, subset, all) {
   try {
-    return toElement(agg.call(subset, all));
+    return toElement(agg.call(subset, agg.twoArgs ? all() : undefined));
   } catch (ex) {
     return toErrorValue(ex);
   }
@@ -473,13 +487,13 @@ function GROUPBY(
 
   const cols = valueColumns(aggs, valueCount);
   const allColumns = [];
-  for (let v = 0; v < valueCount; v++)
-    allColumns.push(column(input.values, records, v));
+  const allColumn = (v) => {
+    if (!allColumns[v]) allColumns[v] = column(input.values, records, v);
+    return allColumns[v];
+  };
   const cellFor = (node, c) =>
-    runAggregate(
-      c.agg,
-      column(input.values, node.indices, c.v),
-      allColumns[c.v]
+    runAggregate(c.agg, column(input.values, node.indices, c.v), () =>
+      allColumn(c.v)
     );
 
   const tree = buildTree(input.rows, records, table);
@@ -518,8 +532,25 @@ function GROUPBY(
 /* PIVOTBY                                                                    */
 /* -------------------------------------------------------------------------- */
 
-function intersect(a, bSet) {
-  return a.filter((r) => bSet.has(r));
+// The largest array a formula computes here, as in ./lookup-array.js.
+const MAX_CELLS = 10000000;
+
+const recordSets = new WeakMap();
+
+function recordSet(node) {
+  let set = recordSets.get(node);
+  if (!set) {
+    set = new Set(node.indices);
+    recordSets.set(node, set);
+  }
+  return set;
+}
+
+/** Records two groups share, in order; costs the size of the smaller one. */
+function intersect(a, b) {
+  const [few, many] = a.indices.length < b.indices.length ? [a, b] : [b, a];
+  const set = recordSet(many);
+  return few.indices.filter((r) => set.has(r));
 }
 
 function PIVOTBY(
@@ -554,32 +585,37 @@ function PIVOTBY(
   const cols = valueColumns(aggs, valueCount);
   const rowTree = buildTree(input.rows, records, false);
   const colTree = buildTree(input.cols, records, false);
-  const cellFor = (rowNode, colNode, c) => {
-    const colSet = new Set(colNode.indices);
-    const indices = intersect(rowNode.indices, colSet);
-    if (!indices.length) return null;
-    let context;
+  const contextOf = (rowNode, colNode) => {
     switch (relative) {
       case 1:
-        context = rowNode.indices;
-        break;
+        return rowNode.indices;
       case 2:
-        context = records;
-        break;
+        return records;
       case 3:
-        context = (colNode.parent || colNode).indices;
-        break;
+        return (colNode.parent || colNode).indices;
       case 4:
-        context = intersect((rowNode.parent || rowNode).indices, colSet);
-        break;
+        return intersect(rowNode.parent || rowNode, colNode);
       default:
-        context = colNode.indices;
+        return colNode.indices;
     }
-    if (relative === 3) context = intersect(context, new Set(records));
-    return runAggregate(
-      c.agg,
-      column(input.values, indices, c.v),
-      column(input.values, context, c.v)
+  };
+  const contextColumns = new Map();
+  const contextColumn = (rowNode, colNode, v) => {
+    const indices = contextOf(rowNode, colNode);
+    let byValue = contextColumns.get(indices);
+    if (!byValue) {
+      byValue = [];
+      // Relative to the parent row, the records are those of a single cell.
+      if (relative !== 4) contextColumns.set(indices, byValue);
+    }
+    if (!byValue[v]) byValue[v] = column(input.values, indices, v);
+    return byValue[v];
+  };
+  const cellFor = (rowNode, colNode, c) => {
+    const indices = intersect(rowNode, colNode);
+    if (!indices.length) return null;
+    return runAggregate(c.agg, column(input.values, indices, c.v), () =>
+      contextColumn(rowNode, colNode, c.v)
     );
   };
   sortTree(rowTree, sortSpecs(rowSortOrder), valueCount, (node, i) =>
@@ -590,6 +626,9 @@ function PIVOTBY(
   );
   const rowEntries = flattenTree(rowTree, mode(rowTotalDepth, 1), false);
   const colEntries = flattenTree(colTree, mode(colTotalDepth, 1), false);
+  if (rowEntries.length * colEntries.length * cols.length > MAX_CELLS) {
+    fail(ERROR_NUM);
+  }
 
   let rowNames = null;
   let colNames = null;

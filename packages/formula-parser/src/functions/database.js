@@ -192,8 +192,12 @@ const FUNCTIONS = {
     if (!nums.length) fail(ERROR_DIV_ZERO);
     return sum(nums) / nums.length;
   }),
-  DMAX: aggregate((nums) => (nums.length ? Math.max(...nums) : 0)),
-  DMIN: aggregate((nums) => (nums.length ? Math.min(...nums) : 0)),
+  DMAX: aggregate((nums) =>
+    nums.length ? nums.reduce((a, b) => Math.max(a, b)) : 0
+  ),
+  DMIN: aggregate((nums) =>
+    nums.length ? nums.reduce((a, b) => Math.min(a, b)) : 0
+  ),
   DPRODUCT: aggregate((nums) =>
     nums.length ? nums.reduce((p, x) => p * x, 1) : 0
   ),
