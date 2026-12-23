@@ -559,25 +559,6 @@ export function toExcelFormula(formula: string): ExcelFormulaInfo {
   return { formula: joinTokens(out), dynamic };
 }
 
-function isSimpleReference(tokens: FormulaToken[]) {
-  const t = tokens.filter((x) => x.type !== "ws");
-  return t.every(
-    (x) =>
-      x.type === "ident" ||
-      x.type === "sheet" ||
-      x.type === "num" ||
-      (x.type === "op" && (x.text === "!" || x.text === ":"))
-  );
-}
-
-function isCallOnly(tokens: FormulaToken[]) {
-  const t = tokens.filter((x) => x.type !== "ws");
-  if (t.length < 3 || t[0].type !== "ident" || t[1].type !== "lparen")
-    return false;
-  const close = matchingParen(t, 1);
-  return close === t.length - 1;
-}
-
 /**
  * Convert formula text read from xlsx (`_xlfn.XLOOKUP(...)`) to what
  * TinySheet shows (`=XLOOKUP(...)`).
@@ -587,9 +568,30 @@ export function fromExcelFormula(formula: string): string {
   if (text.startsWith("=")) text = text.slice(1);
   if (!/_xl(fn|ws|pm|udf)\./i.test(text)) return `=${text}`;
   const tokens = tokenizeFormula(text);
+  const { closes, single } = callShapes(tokens);
+  // tokens up to each index that no plain reference contains
+  const others = [0];
+  tokens.forEach((t, i) => {
+    const plain =
+      t.type === "ws" ||
+      t.type === "ident" ||
+      t.type === "sheet" ||
+      t.type === "num" ||
+      (t.type === "op" && (t.text === "!" || t.text === ":"));
+    others.push(others[i] + (plain ? 0 : 1));
+  });
+
   const out: string[] = [];
+  // closing parentheses of the unwrapped calls and what stands for them
+  const ends = new Map<number, string>();
   for (let i = 0; i < tokens.length; i += 1) {
     const t = tokens[i];
+    const end = ends.get(i);
+    if (end !== undefined) {
+      out.push(end);
+      continue;
+    }
+    if (t.type === "ws" && ends.has(i + 1)) continue;
     if (t.type !== "ident" || !PREFIX_RE.test(t.text)) {
       out.push(t.text);
       continue;
@@ -597,29 +599,52 @@ export function fromExcelFormula(formula: string): string {
     const bare = t.text.replace(PREFIX_RE, "");
     const upper = bare.toUpperCase();
     const open = nextNonWs(tokens, i);
-    if (
-      (upper === "ANCHORARRAY" || upper === "SINGLE") &&
-      tokens[open]?.type === "lparen"
-    ) {
-      const { args, close } = callArguments(tokens, open);
-      if (args.length === 1) {
-        const inner = fromExcelFormula(joinTokens(args[0])).slice(1).trim();
-        const simple = isSimpleReference(args[0]);
-        if (upper === "ANCHORARRAY" && simple) {
-          out.push(`${inner}#`);
-          i = close;
-          continue;
-        }
-        if (upper === "SINGLE") {
-          out.push(simple || isCallOnly(args[0]) ? `@${inner}` : `@(${inner})`);
-          i = close;
-          continue;
-        }
+    const close = closes[open];
+    if (close !== undefined && single.has(open)) {
+      const simple = others[close] === others[open + 1];
+      if (upper === "ANCHORARRAY" && simple) {
+        ends.set(close, "#");
+        i = nextNonWs(tokens, open) - 1;
+        continue;
+      }
+      if (upper === "SINGLE") {
+        const first = nextNonWs(tokens, open);
+        const isCall =
+          tokens[first]?.type === "ident" &&
+          closes[nextNonWs(tokens, first)] !== undefined &&
+          closes[nextNonWs(tokens, first)] === prevNonWs(tokens, close);
+        const bareOperand = simple || isCall;
+        out.push(bareOperand ? "@" : "@(");
+        ends.set(close, bareOperand ? "" : ")");
+        i = first - 1;
+        continue;
       }
     }
     out.push(bare);
   }
   return `=${out.join("")}`;
+}
+
+/** The rparen of every lparen, and the lparens of calls with one argument. */
+function callShapes(tokens: FormulaToken[]) {
+  const closes: number[] = [];
+  const single = new Set<number>();
+  const stack: { open: number; braces: number; commas: number }[] = [];
+  tokens.forEach((t, i) => {
+    const top = stack[stack.length - 1];
+    if (t.type === "lparen") {
+      stack.push({ open: i, braces: 0, commas: 0 });
+    } else if (!top) {
+      return;
+    } else if (t.type === "rparen") {
+      closes[top.open] = i;
+      if (top.commas === 0) single.add(top.open);
+      stack.pop();
+    } else if (t.type === "comma" && top.braces === 0) top.commas += 1;
+    else if (t.type === "op" && t.text === "{") top.braces += 1;
+    else if (t.type === "op" && t.text === "}") top.braces -= 1;
+  });
+  return { closes, single };
 }
 
 // ---------------------------------------------------------------------------

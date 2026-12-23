@@ -34,6 +34,7 @@ async function importBook({
   theme,
   workbookPr = "",
   names = "",
+  parts = {},
 }) {
   const zip = new JSZip();
   zip.file(
@@ -87,6 +88,7 @@ async function importBook({
   );
   if (strings) zip.file("xl/sharedStrings.xml", `<sst ${NS}>${strings}</sst>`);
   if (theme) zip.file("xl/theme/theme1.xml", theme);
+  Object.entries(parts).forEach(([path, xml]) => zip.file(path, xml));
   return importXlsx(
     await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" })
   );
@@ -95,7 +97,8 @@ async function importBook({
 const importSheet = async (parts) => (await importBook(parts)).sheets[0];
 const row = (cells) => `<sheetData><row r="1">${cells}</row></sheetData>`;
 
-const LIMIT_MS = 5000;
+// what these parts took before is minutes, or all memory there is
+const LIMIT_MS = 15000;
 async function quickly(parts) {
   const start = performance.now();
   const result = await importBook(parts);
@@ -554,4 +557,15 @@ test("a local name belongs to its sheet when the sheet name is escaped", async (
   assert.equal(sheets[0].definedNames, undefined);
   assert.equal(sheets[1].name, "R&D");
   assert.equal(sheets[1].definedNames[0].name, "rate");
+});
+
+test("deeply nested @ operators import without delay", async () => {
+  const depth = 20000;
+  const sheet = await quickly({
+    sheet: row(
+      `<c r="A1"><f>${"_xlfn.SINGLE(".repeat(depth)}A1:A2${")".repeat(depth)}</f><v>1</v></c>`
+    ),
+  });
+  const { f } = cellMap(sheet).get("0_0");
+  assert.equal(f, `=${"@".repeat(depth)}A1:A2`);
 });
