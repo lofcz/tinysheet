@@ -20,6 +20,9 @@ import {
   ERROR_VALUE,
   isValidStrict,
 } from "../error";
+import { compilePattern } from "../helper/regex";
+import { toText } from "../helper/value";
+import { createWildcardMatcher } from "../helper/wildcard";
 
 /* -------------------------------------------------------------------------- */
 /* Shared helpers                                                             */
@@ -312,33 +315,6 @@ function sortCompare(a, b, order) {
   return compareSame(a, b) * order;
 }
 
-function escapeRegExp(ch) {
-  return ch.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-}
-
-/** Convert an Excel wildcard pattern (* ? with ~ escape) into a RegExp. */
-function wildcardToRegExp(pattern) {
-  let re = "";
-  for (let i = 0; i < pattern.length; i += 1) {
-    const ch = pattern[i];
-    if (
-      ch === "~" &&
-      i + 1 < pattern.length &&
-      "*?~".includes(pattern[i + 1])
-    ) {
-      re += escapeRegExp(pattern[i + 1]);
-      i += 1;
-    } else if (ch === "*") {
-      re += "[\\s\\S]*";
-    } else if (ch === "?") {
-      re += "[\\s\\S]";
-    } else {
-      re += escapeRegExp(ch);
-    }
-  }
-  return new RegExp(`^${re}$`, "i");
-}
-
 /** Normalise a lookup value: errors propagate, blank looks up "". */
 function lookupValueOf(v) {
   const s = single(v);
@@ -349,116 +325,216 @@ function lookupValueOf(v) {
 /** Predicate testing a cell for an exact (optionally wildcard) match. */
 function exactMatcher(value, wildcard) {
   if (wildcard && typeof value === "string" && /[*?~]/.test(value)) {
-    const re = wildcardToRegExp(value);
+    const matcher = createWildcardMatcher(value);
     return (cell) =>
-      typeof cell === "string" && !isErrorValue(cell) && re.test(cell);
+      typeof cell === "string" && !isErrorValue(cell) && matcher.test(cell);
   }
   const rank = typeRank(value);
   return (cell) => typeRank(cell) === rank && compareSame(cell, value) === 0;
 }
 
-/** Indices of the entries sharing value's type (used by binary searches). */
-function sameTypeIndices(vec, value) {
-  const rank = typeRank(value);
-  const idx = [];
-  for (let i = 0; i < vec.length; i += 1) {
-    if (typeRank(vec[i]) === rank) idx.push(i);
-  }
-  return idx;
+// Up to this many lookups scan the vector; more share the tables below.
+const MAX_SCANS = 8;
+
+/** Key under which values that compare equal (compareSame) coincide. */
+function equalityKey(value) {
+  return typeof value === "string" ? value.toLowerCase() : Number(value);
 }
 
 /**
- * Classic approximate search used by MATCH(1/-1), VLOOKUP/HLOOKUP(TRUE) and
- * LOOKUP: binary search over values of the same type, returning the last
- * position whose value is <= (type 1, ascending data) or >= (type -1,
- * descending data) the lookup value; -1 when there is none.
+ * A lookup vector searched for one or many values. Many values (a whole
+ * column looked up at once) share what they can: the entries of each type,
+ * a table of the equal entries and the entries in sorted order.
  */
-function approxIndex(value, vec, type) {
-  const idx = sameTypeIndices(vec, value);
-  // Inclusive-bounds bisection, as Excel probes unsorted data: e.g.
-  // MATCH(40,{25,38,40,41},-1) is #N/A in Excel.
-  let lo = 0;
-  let hi = idx.length - 1;
-  let best = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    const c = compareSame(vec[idx[mid]], value);
-    if (type > 0 ? c <= 0 : c >= 0) {
-      best = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
+class LookupVector {
+  constructor(vec, lookupValue) {
+    this.vec = vec;
+    const lookups = Array.isArray(lookupValue) ? to2D(lookupValue) : null;
+    this.shared = !!lookups && lookups.length * lookups[0].length > MAX_SCANS;
+    this.types = [];
+  }
+
+  /** Lazily built data about the entries of value's type. */
+  type(value) {
+    const rank = typeRank(value);
+    let type = this.types[rank];
+    if (!type) {
+      const { vec } = this;
+      const indices = [];
+      for (let i = 0; i < vec.length; i += 1) {
+        if (typeRank(vec[i]) === rank) indices.push(i);
+      }
+      type = { indices, equal: null, sorted: null };
+      this.types[rank] = type;
     }
+    return type;
   }
-  return best >= 0 ? idx[best] : -1;
-}
 
-function exactIndex(value, vec, wildcard) {
-  const matches = exactMatcher(value, wildcard);
-  for (let i = 0; i < vec.length; i += 1) {
-    if (matches(vec[i])) return i;
-  }
-  return -1;
-}
-
-/** XLOOKUP / XMATCH search: returns a 0-based index or -1. */
-function xIndex(value, vec, matchMode, searchMode) {
-  if (searchMode === 2 || searchMode === -2) {
-    const desc = searchMode === -2;
-    const idx = sameTypeIndices(vec, value);
+  /**
+   * Classic approximate search used by MATCH(1/-1), VLOOKUP/HLOOKUP(TRUE) and
+   * LOOKUP: binary search over values of the same type, returning the last
+   * position whose value is <= (type 1, ascending data) or >= (type -1,
+   * descending data) the lookup value; -1 when there is none.
+   */
+  approx(value, type) {
+    const { vec } = this;
+    const idx = this.type(value).indices;
+    // Inclusive-bounds bisection, as Excel probes unsorted data: e.g.
+    // MATCH(40,{25,38,40,41},-1) is #N/A in Excel.
     let lo = 0;
-    let hi = idx.length;
-    // First position whose value is >= value (asc) / <= value (desc).
-    while (lo < hi) {
+    let hi = idx.length - 1;
+    let best = -1;
+    while (lo <= hi) {
       const mid = (lo + hi) >> 1;
       const c = compareSame(vec[idx[mid]], value);
-      if (desc ? c > 0 : c < 0) lo = mid + 1;
-      else hi = mid;
-    }
-    if (lo < idx.length && compareSame(vec[idx[lo]], value) === 0) {
-      return idx[lo];
-    }
-    if (matchMode === 0) return -1;
-    const smaller = desc ? lo : lo - 1;
-    const larger = desc ? lo - 1 : lo;
-    const pick = matchMode === -1 ? smaller : larger;
-    return pick >= 0 && pick < idx.length ? idx[pick] : -1;
-  }
-
-  const n = vec.length;
-  const reverse = searchMode === -1;
-  const matches =
-    matchMode === 2 ? exactMatcher(value, true) : exactMatcher(value, false);
-  const rank = typeRank(value);
-  let best = -1;
-  for (let k = 0; k < n; k += 1) {
-    const i = reverse ? n - 1 - k : k;
-    const cell = vec[i];
-    if (matches(cell)) return i;
-    if (matchMode === -1 || matchMode === 1) {
-      if (typeRank(cell) === rank) {
-        const c = compareSame(cell, value);
-        if (matchMode === -1 && c < 0) {
-          if (best < 0 || compareSame(cell, vec[best]) > 0) best = i;
-        } else if (matchMode === 1 && c > 0) {
-          if (best < 0 || compareSame(cell, vec[best]) < 0) best = i;
-        }
+      if (type > 0 ? c <= 0 : c >= 0) {
+        best = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
       }
     }
+    return best >= 0 ? idx[best] : -1;
   }
-  return best;
+
+  /** First (or last) position holding the value, or matching its wildcards. */
+  exact(value, wildcard, reverse = false) {
+    const { vec } = this;
+    const hasWildcards =
+      wildcard && typeof value === "string" && /[*?~]/.test(value);
+    if (this.shared && !hasWildcards) {
+      const type = this.type(value);
+      if (!type.equal) {
+        type.equal = new Map();
+        type.indices.forEach((i) => {
+          const key = equalityKey(vec[i]);
+          const range = type.equal.get(key);
+          if (range) range[1] = i;
+          else type.equal.set(key, [i, i]);
+        });
+      }
+      const range = type.equal.get(equalityKey(value));
+      return range ? range[reverse ? 1 : 0] : -1;
+    }
+    const matches = exactMatcher(value, wildcard);
+    if (reverse) {
+      for (let i = vec.length - 1; i >= 0; i -= 1) {
+        if (matches(vec[i])) return i;
+      }
+      return -1;
+    }
+    for (let i = 0; i < vec.length; i += 1) {
+      if (matches(vec[i])) return i;
+    }
+    return -1;
+  }
+
+  /**
+   * First (or last) position of the largest smaller entry (direction -1) or
+   * of the smallest larger entry (direction 1).
+   */
+  nearest(value, direction, reverse) {
+    const { vec } = this;
+    const type = this.type(value);
+    if (!this.shared) {
+      let best = -1;
+      type.indices.forEach((i) => {
+        if (compareSame(vec[i], value) !== direction) return;
+        const c = best < 0 ? direction : compareSame(vec[i], vec[best]);
+        if (best < 0 || c === -direction || (reverse && c === 0)) best = i;
+      });
+      return best;
+    }
+    if (!type.sorted) {
+      type.sorted = type.indices
+        .slice()
+        .sort((i, j) => compareSame(vec[i], vec[j]) || i - j);
+    }
+    const { sorted } = type;
+    // First sorted entry above (or at) a value.
+    const bound = (target, above) => {
+      let lo = 0;
+      let hi = sorted.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        const c = compareSame(vec[sorted[mid]], target);
+        if (above ? c <= 0 : c < 0) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    };
+    const at = direction < 0 ? bound(value, false) - 1 : bound(value, true);
+    if (at < 0 || at >= sorted.length) return -1;
+    const found = vec[sorted[at]];
+    return sorted[reverse ? bound(found, true) - 1 : bound(found, false)];
+  }
+
+  /** First (or last) position whose text contains a match of the pattern. */
+  regex(value, reverse) {
+    const { vec } = this;
+    let pattern;
+    try {
+      pattern = compilePattern(toText(value), false);
+    } catch (e) {
+      return fail(ERROR_VALUE);
+    }
+    for (let k = 0; k < vec.length; k += 1) {
+      const i = reverse ? vec.length - 1 - k : k;
+      const cell = vec[i];
+      if (!isErrorValue(cell) && pattern.exec(toText(cell), 0)) return i;
+    }
+    return -1;
+  }
+
+  /** XLOOKUP / XMATCH search: returns a 0-based index or -1. */
+  search(value, matchMode, searchMode) {
+    const { vec } = this;
+    if (searchMode === 2 || searchMode === -2) {
+      const desc = searchMode === -2;
+      const idx = this.type(value).indices;
+      let lo = 0;
+      let hi = idx.length - 1;
+      // First position whose value is >= value (asc) / <= value (desc), with
+      // the probes of Excel: XMATCH(5,{5,6},1,-2) is 1 although the data
+      // ascends.
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const c = compareSame(vec[idx[mid]], value);
+        if (desc ? c > 0 : c < 0) lo = mid + 1;
+        else hi = mid - 1;
+      }
+      if (lo < idx.length && compareSame(vec[idx[lo]], value) === 0) {
+        return idx[lo];
+      }
+      if (matchMode === 0) return -1;
+      const smaller = desc ? lo : lo - 1;
+      const larger = desc ? lo - 1 : lo;
+      const pick = matchMode === -1 ? smaller : larger;
+      return pick >= 0 && pick < idx.length ? idx[pick] : -1;
+    }
+    const reverse = searchMode === -1;
+    if (matchMode === 3) return this.regex(value, reverse);
+    const index = this.exact(value, matchMode === 2, reverse);
+    if (index >= 0 || matchMode === 0 || matchMode === 2) return index;
+    return this.nearest(value, matchMode, reverse);
+  }
+}
+
+/** Mode argument: rounded down; an empty cell is 0, only omission is `def`. */
+function modeArg(v, def) {
+  return v === undefined ? def : Math.floor(num(v));
 }
 
 function parseMatchMode(v) {
-  const mm = int(v, 0);
-  if (mm !== 0 && mm !== -1 && mm !== 1 && mm !== 2) fail(ERROR_VALUE);
+  const mm = modeArg(v, 0);
+  if (![0, -1, 1, 2, 3].includes(mm)) fail(ERROR_VALUE);
   return mm;
 }
 
 function parseSearchMode(v, matchMode) {
-  const sm = int(v, 1);
+  const sm = modeArg(v, 1);
   if (sm !== 1 && sm !== -1 && sm !== 2 && sm !== -2) fail(ERROR_VALUE);
-  if (matchMode === 2 && (sm === 2 || sm === -2)) fail(ERROR_VALUE);
+  if (matchMode >= 2 && (sm === 2 || sm === -2)) fail(ERROR_VALUE);
   return sm;
 }
 
@@ -510,10 +586,10 @@ function XLOOKUP(
   } else {
     fail(ERROR_VALUE);
   }
-  const vec = vectorOf(la);
+  const vector = new LookupVector(vectorOf(la), lookupValue);
 
   return lift([lookupValue], (v) => {
-    const idx = xIndex(lookupValueOf(v), vec, mm, sm);
+    const idx = vector.search(lookupValueOf(v), mm, sm);
     if (idx < 0) {
       if (!isOmitted(ifNotFound)) return ifNotFound;
       return fail(ERROR_NOT_AVAILABLE);
@@ -528,8 +604,9 @@ function XMATCH(lookupValue, lookupArray, matchMode, searchMode) {
   const sm = parseSearchMode(searchMode, mm);
   const vec = vectorOf(to2D(lookupArray));
   if (!vec) fail(ERROR_VALUE);
+  const vector = new LookupVector(vec, lookupValue);
   return lift([lookupValue], (v) => {
-    const idx = xIndex(lookupValueOf(v), vec, mm, sm);
+    const idx = vector.search(lookupValueOf(v), mm, sm);
     return idx < 0 ? fail(ERROR_NOT_AVAILABLE) : idx + 1;
   });
 }
@@ -539,27 +616,26 @@ function MATCH(lookupValue, lookupArray, matchType) {
   const vec = vectorOf(to2D(lookupArray));
   if (!vec) fail(ERROR_NOT_AVAILABLE);
   const mt = Math.sign(int(matchType, 1));
+  const vector = new LookupVector(vec, lookupValue);
   return lift([lookupValue], (v) => {
     const value = lookupValueOf(v);
-    const idx =
-      mt === 0 ? exactIndex(value, vec, true) : approxIndex(value, vec, mt);
+    const idx = mt === 0 ? vector.exact(value, true) : vector.approx(value, mt);
     return idx < 0 ? fail(ERROR_NOT_AVAILABLE) : idx + 1;
   });
 }
 
 function tableLookup(lookupValue, table, index, rangeLookup, horizontal) {
   const t = to2D(table);
-  const approx = bool(rangeLookup, true);
   const keys = horizontal ? t[0] : t.map((r) => r[0]);
   const size = horizontal ? t.length : t[0].length;
-  return lift([lookupValue, index], (v, i) => {
+  const vector = new LookupVector(keys, lookupValue);
+  return lift([lookupValue, index, rangeLookup], (v, i, range) => {
+    const approx = bool(range, true);
     const n = int(i);
     if (n < 1) fail(ERROR_VALUE);
     if (n > size) fail(ERROR_REF);
     const value = lookupValueOf(v);
-    const idx = approx
-      ? approxIndex(value, keys, 1)
-      : exactIndex(value, keys, true);
+    const idx = approx ? vector.approx(value, 1) : vector.exact(value, true);
     if (idx < 0) fail(ERROR_NOT_AVAILABLE);
     return blankTo0(horizontal ? t[n - 1][idx] : t[idx][n - 1]);
   });
@@ -595,8 +671,9 @@ function LOOKUP(lookupValue, lookupVector, resultVector) {
     results = vectorOf(to2D(resultVector));
     if (!keys || !results) fail(ERROR_NOT_AVAILABLE);
   }
+  const vector = new LookupVector(keys, lookupValue);
   return lift([lookupValue], (v) => {
-    const idx = approxIndex(lookupValueOf(v), keys, 1);
+    const idx = vector.approx(lookupValueOf(v), 1);
     if (idx < 0 || idx >= results.length) fail(ERROR_NOT_AVAILABLE);
     return blankTo0(results[idx]);
   });
@@ -914,7 +991,10 @@ function wrap(vector, wrapCount, padWith, byCol) {
   const vec = vectorOf(to2D(vector));
   if (!vec) fail(ERROR_VALUE);
   const count = int(wrapCount);
-  if (count < 1) fail(ERROR_NUM);
+  if (count < 1 || count > 2147483647) fail(ERROR_NUM);
+  if (count >= vec.length) {
+    return result(byCol ? vec.map((v) => [v]) : [vec.slice()]);
+  }
   const pad = padValue(padWith);
   const lines = Math.ceil(vec.length / count);
   const out = [];

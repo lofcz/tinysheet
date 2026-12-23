@@ -148,7 +148,7 @@ describe("XLOOKUP", () => {
   });
 
   it("validates match_mode and search_mode", () => {
-    expect(errorOf(() => XLOOKUP("a", keys, vals, "x", 3))).toBe(ERROR_VALUE);
+    expect(errorOf(() => XLOOKUP("a", keys, vals, "x", 4))).toBe(ERROR_VALUE);
     expect(errorOf(() => XLOOKUP("a", keys, vals, "x", 0, 0))).toBe(
       ERROR_VALUE
     );
