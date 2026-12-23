@@ -214,7 +214,7 @@ export function parseCsvText(text: string, delimiter: string): string[][] {
     if (ch === '"' && !fieldStarted) {
       inQuotes = true;
       fieldStarted = true;
-    } else if (s.startsWith(delimiter, i)) {
+    } else if (delimiter !== "" && s.startsWith(delimiter, i)) {
       row.push(field);
       field = "";
       fieldStarted = false;
@@ -437,7 +437,7 @@ export async function parseCsv(
 // ---------------------------------------------------------------------------
 
 function cellMatrix(sheet: any): any[][] {
-  if (Array.isArray(sheet?.data)) return sheet.data;
+  if (Array.isArray(sheet?.data) && sheet.data.length > 0) return sheet.data;
   const matrix: any[][] = [];
   (sheet?.celldata || []).forEach((cell: any) => {
     if (!matrix[cell.r]) matrix[cell.r] = [];
