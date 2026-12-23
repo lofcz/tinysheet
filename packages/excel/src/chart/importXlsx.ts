@@ -23,29 +23,13 @@ import type {
 } from "@lofcz/tinysheet-core";
 import { child, children, find, findAll, parseXml, val, XmlNode } from "./xml";
 import { readEffects, readTextDecor } from "./effectsXml";
+import { colorIn, DEFAULT_THEME_COLORS, ThemeColors } from "../shapes/color";
 import { BlankBudget, blankBudget, pointIndex, pointList } from "./pointList";
 
 export type ImportedChart = Omit<
   Chart,
   "id" | "left" | "top" | "width" | "height"
 >;
-
-const SCHEME_COLORS: Record<string, string> = {
-  accent1: "#4472C4",
-  accent2: "#ED7D31",
-  accent3: "#A5A5A5",
-  accent4: "#FFC000",
-  accent5: "#5B9BD5",
-  accent6: "#70AD47",
-  tx1: "#000000",
-  dk1: "#000000",
-  bg1: "#FFFFFF",
-  lt1: "#FFFFFF",
-  tx2: "#44546A",
-  dk2: "#44546A",
-  bg2: "#E7E6E6",
-  lt2: "#E7E6E6",
-};
 
 const SUPPORTED: Record<string, ChartType> = {
   barChart: "column",
@@ -73,33 +57,35 @@ const COMBINABLE: Record<string, ChartSeriesType> = {
   area3DChart: "area",
 };
 
-function isTrue(value: string | undefined, fallback: boolean) {
-  if (value == null) return fallback;
-  return value === "1" || value === "true";
+/**
+ * A CT_Boolean child: `missing` without the element, true when it is there
+ * without a value (its default), else what the xsd:boolean says.
+ */
+function flag(node: XmlNode | undefined, name: string, missing: boolean) {
+  const el = child(node, name);
+  if (!el) return missing;
+  return !isOff(el.attrs.val);
 }
 
-function colorOf(fill: XmlNode | undefined): string | undefined {
-  if (!fill) return undefined;
-  const srgb = child(fill, "srgbClr")?.attrs.val;
-  if (srgb) return `#${srgb.toUpperCase()}`;
-  const scheme = child(fill, "schemeClr")?.attrs.val;
-  if (scheme && SCHEME_COLORS[scheme]) return SCHEME_COLORS[scheme];
-  return undefined;
-}
+const isOff = (value: string | undefined) => value === "0" || value === "false";
 
 /**
- * An explicit RGB colour (what the Format tab writes); theme colours with
- * tints (Excel's default chart chrome) are left to the chart style.
+ * An explicit colour (what the Format tab writes); theme colours (Excel's
+ * default chart chrome) are left to the chart style.
  */
 function explicitColor(fill: XmlNode | undefined): string | undefined {
-  const srgb = child(fill, "srgbClr")?.attrs.val;
-  return srgb ? `#${srgb.toUpperCase()}` : undefined;
+  if (child(fill, "schemeClr")) return undefined;
+  return colorIn(fill, DEFAULT_THEME_COLORS)?.color;
 }
 
 /** Fill colour of a shape (area/bar fill, else its outline for lines). */
-function shapeColor(spPr: XmlNode | undefined, preferLine: boolean) {
-  const fill = colorOf(child(spPr, "solidFill"));
-  const lineFill = colorOf(child(spPr, "ln", "solidFill"));
+function shapeColor(
+  spPr: XmlNode | undefined,
+  preferLine: boolean,
+  theme: ThemeColors
+) {
+  const fill = colorIn(child(spPr, "solidFill"), theme)?.color;
+  const lineFill = colorIn(child(spPr, "ln", "solidFill"), theme)?.color;
   return preferLine ? (lineFill ?? fill) : (fill ?? lineFill);
 }
 
@@ -172,9 +158,14 @@ function toNumber(text: string): number | null {
 export type ImportChartOptions = {
   /** Resolve an A1 reference (`Sheet1!$A$1:$A$4`) to a range, or null. */
   resolveRange: (ref: string) => ChartRange | null;
+  /** The workbook theme's colours (default: the Office theme's). */
+  theme?: ThemeColors;
 };
 
-type ReadOptions = ImportChartOptions & { blanks: BlankBudget };
+type ReadOptions = ImportChartOptions & {
+  blanks: BlankBudget;
+  theme: ThemeColors;
+};
 
 function numberVal(node: XmlNode | undefined, ...path: string[]) {
   const raw = val(node, ...path);
@@ -192,7 +183,10 @@ const TREND_TYPES: Record<string, ChartTrendline["type"]> = {
   movingAvg: "movingAverage",
 };
 
-function readTrendline(node: XmlNode): ChartTrendline | null {
+function readTrendline(
+  node: XmlNode,
+  theme: ThemeColors
+): ChartTrendline | null {
   const type = TREND_TYPES[val(node, "trendlineType") ?? "linear"];
   if (!type) return null;
   const t: ChartTrendline = { type };
@@ -206,11 +200,11 @@ function readTrendline(node: XmlNode): ChartTrendline | null {
   if (forward) t.forward = forward;
   if (backward) t.backward = backward;
   if (intercept != null) t.intercept = intercept;
-  if (isTrue(val(node, "dispEq"), false)) t.displayEquation = true;
-  if (isTrue(val(node, "dispRSqr"), false)) t.displayRSquared = true;
+  if (flag(node, "dispEq", false)) t.displayEquation = true;
+  if (flag(node, "dispRSqr", false)) t.displayRSquared = true;
   const name = child(node, "name")?.text;
   if (name) t.name = name;
-  const color = shapeColor(child(node, "spPr"), true);
+  const color = shapeColor(child(node, "spPr"), true, theme);
   if (color) t.color = color;
   return t;
 }
@@ -235,7 +229,7 @@ function readErrorBars(
   const out: NonNullable<ChartSeries["errorBars"]> = { type };
   const include = val(node, "errBarType");
   if (include === "plus" || include === "minus") out.include = include;
-  if (isTrue(val(node, "noEndCap"), false)) out.endCap = false;
+  if (flag(node, "noEndCap", false)) out.endCap = false;
   const value = numberVal(node, "val");
   if (value != null) out.value = value;
   if (type === "custom") {
@@ -245,7 +239,7 @@ function readErrorBars(
       if (range) out[side] = range;
     });
   }
-  const color = shapeColor(child(node, "spPr"), true);
+  const color = shapeColor(child(node, "spPr"), true, opts.theme);
   if (color) out.color = color;
   return out;
 }
@@ -253,7 +247,6 @@ function readErrorBars(
 type ReadSeries = ChartSeries & {
   markers?: boolean;
   lines?: boolean;
-  showVal?: boolean;
   hiddenPoints?: number[];
   /** The only labelled point (c:dLbl), when one is. */
   lastLabel?: number;
@@ -316,11 +309,12 @@ function readSeries(
   const spPr = child(ser, "spPr");
   const color = shapeColor(
     spPr,
-    type === "line" || type === "scatter" || type === "radar"
+    type === "line" || type === "scatter" || type === "radar",
+    opts.theme
   );
   if (color && type !== "stock") series.color = color;
   if (type === "stock") {
-    const marker = shapeColor(child(ser, "marker", "spPr"), false);
+    const marker = shapeColor(child(ser, "marker", "spPr"), false, opts.theme);
     if (marker) series.color = marker;
   }
   const lineLike = type === "line" || type === "scatter" || type === "radar";
@@ -336,7 +330,7 @@ function readSeries(
     const outline = outlineOf(spPr);
     if (outline !== undefined) series.outline = outline;
   }
-  const effects = readEffects(spPr);
+  const effects = readEffects(spPr, opts.theme);
   if (effects) series.effects = effects;
 
   const points: { index: number; value: string }[] = [];
@@ -344,7 +338,7 @@ function readSeries(
   children(ser, "dPt").forEach((dPt) => {
     const idx = pointIndex(val(dPt, "idx"));
     if (idx == null) return;
-    const c = shapeColor(child(dPt, "spPr"), false);
+    const c = shapeColor(child(dPt, "spPr"), false, opts.theme);
     if (c) points.push({ index: idx, value: c });
     if (!lineLike) {
       const line = outlineOf(child(dPt, "spPr"));
@@ -375,11 +369,9 @@ function readSeries(
 
   const symbol = val(ser, "marker", "symbol");
   if (symbol != null) series.markers = symbol !== "none";
-  const showVal = val(ser, "dLbls", "showVal");
-  if (showVal != null) series.showVal = isTrue(showVal, false);
 
   const trendlines = children(ser, "trendline")
-    .map(readTrendline)
+    .map((t) => readTrendline(t, opts.theme))
     .filter((t): t is ChartTrendline => !!t);
   if (trendlines.length) series.trendlines = trendlines;
   const errorBars = readErrorBars(children(ser, "errBars"), opts);
@@ -452,7 +444,7 @@ function legendPosition(chart: XmlNode): ChartLegendPosition {
 function axisNumberFormat(axis: XmlNode | undefined) {
   const fmt = child(axis, "numFmt");
   const code = fmt?.attrs.formatCode;
-  if (!fmt || !code || fmt.attrs.sourceLinked !== "0") return undefined;
+  if (!fmt || !code || !isOff(fmt.attrs.sourceLinked)) return undefined;
   return { numberFormat: code, sourceLinked: false };
 }
 
@@ -487,17 +479,17 @@ const POSITIONS: Record<string, ChartDataLabelOptions["position"]> = {
 function readLabelOptions(dLbls: XmlNode | undefined) {
   if (!dLbls) return undefined;
   const o: ChartDataLabelOptions = {};
-  if (val(dLbls, "showVal") === "0") o.showValue = false;
-  if (isTrue(val(dLbls, "showCatName"), false)) o.showCategory = true;
-  if (isTrue(val(dLbls, "showSerName"), false)) o.showSeriesName = true;
-  if (isTrue(val(dLbls, "showPercent"), false)) o.showPercent = true;
+  if (!flag(dLbls, "showVal", true)) o.showValue = false;
+  if (flag(dLbls, "showCatName", false)) o.showCategory = true;
+  if (flag(dLbls, "showSerName", false)) o.showSeriesName = true;
+  if (flag(dLbls, "showPercent", false)) o.showPercent = true;
   const pos = POSITIONS[val(dLbls, "dLblPos") ?? ""];
   if (pos) o.position = pos;
   const fmt = child(dLbls, "numFmt")?.attrs.formatCode;
   if (
     fmt &&
     fmt !== "General" &&
-    child(dLbls, "numFmt")?.attrs.sourceLinked !== "1"
+    !["1", "true"].includes(child(dLbls, "numFmt")!.attrs.sourceLinked)
   )
     o.numberFormat = fmt;
   const sep = child(dLbls, "separator")?.text;
@@ -507,7 +499,7 @@ function readLabelOptions(dLbls: XmlNode | undefined) {
 
 function anyLabelShown(dLbls: XmlNode | undefined) {
   return ["showVal", "showCatName", "showSerName", "showPercent"].some((k) =>
-    isTrue(val(dLbls, k), false)
+    flag(dLbls, k, false)
   );
 }
 
@@ -516,7 +508,11 @@ export function importChartXml(
   xml: string,
   options: ImportChartOptions
 ): ImportedChart | null {
-  const opts: ReadOptions = { ...options, blanks: blankBudget() };
+  const opts: ReadOptions = {
+    ...options,
+    blanks: blankBudget(),
+    theme: options.theme ?? DEFAULT_THEME_COLORS,
+  };
   const root = parseXml(xml);
   const chart = find(root, "chart");
   const plot = child(chart, "plotArea");
@@ -598,12 +594,16 @@ export function importChartXml(
     all.splice(0, all.length, ...sorted);
   }
 
-  let showVal = used.some((g) => isTrue(val(g, "dLbls", "showVal"), false));
-  let groupLabels = used.map((g) => child(g, "dLbls")).find(anyLabelShown);
+  // a series' own labels stand before those of its group
+  let shownLabels =
+    used
+      .flatMap((g) => children(g, "ser"))
+      .map((ser) => child(ser, "dLbls"))
+      .find(anyLabelShown) ??
+    used.map((g) => child(g, "dLbls")).find(anyLabelShown);
   // every series labelled on its last point only
   const lastOnly =
-    !showVal &&
-    !groupLabels &&
+    !shownLabels &&
     all.length > 0 &&
     all.every(
       (s) =>
@@ -616,20 +616,18 @@ export function importChartXml(
       .flatMap((g) => children(g, "ser"))
       .map((x) => children(child(x, "dLbls"), "dLbl").find(anyLabelShown))
       .find(Boolean);
-    groupLabels = ser0;
+    shownLabels = ser0;
   }
   let markersSeen = false;
   let anyMarker = false;
   let anyLines = false;
   all.forEach((s) => {
-    if (s.showVal) showVal = true;
     if (s.markers != null) markersSeen = true;
     if (s.markers !== false) anyMarker = true;
     if (s.lines !== false) anyLines = true;
     const clean: ChartSeries & Record<string, unknown> = { ...s };
     delete clean.markers;
     delete clean.lines;
-    delete clean.showVal;
     delete clean.hiddenPoints;
     delete clean.lastLabel;
     delete clean.pointCount;
@@ -637,8 +635,8 @@ export function importChartXml(
   });
   const hiddenCats = all.find((s) => s.hiddenPoints?.length)?.hiddenPoints;
   if (hiddenCats) out.hiddenCategories = hiddenCats;
-  if (showVal || groupLabels) out.dataLabels = true;
-  const labelOptions = readLabelOptions(groupLabels);
+  if (shownLabels) out.dataLabels = true;
+  const labelOptions = readLabelOptions(shownLabels);
   if (labelOptions || lastOnly) {
     out.dataLabelOptions = {
       ...labelOptions,
@@ -648,8 +646,7 @@ export function importChartXml(
 
   if (type === "line" || type === "combo") {
     const lineGroup = used.find((g) => g.name.startsWith("line")) ?? first;
-    const groupMarker = val(lineGroup, "marker");
-    out.markers = markersSeen ? anyMarker : isTrue(groupMarker, true);
+    out.markers = markersSeen ? anyMarker : flag(lineGroup, "marker", true);
   }
   if (type === "scatter") {
     const style = val(first, "scatterStyle") ?? "marker";
@@ -671,8 +668,8 @@ export function importChartXml(
     out.stockVariant =
       child(first, "upDownBars") || all.length >= 4 ? "ohlc" : "hlc";
   }
-  const vary = child(first, "varyColors");
-  if (vary) out.varyColors = isTrue(vary.attrs.val, true);
+  if (child(first, "varyColors"))
+    out.varyColors = flag(first, "varyColors", true);
 
   // Titles
   const titleNode = child(chart, "title");
@@ -683,17 +680,19 @@ export function importChartXml(
   }
   if (
     !title &&
-    titleNode &&
-    !isTrue(val(chart, "autoTitleDeleted"), false) &&
-    all.length === 1
+    all.length === 1 &&
+    (titleNode
+      ? !flag(chart, "autoTitleDeleted", false)
+      : !flag(chart, "autoTitleDeleted", true))
   ) {
-    // Excel's automatic title is the series name.
+    // Excel's automatic title is the series name; it needs no c:title.
     title = all[0].name ?? all[0].cache?.name ?? "";
   }
   if (title) out.title = title;
 
-  const catAx = child(plot, "catAx") ?? child(plot, "dateAx");
-  let categoryAxis: XmlNode | undefined = catAx;
+  const catAxes = [...children(plot, "catAx"), ...children(plot, "dateAx")];
+  let categoryAxis: XmlNode | undefined =
+    catAxes.find((a) => primaryAxisIds.includes(val(a, "axId"))) ?? catAxes[0];
   let valueAxis: XmlNode | undefined =
     valAxes.find((a) => primaryAxisIds.includes(val(a, "axId"))) ?? valAxes[0];
   if (type === "scatter" || type === "bubble") {
@@ -725,18 +724,18 @@ export function importChartXml(
     if (bounds) out.secondaryValueAxis = bounds;
   }
   out.legend = legendPosition(chart);
-  readElements(out, chart, plot, used, categoryAxis, valueAxis);
-  const chartArea = readChartAreaFormat(root);
+  readElements(out, chart, plot, used, categoryAxis, valueAxis, opts.theme);
+  const chartArea = readChartAreaFormat(root, opts.theme);
   if (chartArea) out.formats = { ...out.formats, chartArea };
   return out;
 }
 
 /** Text outline and Text Effects of a `c:txPr` / title's first run. */
-function textDecor(node: XmlNode | undefined) {
+function textDecor(node: XmlNode | undefined, theme: ThemeColors) {
   if (!node) return {};
   const props = [...findAll(node, "rPr"), ...findAll(node, "defRPr")];
   for (const p of props) {
-    const decor = readTextDecor(p);
+    const decor = readTextDecor(p, theme);
     if (Object.keys(decor).length) return decor;
   }
   return {};
@@ -755,14 +754,14 @@ function textColor(node: XmlNode | undefined) {
 }
 
 /** Fill / outline / effects of a `c:spPr` (undefined when not set). */
-function shapeFormat(spPr: XmlNode | undefined) {
+function shapeFormat(spPr: XmlNode | undefined, theme: ThemeColors) {
   if (!spPr) return undefined;
   const out: {
     fill?: string | null;
     line?: string | null;
     effects?: ChartEffects;
   } = {};
-  const effects = readEffects(spPr);
+  const effects = readEffects(spPr, theme);
   if (effects) out.effects = effects;
   if (child(spPr, "noFill")) out.fill = null;
   else {
@@ -788,10 +787,10 @@ function readElements(
   plot: XmlNode,
   used: XmlNode[],
   categoryAxis: XmlNode | undefined,
-  valueAxis: XmlNode | undefined
+  valueAxis: XmlNode | undefined,
+  theme: ThemeColors
 ) {
-  const deleted = (axis: XmlNode | undefined) =>
-    !!axis && isTrue(val(axis, "delete"), false);
+  const deleted = (axis: XmlNode | undefined) => flag(axis, "delete", false);
   const axes: NonNullable<ImportedChart["axes"]> = {};
   if (deleted(categoryAxis)) axes.category = false;
   if (deleted(valueAxis)) axes.value = false;
@@ -801,7 +800,7 @@ function readElements(
   if (child(valueAxis, "minorGridlines")) out.minorGridlines = true;
   const dTable = child(plot, "dTable");
   if (dTable) {
-    out.dataTable = { legendKeys: isTrue(val(dTable, "showKeys"), true) };
+    out.dataTable = { legendKeys: flag(dTable, "showKeys", true) };
   }
   if (out.type !== "stock") {
     const lineGroup = used.find((g) => g.name === "lineChart");
@@ -810,13 +809,13 @@ function readElements(
     if (lineGroup && child(lineGroup, "upDownBars")) out.upDownBars = true;
   }
   const titleNode = child(chart, "title");
-  if (titleNode && isTrue(val(titleNode, "overlay"), false))
-    out.titleOverlay = true;
-  const blanks = val(chart, "dispBlanksAs");
+  if (flag(titleNode, "overlay", false)) out.titleOverlay = true;
+  const blanksAs = child(chart, "dispBlanksAs");
+  const blanks = blanksAs && (blanksAs.attrs.val ?? "zero");
   if (blanks === "zero" || blanks === "span") out.displayBlanksAs = blanks;
-  if (val(chart, "plotVisOnly") === "0") out.plotVisibleOnly = false;
-  if (isTrue(val(find(child(chart, "extLst"), "dispNaAsBlank")), false))
-    out.displayNaAsBlank = true;
+  if (!flag(chart, "plotVisOnly", true)) out.plotVisibleOnly = false;
+  const naAsBlank = find(child(chart, "extLst"), "dispNaAsBlank");
+  if (naAsBlank && !isOff(naAsBlank.attrs.val)) out.displayNaAsBlank = true;
 
   const formats: NonNullable<ImportedChart["formats"]> = {};
   const set = (
@@ -826,20 +825,20 @@ function readElements(
     if (f && Object.keys(f).length) formats[key] = { ...formats[key], ...f };
   };
   const text = (color: string | undefined) => (color ? { text: color } : {});
-  set("plotArea", shapeFormat(child(plot, "spPr")));
+  set("plotArea", shapeFormat(child(plot, "spPr"), theme));
   if (titleNode) {
     set("title", {
-      ...shapeFormat(child(titleNode, "spPr")),
+      ...shapeFormat(child(titleNode, "spPr"), theme),
       ...text(textColor(child(titleNode, "tx"))),
-      ...textDecor(child(titleNode, "tx")),
+      ...textDecor(child(titleNode, "tx"), theme),
     });
   }
   const legend = child(chart, "legend");
   if (legend) {
     set("legend", {
-      ...shapeFormat(child(legend, "spPr")),
+      ...shapeFormat(child(legend, "spPr"), theme),
       ...text(textColor(child(legend, "txPr"))),
-      ...textDecor(child(legend, "txPr")),
+      ...textDecor(child(legend, "txPr"), theme),
     });
   }
   (
@@ -849,21 +848,22 @@ function readElements(
     ] as const
   ).forEach(([key, axis]) => {
     if (!axis) return;
-    const shape = shapeFormat(child(axis, "spPr"));
+    const shape = shapeFormat(child(axis, "spPr"), theme);
     set(key, {
       ...(shape?.line ? { line: shape.line } : {}),
       ...(shape?.effects ? { effects: shape.effects } : {}),
       ...text(textColor(child(axis, "txPr"))),
-      ...textDecor(child(axis, "txPr")),
+      ...textDecor(child(axis, "txPr"), theme),
     });
     const titleTx = child(axis, "title", "tx");
     set(key === "categoryAxis" ? "categoryAxisTitle" : "valueAxisTitle", {
       ...text(textColor(titleTx)),
-      ...textDecor(titleTx),
+      ...textDecor(titleTx, theme),
     });
   });
   const gridLine = shapeFormat(
-    child(valueAxis, "majorGridlines", "spPr")
+    child(valueAxis, "majorGridlines", "spPr"),
+    theme
   )?.line;
   if (gridLine) set("majorGridlines", { line: gridLine });
   if (Object.keys(formats).length) out.formats = formats;
@@ -873,10 +873,10 @@ function readElements(
  * The chart area's fill and outline (c:chartSpace/c:spPr), unless they are
  * the defaults TinySheet writes (white fill, light grey outline).
  */
-function readChartAreaFormat(root: XmlNode) {
+function readChartAreaFormat(root: XmlNode, theme: ThemeColors) {
   const space = find(root, "chartSpace");
   const spPr = space?.children.find((c) => c.name === "spPr");
-  const f = shapeFormat(spPr);
+  const f = shapeFormat(spPr, theme);
   if (!f) return undefined;
   if (f.fill === "#FFFFFF") delete f.fill;
   if (f.line === "#D9D9D9") delete f.line;

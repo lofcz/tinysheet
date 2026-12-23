@@ -10,6 +10,7 @@ import type {
   ChartShadow,
 } from "@lofcz/tinysheet-core";
 import { child, XmlNode } from "./xml";
+import { colorIn, DEFAULT_THEME_COLORS, ThemeColors } from "../shapes/color";
 
 const EMU_PER_PT = 12700;
 
@@ -96,21 +97,22 @@ export function effectsXml(e: ChartEffects | undefined | null): string {
   return out;
 }
 
-function nodeColor(node: XmlNode | undefined) {
-  const srgb = child(node, "srgbClr");
-  if (!srgb?.attrs.val) return undefined;
-  const alpha = child(srgb, "alpha")?.attrs.val;
+/** An effect's colour; without an alpha it is opaque. */
+function nodeColor(node: XmlNode | undefined, theme: ThemeColors) {
+  const c = colorIn(node, theme);
+  if (!c) return undefined;
   return {
-    color: `#${srgb.attrs.val.toUpperCase()}`,
-    transparency:
-      alpha != null
-        ? Math.round((1 - parseInt(alpha, 10) / 100000) * 100) / 100
-        : undefined,
+    color: c.color,
+    transparency: Math.round((1 - (c.alpha ?? 1)) * 100) / 100,
   };
 }
 
-function readShadow(node: XmlNode, kind: ChartShadow["kind"]): ChartShadow {
-  const c = nodeColor(node);
+function readShadow(
+  node: XmlNode,
+  kind: ChartShadow["kind"],
+  theme: ThemeColors
+): ChartShadow {
+  const c = nodeColor(node, theme);
   const sy = node.attrs.sy;
   const out: ChartShadow = {
     kind:
@@ -125,7 +127,7 @@ function readShadow(node: XmlNode, kind: ChartShadow["kind"]): ChartShadow {
     blur: pt(node.attrs.blurRad),
   };
   if (c && c.color !== "#000000") out.color = c.color;
-  if (c?.transparency != null && c.transparency !== 0.6) {
+  if (c && c.transparency !== 0.6) {
     out.transparency = c.transparency;
   }
   if (out.kind === "perspective") {
@@ -137,24 +139,23 @@ function readShadow(node: XmlNode, kind: ChartShadow["kind"]): ChartShadow {
 
 /** The effects of a `spPr` / run properties node (undefined when none). */
 export function readEffects(
-  node: XmlNode | undefined
+  node: XmlNode | undefined,
+  theme: ThemeColors = DEFAULT_THEME_COLORS
 ): ChartEffects | undefined {
   if (!node) return undefined;
   const e: ChartEffects = {};
   const list = child(node, "effectLst");
   const outer = child(list, "outerShdw");
   const inner = child(list, "innerShdw");
-  if (outer) e.shadow = readShadow(outer, "outer");
-  else if (inner) e.shadow = readShadow(inner, "inner");
+  if (outer) e.shadow = readShadow(outer, "outer", theme);
+  else if (inner) e.shadow = readShadow(inner, "inner", theme);
   const glow = child(list, "glow");
   if (glow) {
-    const c = nodeColor(glow);
+    const c = nodeColor(glow, theme);
     e.glow = {
       color: c?.color ?? "#4472C4",
       size: pt(glow.attrs.rad, 5),
-      ...(c?.transparency != null && c.transparency !== 0.6
-        ? { transparency: c.transparency }
-        : {}),
+      ...(c && c.transparency !== 0.6 ? { transparency: c.transparency } : {}),
     };
   }
   const soft = child(list, "softEdge");
@@ -165,6 +166,11 @@ export function readEffects(
       size: parseInt(reflection.attrs.endPos ?? "50000", 10) / 100000,
       dist: pt(reflection.attrs.dist),
     };
+    const start = Number(reflection.attrs.stA ?? 100000) / 100000;
+    const transparency = Math.round((1 - start) * 100) / 100;
+    if (Number.isFinite(transparency) && transparency !== 0.5) {
+      e.reflection.transparency = transparency;
+    }
   }
   const camera = child(node, "scene3d", "camera")?.attrs.prst;
   if (camera && camera !== "orthographicFront") e.rotation3d = camera;
@@ -209,12 +215,15 @@ export function textRunProps(
 }
 
 /** Text outline and effects of run properties (the fill is read apart). */
-export function readTextDecor(props: XmlNode | undefined) {
+export function readTextDecor(
+  props: XmlNode | undefined,
+  theme: ThemeColors = DEFAULT_THEME_COLORS
+) {
   if (!props) return {};
   const out: Pick<ChartElementFormat, "textOutline" | "textEffects"> = {};
-  const line = child(props, "ln", "solidFill", "srgbClr")?.attrs.val;
-  if (line) out.textOutline = `#${line.toUpperCase()}`;
-  const effects = readEffects(props);
+  const line = colorIn(child(props, "ln", "solidFill"), theme)?.color;
+  if (line) out.textOutline = line;
+  const effects = readEffects(props, theme);
   if (effects) out.textEffects = effects;
   return out;
 }

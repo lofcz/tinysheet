@@ -106,7 +106,7 @@ export function readChartUserShapes(
       w: round(Math.max(0, num(to, "x") - x)),
       h: round(Math.max(0, num(to, "y") - y)),
     };
-    const effects = readEffects(child(node, "spPr"));
+    const effects = readEffects(child(node, "spPr"), theme);
     if (effects) {
       s.effects = effects;
       delete s.shadow;

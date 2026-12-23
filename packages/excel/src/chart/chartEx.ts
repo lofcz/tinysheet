@@ -16,6 +16,7 @@ import {
   ChartType,
   resolveChartModel,
 } from "@lofcz/tinysheet-core";
+import { colorIn, DEFAULT_THEME_COLORS } from "../shapes/color";
 import { hex, NS_A, NS_R, SheetsCtx, solidFill } from "./chartXml";
 import type { ImportChartOptions, ImportedChart } from "./importXlsx";
 import { BlankBudget, blankBudget, pointIndex, pointList } from "./pointList";
@@ -276,11 +277,6 @@ function num(v: string | undefined) {
   return Number.isFinite(n) ? n : undefined;
 }
 
-function colorOfSpPr(spPr: XmlNode | undefined) {
-  const srgb = find(spPr, "srgbClr")?.attrs.val;
-  return srgb ? `#${srgb.toUpperCase()}` : undefined;
-}
-
 /** Parse a chartex part; null for layouts TinySheet cannot draw. */
 export function importChartExXml(
   xml: string,
@@ -336,7 +332,10 @@ export function importChartExXml(
   } else if (nameCached != null) series.name = nameCached;
   if (nameCached) cache.name = nameCached;
   if (Object.keys(cache).length) series.cache = cache;
-  const color = colorOfSpPr(child(first, "spPr"));
+  const color = colorIn(
+    child(first, "spPr", "solidFill"),
+    opts.theme ?? DEFAULT_THEME_COLORS
+  )?.color;
   if (color && type !== "waterfall") series.color = color;
 
   const out: ImportedChart = { type, series: [series] };
