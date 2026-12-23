@@ -23,6 +23,7 @@ import type {
 } from "@lofcz/tinysheet-core";
 import { child, children, find, findAll, parseXml, val, XmlNode } from "./xml";
 import { readEffects, readTextDecor } from "./effectsXml";
+import { BlankBudget, blankBudget, pointIndex, pointList } from "./pointList";
 
 export type ImportedChart = Omit<
   Chart,
@@ -110,17 +111,19 @@ function richText(node: XmlNode | undefined): string {
     .trim();
 }
 
-function cachePoints(cache: XmlNode | undefined): string[] {
+function cachePoints(
+  cache: XmlNode | undefined,
+  blanks: BlankBudget
+): string[] {
   if (!cache) return [];
   const count = parseInt(val(cache, "ptCount") ?? "", 10);
-  const out: string[] = [];
+  const points: { index: number; value: string }[] = [];
   children(cache, "pt").forEach((pt, i) => {
-    const idx = parseInt(pt.attrs.idx ?? String(i), 10);
-    out[Number.isFinite(idx) ? idx : i] = child(pt, "v")?.text ?? "";
+    const index = pt.attrs.idx == null ? i : pointIndex(pt.attrs.idx);
+    if (index != null)
+      points.push({ index, value: child(pt, "v")?.text ?? "" });
   });
-  const n = Number.isFinite(count) ? Math.max(count, out.length) : out.length;
-  for (let i = 0; i < n; i += 1) if (out[i] == null) out[i] = "";
-  return out;
+  return pointList(points, Number.isFinite(count) ? count : 0, blanks);
 }
 
 type DataSource = {
@@ -131,7 +134,10 @@ type DataSource = {
 };
 
 /** `c:cat` / `c:val` / `c:xVal` / `c:yVal` / `c:bubbleSize` data source. */
-function dataSource(node: XmlNode | undefined): DataSource | undefined {
+function dataSource(
+  node: XmlNode | undefined,
+  blanks: BlankBudget
+): DataSource | undefined {
   if (!node) return undefined;
   const ref = child(node, "numRef") ?? child(node, "strRef");
   if (ref) {
@@ -139,7 +145,7 @@ function dataSource(node: XmlNode | undefined): DataSource | undefined {
     const full = find(child(ref, "extLst"), "sqref")?.text.trim();
     return {
       ref: child(ref, "f")?.text.trim(),
-      cache: cachePoints(cache),
+      cache: cachePoints(cache, blanks),
       ...(full ? { fullRef: full } : {}),
     };
   }
@@ -147,10 +153,13 @@ function dataSource(node: XmlNode | undefined): DataSource | undefined {
   if (multi) {
     // Multi-level categories: keep the innermost level's labels.
     const lvl = find(multi, "lvl");
-    return { ref: child(multi, "f")?.text.trim(), cache: cachePoints(lvl) };
+    return {
+      ref: child(multi, "f")?.text.trim(),
+      cache: cachePoints(lvl, blanks),
+    };
   }
   const lit = child(node, "numLit") ?? child(node, "strLit");
-  if (lit) return { cache: cachePoints(lit) };
+  if (lit) return { cache: cachePoints(lit, blanks) };
   return undefined;
 }
 
@@ -164,6 +173,8 @@ export type ImportChartOptions = {
   /** Resolve an A1 reference (`Sheet1!$A$1:$A$4`) to a range, or null. */
   resolveRange: (ref: string) => ChartRange | null;
 };
+
+type ReadOptions = ImportChartOptions & { blanks: BlankBudget };
 
 function numberVal(node: XmlNode | undefined, ...path: string[]) {
   const raw = val(node, ...path);
@@ -214,7 +225,7 @@ const ERR_TYPES: Record<string, ChartErrorBars["type"]> = {
 
 function readErrorBars(
   nodes: XmlNode[],
-  opts: ImportChartOptions
+  opts: ReadOptions
 ): ChartSeries["errorBars"] | undefined {
   // TinySheet draws Y error bars; scatter X bars are skipped.
   const node = nodes.find((n) => (val(n, "errDir") ?? "y") === "y");
@@ -229,7 +240,7 @@ function readErrorBars(
   if (value != null) out.value = value;
   if (type === "custom") {
     (["plus", "minus"] as const).forEach((side) => {
-      const src = dataSource(child(node, side));
+      const src = dataSource(child(node, side), opts.blanks);
       const range = src?.ref ? opts.resolveRange(src.ref) : null;
       if (range) out[side] = range;
     });
@@ -250,32 +261,39 @@ type ReadSeries = ChartSeries & {
   pointCount?: number;
 };
 
-/** Indices of the cells of `full` that `shown` (a union of parts) omits. */
+/**
+ * Indices of the cells of `full` that `shown` (a union of parts) omits.
+ * A series is one row or column; a block (no chart has one) omits nothing.
+ */
 function hiddenPoints(full: ChartRange, shown: ChartRange): number[] {
-  const inShown = (r: number, c: number) =>
-    [shown, ...(shown.areas ?? [])].some(
-      (a) =>
-        a.sheetId === full.sheetId &&
-        r >= a.row[0] &&
-        r <= a.row[1] &&
-        c >= a.column[0] &&
-        c <= a.column[1]
-    );
+  const vertical = full.column[0] === full.column[1];
+  if (!vertical && full.row[0] !== full.row[1]) return [];
+  const [start, end] = vertical ? full.row : full.column;
+  const parts: [number, number][] = [shown, ...(shown.areas ?? [])]
+    .filter((a) => {
+      const [line, across] = vertical
+        ? [full.column[0], a.column]
+        : [full.row[0], a.row];
+      return (
+        a.sheetId === full.sheetId && line >= across[0] && line <= across[1]
+      );
+    })
+    .map((a) => (vertical ? a.row : a.column))
+    .sort((a, b) => a[0] - b[0]);
   const out: number[] = [];
-  let i = 0;
-  for (let r = full.row[0]; r <= full.row[1]; r += 1) {
-    for (let c = full.column[0]; c <= full.column[1]; c += 1) {
-      if (!inShown(r, c)) out.push(i);
-      i += 1;
-    }
-  }
+  let next = start;
+  parts.forEach(([from, to]) => {
+    for (; next < from && next <= end; next += 1) out.push(next - start);
+    next = Math.max(next, to + 1);
+  });
+  for (; next <= end; next += 1) out.push(next - start);
   return out;
 }
 
 function readSeries(
   ser: XmlNode,
   type: ChartType,
-  opts: ImportChartOptions
+  opts: ReadOptions
 ): ReadSeries {
   const series: ReadSeries = { values: null };
   const tx = child(ser, "tx");
@@ -285,7 +303,9 @@ function readSeries(
       const f = child(strRef, "f")?.text.trim();
       const range = f ? opts.resolveRange(f) : null;
       if (range) series.nameRef = range;
-      const cached = cachePoints(child(strRef, "strCache")).join(" ");
+      const cached = cachePoints(child(strRef, "strCache"), opts.blanks).join(
+        " "
+      );
       if (cached) series.cache = { ...series.cache, name: cached };
       if (!range && cached) series.name = cached;
     } else {
@@ -319,13 +339,13 @@ function readSeries(
   const effects = readEffects(spPr);
   if (effects) series.effects = effects;
 
-  const points: string[] = [];
+  const points: { index: number; value: string }[] = [];
   const pointOutlines: Record<number, string | null> = {};
   children(ser, "dPt").forEach((dPt) => {
-    const idx = parseInt(val(dPt, "idx") ?? "", 10);
-    if (!Number.isFinite(idx)) return;
+    const idx = pointIndex(val(dPt, "idx"));
+    if (idx == null) return;
     const c = shapeColor(child(dPt, "spPr"), false);
-    if (c) points[idx] = c;
+    if (c) points.push({ index: idx, value: c });
     if (!lineLike) {
       const line = outlineOf(child(dPt, "spPr"));
       if (line !== undefined && line !== series.outline) {
@@ -335,7 +355,7 @@ function readSeries(
   });
   if (Object.keys(pointOutlines).length) series.pointOutlines = pointOutlines;
   if (points.length) {
-    series.pointColors = Array.from(points, (p) => p ?? "");
+    series.pointColors = pointList(points, 0, opts.blanks);
   }
 
   // labels on one point only (Quick Layout 6: the last category)
@@ -365,8 +385,11 @@ function readSeries(
   const errorBars = readErrorBars(children(ser, "errBars"), opts);
   if (errorBars) series.errorBars = errorBars;
 
-  const cat = dataSource(child(ser, "cat") ?? child(ser, "xVal"));
-  const values = dataSource(child(ser, "val") ?? child(ser, "yVal"));
+  const cat = dataSource(child(ser, "cat") ?? child(ser, "xVal"), opts.blanks);
+  const values = dataSource(
+    child(ser, "val") ?? child(ser, "yVal"),
+    opts.blanks
+  );
   // a reference cut by the Chart Filters: the whole range, and the points
   // left out become hidden categories
   const whole = (src: DataSource) =>
@@ -384,12 +407,15 @@ function readSeries(
     series.values = full ?? shown;
     if (full && shown) {
       const hidden = hiddenPoints(full, shown);
-      if (hidden.length) series.hiddenPoints = hidden;
+      if (hidden.length && hidden.length <= opts.blanks.left) {
+        opts.blanks.left -= hidden.length;
+        series.hiddenPoints = hidden;
+      }
     }
     if (values.cache.length && !full)
       series.cache = { ...series.cache, values: values.cache.map(toNumber) };
   }
-  const sizes = dataSource(child(ser, "bubbleSize"));
+  const sizes = dataSource(child(ser, "bubbleSize"), opts.blanks);
   if (sizes) {
     const range =
       whole(sizes) ?? (sizes.ref ? opts.resolveRange(sizes.ref) : null);
@@ -488,8 +514,9 @@ function anyLabelShown(dLbls: XmlNode | undefined) {
 /** Parse chart XML; null when the chart type is not supported. */
 export function importChartXml(
   xml: string,
-  opts: ImportChartOptions
+  options: ImportChartOptions
 ): ImportedChart | null {
+  const opts: ReadOptions = { ...options, blanks: blankBudget() };
   const root = parseXml(xml);
   const chart = find(root, "chart");
   const plot = child(chart, "plotArea");
@@ -652,7 +679,7 @@ export function importChartXml(
   let title = richText(child(titleNode, "tx"));
   if (!title && titleNode) {
     const ref = child(titleNode, "tx", "strRef");
-    title = cachePoints(child(ref, "strCache")).join(" ");
+    title = cachePoints(child(ref, "strCache"), opts.blanks).join(" ");
   }
   if (
     !title &&

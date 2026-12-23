@@ -18,6 +18,7 @@ import {
 } from "@lofcz/tinysheet-core";
 import { hex, NS_A, NS_R, SheetsCtx, solidFill } from "./chartXml";
 import type { ImportChartOptions, ImportedChart } from "./importXlsx";
+import { BlankBudget, blankBudget, pointIndex, pointList } from "./pointList";
 import {
   child,
   children,
@@ -257,18 +258,16 @@ function textOf(node: XmlNode | undefined) {
     .trim();
 }
 
-function levelPoints(dim: XmlNode | undefined): string[] {
+function levelPoints(dim: XmlNode | undefined, blanks: BlankBudget): string[] {
   const lvl = child(dim, "lvl");
   if (!lvl) return [];
   const n = parseInt(lvl.attrs.ptCount ?? "", 10);
-  const out: string[] = [];
+  const points: { index: number; value: string }[] = [];
   children(lvl, "pt").forEach((pt, i) => {
-    const idx = parseInt(pt.attrs.idx ?? String(i), 10);
-    out[Number.isFinite(idx) ? idx : i] = pt.text;
+    const index = pt.attrs.idx == null ? i : pointIndex(pt.attrs.idx);
+    if (index != null) points.push({ index, value: pt.text });
   });
-  const len = Number.isFinite(n) ? Math.max(n, out.length) : out.length;
-  for (let i = 0; i < len; i += 1) if (out[i] == null) out[i] = "";
-  return out;
+  return pointList(points, Number.isFinite(n) ? n : 0, blanks);
 }
 
 function num(v: string | undefined) {
@@ -313,17 +312,18 @@ export function importChartExXml(
     (d) => (d.attrs.type ?? "val") === "val"
   );
 
+  const blanks = blankBudget();
   const series: ChartSeries = { values: null };
   const valRef = child(valDim, "f")?.text.trim();
   series.values = valRef ? opts.resolveRange(valRef) : null;
-  const cachedValues = levelPoints(valDim).map((v) => num(v) ?? null);
+  const cachedValues = levelPoints(valDim, blanks).map((v) => num(v) ?? null);
   const cache: NonNullable<ChartSeries["cache"]> = {};
   if (cachedValues.length) cache.values = cachedValues;
   if (catDim) {
     const catRef = child(catDim, "f")?.text.trim();
     const range = catRef ? opts.resolveRange(catRef) : null;
     if (range) series.categories = range;
-    const cats = levelPoints(catDim);
+    const cats = levelPoints(catDim, blanks);
     if (cats.length) cache.categories = cats;
   }
   const txNode = child(first, "tx", "txData");
