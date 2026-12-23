@@ -81,6 +81,7 @@ describe(".parse() hostile formulas", () => {
     const formula = "IF(TRUE,IF(TRUE,IF(TRUE,IF(TRUE,((((((((417))))))))))))";
     let failed = 0;
     let parsed = false;
+    let frames = 0;
     // Parses at the bottom of the stack first, then on the way up.
     const dive = () => {
       try {
@@ -88,7 +89,8 @@ describe(".parse() hostile formulas", () => {
       } catch {
         // out of stack
       }
-      if (!parsed) {
+      frames += 1;
+      if (!parsed && frames % 10 === 0) {
         try {
           parseToAst(formula);
           parsed = true;

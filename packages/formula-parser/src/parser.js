@@ -57,6 +57,8 @@ class Parser extends Emitter {
       getOptions: () => this.options,
     };
     this.variables = Object.create(null);
+    // Upper-case name -> name as set, for the case-insensitive lookup.
+    this.variableNames = Object.create(null);
     this.functions = Object.create(null);
     this.options = Object.create(null);
     this.parseDepth = 0;
@@ -128,6 +130,7 @@ class Parser extends Emitter {
    */
   setVariable(name, value) {
     this.variables[name] = value;
+    this.variableNames[String(name).toUpperCase()] = name;
 
     return this;
   }
@@ -150,7 +153,7 @@ class Parser extends Emitter {
    * @private
    */
   _callVariable(name) {
-    let value = this.getVariable(name);
+    let value = this._findVariable(name);
 
     this.emit("callVariable", name, (newValue) => {
       if (newValue !== void 0) {
@@ -173,13 +176,25 @@ class Parser extends Emitter {
    * @private
    */
   _getLambdaVariable(name) {
-    let value = this.variables[name];
-
-    if (value === void 0) {
-      value = this.variables[name.toUpperCase()];
-    }
+    const value = this._findVariable(name);
 
     return isLambda(value) ? value : void 0;
+  }
+
+  /**
+   * Value of a variable as a formula reads it: names are case-insensitive
+   * (`true` is TRUE), a variable of exactly this spelling comes first.
+   *
+   * @param {String} name
+   * @returns {*}
+   * @private
+   */
+  _findVariable(name) {
+    const value = this.getVariable(name);
+
+    return value === void 0
+      ? this.getVariable(this.variableNames[String(name).toUpperCase()])
+      : value;
   }
 
   /**

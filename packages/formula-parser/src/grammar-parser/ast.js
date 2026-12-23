@@ -8,7 +8,7 @@
  *   name {name, key}          cell {image, key, rect} range {start, end, rect}
  *   wholeRange {kind, sheetName, start, startAbsolute, end, endAbsolute, rect}
  *   refError                  negate {value}          plus {value}
- *   percent {value}           binary {op, left, right}
+ *   percent {value}           binary {op, left, right, [grouped]}
  *   call {name, key, args}    invoke {callee, args}
  *   intersect {left, right}   implicit {value}
  *   union {items}             rangeRef {left, right}
@@ -67,6 +67,16 @@ export function error(image) {
 
 export function binary(op, left, right) {
   return { type: "binary", op, left, right };
+}
+
+/**
+ * An expression in parentheses. Only a sum is marked: at the end of a formula
+ * Excel computes `=(a-b)` differently from `=a-b` (see excel-operators.js).
+ */
+export function group(node) {
+  return node.type === "binary" && (node.op === "+" || node.op === "-")
+    ? { ...node, grouped: true }
+    : node;
 }
 
 export function unary(op, value) {

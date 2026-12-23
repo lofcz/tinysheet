@@ -54,7 +54,8 @@ describe(".parse() numeric model", () => {
     it("cancels sums to zero at the noise level", () => {
       expect(value("0.1+0.2-0.3")).toBe(0);
       expect(value("1-0.9-0.1")).toBe(0);
-      expect(value("(0.1+0.2-0.3)*1E+20")).toBe(0);
+      // Only the sum that ends the formula, as in Excel.
+      expect(value("(0.1+0.2-0.3)*1E+20")).toBeCloseTo(5551.115, 3);
       expect(value("1E-20-0")).toBe(1e-20);
       expect(value("1E+15+1-1E+15")).toBe(1);
     });

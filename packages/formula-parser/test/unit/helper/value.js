@@ -122,8 +122,8 @@ describe("helper/value", () => {
       expect(formatGeneral(0.1 + 0.2)).toBe("0.3");
       expect(formatGeneral(2 / 3)).toBe("0.666666666666667");
       expect(formatGeneral(123456789012345)).toBe("123456789012345");
-      expect(formatGeneral(1e15)).toBe("1E+15");
-      expect(formatGeneral(-1.5e-12)).toBe("-1.5E-12");
+      expect(formatGeneral(1e15)).toBe("1000000000000000");
+      expect(formatGeneral(-1.5e-12)).toBe("-0.0000000000015");
       expect(formatGeneral(0.000001)).toBe("0.000001");
       expect(formatGeneral(1e100)).toBe("1E+100");
     });

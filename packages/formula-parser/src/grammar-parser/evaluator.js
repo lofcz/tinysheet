@@ -45,6 +45,7 @@ import CUSTOM_FUNCTIONS from "../functions";
 import SUPPORTED_FORMULAS from "../supported-formulas";
 import {
   binaryOperation,
+  finalSum,
   negate,
   percent,
 } from "../evaluate-by-operator/excel-operators";
@@ -373,6 +374,17 @@ export default class Evaluator {
     this.depth = 0;
     this.lambdaCalls = 0;
     try {
+      if (
+        node.type === "binary" &&
+        !node.grouped &&
+        (node.op === "+" || node.op === "-")
+      ) {
+        const left = this.evaluate(node.left, null);
+
+        return normalizeResult(
+          finalSum(node.op, left, this.evaluate(node.right, null))
+        );
+      }
       const value = this.evaluateAny(node, null, false);
 
       return normalizeResult(value === OMITTED ? 0 : this.deref(value));

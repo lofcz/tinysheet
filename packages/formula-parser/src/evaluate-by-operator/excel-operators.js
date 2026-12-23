@@ -8,13 +8,21 @@
  * - Errors win: the left operand's error is returned before the right one's.
  * - Arrays are lifted element-wise with Excel broadcasting; errors inside
  *   arrays stay per element.
- * - Numbers: overflow (Infinity/NaN) is #NUM!, division by zero (or blank)
- *   is #DIV/0!, and a sum or difference that cancels to rounding noise is 0.
+ * - Numbers: overflow (Infinity/NaN) is #NUM!, division by zero, a blank or
+ *   a subnormal number is #DIV/0!, and a sum or difference that is the last
+ *   operation of a formula and cancels to rounding noise is 0.
  *
  * The legacy operator modules in ./operator stay registered for
  * `evaluateByOperator` (and the callFunction fallback) unchanged.
  */
-import { compare, fail, toNumber, toText, toErrorValue } from "../helper/value";
+import {
+  MIN_NORMAL,
+  compare,
+  fail,
+  toNumber,
+  toText,
+  toErrorValue,
+} from "../helper/value";
 import { broadcast, broadcast2 } from "../helper/array";
 
 function checkNumber(result) {
@@ -25,29 +33,27 @@ function checkNumber(result) {
   return result;
 }
 
-// A sum that cancels down to the rounding noise of its operands is zero
-// (0.1+0.2-0.3 → 0, not 5.55E-17): within 4 ulps of the larger operand.
-const CANCELLATION = 2 ** -50;
+const bits = new DataView(new ArrayBuffer(8));
 
-function snap(result, x, y) {
-  return result !== 0 &&
-    Math.abs(result) < Math.max(Math.abs(x), Math.abs(y)) * CANCELLATION
-    ? 0
-    : result;
+function exponentOf(number) {
+  bits.setFloat64(0, number);
+
+  return (bits.getUint16(0) >>> 4) & 0x7ff;
+}
+
+// The sum that ends a formula is zero when it is less than 8 steps (units in
+// the last place) of its left operand: =0.1+0.2-0.3 is 0. Inside a formula
+// the difference stays: =(0.1+0.2-0.3) and =1*(0.1+0.2-0.3) are 5.55E-17.
+function cancel(result, left) {
+  return exponentOf(left) - exponentOf(result) >= 50 ? 0 : result;
 }
 
 function add(a, b) {
-  const x = toNumber(a);
-  const y = toNumber(b);
-
-  return checkNumber(snap(x + y, x, y));
+  return checkNumber(toNumber(a) + toNumber(b));
 }
 
 function subtract(a, b) {
-  const x = toNumber(a);
-  const y = toNumber(b);
-
-  return checkNumber(snap(x - y, x, y));
+  return checkNumber(toNumber(a) - toNumber(b));
 }
 
 function multiply(a, b) {
@@ -58,7 +64,7 @@ function divide(a, b) {
   const x = toNumber(a);
   const y = toNumber(b);
 
-  if (y === 0) {
+  if (Math.abs(y) < MIN_NORMAL) {
     fail("DIV/0");
   }
 
@@ -69,12 +75,19 @@ function power(a, b) {
   const x = toNumber(a);
   const y = toNumber(b);
 
-  if (x === 0) {
-    if (y === 0) {
-      fail("NUM");
-    }
-    if (y < 0) {
-      fail("DIV/0");
+  if (x === 0 && y === 0) {
+    fail("NUM");
+  }
+  // x^-n is 1/x^n: #DIV/0! when x^n is 0 or as good as 0.
+  if (y < 0 && Math.pow(Math.abs(x), -y) < MIN_NORMAL) {
+    fail("DIV/0");
+  }
+  // An odd root of a negative number is real: (-8)^(1/3) = -2.
+  if (x < 0 && !Number.isInteger(y)) {
+    const degree = Math.round(1 / y);
+
+    if (degree % 2 !== 0 && 1 / degree === y) {
+      return checkNumber(-Math.pow(-x, y));
     }
   }
 
@@ -121,12 +134,8 @@ function safe(fn) {
   };
 }
 
-const LIFTED_OPERATORS = Object.create(null);
-
-Object.keys(SCALAR_OPERATORS).forEach((op) => {
-  const fn = SCALAR_OPERATORS[op];
-
-  LIFTED_OPERATORS[op] = (a, b) => {
+function lift(fn) {
+  return (a, b) => {
     try {
       checkErrors(a, b);
 
@@ -135,7 +144,18 @@ Object.keys(SCALAR_OPERATORS).forEach((op) => {
       return toErrorValue(ex);
     }
   };
+}
+
+const LIFTED_OPERATORS = Object.create(null);
+
+Object.keys(SCALAR_OPERATORS).forEach((op) => {
+  LIFTED_OPERATORS[op] = lift(SCALAR_OPERATORS[op]);
 });
+
+const FINAL_OPERATORS = {
+  "+": (a, b) => cancel(add(a, b), toNumber(a)),
+  "-": (a, b) => cancel(subtract(a, b), toNumber(a)),
+};
 
 /**
  * Evaluate a binary operator with Excel semantics.
@@ -153,6 +173,26 @@ export function binaryOperation(op, a, b) {
   }
   if (Array.isArray(a) || Array.isArray(b)) {
     return broadcast2(a, b, LIFTED_OPERATORS[op]);
+  }
+  checkErrors(a, b);
+
+  return fn(a, b);
+}
+
+/**
+ * Evaluate `+` or `-` as the last operation of a formula, where a result
+ * within the rounding noise of the left operand is 0.
+ *
+ * @param {String} op "+" or "-".
+ * @param {*} a Left operand (scalar or 2D array).
+ * @param {*} b Right operand (scalar or 2D array).
+ * @returns {*}
+ */
+export function finalSum(op, a, b) {
+  const fn = FINAL_OPERATORS[op];
+
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return broadcast2(a, b, lift(fn));
   }
   checkErrors(a, b);
 

@@ -11,6 +11,9 @@
  */
 import formulajs from "../formulajs";
 import errorParser from "../error";
+import { dateToSerial, parseDateTimeText } from "../functions/math-stats";
+
+export { dateToSerial };
 
 const ERROR_CODES = [
   "#NULL!",
@@ -135,102 +138,16 @@ export function isBlank(value) {
   return value === null || value === void 0;
 }
 
-const MS_PER_DAY = 86400000;
-const EXCEL_EPOCH = Date.UTC(1899, 11, 30);
-
-/**
- * Excel serial number of a JS Date (local calendar components).
- *
- * @param {Date} date
- * @returns {Number}
- */
-export function dateToSerial(date) {
-  const utc = Date.UTC(
-    date.getFullYear(),
-    date.getMonth(),
-    date.getDate(),
-    date.getHours(),
-    date.getMinutes(),
-    date.getSeconds(),
-    date.getMilliseconds()
-  );
-
-  return (utc - EXCEL_EPOCH) / MS_PER_DAY;
-}
-
-function serialFromParts(year, month, day) {
-  if (month < 1 || month > 12 || day < 1) {
-    return null;
-  }
-  const utc = Date.UTC(year, month - 1, day);
-  const check = new Date(utc);
-
-  if (check.getUTCDate() !== day) {
-    return null;
-  }
-
-  return (utc - EXCEL_EPOCH) / MS_PER_DAY;
-}
+// The smallest number with full precision; below it Excel sees a 0.
+export const MIN_NORMAL = 2 ** -1022;
 
 const NUMBER_RE =
-  /^([+-])?(\$)?(\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)(?:[eE]([+-]?\d+))?(%)?$/;
-const TIME_RE =
-  /^(\d{1,2}):(\d{1,2})(?::(\d{1,2}(?:\.\d+)?))?\s*([AaPp][Mm])?$/;
-const ISO_DATE_RE = /^(\d{4})-(\d{1,2})-(\d{1,2})$/;
-const US_DATE_RE = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/;
-
-function parseTime(text) {
-  const match = TIME_RE.exec(text);
-
-  if (!match) {
-    return null;
-  }
-  let hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  const seconds = match[3] ? Number(match[3]) : 0;
-  const meridiem = match[4] ? match[4].toUpperCase() : null;
-
-  if (minutes > 59 || seconds >= 60) {
-    return null;
-  }
-  if (meridiem) {
-    if (hours < 1 || hours > 12) {
-      return null;
-    }
-    hours = (hours % 12) + (meridiem === "PM" ? 12 : 0);
-  }
-
-  return (hours * 3600 + minutes * 60 + seconds) / 86400;
-}
-
-function parseDate(text) {
-  let match = ISO_DATE_RE.exec(text);
-
-  if (match) {
-    return serialFromParts(
-      Number(match[1]),
-      Number(match[2]),
-      Number(match[3])
-    );
-  }
-  match = US_DATE_RE.exec(text);
-  if (match) {
-    let year = Number(match[3]);
-
-    if (match[3].length === 2) {
-      year += year < 30 ? 2000 : 1900;
-    }
-
-    return serialFromParts(year, Number(match[1]), Number(match[2]));
-  }
-
-  return null;
-}
+  /^([+-])?(\$)?([+-])?(\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)([eE][+-]?\d+)?\s*(%)?$/;
 
 /**
  * Parse text the way Excel coerces it to a number in arithmetic:
  * "12", " 1,234.5 ", "1e3", "50%", "$10", "(5)", "2024-01-31", "1/31/2024",
- * "12:30", "1:30 PM", "2024-01-31 06:00".
+ * "31-Jan-2024", "12:30", "1:30 PM", "2024-01-31 06:00".
  *
  * @param {String} text
  * @returns {Number|null} Returns null when the text is not numeric.
@@ -250,52 +167,33 @@ export function parseNumericText(text) {
   const match = NUMBER_RE.exec(str);
 
   if (match) {
-    let number = Number(match[3].replace(/,/g, ""));
+    const [, before, currency, after, digits, exponent, percentSign] = match;
+    const sign = before || after;
 
-    if (match[4]) {
-      number *= Math.pow(10, Number(match[4]));
+    // One sign, before or after the currency: -$5, $-5.
+    if ((before && after) || (after && !currency) || (negate && sign)) {
+      return null;
     }
-    if (match[5]) {
-      number /= 100;
-    }
-    if (match[1] === "-") {
-      number = -number;
-    }
-    if (negate) {
-      if (match[1]) {
-        return null;
-      }
-      number = -number;
+    const size =
+      Number(digits.replace(/,/g, "") + (exponent || "")) /
+      (percentSign ? 100 : 1);
+
+    if (!isFinite(size)) {
+      return null;
     }
 
-    return isFinite(number) ? number : null;
+    return negate || sign === "-" ? -size : size;
   }
   if (negate) {
     return null;
   }
-
-  const time = parseTime(str);
-
-  if (time !== null) {
-    return time;
+  if (/\d[ap]m?$/i.test(str)) {
+    // Excel wants AM/PM apart from the digits: "6:00PM" is text.
+    return null;
   }
-  const date = parseDate(str);
+  const serial = parseDateTimeText(str);
 
-  if (date !== null) {
-    return date;
-  }
-  const space = str.indexOf(" ");
-
-  if (space > 0) {
-    const datePart = parseDate(str.slice(0, space));
-    const timePart = parseTime(str.slice(space + 1).trim());
-
-    if (datePart !== null && timePart !== null) {
-      return datePart + timePart;
-    }
-  }
-
-  return null;
+  return serial === void 0 ? null : serial;
 }
 
 /**
@@ -344,36 +242,53 @@ export function toNumber(value) {
   return fail("VALUE");
 }
 
+const MAX_PLAIN_LENGTH = 20;
+
 /**
- * Format a number the way Excel's General format renders it as text
- * (15 significant digits, scientific notation for very large/small values).
+ * The text Excel makes of a number in a formula (=A1&""): 15 significant
+ * digits in plain decimal form, or in scientific form when the plain one,
+ * without its sign, is longer than 20 characters. This is not the General
+ * format of a cell, which also depends on the column width.
  *
  * @param {Number} number
  * @returns {String}
  */
 export function formatGeneral(number) {
-  if (number === 0) {
-    return "0";
-  }
   if (!isFinite(number)) {
     fail("NUM");
   }
-  const rounded = Number(number.toPrecision(15));
-  const exponent = Number(rounded.toExponential().split("e")[1]);
+  const size = Math.abs(number);
 
-  if (exponent >= 15 || exponent <= -10) {
-    const [mantissa, exp] = rounded.toExponential(14).split("e");
-    const trimmed = mantissa.replace(/\.?0+$/, "");
-    const expNumber = Number(exp);
-    const expAbs = Math.abs(expNumber);
-
-    return `${trimmed}E${expNumber < 0 ? "-" : "+"}${
-      expAbs < 10 ? "0" : ""
-    }${expAbs}`;
+  if (size < MIN_NORMAL) {
+    return "0";
   }
-  const text = rounded.toFixed(Math.max(0, 14 - exponent));
+  const sign = number < 0 ? "-" : "";
+  let [mantissa, power] = size.toExponential(14).split("e");
+  const exponent = Number(power);
+  let digits = mantissa.replace(".", "").replace(/0+$/, "");
+  const plainLength =
+    exponent < 0 ? 1 - exponent + digits.length : exponent + 1;
 
-  return text.indexOf(".") === -1 ? text : text.replace(/\.?0+$/, "");
+  if (plainLength > MAX_PLAIN_LENGTH) {
+    if (Math.abs(exponent) >= 99) {
+      // The exponent takes the place of a digit.
+      [mantissa] = size.toExponential(13).split("e");
+      digits = mantissa.replace(".", "").replace(/0+$/, "");
+    }
+    power = String(Math.abs(exponent)).padStart(2, "0");
+
+    return `${sign}${digits[0]}${digits.length > 1 ? "." : ""}${digits.slice(
+      1
+    )}E${exponent < 0 ? "-" : "+"}${power}`;
+  }
+  if (exponent < 0) {
+    return `${sign}0.${"0".repeat(-exponent - 1)}${digits}`;
+  }
+  const whole = exponent + 1;
+
+  return digits.length > whole
+    ? `${sign}${digits.slice(0, whole)}.${digits.slice(whole)}`
+    : sign + digits.padEnd(whole, "0");
 }
 
 function significantDigits(text) {
@@ -521,6 +436,12 @@ function roundSignificant(number) {
 }
 
 function compareNumbers(a, b) {
+  if (Math.abs(a) < MIN_NORMAL) {
+    a = 0;
+  }
+  if (Math.abs(b) < MIN_NORMAL) {
+    b = 0;
+  }
   if (a === b) {
     return 0;
   }

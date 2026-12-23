@@ -232,7 +232,7 @@ class FormulaParser extends EmbeddedActionsParser {
             $.CONSUME(RParen);
 
             return $.ACTION(() =>
-              items.length === 1 ? items[0] : ast.union(items)
+              items.length === 1 ? ast.group(items[0]) : ast.union(items)
             );
           },
         },

@@ -33,7 +33,7 @@ export default function error(type) {
 
   type = (type + "").replace(/#|!|\?/g, "");
 
-  if (errors[type]) {
+  if (Object.prototype.hasOwnProperty.call(errors, type)) {
     result = errors[type];
   }
 
