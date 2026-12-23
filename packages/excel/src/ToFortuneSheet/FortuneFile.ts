@@ -16,6 +16,7 @@ import {
   calcChainFile,
   workbookRels,
 } from "../common/constant";
+import { MAX_COL } from "../common/formulaText";
 import { ReadXml, IStyleCollections, Element } from "./ReadXml";
 import { escapeCharacter, getXmlAttibute } from "../common/method";
 import {
@@ -39,6 +40,7 @@ import {
 } from "../common/definedNames";
 import { FortuneSheetCelldata } from "./FortuneCell";
 import type { ScannedElement } from "./xmlScan";
+import { sourceRangeLookup } from "../parse/sourceRanges";
 import { indexSharedStrings } from "@lofcz/ts-xlsx/xlsx";
 
 export class FortuneFile {
@@ -712,20 +714,8 @@ export class FortuneFile {
 
       // https://github.com/ruilisi/fortune-sheet/issues/299
       // every cell of every merge -> its merge (anchors get rs/cs)
-      const merges = new Map();
-      if (sheet.config?.merge) {
-        for (const { r, c, rs, cs } of Object.values(sheet.config.merge)) {
-          // huge merges (whole rows/columns) are resolved per cell below
-          if (!(rs * cs <= 100000)) continue;
-          for (let i = r; i < r + rs; i++)
-            for (let j = c; j < c + cs; j++)
-              if (i !== r || j !== c) merges.set(i + "_" + j, { r, c });
-          merges.set(r + "_" + c, { r, c, rs, cs });
-        }
-      }
-      const bigMerges = Object.values(sheet.config?.merge ?? {}).filter(
-        (m) => !(m.rs * m.cs <= 100000)
-      );
+      const merges = Object.values(sheet.config?.merge ?? {});
+      const mergeAt = sourceRangeLookup(merges);
       const plain = (o: any) => Object.getPrototypeOf(o) === Object.prototype;
 
       if (sheet.celldata != null) {
@@ -742,37 +732,37 @@ export class FortuneFile {
               const { ...ct } = v.ct;
               v.ct = ct;
             }
-            let merge = merges.size ? merges.get(r + "_" + c) : undefined;
-            if (merge == null && bigMerges.length) {
-              const range = bigMerges.find(
-                (m) => r >= m.r && r < m.r + m.rs && c >= m.c && c < m.c + m.cs
-              );
-              if (range) {
-                merge =
-                  range.r === r && range.c === c
-                    ? { r, c, rs: range.rs, cs: range.cs }
-                    : { r: range.r, c: range.c };
-              }
-            }
+            const merge = mergeAt(r, c);
             if (merge != null) {
-              v.mc = { ...merge };
-              if (merge.r !== r || merge.c !== c) v = { mc: v.mc };
+              if (merge.r !== r || merge.c !== c)
+                v = { mc: { r: merge.r, c: merge.c } };
+              else v.mc = { r, c, rs: merge.rs, cs: merge.cs };
             }
           }
           sheetout.celldata[n++] = { r, c, v };
         }
         sheetout.celldata.length = n;
         // OOXML may omit empty covered cells. TinySheet still needs their merge
-        // ownership markers; the bounded merge map excludes enormous ranges.
-        if (merges.size) {
+        // ownership markers, except for enormous ranges (whole rows/columns)
+        // and once a sheet has got 200000 of them.
+        if (merges.length) {
           const present = new Set(
-            sheetout.celldata.map((cell: any) => `${cell.r}_${cell.c}`)
+            sheetout.celldata.map((cell: any) => cell.r * MAX_COL + cell.c)
           );
-          merges.forEach((merge, key) => {
-            if (present.has(key)) return;
-            const [r, c] = key.split("_").map(Number);
-            sheetout.celldata.push({ r, c, v: { mc: { ...merge } } });
-          });
+          let left = 200000;
+          for (const { r, c, rs, cs } of merges) {
+            if (!(rs * cs <= Math.min(100000, left))) continue;
+            left -= rs * cs;
+            for (let i = r; i < r + rs; i++) {
+              for (let j = c; j < c + cs; j++) {
+                const key = i * MAX_COL + j;
+                if (present.has(key)) continue;
+                present.add(key);
+                const mc = i === r && j === c ? { r, c, rs, cs } : { r, c };
+                sheetout.celldata.push({ r: i, c: j, v: { mc } });
+              }
+            }
+          }
         }
       }
 

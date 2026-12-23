@@ -1,4 +1,4 @@
-import { cellAddress } from "./formulaText";
+import { cellAddress, MAX_COL, MAX_ROW } from "./formulaText";
 import { columeHeader_word, columeHeader_word_index } from "./constant";
 import { IfortuneSheetSelection } from "../ToFortuneSheet/IFortune";
 import { IattributeList, stringToNum } from "./ICommon";
@@ -81,9 +81,7 @@ export function getcellrange(
     // if (isNaN(row[1])) {
     //     row[1] = sheetdata.length - 1;
     // }
-    if (row[0] > row[1]) {
-      return null;
-    }
+    if (row[0] > row[1]) row.reverse();
     col[0] = ABCatNum(rangetxtArray[0].replace(/[^A-Za-z]/g, ""));
     col[1] = ABCatNum(rangetxtArray[1].replace(/[^A-Za-z]/g, ""));
     // if (isNaN(col[0])) {
@@ -92,9 +90,7 @@ export function getcellrange(
     // if (isNaN(col[1])) {
     //     col[1] = sheetdata[0].length - 1;
     // }
-    if (col[0] > col[1]) {
-      return null;
-    }
+    if (col[0] > col[1]) col.reverse();
 
     return {
       row: row,
@@ -213,7 +209,7 @@ export function getXmlAttibute(dom: IattributeList, attr: string, d: string) {
  */
 export function getColumnWidthPixel(columnWidth: number) {
   let pix = Math.round((columnWidth - 0.83) * 8 + 5);
-  return pix;
+  return Math.max(0, pix);
 }
 
 /**
@@ -228,6 +224,7 @@ export function getRowHeightPixel(rowHeight: number) {
 export function LightenDarkenColor(sixColor: string, tint: number) {
   let hex: string = sixColor.substring(sixColor.length - 6, sixColor.length);
   let rgbArray: number[] = hexToRgbArray("#" + hex);
+  if (rgbArray == null) return sixColor;
   let hslArray = rgbToHsl(rgbArray[0], rgbArray[1], rgbArray[2]);
   if (tint > 0) {
     hslArray[2] = hslArray[2] * (1.0 - tint) + tint;
@@ -277,7 +274,7 @@ function rgbToHex(rgb: string) {
 function hexToRgbArray(hex: string) {
   var sColor = hex?.toLowerCase();
 
-  var reg = /^#([0-9a-fA-f]{3}|[0-9a-fA-f]{6})$/;
+  var reg = /^#([0-9a-f]{3}|[0-9a-f]{6})$/;
 
   if (sColor && reg.test(sColor)) {
     if (sColor.length === 4) {
@@ -952,14 +949,20 @@ export function isContainMultiType(str: string): boolean {
  * Linear in the number of cells (duplicates are dropped with a set). When
  * the ranges cover more than `bounds.maxCells` cells (whole columns, say),
  * they are clipped to rows <= bounds.lastRow and columns <= bounds.lastCol
- * (0-based) first.
+ * (0-based) first. `bounds.budget` is what all calls sharing it may list:
+ * a range that no longer fits is clipped to A1:Z1000, then left out.
  *
  * @param {string} sqref - before sequence
  * @returns {string[]}
  */
 export function getMultiSequenceToNum(
   sqref: string,
-  bounds?: { lastRow: number; lastCol: number; maxCells?: number }
+  bounds?: {
+    lastRow: number;
+    lastCol: number;
+    maxCells?: number;
+    budget?: { cells: number };
+  }
 ): string[] {
   if (!sqref || sqref?.length <= 0) return [];
   const ranges: { r1: number; c1: number; r2: number; c2: number }[] = [];
@@ -977,26 +980,34 @@ export function getMultiSequenceToNum(
       const ca = ABCatNum(m1[1]);
       const cb = ABCatNum(m2[1]);
       if (![ra, rb, ca, cb].every((n) => Number.isFinite(n) && n >= 0)) return;
-      ranges.push({
+      const range = {
         r1: Math.min(ra, rb),
-        r2: Math.max(ra, rb),
+        r2: Math.min(Math.max(ra, rb), MAX_ROW - 1),
         c1: Math.min(ca, cb),
-        c2: Math.max(ca, cb),
-      });
+        c2: Math.min(Math.max(ca, cb), MAX_COL - 1),
+      };
+      if (range.r1 <= range.r2 && range.c1 <= range.c2) ranges.push(range);
     });
-  const total = ranges.reduce(
-    (n, x) => n + (x.r2 - x.r1 + 1) * (x.c2 - x.c1 + 1),
-    0
-  );
+  type Range = (typeof ranges)[number];
+  const cellsIn = (x: Range) => (x.r2 - x.r1 + 1) * (x.c2 - x.c1 + 1);
+  const clip = (x: Range, lastRow: number, lastCol: number) => {
+    x.r2 = Math.min(x.r2, Math.max(lastRow, x.r1));
+    x.c2 = Math.min(x.c2, Math.max(lastCol, x.c1));
+  };
+  const total = ranges.reduce((n, x) => n + cellsIn(x), 0);
   if (bounds && total > (bounds.maxCells ?? 10000)) {
-    ranges.forEach((x) => {
-      x.r2 = Math.min(x.r2, Math.max(bounds.lastRow, x.r1));
-      x.c2 = Math.min(x.c2, Math.max(bounds.lastCol, x.c1));
-    });
+    ranges.forEach((x) => clip(x, bounds.lastRow, bounds.lastCol));
   }
+  const budget = bounds?.budget;
   const seen = new Set<string>();
   const resArr: string[] = [];
-  ranges.forEach(({ r1, c1, r2, c2 }) => {
+  ranges.forEach((range) => {
+    if (budget) {
+      if (cellsIn(range) > budget.cells) clip(range, 999, 25);
+      if (cellsIn(range) > budget.cells) return;
+      budget.cells -= cellsIn(range);
+    }
+    const { r1, c1, r2, c2 } = range;
     // column-major, as before
     for (let c = c1; c <= c2; c++) {
       for (let r = r1; r <= r2; r++) {

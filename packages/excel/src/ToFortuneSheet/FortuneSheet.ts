@@ -22,7 +22,7 @@ import {
   IfortunesheetDataVerificationValue,
 } from "./IFortune";
 import { FortuneSheetCelldata, FortuneCellWorkbookInfo } from "./FortuneCell";
-import { shiftFormula } from "../common/formulaText";
+import { MAX_COL, MAX_ROW, shiftFormula } from "../common/formulaText";
 import { IattributeList } from "../common/ICommon";
 import {
   getXmlAttibute,
@@ -43,7 +43,6 @@ import {
   COMMON_TYPE2,
   DATA_VERIFICATION_MAP,
   DATA_VERIFICATION_TYPE2_MAP,
-  worksheetFilePath,
 } from "../common/constant";
 import { ReadXml, IStyleCollections, Element, getColor } from "./ReadXml";
 import {
@@ -58,6 +57,7 @@ import {
 } from "./FortuneBase";
 import { ImageList } from "./FortuneImage";
 import { scanElements, scanRows } from "./xmlScan";
+import { sourceRangeLookup } from "../parse/sourceRanges";
 import { readSheetConditionalFormats } from "./FortuneConditionFormat";
 import {
   FortuneChartSpec,
@@ -113,6 +113,16 @@ interface ShapeRenderItem {
   text: string;
   fontSize: number;
 }
+
+/** xsd:boolean is spelled 1 or true. */
+const isTrue = (value: string | null | undefined) =>
+  value == "1" || value == "true";
+
+/**
+ * How many cells the validations (and as many the links) of a sheet may set
+ * one by one: two full columns.
+ */
+const MAX_RANGE_CELLS = 2 * MAX_ROW;
 
 /** Excel's default column width for Calibri 11 (8.43 characters + padding). */
 const EXCEL_DEFAULT_COLUMN_WIDTH = 9.140625;
@@ -446,6 +456,13 @@ export class FortuneSheet extends FortuneSheetBase {
           continue;
         }
         let range = getcellrange(ref, this.sheetList, sheetId);
+        if (
+          range == null ||
+          !(range.row[0] >= 0 && range.row[1] < MAX_ROW) ||
+          !(range.column[0] >= 0 && range.column[1] < MAX_COL)
+        ) {
+          continue;
+        }
         let mergeValue = new FortuneSheetConfigMerge();
         mergeValue.r = range.row[0];
         mergeValue.c = range.column[0];
@@ -986,12 +1003,20 @@ export class FortuneSheet extends FortuneSheetBase {
   }
 
   private getAnchorMarker(marker: Element) {
+    const onSheet = (index: number, count: number) =>
+      Math.max(0, Math.min(index || 0, count - 1));
     return {
-      col: this.getXdrValue(marker.getInnerElements("xdr:col")) || 0,
+      col: onSheet(
+        this.getXdrValue(marker.getInnerElements("xdr:col")),
+        MAX_COL
+      ),
       colOff: getPxByEMUs(
         this.getXdrValue(marker.getInnerElements("xdr:colOff")) || 0
       ),
-      row: this.getXdrValue(marker.getInnerElements("xdr:row")) || 0,
+      row: onSheet(
+        this.getXdrValue(marker.getInnerElements("xdr:row")),
+        MAX_ROW
+      ),
       rowOff: getPxByEMUs(
         this.getXdrValue(marker.getInnerElements("xdr:rowOff")) || 0
       ),
@@ -1077,13 +1102,50 @@ export class FortuneSheet extends FortuneSheetBase {
       return Math.max(0, endOffset - startOffset);
     }
 
-    let distance = this.getAxisSize(startIndex, axis) - startOffset;
-    for (let i = startIndex + 1; i < endIndex; i++) {
-      distance += this.getAxisSize(i, axis);
-    }
-    distance += endOffset;
+    return Math.max(
+      0,
+      this.getAxisStart(endIndex, axis) +
+        endOffset -
+        this.getAxisStart(startIndex, axis) -
+        startOffset
+    );
+  }
 
-    return Math.max(0, distance);
+  /** Columns/rows with a size of their own and what they add up to. */
+  private axisSizes: Record<string, { indexes: number[]; extra: number[] }> =
+    {};
+
+  /** Distance (px) of a column/row from the start of the sheet. */
+  private getAxisStart(index: number, axis: string) {
+    const column = axis == "column";
+    const defaultSize = Math.round(
+      (column ? this.defaultColWidth : this.defaultRowHeight) + 1
+    );
+    let sizes = this.axisSizes[axis];
+    if (sizes == null) {
+      const { colhidden, rowhidden, columnlen, rowlen } = this.config;
+      const own = {
+        ...(column ? columnlen : rowlen),
+        ...(column ? colhidden : rowhidden),
+      };
+      const indexes = Object.keys(own)
+        .map(Number)
+        .sort((a, b) => a - b);
+      const extra = [0];
+      indexes.forEach((i, k) =>
+        extra.push(extra[k] + this.getAxisSize(i, axis) - defaultSize)
+      );
+      sizes = { indexes, extra };
+      this.axisSizes[axis] = sizes;
+    }
+    let from = 0;
+    let to = sizes.indexes.length;
+    while (from < to) {
+      const middle = (from + to) >> 1;
+      if (sizes.indexes[middle] < index) from = middle + 1;
+      else to = middle;
+    }
+    return index * defaultSize + sizes.extra[from];
   }
 
   private getAxisSize(index: number, axis: string) {
@@ -1781,18 +1843,15 @@ export class FortuneSheet extends FortuneSheetBase {
       return [];
     }
 
+    let { lastRow, lastCol } = this.rangeBounds();
+    let endRow = Math.min(range.row[1], lastRow);
+    let endCol = Math.min(range.column[1], lastCol);
     let cells: IfortuneSheetCelldata[] = [];
-    for (let r = range.row[0]; r <= range.row[1]; r++) {
-      for (let c = range.column[0]; c <= range.column[1]; c++) {
-        let found: IfortuneSheetCelldata = null;
-        for (let i = 0; i < this.celldata.length; i++) {
-          let cell = this.celldata[i];
-          if (cell.r == r && cell.c == c) {
-            found = cell;
-            break;
-          }
-        }
-        cells.push(found);
+    for (let r = range.row[0]; r <= endRow; r++) {
+      for (let c = range.column[0]; c <= endCol; c++) {
+        // no more points than a full column has
+        if (cells.length >= MAX_ROW) return cells;
+        cells.push(this.findCell(r, c) ?? null);
       }
     }
     return cells;
@@ -2052,6 +2111,7 @@ export class FortuneSheet extends FortuneSheetBase {
    * cached values and get `spillFrom` so recalculation owns them.
    */
   private applyArrayFormulas() {
+    const spills = [];
     for (const anchor of this.arrayFormulaCells) {
       const range = getcellrange(anchor._arrayRef);
       if (range == null) continue;
@@ -2060,19 +2120,21 @@ export class FortuneSheet extends FortuneSheetBase {
       if (!(rs >= 1 && cs >= 1) || (rs == 1 && cs == 1)) continue;
       if (anchor.v == null || typeof anchor.v !== "object") continue;
       (anchor.v as any).spill = { rs, cs };
-      if (this.workbookInfo.sourceBacked) continue;
-      for (let i = 0; i < rs; i++) {
-        for (let j = 0; j < cs; j++) {
-          if (i == 0 && j == 0) continue;
-          const cell = this.findCell(anchor.r + i, anchor.c + j);
-          if (cell == null) continue;
-          if (cell.v == null || typeof cell.v !== "object") {
-            cell.v = new FortuneSheetCelldataValue();
-          }
-          delete (cell.v as any).f;
-          (cell.v as any).spillFrom = { dr: i, dc: j };
-        }
+      spills.push({ r: anchor.r, c: anchor.c, rs, cs });
+    }
+    if (this.workbookInfo.sourceBacked || spills.length == 0) return;
+    const spillAt = sourceRangeLookup(spills);
+    for (const cell of this.celldata) {
+      const spill = spillAt(cell.r, cell.c);
+      if (spill == null || (spill.r == cell.r && spill.c == cell.c)) continue;
+      if (cell.v == null || typeof cell.v !== "object") {
+        cell.v = new FortuneSheetCelldataValue();
       }
+      delete (cell.v as any).f;
+      (cell.v as any).spillFrom = {
+        dr: cell.r - spill.r,
+        dc: cell.c - spill.c,
+      };
     }
   }
 
@@ -2124,7 +2186,19 @@ export class FortuneSheet extends FortuneSheetBase {
    */
   private generateConfigColumnLenAndHidden() {
     let cols = this.readXml.getElementsByTagName("cols/col", this.sheetFile);
-    for (let i = 0; i < cols.length; i++) {
+    // The ranges of <col> elements do not overlap in a valid file. Should
+    // they, the last one counts: each column is set once, from the end.
+    // free[m] leads to the next column at or after m that is not set yet.
+    const free = Array.from({ length: MAX_COL + 2 }, (_, m) => m);
+    const nextFree = (m: number) => {
+      let next = m;
+      while (free[next] !== next) {
+        free[next] = free[free[next]];
+        next = free[next];
+      }
+      return next;
+    };
+    for (let i = cols.length - 1; i >= 0; i--) {
       let col = cols[i],
         attrList = col.attributeList;
       let min = getXmlAttibute(attrList, "min", null);
@@ -2133,23 +2207,25 @@ export class FortuneSheet extends FortuneSheetBase {
       let hidden = getXmlAttibute(attrList, "hidden", null);
       let customWidth = getXmlAttibute(attrList, "customWidth", null);
 
-      if (min == null || max == null) {
+      if (min == null || max == null || !(parseInt(min) <= MAX_COL)) {
         continue;
       }
 
-      let minNum = parseInt(min) - 1,
-        maxNum = parseInt(max) - 1,
+      let minNum = Math.max(parseInt(min) - 1, 0),
+        maxNum = Math.min(parseInt(max), MAX_COL) - 1,
         widthNum = parseFloat(width);
 
-      for (let m = minNum; m <= maxNum; m++) {
-        if (width != null) {
+      for (let m = nextFree(minNum); m <= maxNum; m = nextFree(m + 1)) {
+        free[m] = m + 1;
+        if (isFinite(widthNum)) {
           if (this.config.columnlen == null) {
             this.config.columnlen = {};
           }
           this.config.columnlen[m] = getColumnWidthPixel(widthNum);
         }
 
-        if (hidden == "1") {
+        // a width of 0 hides the column, too
+        if (isTrue(hidden) || widthNum <= 0) {
           if (this.config.colhidden == null) {
             this.config.colhidden = {};
           }
@@ -2160,7 +2236,7 @@ export class FortuneSheet extends FortuneSheetBase {
           }
         }
 
-        if (customWidth != null) {
+        if (isTrue(customWidth)) {
           if (this.config.customWidth == null) {
             this.config.customWidth = {};
           }
@@ -2202,7 +2278,8 @@ export class FortuneSheet extends FortuneSheetBase {
         }
       }
 
-      if (hidden == "1" || hidden == "true") {
+      // a height of 0 hides the row, too
+      if (isTrue(hidden) || parseFloat(height) <= 0) {
         if (this.config.rowhidden == null) {
           this.config.rowhidden = {};
         }
@@ -2214,7 +2291,7 @@ export class FortuneSheet extends FortuneSheetBase {
         }
       }
 
-      if (customHeight != null) {
+      if (isTrue(customHeight)) {
         if (this.config.customHeight == null) {
           this.config.customHeight = {};
         }
@@ -2331,6 +2408,10 @@ export class FortuneSheet extends FortuneSheetBase {
     rows = rows.concat(extLst);
 
     let dataVerification: IfortunesheetDataVerification = {};
+    const bounds = {
+      ...this.rangeBounds(),
+      budget: { cells: MAX_RANGE_CELLS },
+    };
 
     for (let i = 0; i < rows.length; i++) {
       let row = rows[i];
@@ -2356,7 +2437,7 @@ export class FortuneSheet extends FortuneSheetBase {
         sqref = getXmlAttibute(attrList, "sqref", null);
         valueArr = getMultiFormulaValue(formulaValue);
       }
-      sqrefIndexArr = getMultiSequenceToNum(sqref, this.rangeBounds());
+      sqrefIndexArr = getMultiSequenceToNum(sqref, bounds);
 
       let _type: string = DATA_VERIFICATION_MAP[type];
       if (_type == null) {
@@ -2498,11 +2579,27 @@ export class FortuneSheet extends FortuneSheetBase {
       this.sheetFile
     );
     let hyperlink: IfortunesheetHyperlink = {};
+    const bounds = {
+      ...this.rangeBounds(),
+      budget: { cells: MAX_RANGE_CELLS },
+    };
+    const slash = this.sheetFile.lastIndexOf("/") + 1;
+    const relationships = new Map<string, IattributeList>();
+    if (rows.length > 0) {
+      this.readXml
+        .getElementsByTagName(
+          "Relationships/Relationship",
+          `${this.sheetFile.slice(0, slash)}_rels/${this.sheetFile.slice(slash)}.rels`
+        )
+        .forEach(({ attributeList }) =>
+          relationships.set(attributeList["Id"], attributeList)
+        );
+    }
     for (let i = 0; i < rows.length; i++) {
       let row = rows[i];
       let attrList = row.attributeList;
       let ref = getXmlAttibute(attrList, "ref", null),
-        refArr = getMultiSequenceToNum(ref, this.rangeBounds()),
+        refArr = getMultiSequenceToNum(ref, bounds),
         _display = escapeCharacter(getXmlAttibute(attrList, "display", null)),
         _address = escapeCharacter(getXmlAttibute(attrList, "location", null)),
         _tooltip = escapeCharacter(getXmlAttibute(attrList, "tooltip", null));
@@ -2512,20 +2609,11 @@ export class FortuneSheet extends FortuneSheetBase {
 
       // external hyperlink
       if (!_address) {
-        let rid = attrList["r:id"];
-        let sheetFile = this.sheetFile;
-        let relationshipList = this.readXml.getElementsByTagName(
-          "Relationships/Relationship",
-          `xl/worksheets/_rels/${sheetFile.replace(worksheetFilePath, "")}.rels`
-        );
+        const relationship = relationships.get(attrList["r:id"]);
 
-        const findRid = relationshipList?.find(
-          (e) => e.attributeList["Id"] === rid
-        );
-
-        if (findRid) {
-          _address = escapeCharacter(findRid.attributeList["Target"]);
-          const type = findRid.attributeList["TargetMode"]?.toLocaleLowerCase();
+        if (relationship) {
+          _address = escapeCharacter(relationship["Target"]);
+          const type = relationship["TargetMode"]?.toLowerCase();
           if (type === "external") {
             _type = "webpage";
           }

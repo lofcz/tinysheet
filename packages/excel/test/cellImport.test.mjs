@@ -1,0 +1,186 @@
+// Cells, styles and sheet settings of hand-written SpreadsheetML parts, for
+// what a workbook library cannot be made to write.
+import test from "node:test";
+import assert from "node:assert/strict";
+import JSZip from "jszip";
+import { cellMap, importXlsx } from "./helpers.mjs";
+
+const NS =
+  'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+const RELS_NS =
+  'xmlns="http://schemas.openxmlformats.org/package/2006/relationships"';
+const REL =
+  "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml";
+
+const styleSheet = ({
+  numFmts = "",
+  fonts = '<font><sz val="11"/><name val="Calibri"/></font>',
+  fills = '<fill><patternFill patternType="none"/></fill>',
+  borders = "<border/>",
+  styleXfs = '<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>',
+  xfs = "<xf/>",
+  dxfs = "",
+} = {}) =>
+  `${numFmts}<fonts>${fonts}</fonts><fills>${fills}</fills><borders>${borders}</borders><cellStyleXfs>${styleXfs}</cellStyleXfs><cellXfs>${xfs}</cellXfs>${dxfs}`;
+
+/** Import a workbook made of the given parts; `sheets` are [name, xml] pairs. */
+async function importBook({
+  sheet = "<sheetData/>",
+  sheets = [["S", sheet]],
+  rels = "",
+  styles = {},
+  strings = "",
+  theme,
+  workbookPr = "",
+  names = "",
+}) {
+  const zip = new JSZip();
+  zip.file(
+    "[Content_Types].xml",
+    `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="${TYPE}.sheet.main+xml"/>${sheets
+      .map(
+        (_, i) =>
+          `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${TYPE}.worksheet+xml"/>`
+      )
+      .join("")}</Types>`
+  );
+  zip.file(
+    "_rels/.rels",
+    `<Relationships ${RELS_NS}><Relationship Id="rId1" Type="${REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>`
+  );
+  zip.file(
+    "xl/workbook.xml",
+    `<workbook ${NS}>${workbookPr}<sheets>${sheets
+      .map(
+        ([name], i) =>
+          `<sheet name="${name}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`
+      )
+      .join("")}</sheets>${names}</workbook>`
+  );
+  zip.file(
+    "xl/_rels/workbook.xml.rels",
+    `<Relationships ${RELS_NS}>${sheets
+      .map(
+        (_, i) =>
+          `<Relationship Id="rId${i + 1}" Type="${REL}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`
+      )
+      .join(
+        ""
+      )}<Relationship Id="a" Type="${REL}/styles" Target="styles.xml"/><Relationship Id="b" Type="${REL}/theme" Target="theme/theme1.xml"/><Relationship Id="c" Type="${REL}/sharedStrings" Target="sharedStrings.xml"/></Relationships>`
+  );
+  sheets.forEach(([, xml], i) =>
+    zip.file(
+      `xl/worksheets/sheet${i + 1}.xml`,
+      `<worksheet ${NS}>${xml}</worksheet>`
+    )
+  );
+  if (rels) {
+    zip.file(
+      "xl/worksheets/_rels/sheet1.xml.rels",
+      `<Relationships ${RELS_NS}>${rels}</Relationships>`
+    );
+  }
+  zip.file(
+    "xl/styles.xml",
+    `<styleSheet ${NS}>${typeof styles === "string" ? styles : styleSheet(styles)}</styleSheet>`
+  );
+  if (strings) zip.file("xl/sharedStrings.xml", `<sst ${NS}>${strings}</sst>`);
+  if (theme) zip.file("xl/theme/theme1.xml", theme);
+  return importXlsx(
+    await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" })
+  );
+}
+
+const importSheet = async (parts) => (await importBook(parts)).sheets[0];
+const row = (cells) => `<sheetData><row r="1">${cells}</row></sheetData>`;
+
+const LIMIT_MS = 5000;
+async function quickly(parts) {
+  const start = performance.now();
+  const result = await importBook(parts);
+  const elapsed = performance.now() - start;
+  assert.ok(elapsed < LIMIT_MS, `took ${Math.round(elapsed)} ms`);
+  return result.sheets[0];
+}
+
+const LAST_CELL =
+  '<sheetData><row r="1048576"><c r="XFD1048576"><f>1</f><v>1</v></c></row></sheetData>';
+
+test("column settings end at the last column", async () => {
+  const sheet = await quickly({
+    sheet:
+      '<cols><col min="16384" max="2000000000" width="10"/></cols><sheetData/>',
+  });
+  assert.deepEqual(Object.keys(sheet.config.columnlen), ["16383"]);
+});
+
+test("columns and rows of size 0 are hidden, xsd:boolean may be spelled out", async () => {
+  const { config } = await importSheet({
+    sheet:
+      '<cols><col min="1" max="1" width="0" customWidth="1"/><col min="2" max="2" hidden="true" width="10"/><col min="3" max="3" width="10" customWidth="0"/></cols><sheetData><row r="1" ht="0" customHeight="1"/><row r="2" ht="15" customHeight="0"/></sheetData>',
+  });
+  assert.deepEqual(config.colhidden, { 0: 0, 1: 0 });
+  assert.deepEqual(config.columnlen, { 1: 78, 2: 78 });
+  assert.deepEqual(config.customWidth, { 0: 1 });
+  assert.deepEqual(config.rowhidden, { 0: 0 });
+  assert.deepEqual(config.rowlen, { 1: 20 });
+  assert.deepEqual(config.customHeight, { 0: 1 });
+});
+
+test("a merge named from its far corner is read, one off the sheet is not", async () => {
+  const sheet = await importSheet({
+    sheet: `${row('<c r="A1"><v>1</v></c>')}<mergeCells><mergeCell ref="B2:A1"/><mergeCell ref="C0:D1"/><mergeCell ref=""/><mergeCell ref="A1:A99999999"/></mergeCells>`,
+  });
+  assert.deepEqual(sheet.config.merge, { "0_0": { r: 0, c: 0, rs: 2, cs: 2 } });
+});
+
+test("many large merges import without delay", async () => {
+  const sheet = await quickly({
+    sheet: `<sheetData/><mergeCells>${Array.from(
+      { length: 10000 },
+      (_, i) => `<mergeCell ref="A${i * 6 + 1}:XFD${i * 6 + 6}"/>`
+    ).join("")}</mergeCells>`,
+  });
+  assert.equal(Object.keys(sheet.config.merge).length, 10000);
+});
+
+test("a validation and a link over a whole used sheet import without delay", async () => {
+  const sheet = await quickly({
+    sheet: `${LAST_CELL}<dataValidations><dataValidation type="whole" sqref="A1:XFD1048576"><formula1>1</formula1></dataValidation></dataValidations><hyperlinks><hyperlink ref="A1:XFD1048576" location="A1"/></hyperlinks>`,
+  });
+  assert.equal(sheet.dataVerification["999_25"].type, "number_integer");
+  assert.equal(sheet.hyperlink["999_25"].linkAddress, "A1");
+});
+
+test("thousands of external links import without delay", async () => {
+  const count = 10000;
+  const sheet = await quickly({
+    sheet: `<sheetData/><hyperlinks>${Array.from(
+      { length: count },
+      (_, i) => `<hyperlink ref="A${i + 1}" r:id="rId${i}"/>`
+    ).join("")}</hyperlinks>`,
+    rels: Array.from(
+      { length: count },
+      (_, i) =>
+        `<Relationship Id="rId${i}" Type="${REL}/hyperlink" Target="https://example.com/${i}" TargetMode="External"/>`
+    ).join(""),
+  });
+  assert.equal(
+    sheet.hyperlink[`${count - 1}_0`].linkAddress,
+    `https://example.com/${count - 1}`
+  );
+});
+
+test("a tint on a system colour without its last value does not stop the import", async () => {
+  const sheet = await importSheet({
+    sheet: row('<c r="A1" s="1"><v>7</v></c>'),
+    theme:
+      '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="O"><a:dk1><a:sysClr val="windowText"/></a:dk1><a:lt1><a:sysClr val="window"/></a:lt1></a:clrScheme></a:themeElements></a:theme>',
+    styles: {
+      fonts: '<font/><font><color theme="1" tint="0.5"/></font>',
+      xfs: '<xf/><xf fontId="1"/>',
+    },
+  });
+  assert.equal(cellMap(sheet).get("0_0").v, 7);
+});

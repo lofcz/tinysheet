@@ -626,8 +626,8 @@ export function fromExcelFormula(formula: string): string {
 // Relative reference shifting (shared formulas)
 // ---------------------------------------------------------------------------
 
-const MAX_ROW = 1048576;
-const MAX_COL = 16384;
+export const MAX_ROW = 1048576;
+export const MAX_COL = 16384;
 
 export function columnToIndex(letters: string) {
   let n = 0;
