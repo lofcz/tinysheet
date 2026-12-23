@@ -4,7 +4,7 @@
  * TinySheet keeps one rule per cell (`"r_c"` keys); export groups equal
  * neighbouring rules back into ranges. Supported: dropdown (list or range),
  * checkbox (as a two-value list), number / integer / decimal, text length,
- * date, text contains / excludes / equals (as custom formulas) and custom
+ * date, time, text contains / excludes / equals (as custom formulas) and custom
  * formulas (`type: "custom"`, value1 = formula). ID card / phone validity
  * has no Excel equivalent and is skipped.
  *
@@ -19,7 +19,12 @@
  * from the "data-validation" zip post-processor.
  */
 import type * as Xlsx from "@lofcz/ts-xlsx/core";
-import { cellAddress, shiftFormula } from "../common/formulaText";
+import { genarate } from "@lofcz/tinysheet-core";
+import {
+  cellAddress,
+  shiftFormula,
+  toExcelFormula,
+} from "../common/formulaText";
 import type { XlsxPostProcessInfo } from "./postProcess";
 import type { XlsxPostProcessContext } from "./postProcessors";
 import { setTagAttr, tagAttr } from "./xlsxParts";
@@ -49,9 +54,23 @@ function quoteText(s: string) {
   return `"${String(s).replace(/"/g, '""')}"`;
 }
 
-function operands(item: any, count: number, parse: (v: any) => any) {
-  const values = [item.value1, item.value2].slice(0, count).map(parse);
-  return values.filter((v) => v !== "" && v != null && !Number.isNaN(v));
+/** Longest list Excel accepts inside a rule (Validation.Add, Formula1). */
+const MAX_LIST_TEXT = 255;
+/** Office's limits for the messages of a rule ([MS-OI29500] 18.3.1.32). */
+const MAX_TITLE = 32;
+const MAX_PROMPT = 255;
+const MAX_ERROR = 224;
+
+function clip(text: any, max: number) {
+  const s = String(text);
+  // never keep half of a surrogate pair
+  return s.length > max ? s.slice(0, max).replace(/[\uD800-\uDBFF]$/, "") : s;
+}
+
+/** A list written into the rule, or null when Excel would reject the file. */
+function inlineList(items: string) {
+  const quoted = quoteText(items);
+  return quoted.length - 2 > MAX_LIST_TEXT ? null : quoted;
 }
 
 function needsTwo(operator: string) {
@@ -60,11 +79,16 @@ function needsTwo(operator: string) {
 
 const ERROR_STYLES = new Set(["stop", "warning", "information"]);
 
-/** A bound (value1 / value2): a number, or a formula ("=B1") as its text. */
-function bound(v: any): number | string {
+/**
+ * A bound (value1 / value2): a formula ("=B1") as its text, or the number
+ * Excel stores (dates and times as serials), read the way the editor does.
+ */
+function bound(v: any): number | string | null {
   const text = String(v ?? "").trim();
   if (text.startsWith("=") && text.length > 1) return text.slice(1);
-  return text === "" ? "" : Number(text);
+  if (text === "") return null;
+  const value = Number.isNaN(Number(text)) ? genarate(text)?.[2] : Number(text);
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 /**
@@ -79,19 +103,21 @@ export function getExcelValidation(
 ): Xlsx.DataValidation | null {
   if (!item?.type) return null;
   const moved = (text: string) =>
-    shift[0] || shift[1] ? shiftFormula(text, shift[0], shift[1]) : text;
+    toExcelFormula(
+      shift[0] || shift[1] ? shiftFormula(text, shift[0], shift[1]) : text
+    ).formula;
   const prompt = item.hintValue || item.hintText || undefined;
   const promptTitle = item.hintTitle || item.promptTitle || undefined;
   const base: any = {
     allowBlank: item.ignoreBlank !== false,
     showInputMessage: !!item.hintShow && !!(prompt || promptTitle),
-    prompt,
+    prompt: prompt && clip(prompt, MAX_PROMPT),
     showErrorMessage: !!item.prohibitInput,
     errorStyle: item.prohibitInput ? "stop" : undefined,
   };
-  if (promptTitle) base.promptTitle = promptTitle;
-  if (item.errorTitle) base.errorTitle = item.errorTitle;
-  if (item.errorMessage) base.error = item.errorMessage;
+  if (promptTitle) base.promptTitle = clip(promptTitle, MAX_TITLE);
+  if (item.errorTitle) base.errorTitle = clip(item.errorTitle, MAX_TITLE);
+  if (item.errorMessage) base.error = clip(item.errorMessage, MAX_ERROR);
   if (item.errorStyle && ERROR_STYLES.has(item.errorStyle)) {
     base.errorStyle = item.errorStyle;
     base.showErrorMessage = true;
@@ -102,44 +128,45 @@ export function getExcelValidation(
   switch (item.type) {
     case "dropdown": {
       const v = String(item.value1 ?? "").trim();
-      let formula: string;
+      let formula: string | null;
       if (v.startsWith("=") && v.length > 1) formula = moved(v.slice(1));
       else if (RANGE_RE.test(v)) formula = moved(v);
-      else formula = quoteText(String(item.value1 ?? ""));
+      else formula = inlineList(String(item.value1 ?? ""));
+      if (formula == null) return null;
       const dv: any = { ...base, type: "list", formulae: [formula] };
       // Keep rules with and without the arrow
       // apart when it merges equal neighbouring rules
       if (item.showDropdown === false) dv.showDropDown = true;
       return dv;
     }
-    case "checkbox":
-      return {
-        ...base,
-        type: "list",
-        formulae: [quoteText(`${item.value1 ?? ""},${item.value2 ?? ""}`)],
-      };
+    case "checkbox": {
+      const list = inlineList(`${item.value1 ?? ""},${item.value2 ?? ""}`);
+      return list == null ? null : { ...base, type: "list", formulae: [list] };
+    }
     case "number":
     case "number_decimal":
     case "number_integer":
+    case "date":
+    case "time":
     case "text_length": {
       const types: Record<string, Xlsx.DataValidation["type"]> = {
         number_integer: "whole",
         text_length: "textLength",
+        date: "date",
+        time: "time",
       };
       const type = types[item.type] ?? "decimal";
-      const formulae = operands(item, needsTwo(operator) ? 2 : 1, (v) => {
-        const b = bound(v);
-        return typeof b === "string" && b !== "" ? moved(b) : b;
-      });
-      if (formulae.length === 0) return null;
+      const formulae: (number | string)[] = [];
+      // [MS-XLSX] CT_DataValidation: every operand of the operator must exist
+      for (const value of [item.value1, item.value2].slice(
+        0,
+        needsTwo(operator) ? 2 : 1
+      )) {
+        const b = bound(value);
+        if (b == null) return null;
+        formulae.push(typeof b === "string" ? moved(b) : b);
+      }
       return { ...base, type, operator, formulae };
-    }
-    case "date": {
-      const formulae = operands(item, needsTwo(operator) ? 2 : 1, (v) =>
-        v ? String(v) : ""
-      ).filter((v) => !Number.isNaN(new Date(v).getTime()));
-      if (formulae.length === 0) return null;
-      return { ...base, type: "date", operator, formulae };
     }
     case "text_content": {
       const text = quoteText(String(item.value1 ?? ""));

@@ -129,3 +129,79 @@ test("only the current sheet is selected, also behind a hidden one", async () =>
     selected: [1],
   });
 });
+
+async function validations(rules) {
+  const bytes = await exportToXlsx([sheet({ dataVerification: rules })]);
+  const xml = await zipText(bytes, SHEET1);
+  return {
+    bytes,
+    rules: xml.match(/<dataValidation [\s\S]*?<\/dataValidation>/g) ?? [],
+  };
+}
+
+test("date and time rules are written as serials", async () => {
+  const { bytes, rules } = await validations({
+    "0_0": {
+      type: "date",
+      type2: "between",
+      value1: "2024-01-02",
+      value2: "2024-02-03",
+    },
+    "1_0": { type: "date", type2: "laterThan", value1: "=TODAY()" },
+    "2_0": { type: "time", type2: "earlierThan", value1: "12:30" },
+  });
+  // DATE(2024,1,2) = 45293, DATE(2024,2,3) = 45325, TIME(12,30,0) = 750/1440
+  assert.match(rules[0], /<formula1>45293<\/formula1><formula2>45325</);
+  assert.match(
+    rules[1],
+    /type="date" .*operator="greaterThan".*<formula1>TODAY\(\)</
+  );
+  assert.match(rules[2], /type="time"/);
+  assert.equal(Number(/<formula1>(.*?)</.exec(rules[2])[1]), 750 / 1440);
+  const back = (await importXlsx(bytes)).sheets[0].dataVerification["0_0"];
+  assert.equal(back.value1, "2024-01-02");
+  assert.equal(back.value2, "2024-02-03");
+});
+
+test("rules Excel would reject are not written", async () => {
+  const { rules } = await validations({
+    "0_0": { type: "dropdown", value1: "item,".repeat(60) },
+    "1_0": { type: "number", type2: "between", value1: "1", value2: "" },
+    "2_0": { type: "number", type2: "between", value1: "", value2: "5" },
+    "3_0": { type: "dropdown", value1: "x".repeat(255) },
+  });
+  assert.equal(rules.length, 1);
+  assert.match(rules[0], /sqref="A4/);
+});
+
+test("rule messages keep to Office's limits", async () => {
+  const { rules } = await validations({
+    "0_0": {
+      type: "number",
+      type2: "moreThanThe",
+      value1: "1",
+      prohibitInput: true,
+      hintShow: true,
+      hintTitle: "t".repeat(40),
+      hintValue: `${"m".repeat(254)}😀`,
+      errorTitle: "e".repeat(40),
+      errorMessage: "x".repeat(300),
+    },
+  });
+  const length = (name) =>
+    new RegExp(` ${name}="([^"]*)"`).exec(rules[0])[1].length;
+  assert.equal(length("promptTitle"), 32);
+  assert.equal(length("prompt"), 254);
+  assert.equal(length("errorTitle"), 32);
+  assert.equal(length("error"), 224);
+});
+
+test("rule formulas are stored in the file's spelling", async () => {
+  const { bytes, rules } = await validations({
+    "0_0": { type: "dropdown", value1: "=B1#" },
+    "1_0": { type: "custom", value1: "=LET(a,A2,a>1)" },
+  });
+  assert.match(rules[0], /<formula1>_xlfn\.ANCHORARRAY\(B1\)</);
+  assert.match(rules[1], /<formula1>_xlfn\.LET\(_xlpm\.a,A2,_xlpm\.a&gt;1\)</);
+  assert.ok((await importXlsx(bytes)).sheets[0].dataVerification["1_0"]);
+});
