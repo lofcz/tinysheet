@@ -133,22 +133,48 @@ export function getCurrentRegion(
     return false;
   };
 
+  // The line outside each edge, and the part of it found blank: as the region
+  // grows along the line, only the cells added to its ends are read.
+  type Line = { at: number; from: number; to: number };
+  const blank: Record<string, Line | undefined> = {};
+  const touches = (
+    side: string,
+    at: number,
+    from: number,
+    to: number,
+    hasData: (at: number, from: number, to: number) => boolean
+  ) => {
+    const seen = blank[side];
+    const found =
+      seen?.at === at
+        ? hasData(at, from, seen.from - 1) || hasData(at, seen.to + 1, to)
+        : hasData(at, from, to);
+    blank[side] = found ? undefined : { at, from, to };
+    return found;
+  };
+
   let changed = true;
   while (changed) {
     changed = false;
-    if (r1 > 0 && rowHasData(r1 - 1, c1 - 1, c2 + 1)) {
+    if (r1 > 0 && touches("top", r1 - 1, c1 - 1, c2 + 1, rowHasData)) {
       r1 -= 1;
       changed = true;
     }
-    if (r2 < rowCount - 1 && rowHasData(r2 + 1, c1 - 1, c2 + 1)) {
+    if (
+      r2 < rowCount - 1 &&
+      touches("bottom", r2 + 1, c1 - 1, c2 + 1, rowHasData)
+    ) {
       r2 += 1;
       changed = true;
     }
-    if (c1 > 0 && colHasData(c1 - 1, r1 - 1, r2 + 1)) {
+    if (c1 > 0 && touches("left", c1 - 1, r1 - 1, r2 + 1, colHasData)) {
       c1 -= 1;
       changed = true;
     }
-    if (c2 < colCount - 1 && colHasData(c2 + 1, r1 - 1, r2 + 1)) {
+    if (
+      c2 < colCount - 1 &&
+      touches("right", c2 + 1, r1 - 1, r2 + 1, colHasData)
+    ) {
       c2 += 1;
       changed = true;
     }
