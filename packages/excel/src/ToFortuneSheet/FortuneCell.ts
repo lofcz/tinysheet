@@ -1,11 +1,5 @@
 import { IfortuneSheetborderInfoCellForImp } from "./IFortune";
-import {
-  ReadXml,
-  Element,
-  IStyleCollections,
-  getColor,
-  getlineStringAttr,
-} from "./ReadXml";
+import { ReadXml, Element, IStyleCollections, getColor } from "./ReadXml";
 import { formatValue } from "@lofcz/tinysheet-core";
 import { getcellrange, escapeCharacter } from "../common/method";
 import { fromExcelFormula } from "../common/formulaText";
@@ -30,10 +24,22 @@ export type FortuneCellWorkbookInfo = {
 /** Days between the 1900 and 1904 date systems. */
 const DATE1904_OFFSET = 1462;
 
-/** Cell font attributes a rich-text run inherits when it does not set them. */
+/** Cell font attributes of a rich-text run without properties of its own. */
 const INHERITED_RUN_KEYS = ["ff", "fc", "fs", "cl", "un", "bl", "it"];
 
 const dateFormatCache = new Map<string, boolean>();
+
+const calendarFormatCache = new Map<string, boolean>();
+
+/** Whether a number format shows a day, month or year (first section). */
+function showsCalendar(fa: string) {
+  let shows = calendarFormatCache.get(fa);
+  if (shows === undefined) {
+    shows = formatHasDate(fa);
+    if (calendarFormatCache.size < 10000) calendarFormatCache.set(fa, shows);
+  }
+  return shows;
+}
 
 /** Whether a number format shows a date or time (first section). */
 export function isDateFormat(fa: string | null | undefined) {
@@ -65,7 +71,9 @@ function displayNumber(format: string, num: number) {
 }
 
 function formatHasDate(fa: string) {
-  const f = stripFormatLiterals(fa.split(";")[0]).toLowerCase();
+  const f = stripFormatLiterals(fa.split(";")[0])
+    .toLowerCase()
+    .replace(/am\/pm|a\/p/g, "");
   if (/[yd]/.test(f) || /(^|[^a-z])e+([^a-z]|$)/.test(f)) return true;
   const mm = f.replace(/h+[^a-z0-9]*m+/g, "").replace(/m+[^a-z0-9]*s/g, "");
   return /m/.test(mm);
@@ -113,24 +121,55 @@ export function decodeCellRef(ref: string | undefined) {
   return { r: r - 1, c: c - 1 };
 }
 
-/** `_xHHHH_` escapes (control characters) and XML line-break references. */
+/**
+ * `_xHHHH_` escapes (ST_Xstring): characters XML cannot hold, and _x005F_ for
+ * an underscore that would start one. Carriage returns are dropped.
+ */
 export function decodeCellText(text: string): string {
-  if (text == null) return text;
-  let out = text;
-  if (out.indexOf("_x") >= 0) {
-    out = out
-      .replace(/_x000D_/g, "")
-      .replace(/_x([0-9A-Fa-f]{4})_/g, (_m, h) =>
-        String.fromCharCode(parseInt(h, 16))
-      );
+  if (text == null || text.indexOf("_x") < 0) return text;
+  return text.replace(/_x([0-9A-Fa-f]{4})_/g, (_m, hex) => {
+    const code = parseInt(hex, 16);
+    return code === 13 ? "" : String.fromCharCode(code);
+  });
+}
+
+/** An xml text: references decoded, CDATA sections as they are. */
+function xmlText(xml: string): string {
+  let out = "";
+  let at = 0;
+  let open = xml.indexOf("<![CDATA[");
+  while (open >= 0) {
+    const close = xml.indexOf("]]>", open);
+    if (close < 0) break;
+    out += escapeCharacter(xml.slice(at, open)) + xml.slice(open + 9, close);
+    at = close + 3;
+    open = xml.indexOf("<![CDATA[", at);
   }
-  if (out.indexOf("&#") >= 0) {
-    out = out
-      .replace(/&#13;&#10;/g, "\r\n")
-      .replace(/&#13;/g, "\r")
-      .replace(/&#10;/g, "\n");
-  }
-  return out;
+  return out + escapeCharacter(xml.slice(at));
+}
+
+const ISO_DATE =
+  /^(?:(\d{4})-(\d\d)-(\d\d))?(?:T?(\d\d):(\d\d)(?::(\d\d(?:\.\d+)?))?)?(?:Z|([+-])(\d\d):(\d\d))?$/;
+
+/**
+ * The serial number of an ISO 8601 date, time or both, as a workbook in the
+ * 1900 or the 1904 date system would store it; NaN for anything else. Times
+ * without a zone are taken as they stand, not as local ones.
+ */
+function isoToSerial(text: string, date1904: boolean) {
+  const m = ISO_DATE.exec(text.trim());
+  if (!m || (m[1] == null && m[4] == null)) return NaN;
+  const minutes =
+    Number(m[4] ?? 0) * 60 +
+    Number(m[5] ?? 0) -
+    (m[7] ? Number(`${m[7]}1`) * (Number(m[8]) * 60 + Number(m[9])) : 0);
+  const time = (minutes * 60 + Number(m[6] ?? 0)) / 86400;
+  if (m[1] == null) return time;
+  const day =
+    Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86400000 + 25569;
+  if (date1904) return day - DATE1904_OFFSET + time;
+  // day 60 is 29 February 1900, which never was
+  return (day < 61 ? day - 1 : day) + time;
 }
 
 // ---------------------------------------------------------------------------
@@ -420,6 +459,20 @@ type ParsedString =
 
 const stringCaches = new WeakMap<Element[], ParsedString[]>();
 
+function withoutPhoneticRuns(xml: string) {
+  let out = "";
+  let at = 0;
+  let open = xml.indexOf("<rPh");
+  while (open >= 0) {
+    const close = xml.indexOf("</rPh>", open);
+    if (close < 0) break;
+    out += xml.slice(at, open);
+    at = close + 6;
+    open = xml.indexOf("<rPh", at);
+  }
+  return out + xml.slice(at);
+}
+
 function parseStringItem(
   source: Element | string,
   styles: IStyleCollections
@@ -430,14 +483,14 @@ function parseStringItem(
     scanElements(xml, "t", (item) => {
       text += item.inner ?? "";
     });
-    return { rich: false, text: decodeCellText(escapeCharacter(text)) };
+    return { rich: false, text: decodeCellText(xmlText(text)) };
   }
   const si =
     typeof source === "string" ? new Element(`<is>${source}</is>`) : source;
   // Phonetic runs (<rPh>) are not part of the text.
   const item =
     si.elementString.indexOf("<rPh") >= 0
-      ? new Element(si.elementString.replace(/<rPh\b[\s\S]*?<\/rPh>/g, ""))
+      ? new Element(withoutPhoneticRuns(si.elementString))
       : si;
   const rFlag = item.getInnerElements("r");
   if (rFlag == null) {
@@ -448,41 +501,33 @@ function parseStringItem(
         text += tt.value;
       });
     }
-    return { rich: false, text: decodeCellText(escapeCharacter(text)) };
+    return { rich: false, text: decodeCellText(xmlText(text)) };
   }
   const runs = rFlag.map((r) => {
     const run: ParsedRun = { own: null };
     const tFlag = r.getInnerElements("t");
     if (tFlag != null && tFlag.length > 0) {
-      run.v = decodeCellText(escapeCharacter(tFlag[0].value)).replace(
-        /\r?\n/g,
-        "\r\n"
-      );
+      run.v = decodeCellText(xmlText(tFlag[0].value)).replace(/\r?\n/g, "\r\n");
     }
     const rPr = r.getInnerElements("rPr");
     if (rPr != null && rPr.length > 0) {
       const frpr = rPr[0];
       const own: Record<string, any> = {};
-      const sz = getlineStringAttr(frpr, "sz");
-      const rFont = getlineStringAttr(frpr, "rFont");
-      const b = getlineStringAttr(frpr, "b");
-      const i = getlineStringAttr(frpr, "i");
-      const u = getlineStringAttr(frpr, "u");
-      const strike = getlineStringAttr(frpr, "strike");
-      const vertAlign = getlineStringAttr(frpr, "vertAlign");
-      let color;
-      const cEle = frpr.getInnerElements("color");
-      if (cEle != null && cEle.length > 0) {
-        color = getColor(cEle[0], styles, "t");
-      }
-      if (rFont != null) own.ff = rFont;
-      if (color != null) own.fc = color;
+      const sz = frpr.getInnerElements("sz")?.[0].attributeList.val;
+      const rFont = frpr.getInnerElements("rFont")?.[0].attributeList.val;
+      const color = frpr.getInnerElements("color")?.[0];
+      const vertAlign =
+        frpr.getInnerElements("vertAlign")?.[0].attributeList.val;
+      const fc = color ? getColor(color, styles, "t") : null;
+      if (rFont != null) own.ff = escapeCharacter(rFont);
+      if (fc != null) own.fc = fc;
       if (sz != null) own.fs = parseFloat(sz);
-      if (strike != null) own.cl = parseInt(strike);
-      if (u != null) own.un = parseInt(u);
-      if (b != null) own.bl = parseInt(b);
-      if (i != null) own.it = parseInt(i);
-      if (vertAlign != null) own.va = parseInt(vertAlign);
+      own.cl = fontFlag(frpr, "strike");
+      own.un = fontUnderline(frpr);
+      own.bl = fontFlag(frpr, "b");
+      own.it = fontFlag(frpr, "i");
+      if (vertAlign == "subscript") own.va = 1;
+      else if (vertAlign == "superscript") own.va = 2;
       run.own = own;
     }
     return run;
@@ -537,12 +582,13 @@ function assignParsedString(cellValue: any, parsed: ParsedString) {
     const out: any = {};
     if (run.v !== undefined) out.v = run.v;
     if (run.own) {
-      for (const key of INHERITED_RUN_KEYS) {
-        const own = run.own[key];
-        if (own != null) out[key] = own;
-        else if (cellValue[key] != null) out[key] = cellValue[key];
+      // a run with properties is complete: what it leaves out is not set
+      for (const key of ["ff", "fs"]) {
+        if (cellValue[key] != null) out[key] = cellValue[key];
       }
-      if (run.own.va != null) out.va = run.own.va;
+      for (const key of Object.keys(run.own)) {
+        if (run.own[key] != null) out[key] = run.own[key];
+      }
     } else {
       for (const key of INHERITED_RUN_KEYS) {
         if (cellValue[key] != null) out[key] = cellValue[key];
@@ -707,7 +753,7 @@ export class FortuneSheetCelldata extends FortuneSheetCelldataBase {
       return;
     }
 
-    const raw = v == null ? null : escapeCharacter(v.inner ?? "");
+    const raw = v == null ? null : xmlText(v.inner ?? "");
 
     // No value; generators (openpyxl/XlsxWriter) also often emit `<v></v>`
     // for formulas that were never calculated: leave `v` unset so the
@@ -741,8 +787,7 @@ export class FortuneSheetCelldata extends FortuneSheetCelldataBase {
     // Numbers (t="n" or no type) and ISO dates (t="d").
     let num = Number(raw);
     if (t == ST_CellType["Date"] && isNaN(num)) {
-      const ms = Date.parse(raw);
-      if (!isNaN(ms)) num = ms / 86400000 + 25569;
+      num = isoToSerial(raw, !!workbookInfo.date1904);
     }
     if (raw.trim() === "" || !isFinite(num)) {
       cellValue.v = raw;
@@ -751,7 +796,10 @@ export class FortuneSheetCelldata extends FortuneSheetCelldataBase {
     }
     const format = fa ?? "General";
     const isDate = isDateFormat(format);
-    if (isDate && workbookInfo.date1904) num += DATE1904_OFFSET;
+    // a time or a duration is the same number in both date systems
+    if (isDate && workbookInfo.date1904 && showsCalendar(format)) {
+      num += DATE1904_OFFSET;
+    }
     cellValue.v = num as any;
     cellValue.m = displayNumber(format, num);
     setType(isDate ? "d" : "n", format);

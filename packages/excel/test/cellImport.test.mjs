@@ -370,3 +370,115 @@ for (const tag of [
   test(`unclosed ${tag} tags import without delay`, () =>
     quickly({ sheet: `<sheetData/>${tag.repeat(100000)}` }));
 }
+
+const strings = async (...items) => {
+  const sheet = await importSheet({
+    sheet: row(
+      items
+        .map(
+          (_, i) =>
+            `<c r="${String.fromCharCode(65 + i)}1" t="s" s="1"><v>${i}</v></c>`
+        )
+        .join("")
+    ),
+    strings: items.map((x) => `<si>${x}</si>`).join(""),
+    styles: {
+      fonts:
+        '<font/><font><b/><i/><u/><strike/><color rgb="FFFF0000"/><sz val="12"/><name val="Arial"/></font>',
+      xfs: '<xf/><xf fontId="1"/>',
+    },
+  });
+  return items.map((_, i) => cellMap(sheet).get(`0_${i}`));
+};
+
+test("escaped characters are decoded once", async () => {
+  const cells = await strings(
+    "<t>_x005F_x000D_</t>",
+    "<t>a&amp;#10;b</t>",
+    "<t>_x0041__x000D_B</t>",
+    "<t><![CDATA[a<b&amp;]]>&amp;c</t>"
+  );
+  assert.deepEqual(
+    cells.map((cell) => cell.v),
+    ["_x000D_", "a&#10;b", "AB", "a<b&amp;&c"]
+  );
+});
+
+test("a run with properties does not take the font of its cell", async () => {
+  const [mixed, off] = await strings(
+    '<r><t>a</t></r><r><rPr><sz val="11"/><rFont val="Calibri"/></rPr><t>b</t></r>',
+    '<r><rPr><b val="0"/><i val="false"/><u val="none"/><strike val="0"/><vertAlign val="baseline"/></rPr><t>c</t></r>'
+  );
+  assert.deepEqual(mixed.ct.s, [
+    { v: "a", ff: "Arial", fc: "#FF0000", fs: 12, cl: 1, un: 1, bl: 1, it: 1 },
+    { v: "b", ff: "Calibri", fs: 11 },
+  ]);
+  assert.deepEqual(off.ct.s, [
+    { v: "c", ff: "Arial", fs: 12, cl: 0, un: 0, bl: 0, it: 0 },
+  ]);
+});
+
+test("unclosed phonetic runs import without delay", () =>
+  quickly({
+    sheet: row('<c r="A1" t="s"><v>0</v></c>'),
+    strings: `<si><t>a</t>${"<rPh>".repeat(200000)}</si>`,
+  }));
+
+const dates = async (workbookPr, ...cells) => {
+  const formats = [...new Set(cells.map(([id]) => id))];
+  const sheet = await importSheet({
+    workbookPr,
+    sheet: row(
+      cells
+        .map(
+          ([id, type, v], i) =>
+            `<c r="${String.fromCharCode(65 + i)}1" t="${type}" s="${formats.indexOf(id)}"><v>${v}</v></c>`
+        )
+        .join("")
+    ),
+    styles: { xfs: formats.map((id) => `<xf numFmtId="${id}"/>`).join("") },
+  });
+  return cells.map((_, i) => cellMap(sheet).get(`0_${i}`));
+};
+
+test("ISO 8601 cells do not depend on the time zone", async () => {
+  const zone = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const values = (
+      await dates(
+        "",
+        [22, "d", "2020-07-01T12:00:00"],
+        [22, "d", "2020-07-01T12:00:00Z"],
+        [22, "d", "2020-07-01T12:00:00+06:00"],
+        [14, "d", "2020-07-01"],
+        [14, "d", "1900-01-15"],
+        [14, "d", "1900-03-01"],
+        [20, "d", "18:00:00"]
+      )
+    ).map((cell) => cell.v);
+    assert.deepEqual(values, [44013.5, 44013.5, 44013.25, 44013, 15, 61, 0.75]);
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
+
+test("only calendar dates move between the date systems", async () => {
+  const cells = await dates(
+    '<workbookPr date1904="1"/>',
+    [14, "n", 42551],
+    [14, "d", "2020-07-01"],
+    [46, "n", 1.5],
+    [18, "n", 0.5]
+  );
+  assert.deepEqual(
+    cells.map((cell) => [cell.v, cell.m]),
+    [
+      [44013, "7/1/2020"],
+      [44013, "7/1/2020"],
+      [1.5, "36:00:00"],
+      [0.5, "12:00 PM"],
+    ]
+  );
+});
