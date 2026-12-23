@@ -5,7 +5,7 @@ import {
   IBorderInfoCompute,
   IBorderSide,
 } from "../common/ICommon";
-import { getObjType, rgb2hex } from "../common/method";
+import { getObjType } from "../common/method";
 import { colorToArgb } from "../common/units";
 
 var setBorder = function (lucksheetfile: any, worksheet: Xlsx.Worksheet) {
@@ -31,61 +31,69 @@ var setBorder = function (lucksheetfile: any, worksheet: Xlsx.Worksheet) {
     },
   };
 
+  const side = (info: IBorderSide | null | undefined) => {
+    const style = info && luckyToExcel.style[Number(info.style)];
+    if (!style) return undefined;
+    return {
+      style,
+      color: { argb: colorToArgb(info.color) ?? "FF000000" },
+    };
+  };
+
   const borderInfoCompute: IBorderInfoCompute = getBorderInfo(lucksheetfile);
-  for (let x in borderInfoCompute) {
-    let border: Partial<Xlsx.Border> | any = {};
-    let info = borderInfoCompute[x];
-    let row = parseInt(x.substr(0, x.indexOf("_")));
-    let column = parseInt(x.substr(x.indexOf("_") + 1));
-    if (info.t != undefined) {
-      const tcolor =
-        info.t.color.indexOf("rgb") > -1 ? rgb2hex(info.t.color) : info.t.color;
-      border["top"] = {
-        style: luckyToExcel.style[info.t.style],
-        color: { argb: colorToArgb(tcolor) ?? "FF000000" },
-      };
-    }
-    if (info.r != undefined) {
-      const rcolor =
-        info.r.color.indexOf("rgb") > -1 ? rgb2hex(info.r.color) : info.r.color;
-      border["right"] = {
-        style: luckyToExcel.style[info.r.style],
-        color: { argb: colorToArgb(rcolor) ?? "FF000000" },
-      };
-    }
-    if (info.b != undefined) {
-      const bcolor =
-        info.b.color.indexOf("rgb") > -1 ? rgb2hex(info.b.color) : info.b.color;
-      border["bottom"] = {
-        style: luckyToExcel.style[info.b.style],
-        color: { argb: colorToArgb(bcolor) ?? "FF000000" },
-      };
-    }
-    if (info.l != undefined) {
-      const lcolor =
-        info.l.color.indexOf("rgb") > -1 ? rgb2hex(info.l.color) : info.l.color;
-      border["left"] = {
-        style: luckyToExcel.style[info.l.style],
-        color: { argb: colorToArgb(lcolor) ?? "FF000000" },
-      };
-    }
+  for (const x in borderInfoCompute) {
+    const info = borderInfoCompute[x];
+    const [row, column] = x.split("_").map(Number);
+    const border: Record<string, any> = {};
+    const edges = { top: info.t, right: info.r, bottom: info.b, left: info.l };
+    Object.entries(edges).forEach(([name, value]) => {
+      const edge = side(value);
+      if (edge) border[name] = edge;
+    });
     worksheet.getCell(cellAddress(row, column)).border = border;
   }
 };
 
+/** Size of an unloaded sheet's grid when it names none (as core loads it). */
+const DEFAULT_ROWS = 84;
+const DEFAULT_COLUMNS = 60;
+
+/** Cells whose merge is gone from the config are ordinary cells. */
+function withoutStaleMerges(data: any[][], merges: Record<string, any>) {
+  const isStale = (cell: any) =>
+    cell?.mc != null && merges[`${cell.mc.r}_${cell.mc.c}`] == null;
+  return data.map((row) =>
+    row?.some(isStale)
+      ? row.map((cell) => (isStale(cell) ? { ...cell, mc: undefined } : cell))
+      : row
+  );
+}
+
 var getBorderInfo = function (luckysheetfile: any) {
   let borderInfoCompute: IBorderInfoCompute = {};
-  let cfg = luckysheetfile.config;
-  let data = luckysheetfile.data;
-
-  if (!cfg || !data) return {};
+  if (!luckysheetfile.config || !luckysheetfile.data) return {};
+  const cfg = {
+    ...luckysheetfile.config,
+    merge: luckysheetfile.config.merge ?? {},
+  };
+  const data = withoutStaleMerges(luckysheetfile.data, cfg.merge);
+  // cells read from celldata end at the last cell, the grid does not
+  const sized = luckysheetfile.row > 0 && luckysheetfile.column > 0;
+  const rowCount = Math.max(
+    data.length,
+    sized ? luckysheetfile.row : DEFAULT_ROWS
+  );
+  const columnCount = data.reduce(
+    (count, row) => Math.max(count, row?.length ?? 0),
+    sized ? luckysheetfile.column : DEFAULT_COLUMNS
+  );
 
   let borderInfo = cfg["borderInfo"];
 
   let dataset_row_st = 0,
-    dataset_row_ed = data.length,
+    dataset_row_ed = rowCount - 1,
     dataset_col_st = 0,
-    dataset_col_ed = data[0].length;
+    dataset_col_ed = columnCount - 1;
   if (borderInfo != null && borderInfo.length > 0) {
     for (let i = 0; i < borderInfo.length; i++) {
       let rangeType = borderInfo[i].rangeType;
@@ -95,7 +103,7 @@ var getBorderInfo = function (luckysheetfile: any) {
         let borderColor = borderInfo[i].color;
         let borderStyle = borderInfo[i].style;
 
-        let borderRange = borderInfo[i].range;
+        let borderRange = borderInfo[i].range ?? [];
 
         for (let j = 0; j < borderRange.length; j++) {
           let bd_r1 = borderRange[j].row[0],
@@ -192,7 +200,7 @@ var getBorderInfo = function (luckysheetfile: any) {
               let bd_c_right = bd_c2 + 1;
 
               if (
-                bd_c_right < data[0].length &&
+                bd_c_right < columnCount &&
                 borderInfoCompute[bd_r + "_" + bd_c_right]
               ) {
                 if (
@@ -303,7 +311,7 @@ var getBorderInfo = function (luckysheetfile: any) {
               let bd_r_bottom = bd_r2 + 1;
 
               if (
-                bd_r_bottom < data.length &&
+                bd_r_bottom < rowCount &&
                 borderInfoCompute[bd_r_bottom + "_" + bd_c]
               ) {
                 if (
@@ -463,7 +471,7 @@ var getBorderInfo = function (luckysheetfile: any) {
                   let bd_r_bottom = bd_r2 + 1;
 
                   if (
-                    bd_r_bottom < data.length &&
+                    bd_r_bottom < rowCount &&
                     borderInfoCompute[bd_r_bottom + "_" + bd_c]
                   ) {
                     if (
@@ -527,7 +535,7 @@ var getBorderInfo = function (luckysheetfile: any) {
                   let bd_c_right = bd_c2 + 1;
 
                   if (
-                    bd_c_right < data[0].length &&
+                    bd_c_right < columnCount &&
                     borderInfoCompute[bd_r + "_" + bd_c_right]
                   ) {
                     if (
@@ -628,7 +636,7 @@ var getBorderInfo = function (luckysheetfile: any) {
                   let bd_r_bottom = bd_r2 + 1;
 
                   if (
-                    bd_r_bottom < data.length &&
+                    bd_r_bottom < rowCount &&
                     borderInfoCompute[bd_r_bottom + "_" + bd_c]
                   ) {
                     if (
@@ -710,7 +718,7 @@ var getBorderInfo = function (luckysheetfile: any) {
                   let bd_c_right = bd_c2 + 1;
 
                   if (
-                    bd_c_right < data[0].length &&
+                    bd_c_right < columnCount &&
                     borderInfoCompute[bd_r + "_" + bd_c_right]
                   ) {
                     if (
@@ -1307,7 +1315,7 @@ var getBorderInfo = function (luckysheetfile: any) {
                   let bd_r_bottom = bd_r2 + 1;
 
                   if (
-                    bd_r_bottom < data.length &&
+                    bd_r_bottom < rowCount &&
                     borderInfoCompute[bd_r_bottom + "_" + bd_c]
                   ) {
                     delete borderInfoCompute[bd_r_bottom + "_" + bd_c].t;
@@ -1329,7 +1337,7 @@ var getBorderInfo = function (luckysheetfile: any) {
                   let bd_c_right = bd_c2 + 1;
 
                   if (
-                    bd_c_right < data[0].length &&
+                    bd_c_right < columnCount &&
                     borderInfoCompute[bd_r + "_" + bd_c_right]
                   ) {
                     delete borderInfoCompute[bd_r + "_" + bd_c_right].l;
@@ -1341,6 +1349,7 @@ var getBorderInfo = function (luckysheetfile: any) {
         }
       } else if (rangeType == "cell") {
         let value = borderInfo[i].value;
+        if (value == null) continue;
 
         let bd_r = value.row_index,
           bd_c = value.col_index;
@@ -1428,7 +1437,7 @@ var getBorderInfo = function (luckysheetfile: any) {
               let bd_c_right = bd_c + 1;
 
               if (
-                bd_c_right < data[0].length &&
+                bd_c_right < columnCount &&
                 borderInfoCompute[bd_r + "_" + bd_c_right]
               ) {
                 if (
@@ -1502,7 +1511,7 @@ var getBorderInfo = function (luckysheetfile: any) {
               let bd_r_bottom = bd_r + 1;
 
               if (
-                bd_r_bottom < data.length &&
+                bd_r_bottom < rowCount &&
                 borderInfoCompute[bd_r_bottom + "_" + bd_c]
               ) {
                 if (
@@ -1577,7 +1586,7 @@ var getBorderInfo = function (luckysheetfile: any) {
               let bd_c_right = bd_c + 1;
 
               if (
-                bd_c_right < data[0].length &&
+                bd_c_right < columnCount &&
                 borderInfoCompute[bd_r + "_" + bd_c_right]
               ) {
                 if (
@@ -1651,7 +1660,7 @@ var getBorderInfo = function (luckysheetfile: any) {
               let bd_r_bottom = bd_r + 1;
 
               if (
-                bd_r_bottom < data.length &&
+                bd_r_bottom < rowCount &&
                 borderInfoCompute[bd_r_bottom + "_" + bd_c]
               ) {
                 if (
