@@ -207,7 +207,8 @@ function addRel(xml: string | null, type: string, target: string) {
     id,
     xml: base.replace(
       "</Relationships>",
-      `<Relationship Id="${id}" Type="${type}" Target="${target}"/></Relationships>`
+      () =>
+        `<Relationship Id="${id}" Type="${type}" Target="${target}"/></Relationships>`
     ),
   };
 }
@@ -232,7 +233,7 @@ function addOverride(types: string, part: string, contentType: string) {
   if (types.includes(`PartName="/${part}"`)) return types;
   return types.replace(
     "</Types>",
-    `<Override PartName="/${part}" ContentType="${contentType}"/></Types>`
+    () => `<Override PartName="/${part}" ContentType="${contentType}"/></Types>`
   );
 }
 
@@ -247,7 +248,7 @@ function addExt(xml: string, root: string, ext: string) {
   if (lst >= 0 && lst > xml.lastIndexOf("<sheetData")) {
     return xml.slice(0, lst) + ext + xml.slice(lst);
   }
-  return xml.replace(close, `<extLst>${ext}</extLst>${close}`);
+  return xml.replace(close, () => `<extLst>${ext}</extLst>${close}`);
 }
 
 const AFTER_DRAWING = [
@@ -338,8 +339,8 @@ function patchAutoFilter(xml: string, t: TableZipExport) {
   const el = `<autoFilter ref="${t.filterRef}"${
     t.filterColumns.length ? `>${t.filterColumns.join("")}</autoFilter>` : "/>"
   }`;
-  if (re.test(xml)) return xml.replace(re, el);
-  return xml.replace(/(<table\b[^>]*>)/, `$1${el}`);
+  if (re.test(xml)) return xml.replace(re, () => el);
+  return xml.replace(/<table\b[^>]*>/, (tag) => `${tag}${el}`);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -434,7 +435,10 @@ async function addDrawingAnchors(
     (m) => Number(/id="(\d+)"/.exec(m)?.[1] ?? 0)
   );
   const base = Math.max(1, ...ids) + 1;
-  drawingXml = drawingXml.replace("</xdr:wsDr>", `${anchors(base)}</xdr:wsDr>`);
+  drawingXml = drawingXml.replace(
+    "</xdr:wsDr>",
+    () => `${anchors(base)}</xdr:wsDr>`
+  );
   zip.file(drawingPath, drawingXml);
   zip.file(sheetPath, sheetXml);
   if (sheetRels) zip.file(sheetRelsPath, sheetRels);
@@ -481,17 +485,17 @@ async function writeSlicers(
   if (/<definedNames\b[^>]*\/>/.test(wbXml)) {
     wbXml = wbXml.replace(
       /<definedNames\b[^>]*\/>/,
-      `<definedNames>${names.join("")}</definedNames>`
+      () => `<definedNames>${names.join("")}</definedNames>`
     );
   } else if (wbXml.includes("</definedNames>")) {
     wbXml = wbXml.replace(
       "</definedNames>",
-      `${names.join("")}</definedNames>`
+      () => `${names.join("")}</definedNames>`
     );
   } else {
     wbXml = wbXml.replace(
       "</sheets>",
-      `</sheets><definedNames>${names.join("")}</definedNames>`
+      () => `</sheets><definedNames>${names.join("")}</definedNames>`
     );
   }
   const caches = cacheRids

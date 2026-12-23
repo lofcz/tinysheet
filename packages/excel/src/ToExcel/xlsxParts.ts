@@ -57,12 +57,20 @@ export const WORKSHEET_CHILD_ORDER = [
   "extLst",
 ];
 
+const XML_ESCAPES: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  // written raw, an XML reader turns these into spaces inside an attribute
+  "\t": "&#9;",
+  "\n": "&#10;",
+  "\r": "&#13;",
+};
+
+/** Escape text for an XML attribute (also valid as element text). */
 export function escapeXmlAttr(s: string) {
-  return String(s)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+  return String(s).replace(/[&<>"\t\n\r]/g, (ch) => XML_ESCAPES[ch]);
 }
 
 function escapeRegExp(s: string) {
@@ -79,8 +87,12 @@ export function tagAttr(tag: string, name: string): string | undefined {
 export function setTagAttr(tag: string, name: string, value: string) {
   const escaped = escapeXmlAttr(value);
   const re = new RegExp(`(\\s${escapeRegExp(name)}=)"[^"]*"`);
-  if (re.test(tag)) return tag.replace(re, `$1"${escaped}"`);
-  return tag.replace(/\s*(\/?>)$/, ` ${name}="${escaped}"$1`);
+  if (re.test(tag))
+    return tag.replace(re, (_all, head: string) => `${head}"${escaped}"`);
+  return tag.replace(
+    /\s*(\/?>)$/,
+    (_all, end: string) => ` ${name}="${escaped}"${end}`
+  );
 }
 
 /** "xl/worksheets/sheet1.xml" -> "xl/worksheets/_rels/sheet1.xml.rels" */
@@ -165,9 +177,10 @@ export function addRelationship(
     id,
     xml: base.replace(
       /<\/Relationships>\s*$/,
-      `<Relationship Id="${id}" Type="${type}" Target="${escapeXmlAttr(
-        target
-      )}"${mode}/></Relationships>`
+      () =>
+        `<Relationship Id="${id}" Type="${type}" Target="${escapeXmlAttr(
+          target
+        )}"${mode}/></Relationships>`
     ),
   };
 }
@@ -266,7 +279,10 @@ export function insertWorksheetElement(
     if (idx >= 0)
       return sheetXml.slice(0, idx) + elementXml + sheetXml.slice(idx);
   }
-  return sheetXml.replace(/<\/worksheet>\s*$/, `${elementXml}</worksheet>`);
+  return sheetXml.replace(
+    /<\/worksheet>\s*$/,
+    () => `${elementXml}</worksheet>`
+  );
 }
 
 /**
@@ -283,13 +299,16 @@ export function addExtension(xml: string, uri: string, extXml: string) {
         `<extLst>${extXml}</extLst>`
       );
     }
-    return xml.replace(/(<\/[\w:]+>)\s*$/, `<extLst>${extXml}</extLst>$1`);
+    return xml.replace(
+      /(<\/[\w:]+>)\s*$/,
+      (_all, close: string) => `<extLst>${extXml}</extLst>${close}`
+    );
   }
   const re = new RegExp(
     `<ext\\b[^>]*uri="${escapeRegExp(uri)}"[\\s\\S]*?</ext>`
   );
   const inner = re.test(list.text)
-    ? list.text.replace(re, extXml)
-    : list.text.replace(/<\/extLst>$/, `${extXml}</extLst>`);
+    ? list.text.replace(re, () => extXml)
+    : list.text.replace(/<\/extLst>$/, () => `${extXml}</extLst>`);
   return xml.slice(0, list.start) + inner + xml.slice(list.end);
 }

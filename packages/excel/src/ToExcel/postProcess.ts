@@ -1,4 +1,5 @@
 import JSZip from "jszip";
+import { escapeXmlAttr } from "./xlsxParts";
 
 export type XlsxPostProcessInfo = {
   worksheetIds: number[];
@@ -37,11 +38,7 @@ export function xmlUnescape(s: string) {
 }
 
 export function xmlEscape(s: string) {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+  return escapeXmlAttr(s);
 }
 
 async function fixSheetLinks(zip: JSZip, relFile: JSZip.JSZipObject) {
@@ -69,7 +66,7 @@ async function fixSheetLinks(zip: JSZip, relFile: JSZip.JSZipObject) {
     let out = el
       .replace(/\s+r:id="[^"]*"/, "")
       .replace(/\s+location="[^"]*"/, "");
-    out = out.replace(/\s*\/>$/, ` location="${location}"/>`);
+    out = out.replace(/\s*\/>$/, () => ` location="${location}"/>`);
     return out;
   });
   zip.file(sheetPath, xml);

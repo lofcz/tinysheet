@@ -340,7 +340,10 @@ export async function addCellHyperlinks(ctx: XlsxPostProcessContext) {
     if (existing) {
       const inner = existing.text.endsWith("/>")
         ? `<hyperlinks>${items}</hyperlinks>`
-        : existing.text.replace(/<\/hyperlinks>$/, `${items}</hyperlinks>`);
+        : existing.text.replace(
+            /<\/hyperlinks>$/,
+            () => `${items}</hyperlinks>`
+          );
       xml = xml.slice(0, existing.start) + inner + xml.slice(existing.end);
     } else {
       xml = insertWorksheetElement(

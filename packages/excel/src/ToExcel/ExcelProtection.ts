@@ -14,14 +14,7 @@ import type {
   WorkbookExportContext,
 } from "./buildWorkbook";
 import type { XlsxPostProcessInfo } from "./postProcess";
-
-function xmlEscape(s: string) {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
+import { escapeXmlAttr } from "./xlsxParts";
 
 type Hash = {
   algorithmName?: string;
@@ -51,7 +44,7 @@ const isOn = (v: unknown) => v === 1 || v === true || v === "1";
 function attrs(list: [string, string | number | undefined][]) {
   return list
     .filter(([, v]) => v !== undefined && v !== "")
-    .map(([k, v]) => ` ${k}="${xmlEscape(String(v))}"`)
+    .map(([k, v]) => ` ${k}="${escapeXmlAttr(String(v))}"`)
     .join("");
 }
 
