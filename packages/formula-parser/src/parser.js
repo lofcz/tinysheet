@@ -59,6 +59,7 @@ class Parser extends Emitter {
     this.variables = Object.create(null);
     this.functions = Object.create(null);
     this.options = Object.create(null);
+    this.parseDepth = 0;
 
     this.setVariable("TRUE", true)
       .setVariable("FALSE", false)
@@ -76,7 +77,11 @@ class Parser extends Emitter {
   parse(expression, options) {
     let result = null;
     let error = null;
+    // A host function may parse another formula while this one is evaluated.
+    const outerOptions = this.options;
+
     this.options = options;
+    this.parseDepth += 1;
 
     try {
       if (expression === "") {
@@ -91,6 +96,11 @@ class Parser extends Emitter {
         error = message;
       } else {
         error = errorParser(ERROR);
+      }
+    } finally {
+      this.parseDepth -= 1;
+      if (this.parseDepth > 0) {
+        this.options = outerOptions;
       }
     }
 

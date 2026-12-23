@@ -4,7 +4,7 @@
  * Arrays are row-major `[[r1c1, r1c2], [r2c1, r2c2]]`. A 1D JS array is
  * treated as a single row.
  */
-import { toErrorValue } from "./value";
+import { fail, toErrorValue } from "./value";
 
 const NA = toErrorValue("N/A");
 
@@ -76,6 +76,23 @@ function pick(matrix, rows, cols, i, j) {
   return c < row.length ? row[c] : NA;
 }
 
+// Far beyond anything a sheet can show, but small enough to be computed:
+// a column of 100000 times a row of 16000 would never finish.
+const MAX_ELEMENTS = 1048576 * 16;
+
+/**
+ * Throws #NUM! when an array of this size cannot be computed, as Excel's
+ * array functions do past their limits.
+ *
+ * @param {Number} rows
+ * @param {Number} cols
+ */
+export function checkArraySize(rows, cols) {
+  if (rows * cols > MAX_ELEMENTS) {
+    fail("NUM");
+  }
+}
+
 /**
  * Apply `fn` element-wise over any number of values using Excel broadcasting:
  * scalars and single rows/columns are repeated, positions outside a smaller
@@ -91,6 +108,8 @@ export function broadcast(values, fn) {
   const colSizes = matrices.map(columnCount);
   const rows = broadcastSize(rowSizes);
   const cols = broadcastSize(colSizes);
+
+  checkArraySize(rows, cols);
   const result = new Array(rows);
   const args = new Array(values.length);
 
@@ -126,6 +145,8 @@ export function broadcast2(a, b, fn) {
   const cb = columnCount(mb);
   const rows = broadcastSize([ra, rb]);
   const cols = broadcastSize([ca, cb]);
+
+  checkArraySize(rows, cols);
   const result = new Array(rows);
 
   for (let i = 0; i < rows; i++) {

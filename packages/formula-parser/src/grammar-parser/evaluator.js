@@ -58,7 +58,13 @@ import {
   toErrorValue,
   toNumber,
 } from "../helper/value";
-import { broadcast, columnCount, firstElement, to2D } from "../helper/array";
+import {
+  broadcast,
+  checkArraySize,
+  columnCount,
+  firstElement,
+  to2D,
+} from "../helper/array";
 import { toLabel } from "../helper/cell";
 import { createReference, isReference } from "../helper/reference";
 import {
@@ -78,6 +84,10 @@ const OMITTED = Symbol("omitted");
 const NOT_FOUND = Symbol("notFound");
 const FALLBACK = Symbol("fallback");
 const MAX_LAMBDA_DEPTH = 256;
+// Safety nets for formulas whose cost is exponential in their length: a
+// LAMBDA that calls itself twice, a chain of intersected unions.
+const MAX_LAMBDA_CALLS = 2 ** 24;
+const MAX_AREAS = 8192;
 const NA = toErrorValue("N/A");
 
 const BUILTIN_FUNCTIONS = new Set(
@@ -123,6 +133,9 @@ const REFERENCE_CALLS = new Set([
  */
 class Reference {
   constructor(areas, node = null) {
+    if (areas.length > MAX_AREAS) {
+      fail("NUM");
+    }
     this.areas = areas;
     this.node = node;
     this.hasValue = false;
@@ -342,16 +355,26 @@ export default class Evaluator {
     this.owner = owner;
     this.yy = owner.yy;
     this.depth = 0;
+    this.lambdaCalls = 0;
   }
 
   /**
-   * Evaluate a root node with fresh state.
+   * Evaluate a root node with fresh state. A host function may evaluate
+   * another formula with the same parser, so the state of the formula that
+   * called it is put back.
    */
   evaluateRoot(node) {
+    const { depth, lambdaCalls } = this;
+
     this.yy = this.owner.yy;
     this.depth = 0;
-
-    return normalizeResult(this.evaluate(node, null));
+    this.lambdaCalls = 0;
+    try {
+      return normalizeResult(this.evaluate(node, null));
+    } finally {
+      this.depth = depth;
+      this.lambdaCalls = lambdaCalls;
+    }
   }
 
   /**
@@ -502,6 +525,9 @@ export default class Evaluator {
             const rect = intersectRects(a, b);
 
             if (rect) {
+              if (areas.length === MAX_AREAS) {
+                fail("NUM");
+              }
               areas.push(rect);
             }
           });
@@ -1007,6 +1033,7 @@ export default class Evaluator {
       rows = Math.max(rows, grid.rows);
       cols = Math.max(cols, grid.cols);
     });
+    checkArraySize(rows, cols);
     const result = new Array(rows);
 
     for (let i = 0; i < rows; i++) {
@@ -1059,9 +1086,13 @@ export default class Evaluator {
       if (args.length > params.length) {
         fail("VALUE");
       }
-      if (this.depth >= MAX_LAMBDA_DEPTH) {
+      if (
+        this.depth >= MAX_LAMBDA_DEPTH ||
+        this.lambdaCalls >= MAX_LAMBDA_CALLS
+      ) {
         fail("NUM");
       }
+      this.lambdaCalls += 1;
       const vars = new Map();
 
       for (let i = 0; i < params.length; i++) {

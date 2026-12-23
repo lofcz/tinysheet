@@ -451,7 +451,11 @@ export function parseToAst(input) {
   } catch (ex) {
     result = ex instanceof Error ? ex : new Error(String(ex));
   }
-  astCache.set(input, result);
+  // Running out of stack says nothing about the formula: the same text can
+  // parse when it is read from a shallower call.
+  if (!(result instanceof RangeError)) {
+    astCache.set(input, result);
+  }
 
   if (result instanceof Error) {
     throw result;

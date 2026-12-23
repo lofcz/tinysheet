@@ -49,6 +49,39 @@ function boundingInfo(infos) {
   return box;
 }
 
+// A1:INDEX(B:B,5) spans the bounding box of the references it is built
+// from, which a dependency tracker must watch as a whole. A chain
+// (A1:B2:C3) nests to the left and is walked from its first operand, each
+// step extending the box so far.
+function walkRange(node, bound, out) {
+  const operands = [];
+
+  while (node.type === "rangeRef") {
+    operands.push(node.right);
+    node = node.left;
+  }
+  operands.push(node);
+  let box = null;
+  let count = 0;
+
+  for (let i = operands.length - 1; i >= 0; i--) {
+    const inner = [];
+
+    walk(operands[i], bound, inner);
+    inner.forEach((info) => out.push(info));
+    if (count > 0 && box === null) {
+      continue;
+    }
+    count += inner.length;
+    if (inner.length > 0) {
+      box = boundingInfo(box ? [box, ...inner] : inner);
+    }
+    if (i < operands.length - 1 && count > 1 && box) {
+      out.push(box);
+    }
+  }
+}
+
 function walk(node, bound, out) {
   if (!node || typeof node !== "object") {
     return;
@@ -71,23 +104,9 @@ function walk(node, bound, out) {
     case "union":
       node.items.forEach((item) => walk(item, bound, out));
       break;
-    case "rangeRef": {
-      // A1:INDEX(B:B,5) spans the bounding box of the references it is
-      // built from, which a dependency tracker must watch as a whole.
-      const inner = [];
-
-      walk(node.left, bound, inner);
-      walk(node.right, bound, inner);
-      out.push(...inner);
-      if (inner.length > 1) {
-        const box = boundingInfo(inner);
-
-        if (box) {
-          out.push(box);
-        }
-      }
+    case "rangeRef":
+      walkRange(node, bound, out);
       break;
-    }
     case "negate":
     case "plus":
     case "percent":
