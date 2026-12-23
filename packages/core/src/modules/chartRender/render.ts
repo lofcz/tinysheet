@@ -1052,18 +1052,23 @@ function renderXY(
     s.values.map((_, i) => (s.xValues ? s.xValues[i] : i + 1));
   model.series.forEach((s) => {
     const xs = xsOf(s);
+    let first = Infinity;
+    let last = -Infinity;
     s.values.forEach((y, i) => {
       const x = xs[i];
       if (!finite(x) || !finite(y)) return;
-      xmin = Math.min(xmin, x);
-      xmax = Math.max(xmax, x);
+      first = Math.min(first, x);
+      last = Math.max(last, x);
       ymin = Math.min(ymin, y);
       ymax = Math.max(ymax, y);
     });
+    xmin = Math.min(xmin, first);
+    xmax = Math.max(xmax, last);
+    // a forecast reaches as far as its own series and period
     s.trendlines?.forEach((t) => {
-      if (t.type === "movingAverage" || !Number.isFinite(xmin)) return;
-      if (t.forward) xmax += Math.max(0, t.forward);
-      if (t.backward) xmin -= Math.max(0, t.backward);
+      if (t.type === "movingAverage" || !Number.isFinite(first)) return;
+      xmin = Math.min(xmin, first - Math.max(0, t.backward ?? 0));
+      xmax = Math.max(xmax, last + Math.max(0, t.forward ?? 0));
     });
     if (s.errorBars) {
       computeErrorAmounts(s.errorBars, s.values).forEach((a) => {
@@ -1149,9 +1154,18 @@ function renderXY(
       });
     } else {
       if (model.scatterLines && pts.length > 1) {
+        // an empty cell leaves a gap, unless the line passes over it
+        const breaks = (from: number, to: number) => {
+          for (let i = from + 1; i < to; i += 1)
+            if (!finite(s.values[i]) && !s.connect?.[i]) return true;
+          return false;
+        };
         marks.push(
           `<path d="${pts
-            .map((p, i) => `${i ? "L" : "M"}${n(p[0])} ${n(p[1])}`)
+            .map(
+              ([x, y, at], i) =>
+                `${i && !breaks(pts[i - 1][2], at) ? "L" : "M"}${n(x)} ${n(y)}`
+            )
             .join(" ")}" fill="none" stroke="${escapeXml(
             s.color
           )}" stroke-width="${style.lineWidth ?? 2}"/>`
