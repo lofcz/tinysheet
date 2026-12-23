@@ -922,8 +922,11 @@ export function computePivot(
             .filter((x) => typeof x.v === "number")
             .sort((a, b) => (b.v as number) - (a.v as number));
           if (vf.op === "bottom") ranked.reverse();
+          // items tied with the last one stay too
+          const count = Math.min(ranked.length, Math.trunc(vf.value));
+          const last = count > 0 ? ranked[count - 1].v : null;
           const keep = new Set(
-            ranked.slice(0, Math.max(0, vf.value)).map((x) => x.n)
+            ranked.filter((x, i) => i < count || x.v === last).map((x) => x.n)
           );
           visible = visible.filter((n) => keep.has(n));
         } else {
