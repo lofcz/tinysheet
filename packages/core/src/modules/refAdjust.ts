@@ -247,14 +247,13 @@ export function parseRef(text: string): ParsedRef | null {
 
 /** Whether a sheet name must be quoted in a reference (`'My sheet'!A1`). */
 export function sheetNameNeedsQuotes(name: string) {
-  if (!/^[A-Za-z_À-￿][A-Za-z0-9_.À-￿]*$/.test(name)) {
-    return true;
-  }
-  // names that read as a cell (A1, XFD12) or an R1C1 reference
-  if (/^[A-Za-z]{1,3}[0-9]+$/.test(name)) return true;
-  if (/^[Rr][0-9]*[Cc][0-9]*$/.test(name)) return true;
-  if (/^(TRUE|FALSE)$/i.test(name)) return true;
-  return false;
+  // letters outside Latin and dots need none in Excel, but the formula
+  // grammar reads them only between quotes (× and ÷ are operators)
+  if (!/^[A-Za-z_À-ÖØ-öø-ʯ][A-Za-z0-9_À-ÖØ-öø-ʯ]*$/.test(name)) return true;
+  // names that read as a cell (A1, XFD12), an R1C1 reference or a boolean
+  return /^(?:[A-Z]{1,3}[0-9]+|R[0-9]*|R?[0-9]*C[0-9]*|R[0-9]*C[0-9]*|TRUE|FALSE)$/i.test(
+    name
+  );
 }
 
 /** `Sheet1!` or `'My sheet'!` */
@@ -295,6 +294,9 @@ export function formatRef(ref: ParsedRef) {
 /*                                  Scanning                                  */
 /* -------------------------------------------------------------------------- */
 
+/** A reference into another workbook, by its number: `[1]Sheet1!A1`. */
+const EXTERNAL_REF = /^\[[^[\]]*\][^[\]!']*![^[\]]*$/;
+
 export type FormulaSegment = {
   text: string;
   start: number;
@@ -317,6 +319,12 @@ function maskBrackets(text: string) {
   let inSheet = false;
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
+    if (depth > 0 && ch === "'" && i + 1 < text.length) {
+      // an escaped character of a column name (Table1[a'[b])
+      out += "__";
+      i += 1;
+      continue;
+    }
     if (depth === 0 && !inSheet && ch === '"') inStr = !inStr;
     else if (depth === 0 && !inStr && ch === "'") inSheet = !inSheet;
     if (!inStr && !inSheet && ch === "[") depth += 1;
@@ -333,8 +341,15 @@ function maskBrackets(text: string) {
 /**
  * Splits a formula into segments; reference segments carry the parsed
  * reference. Concatenating every `text` gives back the input.
+ *
+ * With `isSheet`, a 3-D reference between two of those sheets
+ * (`Sheet1:Sheet3!A1`) is one segment whose `sheet` is `Sheet1:Sheet3`, as
+ * it is when written in quotes.
  */
-export function scanFormula(formula: string): FormulaSegment[] {
+export function scanFormula(
+  formula: string,
+  isSheet?: (name: string) => boolean
+): FormulaSegment[] {
   const masked = maskBrackets(formula);
   const tokens = tokenizeFormula(masked);
   const segs: FormulaSegment[] = [];
@@ -342,9 +357,27 @@ export function scanFormula(formula: string): FormulaSegment[] {
     const t = tokens[i];
     const text = formula.slice(t.start, t.end);
     const seg: FormulaSegment = { text, start: t.start, end: t.end };
-    if (t.type === "reference" && masked.slice(t.start, t.end) === text) {
+    if (
+      t.type === "reference" &&
+      (masked.slice(t.start, t.end) === text || EXTERNAL_REF.test(text))
+    ) {
       const ref = parseRef(text);
       if (ref) seg.ref = ref;
+    }
+    const first = tokens[i - 2];
+    if (
+      isSheet &&
+      seg.ref?.sheet != null &&
+      tokens[i - 1]?.text === ":" &&
+      (first?.type === "name" || first?.type === "number") &&
+      isSheet(first.text) &&
+      isSheet(seg.ref.sheet)
+    ) {
+      segs.length -= 2;
+      seg.start = first.start;
+      seg.text = formula.slice(first.start, t.end);
+      seg.ref.sheet = `${first.text}:${seg.ref.sheet}`;
+      seg.ref.prefix = `${first.text}:${seg.ref.prefix}`;
     }
     segs.push(seg);
   }
@@ -354,14 +387,15 @@ export function scanFormula(formula: string): FormulaSegment[] {
 /**
  * Low-level rewriter: calls `fn` for every A1 reference in `formula` and
  * splices in its result (a replacement reference, the string "#REF!", or
- * null/undefined to keep the original text).
+ * null/undefined to keep the original text). `isSheet`: see scanFormula.
  */
 export function transformReferences(
   formula: string,
-  fn: (ref: ParsedRef) => ParsedRef | "#REF!" | null | undefined
+  fn: (ref: ParsedRef) => ParsedRef | "#REF!" | null | undefined,
+  isSheet?: (name: string) => boolean
 ): string {
   if (!formula) return formula;
-  const segs = scanFormula(formula);
+  const segs = scanFormula(formula, isSheet);
   let changed = false;
   let out = "";
   for (let i = 0; i < segs.length; i += 1) {
@@ -498,9 +532,20 @@ export function transposeFormula(
 /** Inclusive interval [a, b] of rows or columns. */
 type Span = [number, number];
 
-/** Interval after inserting `n` at `p` (every index >= p shifts). */
-function insertSpan([a, b]: Span, p: number, n: number): Span {
-  return [a >= p ? a + n : a, b >= p ? b + n : b];
+/**
+ * Interval after inserting `n` at `p` (every index >= p shifts) on an axis of
+ * `size`; null when it is pushed off the grid. A range reaching the end of
+ * the grid still does.
+ */
+function insertSpan(
+  [a, b]: Span,
+  p: number,
+  n: number,
+  size: number
+): Span | null {
+  const start = a >= p ? a + n : a;
+  if (start >= size) return null;
+  return [start, Math.min(b >= p ? b + n : b, size - 1)];
 }
 
 /** Interval after deleting [s, e]; null when it is entirely deleted. */
@@ -545,24 +590,13 @@ export function adjustArea(
   switch (change.type) {
     case "insert": {
       if (onSheetId !== change.sheetId) return same;
-      if (change.axis === "row") {
-        if (!area.row) return same;
-        return {
-          area: {
-            ...area,
-            row: insertSpan(area.row, change.index, change.count),
-          },
-          sheetId: onSheetId,
-        };
-      }
-      if (!area.column) return same;
-      return {
-        area: {
-          ...area,
-          column: insertSpan(area.column, change.index, change.count),
-        },
-        sheetId: onSheetId,
-      };
+      const key = change.axis === "row" ? "row" : "column";
+      const span = area[key];
+      if (!span) return same;
+      const size = key === "row" ? MAX_ROWS : MAX_COLUMNS;
+      const next = insertSpan(span, change.index, change.count, size);
+      if (!next) return null;
+      return { area: { ...area, [key]: next }, sheetId: onSheetId };
     }
     case "delete": {
       if (onSheetId !== change.sheetId) return same;
@@ -580,20 +614,15 @@ export function adjustArea(
         // only areas lying in the shifted column band move
         if (!area.row || !within(area.column, range.column)) return same;
         const n = range.row[1] - range.row[0] + 1;
-        return {
-          area: { ...area, row: insertSpan(area.row, range.row[0], n) },
-          sheetId: onSheetId,
-        };
+        const next = insertSpan(area.row, range.row[0], n, MAX_ROWS);
+        if (!next) return null;
+        return { area: { ...area, row: next }, sheetId: onSheetId };
       }
       if (!area.column || !within(area.row, range.row)) return same;
       const n = range.column[1] - range.column[0] + 1;
-      return {
-        area: {
-          ...area,
-          column: insertSpan(area.column, range.column[0], n),
-        },
-        sheetId: onSheetId,
-      };
+      const next = insertSpan(area.column, range.column[0], n, MAX_COLUMNS);
+      if (!next) return null;
+      return { area: { ...area, column: next }, sheetId: onSheetId };
     }
     case "deleteCells": {
       if (onSheetId !== change.sheetId) return same;
@@ -710,10 +739,25 @@ export function rewriteFormula(
   newHostSheetId: string = hostSheetId
 ): string {
   if (!formula) return formula;
-  return transformReferences(formula, (ref) => {
+  const rewrite = (ref: ParsedRef): ParsedRef | "#REF!" | null => {
     let sheetId: string | undefined;
     if (ref.sheet == null) sheetId = hostSheetId;
-    else {
+    else if (ref.sheet.indexOf(":") >= 0) {
+      // 3-D reference: only its sheet names can change
+      if (change.type !== "renameSheet") return null;
+      const ends = ref.sheet.split(":");
+      const named = ends.map((name) =>
+        lookup.idOf(name) === change.sheetId ? change.newName : name
+      );
+      if (named.join(":") === ref.sheet) return null;
+      const body = named.map((name) => name.replace(/'/g, "''")).join(":");
+      const quote = named.some(sheetNameNeedsQuotes) ? "'" : "";
+      return {
+        ...ref,
+        prefix: `${quote}${body}${quote}!`,
+        sheet: named.join(":"),
+      };
+    } else {
       sheetId = lookup.idOf(ref.sheet);
       // unknown sheet or external reference: leave as written
       if (sheetId == null) return null;
@@ -745,7 +789,12 @@ export function rewriteFormula(
     const name = lookup.nameOf(target);
     if (name == null) return "#REF!";
     return { ...next, prefix: sheetPrefix(name), sheet: name };
-  });
+  };
+  return transformReferences(
+    formula,
+    rewrite,
+    (name) => lookup.idOf(name) != null
+  );
 }
 
 /**
@@ -954,6 +1003,8 @@ export function adjustReferences(ctx: Context, change: ReferenceChange) {
   }
 
   let count = 0;
+  // several cells may hold the same validation rule object
+  const visited = new Set<object>();
   const rewriteCellFormula = (
     cell: Cell | null | undefined,
     hostId: string,
@@ -1002,7 +1053,8 @@ export function adjustReferences(ctx: Context, change: ReferenceChange) {
     if (dv) {
       Object.keys(dv).forEach((key) => {
         const item = dv[key];
-        if (!item) return;
+        if (!item || visited.has(item)) return;
+        visited.add(item);
         (["value1", "value2"] as const).forEach((field) => {
           const v = item[field];
           if (typeof v !== "string" || v === "") return;

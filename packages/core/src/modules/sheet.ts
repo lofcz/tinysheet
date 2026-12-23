@@ -9,7 +9,11 @@ import { Settings } from "../settings";
 import { Cell, CellMatrix, Sheet } from "../types";
 import { generateRandomSheetName, getSheetIndex } from "../utils";
 import { recalculate, setFormulaCellInfo } from "./formulaHelper";
-import { adjustReferences, recalcAfterStructuralChange } from "./refAdjust";
+import {
+  adjustReferences,
+  recalcAfterStructuralChange,
+  sheetPrefix,
+} from "./refAdjust";
 import { moveWorkbookNamesBeforeSheetDelete } from "./names";
 import { prepareDuplicatedSheet } from "./modelSync";
 import { updateCell } from "./cell";
@@ -20,7 +24,7 @@ import {
   isChunkedMatrix,
 } from "./rowStore";
 import { delFunctionGroup } from "./formula";
-import { quoteSheetName, tokenizeFormula } from "./formulaFunctions";
+import { tokenizeFormula } from "./formulaFunctions";
 
 function storeSheetParam(ctx: Context) {
   const index = getSheetIndex(ctx, ctx.currentSheetId);
@@ -384,7 +388,7 @@ export function rewriteSheetReferences(
   const hasEq = formula.startsWith("=");
   const body = hasEq ? formula.slice(1) : formula;
   const from = fromName.toLowerCase();
-  const quoted = quoteSheetName(toName);
+  const prefix = sheetPrefix(toName);
   let changed = false;
   const fixPart = (part: string) => {
     const m = part.match(SHEET_PREFIX);
@@ -392,7 +396,7 @@ export function rewriteSheetReferences(
     const name = m[1] != null ? m[1].replace(/''/g, "'") : m[2];
     if (name.toLowerCase() !== from) return part;
     changed = true;
-    return `${quoted}!${part.slice(m[0].length)}`;
+    return prefix + part.slice(m[0].length);
   };
   const out = tokenizeFormula(body)
     .map((tok) => {

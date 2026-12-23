@@ -15,6 +15,7 @@ import { locale } from "../locale";
 import { normalizeLocale } from "../i18n/runtime";
 import { referenceColors as colors } from "./color";
 import { getNameCandidates } from "./names";
+import { sheetPrefix } from "./refAdjust";
 import { escapeColumnName, findTable, tableAt } from "./tables";
 
 /* -------------------------------------------------------------------------- */
@@ -50,14 +51,14 @@ const SHEET_PREFIX = "(?:'(?:[^']|'')*'|[A-Za-z0-9_.\\u00C0-\\uFFFF]+)!";
 const CELL = "\\$?[A-Za-z]{1,3}\\$?[0-9]+";
 const COL = "\\$?[A-Za-z]{1,3}";
 const ROW = "\\$?[0-9]+";
-const REFERENCE_RE = new RegExp(
-  `(?:${SHEET_PREFIX})?(?:${CELL}(?::${CELL})?|${COL}:${COL}|${ROW}:${ROW})(?![A-Za-z0-9_.(!\\u00C0-\\uFFFF])`,
-  "y"
-);
+const REFERENCE_BODY = `(?:${CELL}(?::${CELL})?|${COL}:${COL}|${ROW}:${ROW})(?![A-Za-z0-9_.(!\\u00C0-\\uFFFF])`;
+const REFERENCE_RE = new RegExp(REFERENCE_BODY, "y");
+const SHEET_REFERENCE_RE = new RegExp(`${SHEET_PREFIX}${REFERENCE_BODY}`, "y");
 // sticky regexes are built with the RegExp constructor so the sources also
 // type-check with an ES5 target
 const sticky = (re: RegExp) => new RegExp(re.source, "y");
 const NUMBER_RE = sticky(/(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?/);
+const WORD_RE = sticky(/[A-Za-z0-9_.À-￿]+/);
 const IDENT_RE = sticky(/[A-Za-z_À-￿][A-Za-z0-9_.À-￿]*/);
 const ERROR_RE = sticky(
   /#(?:NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|SPILL!|CALC!|GETTING_DATA)/
@@ -75,10 +76,60 @@ const MATCHERS: [FormulaTokenType | "ident", RegExp][] = [
   ["operator", OPERATOR_RE],
 ];
 
+/**
+ * Tells whether a sheet prefix (`Sheet1!`, `'My sheet'!`) starts at a
+ * position, looking at every character of the text once however often it is
+ * asked: a long run of digits or quotes is not searched again from each of
+ * its characters.
+ */
+function sheetPrefixFinder(text: string) {
+  let wordEnd = 0;
+  /** where the quoted run opened at a position ends, by position */
+  let quotedEnds: Map<number, number> | null = null;
+  const findQuotedEnds = () => {
+    const ends = new Map<number, number>();
+    // end of the next group of quotes that closes a run (an odd number of
+    // quotes: `''` is an escaped quote), going backwards
+    let closing = -1;
+    let i = text.lastIndexOf("'");
+    while (i >= 0) {
+      const end = i + 1;
+      let start = i;
+      while (start > 0 && text[start - 1] === "'") start -= 1;
+      for (let q = start; q < end; q += 1) {
+        ends.set(q, (end - q) % 2 === 0 ? end : closing);
+      }
+      if ((end - start) % 2 === 1) closing = end;
+      i = start > 0 ? text.lastIndexOf("'", start - 1) : -1;
+    }
+    return ends;
+  };
+  return (pos: number) => {
+    if (text[pos] === "'") {
+      quotedEnds ??= findQuotedEnds();
+      const end = quotedEnds.get(pos)!;
+      return end >= 0 && text[end] === "!";
+    }
+    if (pos >= wordEnd) {
+      WORD_RE.lastIndex = pos;
+      const m = WORD_RE.exec(text);
+      if (!m) return false;
+      wordEnd = pos + m[0].length;
+    }
+    return text[wordEnd] === "!";
+  };
+}
+
 function matchAt(
   text: string,
-  pos: number
+  pos: number,
+  hasSheetPrefix: (pos: number) => boolean
 ): [FormulaTokenType | "ident", string] | null {
+  if (hasSheetPrefix(pos)) {
+    SHEET_REFERENCE_RE.lastIndex = pos;
+    const m = SHEET_REFERENCE_RE.exec(text);
+    if (m) return ["reference", m[0]];
+  }
   for (let k = 0; k < MATCHERS.length; k += 1) {
     const [type, re] = MATCHERS[k];
     re.lastIndex = pos;
@@ -95,6 +146,7 @@ function matchAt(
  */
 export function tokenizeFormula(text: string): FormulaToken[] {
   const tokens: FormulaToken[] = [];
+  const hasSheetPrefix = sheetPrefixFinder(text);
   let i = 0;
   const push = (type: FormulaTokenType, len: number) => {
     tokens.push({ type, text: text.slice(i, i + len), start: i, end: i + len });
@@ -138,7 +190,7 @@ export function tokenizeFormula(text: string): FormulaToken[] {
     } else if (ch === ",") {
       push("comma", 1);
     } else {
-      const hit = matchAt(text, i);
+      const hit = matchAt(text, i, hasSheetPrefix);
       if (!hit) push("unknown", 1);
       else if (hit[0] !== "ident") push(hit[0], hit[1].length);
       else if (text[i + hit[1].length] === "(") push("function", hit[1].length);
@@ -456,12 +508,7 @@ const candidateTexts = new Map<string, string>();
 
 /** A sheet name as written in a reference: quoted when it has to be. */
 export function sheetNameForReference(name: string) {
-  const plain =
-    /^[A-Za-z_À-￿][A-Za-z0-9_.À-￿]*$/.test(name) &&
-    // names that read as a cell (A1) or R1C1 reference, or a boolean
-    !/^[A-Za-z]{1,3}[0-9]+$/.test(name) &&
-    !/^(R[0-9]*C?[0-9]*|C[0-9]*|TRUE|FALSE)$/i.test(name);
-  return plain ? name : `'${name.replace(/'/g, "''")}'`;
+  return sheetPrefix(name).slice(0, -1);
 }
 
 function visibleSheetNames(ctx: Context) {

@@ -388,12 +388,12 @@ export function decodeRef(v: any): RefRange | Error | null {
 type TokType = "str" | "ref" | "func" | "lp" | "rp" | "sep" | "ws" | "other";
 type Tok = { t: TokType; s: string };
 
-const SHEET_PART = "(?:[A-Za-z0-9_\\u00C0-\\u02AF]+|'(?:[^']|'')+')!";
+const SHEET_PART = "(?:[A-Za-z0-9_.\\u00C0-\\uFFFF]+|'(?:[^']|'')+')!";
 const CELL_PART = "\\$?[A-Za-z]{1,3}\\$?\\d+";
 const REF_RE = new RegExp(
   `^(?:${SHEET_PART})?(?:${CELL_PART}(?::(?:${SHEET_PART})?${CELL_PART})?|\\$?[A-Za-z]{1,3}:\\$?[A-Za-z]{1,3}|\\$?\\d+:\\$?\\d+)(?![A-Za-z0-9_.(!$])`
 );
-const IDENT_RE = /^[A-Za-z_\\\u00C0-\u02AF][A-Za-z0-9_.\u00C0-\u02AF]*/;
+const IDENT_RE = /^[A-Za-z_\\\u00C0-\uFFFF][A-Za-z0-9_.\\?\u00C0-\uFFFF]*/;
 const NUMBER_RE = /^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/;
 const ERROR_RE = /^#[A-Za-z0-9/]+[!?]?/;
 
@@ -418,8 +418,7 @@ export function tokenizeFormula(s: string): Tok[] {
     if (ch === '"') {
       let j = i + 1;
       while (j < s.length) {
-        if (s[j] === "\\" && s[j + 1] === '"') j += 2;
-        else if (s[j] === '"' && s[j + 1] === '"') j += 2;
+        if (s[j] === '"' && s[j + 1] === '"') j += 2;
         else if (s[j] === '"') break;
         else j += 1;
       }

@@ -39,7 +39,7 @@ import { peek } from "./dependencyGraph";
 import { execFunctionGroup, execfunction, groupValuesRefresh } from "./formula";
 import { invalidateDependencyGraph } from "./formulaHelper";
 import { setSelectionRange } from "./navigation";
-import { extractStaticReferences, quoteSheetName } from "./formulaFunctions";
+import { extractStaticReferences } from "./formulaFunctions";
 import type { StructuredRefEnv } from "./tables";
 import { resolveStructuredReference, tableIndexOf } from "./tables";
 import {
@@ -49,6 +49,7 @@ import {
   ParsedRef,
   ReferenceAdjusterApi,
   ReferenceChange,
+  sheetPrefix,
   transformReferences,
 } from "./refAdjust";
 
@@ -122,7 +123,7 @@ export function absoluteRangeText(
 ) {
   const a = `$${indexToColumnChar(c1)}$${r1 + 1}`;
   const b = `$${indexToColumnChar(c2)}$${r2 + 1}`;
-  const prefix = sheetName == null ? "" : `${quoteSheetName(sheetName)}!`;
+  const prefix = sheetName == null ? "" : sheetPrefix(sheetName);
   return r1 === r2 && c1 === c2 ? `${prefix}${a}` : `${prefix}${a}:${b}`;
 }
 
@@ -325,11 +326,12 @@ export function sanitizeName(text: string): string {
 
 const SHEET_PART = "(?:[A-Za-z0-9_.\\u00C0-\\uFFFF]+|'(?:[^']|'')+')!";
 const CELL_PART = "\\$?[A-Za-z]{1,3}\\$?\\d+";
-const REF_BODY = `(?:${SHEET_PART})?(?:${CELL_PART}(?::(?:${SHEET_PART})?${CELL_PART})?|\\$?[A-Za-z]{1,3}:\\$?[A-Za-z]{1,3}|\\$?\\d+:\\$?\\d+)`;
-const REF_AT = new RegExp(
-  `${REF_BODY}(?![A-Za-z0-9_.(!\\[\\u00C0-\\uFFFF])`,
-  "y"
-);
+const BARE_REF = `(?:${CELL_PART}(?::(?:${SHEET_PART})?${CELL_PART})?|\\$?[A-Za-z]{1,3}:\\$?[A-Za-z]{1,3}|\\$?\\d+:\\$?\\d+)`;
+const REF_BODY = `(?:${SHEET_PART})?${BARE_REF}`;
+const REF_END = "(?![A-Za-z0-9_.(!\\[\\u00C0-\\uFFFF])";
+const REF_AT = new RegExp(REF_BODY + REF_END, "y");
+const BARE_REF_AT = new RegExp(BARE_REF + REF_END, "y");
+const WORD_AT = /[A-Za-z0-9_.À-￿]+/y;
 const PURE_REF = new RegExp(`^${REF_BODY}$`);
 const NUMBER_AT = /(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
 const ERROR_AT = /#[A-Za-z0-9/]+[!?]?/y;
@@ -340,6 +342,19 @@ function matchSticky(re: RegExp, s: string, i: number) {
   re.lastIndex = i;
   const m = re.exec(s);
   return m ? m[0] : null;
+}
+
+/**
+ * Matches references of `s` at positions asked for in ascending order. The
+ * word a sheet prefix could be is measured once, not from each character.
+ */
+function referenceReader(s: string) {
+  let wordEnd = 0;
+  return (i: number) => {
+    if (s[i] === "'") return matchSticky(REF_AT, s, i);
+    if (i >= wordEnd) wordEnd = i + (matchSticky(WORD_AT, s, i)?.length ?? 1);
+    return matchSticky(s[wordEnd] === "!" ? REF_AT : BARE_REF_AT, s, i);
+  };
 }
 
 /** End index (exclusive) of a quoted run starting at i. */
@@ -442,6 +457,7 @@ function scan(s: string, env: ScanEnv): string {
   const frames: Frame[] = [];
   const shadowed = new Set<string>();
   let lastIdent: string | null = null;
+  const readReference = referenceReader(s);
   while (i < s.length) {
     const ch = s[i];
     const identBefore = lastIdent;
@@ -466,7 +482,7 @@ function scan(s: string, env: ScanEnv): string {
       i = end;
       continue;
     }
-    const ref = matchSticky(REF_AT, s, i);
+    const ref = readReference(i);
     if (ref) {
       out += ref;
       i += ref.length;
@@ -788,7 +804,7 @@ function normalizeReference(
   if (ref.sheet == null && sheetName != null) {
     withSheet = {
       ...ref,
-      prefix: `${quoteSheetName(sheetName)}!`,
+      prefix: sheetPrefix(sheetName),
       sheet: sheetName,
     };
   }
@@ -822,6 +838,7 @@ export function normalizeRefersTo(
   const sheetName = sheetNameById(ctx, sheetId);
   let out = "";
   let i = 0;
+  const readReference = referenceReader(t);
   while (i < t.length) {
     const ch = t[i];
     if (ch === '"' || ch === "'") {
@@ -848,7 +865,7 @@ export function normalizeRefersTo(
       i = stop;
       continue;
     }
-    const ref = matchSticky(REF_AT, t, i);
+    const ref = readReference(i);
     if (ref) {
       out += normalizeReference(ref, sheetName, base);
       i += ref.length;
