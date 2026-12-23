@@ -136,7 +136,7 @@ export class FortuneFile {
     this.imageList = new ImageList(files);
 
     let numfmts = this.readXml.getElementsByTagName(
-      "numFmt/numFmt",
+      "numFmts/numFmt",
       stylesFile
     );
     let numFmtDefaultC = JSON.parse(JSON.stringify(numFmtDefault));

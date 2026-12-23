@@ -148,7 +148,7 @@ type ResolvedStyle = {
     t?: FortuneSheetborderInfoCellValueStyle;
     b?: FortuneSheetborderInfoCellValueStyle;
   } | null;
-  quotePrefix?: string;
+  quotePrefix: boolean;
 };
 
 const styleCaches = new WeakMap<
@@ -183,6 +183,9 @@ function backgroundOfFill(
   const patternFills = fill.getInnerElements("patternFill");
   if (patternFills != null) {
     const patternFill = patternFills[0];
+    // no pattern, no colour, whatever colours are listed
+    const { patternType } = patternFill.attributeList;
+    if (patternType == null || patternType == "none") return null;
     const fgColors = patternFill.getInnerElements("fgColor");
     const bgColors = patternFill.getInnerElements("bgColor");
     let fg;
@@ -196,6 +199,7 @@ function backgroundOfFill(
   return null;
 }
 
+/** ht values; "general" is no entry: it aligns by the type of the value. */
 const HORIZONTAL: Record<string, number> = {
   center: 0,
   centerContinuous: 0,
@@ -203,7 +207,6 @@ const HORIZONTAL: Record<string, number> = {
   right: 2,
   distributed: 0,
   fill: 1,
-  general: 1,
   justify: 0,
 };
 
@@ -216,6 +219,29 @@ const VERTICAL: Record<string, number> = {
 };
 
 const isTrue = (v: any) => v == "1" || v == "true";
+const isFalse = (v: any) => v == "0" || v == "false";
+
+/** Whether a font has `<b/>`, `<i/>` or `<strike/>`; undefined without one. */
+function fontFlag(font: Element, tag: string): number | undefined {
+  const el = font.getInnerElements(tag)?.[0];
+  if (el == null) return undefined;
+  const { val } = el.attributeList;
+  return val == null || isTrue(val) ? 1 : 0;
+}
+
+const UNDERLINES: Record<string, number> = {
+  single: 1,
+  double: 2,
+  singleAccounting: 3,
+  doubleAccounting: 4,
+};
+
+function fontUnderline(font: Element): number | undefined {
+  const el = font.getInnerElements("u")?.[0];
+  return el == null
+    ? undefined
+    : lookup(UNDERLINES, el.attributeList.val ?? "single", 0);
+}
 
 const lookup = (map: Record<string, number>, key: string, fallback: number) =>
   Object.prototype.hasOwnProperty.call(map, key) ? map[key] : fallback;
@@ -239,10 +265,8 @@ function resolveStyle(s: string, styles: IStyleCollections): ResolvedStyle {
     textRotation,
     shrinkToFit,
     indent,
-    applyProtection,
     locked,
-    formulaHidden,
-    quotePrefix;
+    formulaHidden;
   // <protection locked=".." hidden=".."/> of a style record
   const readProtection = (xf: Element) => {
     const protection = xf.getInnerElements("protection");
@@ -266,31 +290,28 @@ function resolveStyle(s: string, styles: IStyleCollections): ResolvedStyle {
   if (xfId != null) {
     const cellStyleXf = cellStyleXfs[parseInt(xfId)] ?? new Element("<xf/>");
     const a = cellStyleXf.attributeList;
-    applyProtection = a.applyProtection;
-    quotePrefix = a.quotePrefix;
-    if (applyProtection != null && applyProtection != "0") {
-      readProtection(cellStyleXf);
-    }
-    if (a.applyNumberFormat != "0" && a.numFmtId != null) numFmtId = a.numFmtId;
-    if (a.applyFont != "0" && a.fontId != null) fontId = a.fontId;
-    if (a.applyFill != "0" && a.fillId != null) fillId = a.fillId;
-    if (a.applyBorder != "0" && a.borderId != null) borderId = a.borderId;
-    if (a.applyAlignment != null && a.applyAlignment != "0") {
-      readAlignment(cellStyleXf);
-    }
+    if (!isFalse(a.applyNumberFormat)) numFmtId = a.numFmtId;
+    if (!isFalse(a.applyFont)) fontId = a.fontId;
+    if (!isFalse(a.applyFill)) fillId = a.fillId;
+    if (!isFalse(a.applyBorder)) borderId = a.borderId;
   }
 
+  // The cell's record is what the cell looks like. Its apply* attributes only
+  // tell whether a later change of the named style changes it, too
+  // ([MS-OI29500], Part 1 Section 18.8.45, xf).
   const x = cellXf.attributeList;
-  if (x.applyProtection != null) applyProtection = x.applyProtection;
-  if (applyProtection != "0") readProtection(cellXf);
-  if (x.quotePrefix != null) quotePrefix = x.quotePrefix;
-  if (x.applyNumberFormat != "0" && x.numFmtId != null) numFmtId = x.numFmtId;
-  if (x.applyFont != "0") fontId = x.fontId;
-  if (x.applyFill != "0") fillId = x.fillId;
-  if (x.applyBorder != "0") borderId = x.borderId;
-  if (x.applyAlignment != "0") readAlignment(cellXf);
+  numFmtId = x.numFmtId ?? numFmtId;
+  fontId = x.fontId ?? fontId;
+  fillId = x.fillId ?? fillId;
+  borderId = x.borderId ?? borderId;
+  readAlignment(cellXf);
+  readProtection(cellXf);
 
-  const out: ResolvedStyle = { props: [], border: null, quotePrefix };
+  const out: ResolvedStyle = {
+    props: [],
+    border: null,
+    quotePrefix: isTrue(x.quotePrefix),
+  };
   const set = (key: string, value: any) => out.props.push([key, value]);
 
   if (numFmtId != undefined) {
@@ -308,10 +329,6 @@ function resolveStyle(s: string, styles: IStyleCollections): ResolvedStyle {
     const sz = font.getInnerElements("sz");
     const colors = font.getInnerElements("color");
     const family = font.getInnerElements("name");
-    const bolds = font.getInnerElements("b");
-    const italics = font.getInnerElements("i");
-    const strikes = font.getInnerElements("strike");
-    const underlines = font.getInnerElements("u");
     if (sz != null && sz.length > 0 && sz[0].attributeList.val != null) {
       set("fs", parseFloat(sz[0].attributeList.val));
     }
@@ -321,32 +338,24 @@ function resolveStyle(s: string, styles: IStyleCollections): ResolvedStyle {
     }
     if (family != null && family.length > 0) {
       const val = family[0].attributeList.val;
-      if (val != null) set("ff", val);
+      if (val != null) set("ff", escapeCharacter(val));
     }
-    if (bolds != null && bolds.length > 0) {
-      set("bl", bolds[0].attributeList.val == "0" ? 0 : 1);
-    }
-    if (italics != null && italics.length > 0) {
-      set("it", italics[0].attributeList.val == "0" ? 0 : 1);
-    }
-    if (strikes != null && strikes.length > 0) {
-      set("cl", strikes[0].attributeList.val == "0" ? 0 : 1);
-    }
-    if (underlines != null && underlines.length > 0) {
-      const u = underlines[0].attributeList.val;
-      if (u == null || u == "single") set("un", 1);
-      else if (u == "double") set("un", 2);
-      else if (u == "singleAccounting") set("un", 3);
-      else if (u == "doubleAccounting") set("un", 4);
-      else set("un", 0);
+    for (const [key, value] of [
+      ["bl", fontFlag(font, "b")],
+      ["it", fontFlag(font, "i")],
+      ["cl", fontFlag(font, "strike")],
+      ["un", fontUnderline(font)],
+    ] as const) {
+      if (value !== undefined) set(key, value);
     }
   }
 
-  if (horizontal != undefined) set("ht", lookup(HORIZONTAL, horizontal, 1));
+  const ht = lookup(HORIZONTAL, horizontal, null);
+  if (ht != null) set("ht", ht);
   // sometimes the bottom style is lost after setting it in Excel: an
   // unset vertical alignment is bottom
   set("vt", vertical != undefined ? lookup(VERTICAL, vertical, 1) : 2);
-  set("tb", wrapText != undefined && wrapText == "1" ? "2" : "1");
+  set("tb", isTrue(wrapText) ? "2" : "1");
   if (textRotation != undefined) {
     if (textRotation == "255") {
       set("tr", "3");
@@ -601,7 +610,6 @@ export class FortuneSheetCelldata extends FortuneSheetCelldataBase {
     sharedStrings: Element[],
     workbookInfo: FortuneCellWorkbookInfo
   ) {
-    const s = attrs.s;
     const t = attrs.t;
     const cellValue = {} as FortuneSheetCelldataValue;
     const v = inner ? childElement(inner, "v") : null;
@@ -623,39 +631,33 @@ export class FortuneSheetCelldata extends FortuneSheetCelldataBase {
       }
     }
 
-    let quotePrefix;
-    if (s != null) {
-      const style = cachedStyle(s, styles);
-      if (style.fa !== undefined) {
-        const cellFormat = {} as FortuneSheetCellFormat;
-        cellFormat.fa = style.fa;
-        cellValue.ct = cellFormat;
+    const style = cachedStyle(attrs.s ?? "0", styles);
+    if (style.fa !== undefined) {
+      const cellFormat = {} as FortuneSheetCellFormat;
+      cellFormat.fa = style.fa;
+      cellValue.ct = cellFormat;
+    }
+    const target = cellValue as any;
+    for (let i = 0; i < style.props.length; i += 1) {
+      target[style.props[i][0]] = style.props[i][1];
+    }
+    if (style.border && workbookInfo.sourceBacked) {
+      // Source cells are immutable until a copy-on-write edit. Retain one
+      // frozen border per style instead of allocating its edges per cell.
+      if (!Object.isFrozen(style.border)) {
+        for (const edge of Object.values(style.border)) Object.freeze(edge);
+        Object.freeze(style.border);
       }
-      const target = cellValue as any;
-      for (let i = 0; i < style.props.length; i += 1) {
-        target[style.props[i][0]] = style.props[i][1];
-      }
-      if (style.border && workbookInfo.sourceBacked) {
-        // Source cells are immutable until a copy-on-write edit. Retain one
-        // frozen border per style instead of allocating its edges per cell.
-        if (!Object.isFrozen(style.border)) {
-          for (const edge of Object.values(style.border)) Object.freeze(edge);
-          Object.freeze(style.border);
-        }
-        target.sourceBorder = style.border;
-      } else if (style.border) {
-        const borderObject = new FortuneSheetborderInfoCellForImp();
-        borderObject.rangeType = "cell";
-        const value = new FortuneSheetborderInfoCellValue();
-        value.row_index = this.r;
-        value.col_index = this.c;
-        Object.assign(value, style.border);
-        borderObject.value = value;
-        this._borderObject = borderObject;
-      }
-      quotePrefix = style.quotePrefix;
-    } else {
-      cellValue.tb = "1";
+      target.sourceBorder = style.border;
+    } else if (style.border) {
+      const borderObject = new FortuneSheetborderInfoCellForImp();
+      borderObject.rangeType = "cell";
+      const value = new FortuneSheetborderInfoCellValue();
+      value.row_index = this.r;
+      value.col_index = this.c;
+      Object.assign(value, style.border);
+      borderObject.value = value;
+      this._borderObject = borderObject;
     }
 
     this.assignValue(
@@ -668,9 +670,7 @@ export class FortuneSheetCelldata extends FortuneSheetCelldataBase {
       workbookInfo
     );
 
-    if (quotePrefix != null) {
-      cellValue.qp = parseInt(quotePrefix);
-    }
+    if (style.quotePrefix) cellValue.qp = 1;
     return cellValue;
   }
 

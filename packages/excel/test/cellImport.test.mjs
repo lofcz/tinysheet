@@ -251,3 +251,95 @@ test("unclosed differential styles import without delay", () =>
     sheet: "<sheetData/><conditionalFormatting/>",
     styles: "<dxfs>".repeat(200000),
   }));
+
+const styled = (xfs, styles) =>
+  importSheet({
+    sheet: row(
+      xfs
+        .map(
+          (_, i) =>
+            `<c r="${String.fromCharCode(65 + i)}1" s="${i + 1}"><v>44000</v></c>`
+        )
+        .join("")
+    ),
+    styles: { ...styles, xfs: `<xf/>${xfs.join("")}` },
+  }).then((sheet) => xfs.map((_, i) => cellMap(sheet).get(`0_${i}`)));
+
+test("a cell looks as its own format record says, whatever apply* says", async () => {
+  // [MS-OI29500], Part 1 Section 18.8.45: in cellXfs the attributes tell
+  // whether a change of the named style reaches the cell.
+  const styles = {
+    fonts: '<font/><font><b/></font><font><i val="true"/></font>',
+    fills:
+      '<fill/><fill><patternFill patternType="solid"><fgColor rgb="FF00FF00"/></patternFill></fill>',
+    borders: '<border/><border><left style="thin"/></border>',
+    styleXfs:
+      '<xf/><xf fontId="1" applyAlignment="1"><alignment horizontal="center"/></xf>',
+  };
+  const [own, plain, inherited] = await styled(
+    [
+      '<xf xfId="0" numFmtId="14" fontId="2" fillId="1" borderId="1" applyNumberFormat="0" applyFont="0" applyFill="0" applyBorder="0" applyAlignment="0"><alignment horizontal="right"/></xf>',
+      '<xf xfId="1" fontId="0" applyAlignment="1"/>',
+      '<xf xfId="1"/>',
+    ],
+    styles
+  );
+  assert.equal(own.m, "6/18/2020");
+  assert.equal(own.it, 1);
+  assert.equal(own.bg, "#00FF00");
+  assert.equal(own.ht, 2);
+  assert.equal(plain.ht, undefined);
+  assert.equal(plain.bl, undefined);
+  assert.equal(inherited.bl, 1);
+});
+
+test("defaults and spellings of style attributes", async () => {
+  const [general, wrap, noPattern, unnamed, font, quoted] = await styled(
+    [
+      '<xf><alignment horizontal="general"/></xf>',
+      '<xf><alignment wrapText="true"/></xf>',
+      '<xf fillId="1"/>',
+      '<xf fillId="2"/>',
+      '<xf fontId="1"/>',
+      '<xf quotePrefix="true"/>',
+    ],
+    {
+      fonts:
+        '<font/><font><b val="false"/><i val="true"/><u val="none"/><name val="A&amp;B"/></font>',
+      fills:
+        '<fill/><fill><patternFill patternType="none"><fgColor rgb="FFFF0000"/></patternFill></fill><fill><patternFill><fgColor rgb="FFFF0000"/></patternFill></fill>',
+    }
+  );
+  assert.equal(general.ht, undefined, "numbers stay on the right");
+  assert.equal(wrap.tb, "2");
+  assert.equal(noPattern.bg, undefined);
+  assert.equal(unnamed.bg, undefined);
+  assert.deepEqual([font.bl, font.it, font.un], [0, 1, 0]);
+  assert.equal(font.ff, "A&B");
+  assert.equal(quoted.qp, 1);
+});
+
+test("a cell without a style index has the first format record", async () => {
+  const sheet = await importSheet({
+    sheet: row('<c r="A1"><v>1</v></c>'),
+    styles: {
+      fonts: '<font><b/><sz val="20"/><name val="Arial"/></font>',
+      xfs: '<xf fontId="0"/>',
+    },
+  });
+  const cell = cellMap(sheet).get("0_0");
+  assert.deepEqual([cell.bl, cell.fs, cell.ff], [1, 20, "Arial"]);
+});
+
+test("number formats of differential styles do not replace those of cells", async () => {
+  const [custom, builtIn] = await styled(
+    ['<xf numFmtId="164"/>', '<xf numFmtId="2"/>'],
+    {
+      numFmts:
+        '<numFmts count="1"><numFmt numFmtId="164" formatCode="0.0"/></numFmts>',
+      dxfs: '<dxfs count="2"><dxf><numFmt numFmtId="164" formatCode="yyyy"/></dxf><dxf><numFmt numFmtId="2" formatCode="yyyy"/></dxf></dxfs>',
+    }
+  );
+  assert.equal(custom.m, "44000.0");
+  assert.equal(builtIn.m, "44000.00");
+});
