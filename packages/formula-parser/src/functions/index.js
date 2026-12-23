@@ -17,6 +17,7 @@ import mathStats from "./math-stats";
 import dateFinancial from "./date-financial";
 import lambda from "./lambda";
 import database from "./database";
+import distributions from "./distributions";
 import regression from "./regression";
 import groupby from "./groupby";
 import engineering from "./engineering";
@@ -38,6 +39,7 @@ const CUSTOM_FUNCTIONS = Object.assign(
 // Functions batch 2 (phase 2, stream P2).
 Object.assign(CUSTOM_FUNCTIONS, database, regression, groupby);
 Object.assign(CUSTOM_FUNCTIONS, engineering, financial, misc, statistical);
+Object.assign(CUSTOM_FUNCTIONS, distributions);
 
 function resolveFunction(name) {
   if (CUSTOM_FUNCTIONS[name]) {

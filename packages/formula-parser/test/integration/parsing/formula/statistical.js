@@ -121,12 +121,12 @@ describe(".parse() statistical formulas", () => {
       result: null,
     });
     expect(parser.parse("BETADIST(2, 8, 10)")).toMatchObject({
-      error: "#VALUE!",
+      error: "#NUM!",
       result: null,
     });
     expect(parser.parse("BETADIST(2, 8, 10, TRUE, 1)")).toMatchObject({
-      error: null,
-      result: 1,
+      error: "#NUM!",
+      result: null,
     });
     expect(parser.parse("BETADIST(2, 8, 10, TRUE, 1, 3)")).toBeMatchCloseTo({
       error: null,
@@ -139,7 +139,10 @@ describe(".parse() statistical formulas", () => {
   });
 
   it("BETAINV", () => {
-    expect(parser.parse("BETAINV()")).toMatchObject({ error: null, result: 0 });
+    expect(parser.parse("BETAINV()")).toMatchObject({
+      error: "#VALUE!",
+      result: null,
+    });
     expect(
       parser.parse("BETAINV(0.6854705810117458, 8, 10, 1, 3)")
     ).toBeMatchCloseTo({ error: null, result: 1.9999999999999998 });
@@ -150,20 +153,20 @@ describe(".parse() statistical formulas", () => {
 
   it("BINOMDIST", () => {
     expect(parser.parse("BINOMDIST()")).toMatchObject({
-      error: null,
-      result: 1,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("BINOMDIST(6)")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("BINOMDIST(6, 10)")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("BINOMDIST(6, 10, 0.5)")).toMatchObject({
-      error: null,
-      result: 0.205078125,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("BINOMDIST(6, 10, 0.5, FALSE)")).toBeMatchCloseTo({
       error: null,
@@ -177,16 +180,16 @@ describe(".parse() statistical formulas", () => {
 
   it("BINOM.DIST.RANGE", () => {
     expect(parser.parse("BINOM.DIST.RANGE()")).toMatchObject({
-      error: null,
-      result: 1,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("BINOM.DIST.RANGE(60)")).toMatchObject({
-      error: null,
-      result: 1,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("BINOM.DIST.RANGE(60, 0.5)")).toMatchObject({
-      error: null,
-      result: 8.673617379884035e-19,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("BINOM.DIST.RANGE(60, 0.5, 34)")).toBeMatchCloseTo({
       error: null,
@@ -196,16 +199,16 @@ describe(".parse() statistical formulas", () => {
 
   it("BINOM.INV", () => {
     expect(parser.parse("BINOM.INV()")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("BINOM.INV(6)")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("BINOM.INV(6, 0.5)")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("BINOM.INV(6, 0.5, 0.7)")).toMatchObject({
       error: null,
@@ -215,16 +218,16 @@ describe(".parse() statistical formulas", () => {
 
   it("CHISQ.DIST", () => {
     expect(parser.parse("CHISQ.DIST()")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("CHISQ.DIST(0.5)")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
-    expect(parser.parse("CHISQ.DIST(0.5, 1)")).toBeMatchCloseTo({
-      error: null,
-      result: 0.4393912894677035,
+    expect(parser.parse("CHISQ.DIST(0.5, 1)")).toMatchObject({
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("CHISQ.DIST(0.5, 1, TRUE)")).toBeMatchCloseTo({
       error: null,
@@ -234,16 +237,16 @@ describe(".parse() statistical formulas", () => {
 
   it("CHISQ.DIST.RT", () => {
     expect(parser.parse("CHISQ.DIST.RT()")).toMatchObject({
-      error: "#N/A",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("CHISQ.DIST.RT(0.5)")).toMatchObject({
-      error: "#N/A",
+      error: "#VALUE!",
       result: null,
     });
-    expect(parser.parse("CHISQ.DIST.RT(0.5, 1)")).toMatchObject({
-      error: "#NUM!",
-      result: null,
+    expect(parser.parse("CHISQ.DIST.RT(0.5, 1)")).toBeMatchCloseTo({
+      error: null,
+      result: 0.47950012218695337,
     });
     expect(parser.parse("CHISQ.DIST.RT(3, 5)")).toBeMatchCloseTo({
       error: null,
@@ -253,12 +256,12 @@ describe(".parse() statistical formulas", () => {
 
   it("CHISQ.INV", () => {
     expect(parser.parse("CHISQ.INV()")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("CHISQ.INV(0.5)")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("CHISQ.INV(0.5, 6)")).toBeMatchCloseTo({
       error: null,
@@ -268,11 +271,11 @@ describe(".parse() statistical formulas", () => {
 
   it("CHISQ.INV.RT", () => {
     expect(parser.parse("CHISQ.INV.RT()")).toMatchObject({
-      error: "#N/A",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("CHISQ.INV.RT(0.5)")).toMatchObject({
-      error: "#N/A",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("CHISQ.INV.RT(-1, 2)")).toMatchObject({
@@ -524,16 +527,16 @@ describe(".parse() statistical formulas", () => {
 
   it("EXPONDIST", () => {
     expect(parser.parse("EXPONDIST()")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("EXPONDIST(0.2)")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
-    expect(parser.parse("EXPONDIST(0.2, 10)")).toBeMatchCloseTo({
-      error: null,
-      result: 1.353352832366127,
+    expect(parser.parse("EXPONDIST(0.2, 10)")).toMatchObject({
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("EXPONDIST(0.2, 10, TRUE)")).toBeMatchCloseTo({
       error: null,
@@ -691,7 +694,7 @@ describe(".parse() statistical formulas", () => {
 
   it("GAMMA", () => {
     expect(parser.parse("GAMMA()")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("GAMMA(0.1)")).toBeMatchCloseTo({
@@ -702,19 +705,19 @@ describe(".parse() statistical formulas", () => {
 
   it("GAMMADIST", () => {
     expect(parser.parse("GAMMADIST()")).toMatchObject({
-      error: "#N/A",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("GAMMADIST(1)")).toMatchObject({
-      error: "#N/A",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("GAMMADIST(1, 3)")).toMatchObject({
-      error: "#N/A",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("GAMMADIST(1, 3, 7)")).toMatchObject({
-      error: "#N/A",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("GAMMADIST(1, 3, 7, TRUE)")).toBeMatchCloseTo({
@@ -729,30 +732,30 @@ describe(".parse() statistical formulas", () => {
 
   it("GAMMAINV", () => {
     expect(parser.parse("GAMMAINV()")).toMatchObject({
-      error: "#N/A",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("GAMMAINV(1)")).toMatchObject({
-      error: "#N/A",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("GAMMAINV(1, 3)")).toMatchObject({
-      error: "#N/A",
+      error: "#VALUE!",
       result: null,
     });
-    expect(parser.parse("GAMMAINV(1, 3, 7)")).toBeMatchCloseTo({
-      error: null,
-      result: 1233.435565298214,
+    expect(parser.parse("GAMMAINV(1, 3, 7)")).toMatchObject({
+      error: "#NUM!",
+      result: null,
     });
-    expect(parser.parse("GAMMA.INV(1, 3, 7)")).toBeMatchCloseTo({
-      error: null,
-      result: 1233.435565298214,
+    expect(parser.parse("GAMMA.INV(1, 3, 7)")).toMatchObject({
+      error: "#NUM!",
+      result: null,
     });
   });
 
   it("GAMMALN", () => {
     expect(parser.parse("GAMMALN()")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("GAMMALN(4)")).toBeMatchCloseTo({
@@ -763,7 +766,7 @@ describe(".parse() statistical formulas", () => {
 
   it("GAMMALN.PRECISE", () => {
     expect(parser.parse("GAMMALN.PRECISE()")).toMatchObject({
-      error: "#N/A",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("GAMMALN.PRECISE(4)")).toBeMatchCloseTo({
@@ -773,7 +776,10 @@ describe(".parse() statistical formulas", () => {
   });
 
   it("GAUSS", () => {
-    expect(parser.parse("GAUSS()")).toMatchObject({ error: null, result: 0 });
+    expect(parser.parse("GAUSS()")).toMatchObject({
+      error: "#VALUE!",
+      result: null,
+    });
     expect(parser.parse("GAUSS(4)")).toBeMatchCloseTo({
       error: null,
       result: 0.4999683287581669,
@@ -821,19 +827,19 @@ describe(".parse() statistical formulas", () => {
 
   it("HYPGEOMDIST", () => {
     expect(parser.parse("HYPGEOMDIST()")).toMatchObject({
-      error: null,
-      result: 1,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("HYPGEOMDIST(1)")).toMatchObject({
-      error: "#ERROR!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("HYPGEOMDIST(1, 4)")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("HYPGEOMDIST(1, 4, 8)")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("HYPGEOMDIST(1, 4, 8, 20)")).toBeMatchCloseTo({
@@ -1060,16 +1066,16 @@ describe(".parse() statistical formulas", () => {
 
   it("NEGBINOMDIST", () => {
     expect(parser.parse("NEGBINOMDIST()")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("NEGBINOMDIST(10)")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("NEGBINOMDIST(10, 5)")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("NEGBINOMDIST(10, 5, 0.25)")).toBeMatchCloseTo({
       error: null,
@@ -1087,20 +1093,20 @@ describe(".parse() statistical formulas", () => {
 
   it("NORMDIST", () => {
     expect(parser.parse("NORMDIST()")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("NORMDIST(1)")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("NORMDIST(1, 0)")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
-    expect(parser.parse("NORMDIST(1, 0, 1)")).toBeMatchCloseTo({
-      error: null,
-      result: 0.24197072451914337,
+    expect(parser.parse("NORMDIST(1, 0, 1)")).toMatchObject({
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("NORMDIST(1, 0, 1, TRUE)")).toBeMatchCloseTo({
       error: null,
@@ -1113,22 +1119,25 @@ describe(".parse() statistical formulas", () => {
   });
 
   it("NORMINV", () => {
-    expect(parser.parse("NORMINV()")).toMatchObject({ error: null, result: 0 });
+    expect(parser.parse("NORMINV()")).toMatchObject({
+      error: "#VALUE!",
+      result: null,
+    });
     expect(parser.parse("NORMINV(1)")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("NORMINV(1, 0)")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
-    expect(parser.parse("NORMINV(1, 0, 1)")).toBeMatchCloseTo({
-      error: null,
-      result: 141.4213562373095,
+    expect(parser.parse("NORMINV(1, 0, 1)")).toMatchObject({
+      error: "#NUM!",
+      result: null,
     });
-    expect(parser.parse("NORM.INV(1, 0, 1)")).toBeMatchCloseTo({
-      error: null,
-      result: 141.4213562373095,
+    expect(parser.parse("NORM.INV(1, 0, 1)")).toMatchObject({
+      error: "#NUM!",
+      result: null,
     });
   });
 
@@ -1153,16 +1162,16 @@ describe(".parse() statistical formulas", () => {
 
   it("NORMSINV", () => {
     expect(parser.parse("NORMSINV()")).toMatchObject({
-      error: null,
-      result: -141.4213562373095,
+      error: "#VALUE!",
+      result: null,
     });
-    expect(parser.parse("NORMSINV(1)")).toBeMatchCloseTo({
-      error: null,
-      result: 141.4213562373095,
+    expect(parser.parse("NORMSINV(1)")).toMatchObject({
+      error: "#NUM!",
+      result: null,
     });
-    expect(parser.parse("NORM.S.INV(1)")).toBeMatchCloseTo({
-      error: null,
-      result: 141.4213562373095,
+    expect(parser.parse("NORM.S.INV(1)")).toMatchObject({
+      error: "#NUM!",
+      result: null,
     });
   });
 
@@ -1282,8 +1291,8 @@ describe(".parse() statistical formulas", () => {
 
   it("PHI", () => {
     expect(parser.parse("PHI()")).toMatchObject({
-      error: null,
-      result: 0.3989422804014327,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("PHI(1)")).toBeMatchCloseTo({
       error: null,

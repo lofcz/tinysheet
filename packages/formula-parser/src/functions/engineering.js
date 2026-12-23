@@ -266,7 +266,8 @@ function CONVERT(number, fromUnit, toUnit) {
 /* -------------------------------------------------------------------------- */
 
 // erf with ~1e-16 accuracy: series for small |x|, continued fraction for
-// the complement otherwise.
+// the complement otherwise (from 1.5 on for erfc, where 1 - erf would lose
+// digits).
 function erf(x) {
   if (x < 0) return -erf(-x);
   if (x === 0) return 0;
@@ -287,7 +288,7 @@ function erf(x) {
 }
 
 function erfc(x) {
-  if (x < 2.5) return 1 - erf(x);
+  if (x < 1.5) return 1 - erf(x);
   if (x > 27) return 0;
   // Lentz continued fraction for erfc(x) * exp(x^2) * sqrt(pi).
   const tiny = 1e-300;
@@ -311,7 +312,10 @@ function ERF(lower, upper) {
   if (lower === undefined) fail(ERROR_VALUE);
   const a = toNumber(lower);
   if (upper === undefined || upper === null) return erf(a);
-  return erf(toNumber(upper)) - erf(a);
+  const b = toNumber(upper);
+  if (a > 1 && b > 1) return erfc(a) - erfc(b);
+  if (a < -1 && b < -1) return erfc(-b) - erfc(-a);
+  return erf(b) - erf(a);
 }
 
 function ERFC(x) {

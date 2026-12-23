@@ -24,156 +24,51 @@ import {
   toNumber,
 } from "./math-stats";
 import { functionByName } from "./eta";
+import { betaDensity } from "./distributions";
+import {
+  betaQuantile,
+  betaTails,
+  gammaFunction,
+  gammaTails,
+} from "./special-functions";
 
-/* -------------------------------------------------------------------------- */
-/* Special functions                                                          */
-/* -------------------------------------------------------------------------- */
-
-const LANCZOS = [
-  0.99999999999980993, 676.5203681218851, -1259.1392167224028,
-  771.32342877765313, -176.61502916214059, 12.507343278686905,
-  -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7,
-];
-
-/** ln Γ(x) for x > 0. */
-export function logGamma(x) {
-  if (x < 0.5) {
-    return (
-      Math.log(Math.PI / Math.abs(Math.sin(Math.PI * x))) - logGamma(1 - x)
-    );
-  }
-  const z = x - 1;
-  let a = LANCZOS[0];
-  const t = z + 7.5;
-  for (let i = 1; i < 9; i++) a += LANCZOS[i] / (z + i);
-  return (
-    0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(a)
-  );
-}
-
-function logBeta(a, b) {
-  return logGamma(a) + logGamma(b) - logGamma(a + b);
-}
-
-// Continued fraction for the incomplete beta (modified Lentz).
-function betaFraction(x, a, b) {
-  const tiny = 1e-300;
-  let c = 1;
-  let d = 1 - ((a + b) * x) / (a + 1);
-  if (Math.abs(d) < tiny) d = tiny;
-  d = 1 / d;
-  let h = d;
-  for (let m = 1; m <= 1000; m++) {
-    const m2 = 2 * m;
-    let aa = (m * (b - m) * x) / ((a + m2 - 1) * (a + m2));
-    d = 1 + aa * d;
-    if (Math.abs(d) < tiny) d = tiny;
-    c = 1 + aa / c;
-    if (Math.abs(c) < tiny) c = tiny;
-    d = 1 / d;
-    h *= d * c;
-    aa = (-(a + m) * (a + b + m) * x) / ((a + m2) * (a + m2 + 1));
-    d = 1 + aa * d;
-    if (Math.abs(d) < tiny) d = tiny;
-    c = 1 + aa / c;
-    if (Math.abs(c) < tiny) c = tiny;
-    d = 1 / d;
-    const delta = d * c;
-    h *= delta;
-    if (Math.abs(delta - 1) < 1e-16) break;
-  }
-  return h;
-}
-
-/** Regularized incomplete beta I_x(a, b). */
-export function incompleteBeta(x, a, b) {
-  if (x <= 0) return 0;
-  if (x >= 1) return 1;
-  const front = Math.exp(a * Math.log(x) + b * Math.log(1 - x) - logBeta(a, b));
-  if (x < (a + 1) / (a + b + 2)) return (front * betaFraction(x, a, b)) / a;
-  return 1 - (front * betaFraction(1 - x, b, a)) / b;
-}
-
-/** Regularized upper incomplete gamma Q(a, x). */
-function upperGamma(a, x) {
-  if (x <= 0) return 1;
-  const lnFront = a * Math.log(x) - x - logGamma(a);
-  if (x < a + 1) {
-    let sum = 1 / a;
-    let term = sum;
-    for (let n = 1; n < 1000; n++) {
-      term *= x / (a + n);
-      sum += term;
-      if (Math.abs(term) < Math.abs(sum) * 1e-17) break;
-    }
-    return 1 - sum * Math.exp(lnFront);
-  }
-  const tiny = 1e-300;
-  let b = x + 1 - a;
-  let c = 1 / tiny;
-  let d = 1 / b;
-  let h = d;
-  for (let i = 1; i < 1000; i++) {
-    const an = -i * (i - a);
-    b += 2;
-    d = an * d + b;
-    if (Math.abs(d) < tiny) d = tiny;
-    c = b + an / c;
-    if (Math.abs(c) < tiny) c = tiny;
-    d = 1 / d;
-    const delta = d * c;
-    h *= delta;
-    if (Math.abs(delta - 1) < 1e-16) break;
-  }
-  return Math.exp(lnFront) * h;
+/** P(T > t) for t >= 0. */
+function tTail(t, df) {
+  const t2 = t * t;
+  if (t2 === Infinity) return 0;
+  return betaTails(df / (df + t2), t2 / (df + t2), df / 2, 0.5).lower / 2;
 }
 
 /** Upper tail of Student's t: P(T > t). */
 function tUpper(t, df) {
-  const tail = 0.5 * incompleteBeta(df / (df + t * t), df / 2, 0.5);
-  return t >= 0 ? tail : 1 - tail;
+  return t >= 0 ? tTail(t, df) : 1 - tTail(-t, df);
+}
+
+/** Γ(h + 1/2) / Γ(h). */
+function halfStepRatio(h) {
+  if (h < 50) return gammaFunction(h + 0.5) / gammaFunction(h);
+  const r = 1 / h;
+  const series =
+    1 +
+    r *
+      (-1 / 8 +
+        r *
+          (1 / 128 + r * (5 / 1024 + r * (-21 / 32768 + (r * -399) / 262144))));
+  return Math.sqrt(h) * series;
 }
 
 function tDensity(t, df) {
-  return Math.exp(
-    logGamma((df + 1) / 2) -
-      logGamma(df / 2) -
-      0.5 * Math.log(df * Math.PI) -
-      ((df + 1) / 2) * Math.log(1 + (t * t) / df)
+  return (
+    (halfStepRatio(df / 2) / Math.sqrt(df * Math.PI)) *
+    Math.exp((-(df + 1) / 2) * Math.log1p((t * t) / df))
   );
 }
 
 /** t such that P(T > t) = p (0 < p < 1). */
 function tUpperInverse(p, df) {
-  if (p === 0.5) return 0;
   if (p > 0.5) return -tUpperInverse(1 - p, df);
-  // Bracket then bisect/Newton on the monotone upper tail.
-  let lo = 0;
-  let hi = 1;
-  while (tUpper(hi, df) > p) {
-    lo = hi;
-    hi *= 2;
-    if (hi > 1e300) return Infinity;
-  }
-  let t = (lo + hi) / 2;
-  for (let i = 0; i < 200; i++) {
-    const f = tUpper(t, df) - p;
-    if (f > 0) lo = t;
-    else hi = t;
-    const newton = t + f / tDensity(t, df);
-    t = newton > lo && newton < hi ? newton : (lo + hi) / 2;
-    if (hi - lo < 1e-15 * Math.max(1, t) || Math.abs(f) < 1e-17) break;
-  }
-  return t;
-}
-
-function fUpper(x, d1, d2) {
-  if (x <= 0) return 1;
-  return incompleteBeta(d2 / (d2 + d1 * x), d2 / 2, d1 / 2);
-}
-
-function chiUpper(x, df) {
-  return upperGamma(df / 2, x / 2);
+  const { x, y } = betaQuantile(2 * p, df / 2, 0.5, false);
+  return Math.sqrt((df * y) / x);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -240,7 +135,7 @@ function T_DIST(x, dfArg, cumulative) {
   required(x, dfArg, cumulative);
   const t = toNumber(x);
   const df = degrees(dfArg);
-  return toBoolean(cumulative) ? 1 - tUpper(t, df) : tDensity(t, df);
+  return toBoolean(cumulative) ? tUpper(-t, df) : tDensity(t, df);
 }
 
 function T_DIST_2T(x, dfArg) {
@@ -261,7 +156,7 @@ function T_INV(p, dfArg) {
   const prob = toNumber(p);
   const df = degrees(dfArg);
   if (prob <= 0 || prob >= 1) fail(ERROR_NUM);
-  return tUpperInverse(1 - prob, df);
+  return -tUpperInverse(prob, df);
 }
 
 function T_INV_2T(p, dfArg) {
@@ -349,18 +244,15 @@ function BETA_DIST(x, alphaArg, betaArg, cumulative, lower, upper) {
   const beta = toNumber(betaArg);
   const a = optNumber(lower, 0);
   const b = optNumber(upper, 1);
-  if (alpha <= 0 || beta <= 0 || value < a || value > b || a === b) {
+  if (alpha <= 0 || beta <= 0 || value < a || value > b || a >= b) {
     fail(ERROR_NUM);
   }
   const z = (value - a) / (b - a);
-  if (toBoolean(cumulative)) return incompleteBeta(z, alpha, beta);
-  if ((z === 0 && alpha < 1) || (z === 1 && beta < 1)) fail(ERROR_NUM);
-  const density = Math.exp(
-    (alpha - 1) * Math.log(z) +
-      (beta - 1) * Math.log(1 - z) -
-      logBeta(alpha, beta)
-  );
-  return density / (b - a);
+  const rest = (b - value) / (b - a);
+  if (toBoolean(cumulative)) return betaTails(z, rest, alpha, beta).lower;
+  const density = betaDensity(z, rest, alpha, beta) / (b - a);
+  if (!Number.isFinite(density)) fail(ERROR_NUM);
+  return density;
 }
 
 function CHISQ_TEST(actual, expected) {
@@ -386,7 +278,7 @@ function CHISQ_TEST(actual, expected) {
   if (rows > 1 && cols > 1) df = (rows - 1) * (cols - 1);
   else df = rows * cols - 1;
   if (df < 1) fail(ERROR_NA);
-  return chiUpper(chi, df);
+  return gammaTails(df / 2, chi / 2).upper;
 }
 
 function F_TEST(array1, array2) {
@@ -397,8 +289,15 @@ function F_TEST(array1, array2) {
   const va = sampleVariance(a);
   const vb = sampleVariance(b);
   if (va === 0 || vb === 0) fail(ERROR_DIV_ZERO);
-  const upperTail = fUpper(va / vb, a.length - 1, b.length - 1);
-  return 2 * Math.min(upperTail, 1 - upperTail);
+  const d1 = (a.length - 1) * va;
+  const d2 = (b.length - 1) * vb;
+  const { lower, upper } = betaTails(
+    d1 / (d1 + d2),
+    d2 / (d1 + d2),
+    (a.length - 1) / 2,
+    (b.length - 1) / 2
+  );
+  return 2 * Math.min(lower, upper);
 }
 
 function INTERCEPT(knownY, knownX) {
@@ -439,6 +338,11 @@ export default {
   "T.TEST": T_TEST,
   TTEST: T_TEST,
   "BETA.DIST": BETA_DIST,
+  // Workbooks calculated by formulajs may carry BETA.DIST's argument list.
+  BETADIST: (x, alpha, beta, ...bounds) =>
+    bounds.length > 2
+      ? BETA_DIST(x, alpha, beta, ...bounds)
+      : BETA_DIST(x, alpha, beta, true, ...bounds),
   "CHISQ.TEST": CHISQ_TEST,
   CHITEST: CHISQ_TEST,
   "F.TEST": F_TEST,
