@@ -7,7 +7,7 @@ import { peekCell } from "./dependencyGraph";
 import { delFunctionGroup, getcellrange, iscelldata } from "./formula";
 import { selectRangesOnSheet } from "./goTo";
 import { getInlineStringNoStyle, isInlineStringCell } from "./inline-string";
-import { colLocation, rowLocation } from "./location";
+import { colLocation, getGridPoint, rowLocation } from "./location";
 import type { SimpleRange } from "./navigation";
 import { changeSheet } from "./sheet";
 import { locale } from "../locale";
@@ -17,18 +17,14 @@ export function getCellRowColumn(
   ctx: Context,
   e: MouseEvent,
   container: HTMLDivElement,
-  scrollX: HTMLDivElement,
-  scrollY: HTMLDivElement
+  _scrollX?: HTMLDivElement,
+  _scrollY?: HTMLDivElement
 ) {
   const flowdata = getFlowdata(ctx);
   if (flowdata == null) return undefined;
-  const { scrollLeft } = scrollX;
-  const { scrollTop } = scrollY;
-  const rect = container.getBoundingClientRect();
-  let x = e.pageX - rect.left - ctx.rowHeaderWidth;
-  let y = e.pageY - rect.top - ctx.columnHeaderHeight;
-  x += scrollLeft;
-  y += scrollTop;
+  const freeze =
+    ctx.getRefs?.()?.globalCache.freezen?.[ctx.currentSheetId] ?? undefined;
+  const { x, y } = getGridPoint(ctx, freeze, e, container);
   let r = rowLocation(y, ctx.visibledatarow)[2];
   let c = colLocation(x, ctx.visibledatacolumn)[2];
 

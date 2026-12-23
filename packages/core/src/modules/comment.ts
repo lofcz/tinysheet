@@ -5,7 +5,7 @@ import { peekCell } from "./dependencyGraph";
 
 import { Context, getFlowdata } from "../context";
 import { CellMatrix, GlobalCache } from "../types";
-import { colLocation, rowLocation } from "./location";
+import { getCellRowColumn } from "./hyperlink";
 import { isAllowEdit } from "../utils";
 
 export function getArrowCanvasSize(
@@ -512,57 +512,15 @@ export function showHideAllComments(ctx: Context) {
 export function overShowComment(
   ctx: Context,
   e: MouseEvent,
-  scrollX: HTMLDivElement,
-  scrollY: HTMLDivElement,
+  _scrollX: HTMLDivElement | undefined,
+  _scrollY: HTMLDivElement | undefined,
   container: HTMLDivElement
 ) {
   const flowdata = getFlowdata(ctx);
-  if (!flowdata) return;
-  const { scrollLeft } = scrollX;
-  const { scrollTop } = scrollY;
-  // $("#luckysheet-postil-overshow").remove();
-
-  // if($(event.target).closest("#luckysheet-cell-main").length == 0){
-  //     return;
-  // }
-
-  const rect = container.getBoundingClientRect();
-  // const mouse = mousePosition(e.pageX, e.pageY, ctx);
-  let x = e.pageX - rect.left - ctx.rowHeaderWidth;
-  let y = e.pageY - rect.top - ctx.columnHeaderHeight;
-  const offsetX = 0;
-  const offsetY = 0;
-
-  //   if (
-  //     luckysheetFreezen.freezenverticaldata != null &&
-  //     mouse[0] <
-  //       luckysheetFreezen.freezenverticaldata[0] -
-  //         luckysheetFreezen.freezenverticaldata[2]
-  //   ) {
-  //     offsetX = scrollLeft;
-  //   } else {
-  x += scrollLeft;
-  //   }
-
-  //   if (
-  //     luckysheetFreezen.freezenhorizontaldata != null &&
-  //     mouse[1] <
-  //       luckysheetFreezen.freezenhorizontaldata[0] -
-  //         luckysheetFreezen.freezenhorizontaldata[2]
-  //   ) {
-  //     offsetY = scrollTop;
-  //   } else {
-  y += scrollTop;
-  //   }
-
-  let r = rowLocation(y, ctx.visibledatarow)[2];
-  let c = colLocation(x, ctx.visibledatacolumn)[2];
-
+  const at = getCellRowColumn(ctx, e, container);
+  if (!flowdata || !at) return;
+  const { r, c } = at;
   const margeset = mergeBorder(ctx, flowdata, r, c);
-  if (margeset) {
-    [, , r] = margeset.row;
-    [, , c] = margeset.column;
-  }
   const rc = `${r}_${c}`;
 
   // read without drafting: a draft row read makes immer copy every row
@@ -591,8 +549,8 @@ export function overShowComment(
     //  [col_pre] = margeset.column;
   }
 
-  const toX = col + offsetX;
-  const toY = row_pre + offsetY;
+  const toX = col;
+  const toY = row_pre;
 
   const left =
     comment.left == null
