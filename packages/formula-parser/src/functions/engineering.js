@@ -10,7 +10,7 @@
 // Unknown units or units of different groups → #N/A.
 
 import { ERROR_NOT_AVAILABLE, ERROR_NUM, ERROR_VALUE } from "../error";
-import { fail, isErrorValue, toError, toNumber } from "./math-stats";
+import { fail, isErrorValue, scalar, toError, toNumber } from "./math-stats";
 
 const LY = 9460730472580800;
 const PICA_POINT = 0.0254 / 72;
@@ -239,8 +239,16 @@ function unitText(v) {
   let x = v;
   while (Array.isArray(x)) x = x[0];
   if (isErrorValue(x)) throw toError(x);
+  if (typeof x === "boolean") fail(ERROR_VALUE);
   if (typeof x !== "string") fail(ERROR_NOT_AVAILABLE);
   return x;
+}
+
+/** Number argument: logical values and empty texts are no numbers here. */
+function strictNumber(v) {
+  const x = scalar(v);
+  if (typeof x === "boolean" || x === "") fail(ERROR_VALUE);
+  return toNumber(x);
 }
 
 // Excel shows CONVERT results with 15 significant digits.
@@ -251,7 +259,7 @@ function clean(x) {
 
 function CONVERT(number, fromUnit, toUnit) {
   if (toUnit === undefined) fail(ERROR_VALUE);
-  const value = toNumber(number);
+  const value = strictNumber(number);
   const from = resolveUnit(unitText(fromUnit));
   const to = resolveUnit(unitText(toUnit));
   if (!from || !to || from.group !== to.group) fail(ERROR_NOT_AVAILABLE);
@@ -310,9 +318,9 @@ function erfc(x) {
 
 function ERF(lower, upper) {
   if (lower === undefined) fail(ERROR_VALUE);
-  const a = toNumber(lower);
-  if (upper === undefined || upper === null) return erf(a);
-  const b = toNumber(upper);
+  const a = strictNumber(lower);
+  if (upper === undefined) return erf(a);
+  const b = strictNumber(upper);
   if (a > 1 && b > 1) return erfc(a) - erfc(b);
   if (a < -1 && b < -1) return erfc(-b) - erfc(-a);
   return erf(b) - erf(a);
@@ -320,7 +328,7 @@ function ERF(lower, upper) {
 
 function ERFC(x) {
   if (x === undefined) fail(ERROR_VALUE);
-  const v = toNumber(x);
+  const v = strictNumber(x);
   return v < 0 ? 2 - erfc(-v) : erfc(v);
 }
 
@@ -349,7 +357,7 @@ function baseText(v) {
     if (x < 0 || x !== Math.floor(x)) fail(ERROR_NUM);
     return String(x);
   }
-  return String(x).trim();
+  return String(x);
 }
 
 function parseBase(v, base) {
@@ -366,19 +374,15 @@ function formatBase(value, base, places) {
   if (value < min || value > max) fail(ERROR_NUM);
   if (value < 0) return (base ** 10 + value).toString(base).toUpperCase();
   const text = value.toString(base).toUpperCase();
-  if (places === undefined || places === null) return text;
-  let p = places;
-  while (Array.isArray(p)) p = p[0];
-  if (isErrorValue(p)) throw toError(p);
-  if (typeof p === "string" && Number.isNaN(Number(p))) fail(ERROR_VALUE);
-  const n = Math.trunc(toNumber(p));
+  if (places === undefined) return text;
+  const n = Math.trunc(strictNumber(places));
   if (n < 0 || n > 10 || text.length > n) fail(ERROR_NUM);
   return text.padStart(n, "0");
 }
 
 function decimalArg(v) {
   if (v === undefined) fail(ERROR_VALUE);
-  return Math.trunc(toNumber(v));
+  return Math.trunc(strictNumber(v));
 }
 
 function fromBase(base) {
@@ -422,7 +426,7 @@ export default {
   ERF,
   "ERF.PRECISE": (x) => {
     if (x === undefined) fail(ERROR_VALUE);
-    return erf(toNumber(x));
+    return erf(strictNumber(x));
   },
   ERFC,
   "ERFC.PRECISE": ERFC,
