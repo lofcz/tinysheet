@@ -8,6 +8,7 @@ import {
   toggleSheetInGroup,
   checkWorkbookStructure,
   isWorkbookStructureProtected,
+  isComposingKey,
   isEditingFormula,
   switchSheetWhileEditing,
   validateSheetName,
@@ -106,6 +107,7 @@ const SheetItem: React.FC<Props> = ({ sheet, dragging }) => {
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLSpanElement>) => {
       e.stopPropagation();
+      if (isComposingKey(e.nativeEvent)) return;
       if (e.key === "Enter" || e.key === "Tab") {
         e.preventDefault();
         finishRename(false, true);

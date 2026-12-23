@@ -13,6 +13,7 @@ import {
   isShowHidenCR,
   escapeHtml,
   isAllowEdit,
+  isComposingKey,
   getEditorArrowAction,
   returnToEditSheet,
   fixRowStyleOverflowInFreeze,
@@ -196,6 +197,7 @@ const InputBox: React.FC = () => {
       //   return;
       // }
 
+      if (isComposingKey(e.nativeEvent)) return;
       if (formulaKeys.onKeyDown(e)) return;
 
       if (e.key === "Escape" && context.luckysheetCellUpdate.length > 0) {

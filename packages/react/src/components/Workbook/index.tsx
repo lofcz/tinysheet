@@ -8,6 +8,7 @@ import {
   GlobalCache,
   Sheet as SheetType,
   handleGlobalKeyDown,
+  shortcutLetter,
   getRowColShortcutOp,
   applyRowColShortcutOp,
   getSheetIndex,
@@ -685,7 +686,8 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
         // in setContextWithProduce. While a cell is being edited the editor
         // undoes its own typing, like Excel.
         const editing = context.luckysheetCellUpdate.length > 0;
-        if (!editing && (e.ctrlKey || e.metaKey) && e.code === "KeyZ") {
+        const letter = shortcutLetter(nativeEvent);
+        if (!editing && (e.ctrlKey || e.metaKey) && letter === "z") {
           if (e.shiftKey) {
             handleRedo();
           } else {
@@ -694,7 +696,7 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
           e.stopPropagation();
           return;
         }
-        if (!editing && (e.ctrlKey || e.metaKey) && e.code === "KeyY") {
+        if (!editing && (e.ctrlKey || e.metaKey) && letter === "y") {
           handleRedo();
           e.stopPropagation();
           e.preventDefault();

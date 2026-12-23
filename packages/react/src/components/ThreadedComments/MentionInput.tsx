@@ -12,6 +12,7 @@ import {
   commentPlainText,
   commentTextFromInput,
   CommentUser,
+  isComposingKey,
   threadedCommentsLocale,
 } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
@@ -188,6 +189,7 @@ const MentionInput = React.forwardRef<MentionInputHandle, Props>(
 
     const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
       e.stopPropagation();
+      if (isComposingKey(e.nativeEvent)) return;
       if (open && results.length > 0) {
         if (e.key === "ArrowDown" || e.key === "ArrowUp") {
           e.preventDefault();

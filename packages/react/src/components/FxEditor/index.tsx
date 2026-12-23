@@ -11,6 +11,7 @@ import {
   escapeHtml,
   functionHTMLGenerate,
   isAllowEdit,
+  isComposingKey,
   getSpilledCellFormula,
   getFunctionListMap,
   setEditMode,
@@ -204,6 +205,7 @@ const FxEditor: React.FC = () => {
       if (key === "ArrowLeft" || key === "ArrowRight") {
         e.stopPropagation();
       }
+      if (isComposingKey(e.nativeEvent)) return;
       if (formulaKeys.onKeyDown(e)) return;
       if (context.luckysheetCellUpdate.length === 0) return;
       if (key === "Enter") {

@@ -3,6 +3,7 @@ import {
   collectColumnValues,
   getFlowdata,
   getSheetIndex,
+  isComposingKey,
   matchColumnValues,
   setCaretOffset,
   updateCell,
@@ -105,7 +106,7 @@ const AutocompleteList: React.FC = () => {
 
     const onKeyDown = (e: KeyboardEvent) => {
       const { suggestions: list, activeIndex: idx } = stateRef.current;
-      if (list.length === 0) return;
+      if (list.length === 0 || isComposingKey(e)) return;
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         const delta = e.key === "ArrowDown" ? 1 : -1;
         setActiveIndex((prev) => {

@@ -66,6 +66,28 @@ const ARROW_DIRECTIONS: Record<string, nav.NavDirection> = {
   ArrowRight: "right",
 };
 
+/**
+ * The letter a shortcut key stands for: the one printed on the key, as Excel
+ * reads it (Y and Z change places on a QWERTZ keyboard), or the key's place
+ * on a keyboard without Latin letters. Empty for other keys.
+ */
+export function shortcutLetter(e: Pick<KeyboardEvent, "key" | "code">) {
+  if (/^[a-z]$/i.test(e.key)) return e.key.toLowerCase();
+  return /^Key([A-Z])$/.exec(e.code)?.[1].toLowerCase() ?? "";
+}
+
+/**
+ * Whether the key belongs to a text composition (IME): it picks or confirms
+ * a candidate and must not commit, cancel or move anything. Safari ends the
+ * composition before the Enter that confirms it, which only its key code
+ * (229) tells.
+ */
+export function isComposingKey(
+  e: Pick<KeyboardEvent, "key" | "keyCode" | "isComposing">
+) {
+  return e.isComposing || (e.key === "Enter" && e.keyCode === 229);
+}
+
 function isSemicolonKey(e: KeyboardEvent) {
   return (
     e.key === ";" ||
@@ -343,12 +365,12 @@ function handleEditModeShortcut(
   }
   if (e.shiftKey) return false;
   const handlers: Record<string, typeof handleBold> = {
-    KeyB: handleBold,
-    KeyI: handleItalic,
-    KeyU: handleUnderline,
+    b: handleBold,
+    i: handleItalic,
+    u: handleUnderline,
     Digit5: handleStrikeThrough,
   };
-  const handler = handlers[e.code];
+  const handler = handlers[shortcutLetter(e) || e.code];
   if (!handler) return false;
   handler(ctx, cellInput);
   e.preventDefault();
@@ -386,6 +408,7 @@ export function handleWithCtrlOrMetaKey(
   if (!flowdata) return;
 
   const arrow = ARROW_DIRECTIONS[e.key];
+  const letter = shortcutLetter(e);
 
   if (e.shiftKey) {
     ctx.luckysheet_shiftpositon = _.cloneDeep(
@@ -413,11 +436,11 @@ export function handleWithCtrlOrMetaKey(
         currentDateOrTime(true),
         e.keyCode
       );
-    } else if (e.code === "KeyZ") {
+    } else if (letter === "z") {
       handleRedo();
       e.stopPropagation();
       return;
-    } else if (e.code === "KeyV") {
+    } else if (letter === "v") {
       if ((ctx.luckysheet_select_save?.length ?? 0) > 1) {
         return;
       }
@@ -463,26 +486,26 @@ export function handleWithCtrlOrMetaKey(
     nav.selectEntireColumns(ctx);
   } else if (e.key === "Backspace") {
     nav.scrollToActiveCell(ctx);
-  } else if (e.code === "KeyB") {
+  } else if (letter === "b") {
     handleBold(ctx, cellInput);
-  } else if (e.code === "KeyI") {
+  } else if (letter === "i") {
     handleItalic(ctx, cellInput);
-  } else if (e.code === "KeyU") {
+  } else if (letter === "u") {
     handleUnderline(ctx, cellInput);
   } else if (e.code === "Digit5") {
     handleStrikeThrough(ctx, cellInput);
   } else if (e.code === "Digit1" || e.code === "Numpad1") {
     openFormatCells(ctx); // Ctrl+1: Format Cells
-  } else if (e.code === "KeyC") {
+  } else if (letter === "c") {
     handleCopy(ctx);
     // luckysheetactiveCell();
     e.stopPropagation();
     return;
-  } else if (e.code === "KeyF") {
+  } else if (letter === "f") {
     ctx.showSearch = true;
-  } else if (e.code === "KeyH") {
+  } else if (letter === "h") {
     ctx.showReplace = true;
-  } else if (e.code === "KeyV") {
+  } else if (letter === "v") {
     if ((ctx.luckysheet_select_save?.length ?? 0) > 1) {
       return;
     }
@@ -497,7 +520,7 @@ export function handleWithCtrlOrMetaKey(
     // luckysheetactiveCell();
     e.stopPropagation();
     return;
-  } else if (e.code === "KeyX") {
+  } else if (letter === "x") {
     if (ctx.luckysheetPaintModelOn) {
       cancelPaintModel(ctx);
     }
@@ -539,18 +562,18 @@ export function handleWithCtrlOrMetaKey(
 
     e.stopPropagation();
     return;
-  } else if (e.code === "KeyZ") {
+  } else if (letter === "z") {
     handleUndo();
     e.stopPropagation();
     return;
-  } else if (e.code === "KeyA") {
+  } else if (letter === "a") {
     // Ctrl + A: current region first, then the whole sheet
     nav.selectCurrentRegionOrAll(ctx);
-  } else if (e.code === "KeyD" || e.code === "KeyR") {
+  } else if (letter === "d" || letter === "r") {
     // Ctrl + D / Ctrl + R: fill down / right
     e.preventDefault();
     e.stopPropagation();
-    fillSelectionFromEdge(ctx, e.code === "KeyD" ? "down" : "right");
+    fillSelectionFromEdge(ctx, letter === "d" ? "down" : "right");
     return;
   } else if (isSemicolonKey(e)) {
     // Ctrl + ; insert today's date
@@ -918,6 +941,7 @@ export function handleGlobalKeyDown(
   handleRedo: () => void,
   canvas?: CanvasRenderingContext2D
 ) {
+  if (ctx.luckysheetCellUpdate.length > 0 && isComposingKey(e)) return;
   ctx.luckysheet_select_status = false;
   const kcode = e.keyCode;
   const kstr = e.key;
