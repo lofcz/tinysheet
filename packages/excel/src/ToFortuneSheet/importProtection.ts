@@ -11,20 +11,31 @@
  * - `<sheetView showRowColHeaders rightToLeft showGridLines>`.
  */
 import { escapeCharacter } from "../common/method";
+import { parseAttributes, scanElements } from "./xmlScan";
 import type {
   SheetImportContext,
   WorkbookImportContext,
 } from "./importFeatures";
 
-function xmlAttrs(tag: string) {
-  const attrs: Record<string, string> = {};
-  const re = /([\w:]+)="([^"]*)"/g;
-  let m = re.exec(tag);
-  while (m) {
-    attrs[m[1]] = escapeCharacter(m[2]);
-    m = re.exec(tag);
-  }
-  return attrs;
+type Attributes = Record<string, string>;
+
+function decoded(attrs: Attributes) {
+  const out: Attributes = {};
+  for (const key of Object.keys(attrs)) out[key] = escapeCharacter(attrs[key]);
+  return out;
+}
+
+/** Attributes of the first `<name>` element of a part, or null. */
+function firstElement(xml: string, name: string): Attributes | null {
+  const start = new RegExp(`<${name}[\\s/>]`).exec(xml);
+  if (!start) return null;
+  // attribute values hold no "<"
+  const next = xml.indexOf("<", start.index + 1);
+  const tag = xml.slice(start.index, next < 0 ? xml.length : next);
+  const end = tag.lastIndexOf(">");
+  return end < 0
+    ? null
+    : decoded(parseAttributes(tag.slice(name.length + 1, end)));
 }
 
 const truthy = (v: string | undefined) => v === "1" || v === "true";
@@ -63,9 +74,8 @@ const LOCKED_BY_DEFAULT: [string, string][] = [
   ["pivotTables", "usePivotTablereports"],
 ];
 
-/** `<sheetProtection>` as TinySheet's `config.authority`, or null. */
-export function parseSheetProtection(tag: string) {
-  const a = xmlAttrs(tag);
+/** `<sheetProtection>` as TinySheet's `config.authority`. */
+export function parseSheetProtection(a: Attributes) {
   const out: Record<string, any> = {
     sheet: truthy(a.sheet) ? 1 : 0,
     // allowed unless the attribute protects them
@@ -83,14 +93,10 @@ export function parseSheetProtection(tag: string) {
 
 /** `<protectedRange>` elements as Allow Edit Ranges. */
 export function parseProtectedRanges(xml: string) {
-  const block =
-    /<(?:\w+:)?protectedRanges\b[^>]*>([\s\S]*?)<\/(?:\w+:)?protectedRanges>/.exec(
-      xml
-    );
-  if (!block) return [];
-  return (block[1].match(/<(?:\w+:)?protectedRange\b[^>]*>/g) || [])
-    .map((tag) => {
-      const a = xmlAttrs(tag);
+  const ranges: Attributes[] = [];
+  scanElements(xml, "protectedRange", (el) => ranges.push(decoded(el.attrs)));
+  return ranges
+    .map((a) => {
       if (!a.name || !a.sqref) return null;
       const sqref = a.sqref
         .split(/\s+/)
@@ -109,10 +115,8 @@ export function parseProtectedRanges(xml: string) {
 
 /** `<workbookProtection>` as TinySheet's `workbookProtection`, or null. */
 export function parseWorkbookProtection(xml: string) {
-  const tag = /<(?:\w+:)?workbookProtection\b[^>]*>/.exec(xml)?.[0];
-  if (!tag) return null;
-  const a = xmlAttrs(tag);
-  if (!truthy(a.lockStructure)) return null;
+  const a = firstElement(xml, "workbookProtection");
+  if (!a || !truthy(a.lockStructure)) return null;
   const out: Record<string, any> = {
     lockStructure: true,
     ...readHash(a, "workbook"),
@@ -126,19 +130,18 @@ export function readSheetProtection(ctx: SheetImportContext) {
   const xml = ctx.files[ctx.sheetFile];
   if (!xml) return;
   const sheet = ctx.sheet as any;
-  const tag = /<(?:\w+:)?sheetProtection\b[^>]*>/.exec(xml)?.[0];
+  const protection = firstElement(xml, "sheetProtection");
   const ranges = parseProtectedRanges(xml);
-  if (tag || ranges.length) {
-    const authority: Record<string, any> = tag
-      ? parseSheetProtection(tag)
+  if (protection || ranges.length) {
+    const authority: Record<string, any> = protection
+      ? parseSheetProtection(protection)
       : { sheet: 0 };
     if (ranges.length) authority.allowRangeList = ranges;
     if (!sheet.config) sheet.config = {};
     sheet.config.authority = authority;
   }
-  const view = /<(?:\w+:)?sheetView\b[^>]*>/.exec(xml)?.[0];
-  if (view) {
-    const a = xmlAttrs(view);
+  const a = firstElement(xml, "sheetView");
+  if (a) {
     if (falsy(a.showRowColHeaders)) sheet.showRowColHeaders = false;
     if (truthy(a.rightToLeft)) sheet.rightToLeft = true;
     // the importer keeps "0"/"1" strings; TinySheet reads 0/1

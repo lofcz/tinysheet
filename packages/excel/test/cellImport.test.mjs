@@ -343,3 +343,30 @@ test("number formats of differential styles do not replace those of cells", asyn
   assert.equal(custom.m, "44000.0");
   assert.equal(builtIn.m, "44000.00");
 });
+
+test("protection is read from any spelling of the attributes", async () => {
+  const result = await importBook({
+    workbookPr: "<workbookProtection lockStructure='true'/>",
+    sheet:
+      "<sheetViews><sheetView showGridLines = 'false' rightToLeft='1' workbookViewId='0'/></sheetViews><sheetData/><sheetProtection sheet='1' formatCells='0'/><protectedRanges><protectedRange name='A > B' sqref='A1:B2'/></protectedRanges>",
+  });
+  const [sheet] = result.sheets;
+  assert.equal(sheet.showGridLines, 0);
+  assert.equal(sheet.rightToLeft, true);
+  assert.equal(sheet.config.authority.sheet, 1);
+  assert.equal(sheet.config.authority.formatCells, 1);
+  assert.deepEqual(sheet.config.authority.allowRangeList, [
+    { name: "A > B", sqref: "$A$1:$B$2" },
+  ]);
+  assert.equal(sheet.workbookProtection.lockStructure, true);
+});
+
+for (const tag of [
+  "<sheetProtection ",
+  "<sheetView ",
+  "<protectedRanges>",
+  "<protectedRange ",
+]) {
+  test(`unclosed ${tag} tags import without delay`, () =>
+    quickly({ sheet: `<sheetData/>${tag.repeat(100000)}` }));
+}
