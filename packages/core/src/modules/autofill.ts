@@ -378,8 +378,11 @@ export function addWorkdaysToSerial(serial: number, n: number) {
 
 function workdaysBetween(a: number, b: number) {
   const dir = b >= a ? 1 : -1;
-  let count = 0;
-  for (let s = a; dir > 0 ? s < b : s > b; s += dir) {
+  // every seven days hold five workdays
+  const weeks = Math.floor(Math.abs(b - a) / 7);
+  let count = weeks * 5 * dir;
+  const start = a + weeks * 7 * dir;
+  for (let s = start; dir > 0 ? s < b : s > b; s += dir) {
     if (!isWeekend(s + dir)) count += dir;
   }
   return count;
@@ -424,6 +427,16 @@ function cellText(cell: Cell): string | null {
   return null;
 }
 
+/** The last date Excel has, 9999-12-31. */
+const MAX_SERIAL = 2958465;
+
+/** Length of the run of digits a text ends with. */
+function trailingDigits(text: string) {
+  let i = text.length;
+  while (i > 0 && text[i - 1] >= "0" && text[i - 1] <= "9") i -= 1;
+  return text.length - i;
+}
+
 const QUARTER_RE = /^(Q|Qtr|Quarter)(\s*)([1-4])$/i;
 const ORDINAL_RE = /^(\d+)(st|nd|rd|th)$/i;
 
@@ -449,6 +462,11 @@ export function classifyFillValue(
     if (typeof cell.v === "number") value = cell.v;
     else if (cell.v != null && !Number.isNaN(Number(cell.v)))
       value = Number(cell.v);
+    if (value != null && Math.abs(value) > MAX_SERIAL + 1) {
+      return Number.isFinite(value)
+        ? { kind: "number", value }
+        : { kind: "copy" };
+    }
     if (value != null) {
       const timeOnly =
         isTimeOnlyFormat(cell.ct?.fa) || (value >= 0 && value < 1);
@@ -508,13 +526,13 @@ export function classifyFillValue(
     };
   }
 
-  const trailing = text.match(/^([\s\S]*?)(\d+)$/);
-  if (trailing) {
-    const digits = trailing[2];
+  const trailing = trailingDigits(text);
+  if (trailing > 0) {
+    const digits = text.slice(-trailing);
     return {
       kind: "textnum",
       value: Number(digits),
-      prefix: trailing[1],
+      prefix: text.slice(0, -trailing),
       suffix: "",
       width: digits.length > 1 && digits[0] === "0" ? digits.length : 0,
     };
@@ -715,6 +733,22 @@ function makeGenerator(
         const monthStep = uniformStep(monthIdx);
         if (sameDay && monthStep != null && monthStep !== 0) {
           return (t) => out(t, addMonthsToSerial(base, t * monthStep));
+        }
+        // ends of months: 31 Jan, 28 Feb continue with 31 Mar
+        if (
+          monthStep != null &&
+          monthStep !== 0 &&
+          parts.every((p) => p.d === daysInMonth(p.y, p.m))
+        ) {
+          return (t) => {
+            const total = monthIdx[0] + t * monthStep;
+            const y = Math.floor(total / 12);
+            const m = total - y * 12;
+            return out(
+              t,
+              dateToSerial(y, m, daysInMonth(y, m)) + parts[0].frac
+            );
+          };
         }
       }
       const fit = linearTrend(serials);
