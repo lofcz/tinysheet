@@ -1,5 +1,6 @@
 import type * as Xlsx from "@lofcz/ts-xlsx/core";
 import { colorToArgb } from "../common/units";
+import { xmlText } from "./xlsxParts";
 
 /** TinySheet's legacy numeric font ids (locale fontarray, English). */
 const NUMERIC_FONTS = ["Times New Roman", "Arial", "Tahoma", "Verdana"];
@@ -19,7 +20,7 @@ export function fontName(ff: any): string | undefined {
     return NUMERIC_FONTS[Number(ff)] ?? undefined;
   }
   return (
-    String(ff)
+    xmlText(String(ff))
       .replace(/^["']|["']$/g, "")
       .trim() || undefined
   );

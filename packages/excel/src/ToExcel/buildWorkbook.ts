@@ -34,6 +34,7 @@ import {
   writeMerges,
   writeSheetViews,
 } from "./ExcelConfig";
+import { xmlText, xmlTextDeep } from "./xlsxParts";
 import { colorToArgb } from "../common/units";
 import {
   writeSheetProtection,
@@ -215,6 +216,24 @@ export function sheetCellMatrix(sheet: any): ExportCellMatrix {
   return matrix;
 }
 
+/**
+ * The sheet without characters XML cannot carry. Cells are left alone: their
+ * texts keep such characters as _xHHHH_, the cell writers clean the rest.
+ */
+function representableSheet(sheet: any) {
+  if (sheet == null) return sheet;
+  const { data, celldata, calcChain, ...rest } = sheet;
+  const clean = xmlTextDeep(rest);
+  return clean === rest
+    ? sheet
+    : {
+        ...clean,
+        ...(data === undefined ? {} : { data }),
+        ...(celldata === undefined ? {} : { celldata }),
+        ...(calcChain === undefined ? {} : { calcChain }),
+      };
+}
+
 function sortedSheets(sheets: any[]) {
   return sheets
     .map((sheet, i) => ({ sheet, i }))
@@ -223,21 +242,27 @@ function sortedSheets(sheets: any[]) {
       const ob = Number(b.sheet?.order ?? b.i);
       return oa - ob || a.i - b.i;
     })
-    .map((x) => x.sheet);
+    .map((x) => representableSheet(x.sheet));
 }
 
-/** Excel sheet names: max 31 chars, none of : \ / ? * [ ], unique. */
+/**
+ * Excel sheet names: max 31 chars, none of : \ / ? * [ ], no apostrophe at
+ * either end, not the reserved "History", unique.
+ */
 function excelSheetName(name: string, used: Set<string>) {
-  let base = String(name ?? "Sheet")
-    .replace(/[:\\/?*[\]]/g, "_")
-    .replace(/^'+|'+$/g, "")
-    .slice(0, 31);
-  if (!base) base = "Sheet";
+  let base = xmlText(
+    xmlText(String(name ?? "Sheet"))
+      .replace(/[:\\/?*[\]]/g, "_")
+      .replace(/^'+/, "")
+      .slice(0, 31)
+  ).replace(/'+$/, "");
+  if (!base.trim()) base = "Sheet";
+  if (base.toLowerCase() === "history") base += "_";
   let candidate = base;
   let n = 2;
   while (used.has(candidate.toLowerCase())) {
     const suffix = ` (${n})`;
-    candidate = base.slice(0, 31 - suffix.length) + suffix;
+    candidate = xmlText(base.slice(0, 31 - suffix.length)) + suffix;
     n += 1;
   }
   used.add(candidate.toLowerCase());

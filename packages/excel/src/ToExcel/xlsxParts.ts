@@ -57,6 +57,35 @@ export const WORKSHEET_CHILD_ORDER = [
   "extLst",
 ];
 
+// XML 1.0, 2.2: characters no document may contain, plus lone surrogates
+const FORBIDDEN_XML =
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|\p{Cs}/gu;
+
+/** The text without the characters XML 1.0 cannot represent. */
+export function xmlText(s: string) {
+  return s.replace(FORBIDDEN_XML, "");
+}
+
+/**
+ * `value` with xmlText applied to every string in it. Parts without such
+ * characters are returned as they are, not copied.
+ */
+export function xmlTextDeep<T>(value: T): T {
+  if (typeof value === "string") {
+    return (value.startsWith("data:") ? value : xmlText(value)) as T;
+  }
+  if (value == null || typeof value !== "object") return value;
+  let copy: any = null;
+  Object.keys(value).forEach((key) => {
+    const before = (value as any)[key];
+    const after = xmlTextDeep(before);
+    if (after === before) return;
+    copy ??= Array.isArray(value) ? value.slice() : { ...value };
+    copy[key] = after;
+  });
+  return copy ?? value;
+}
+
 const XML_ESCAPES: Record<string, string> = {
   "&": "&amp;",
   "<": "&lt;",

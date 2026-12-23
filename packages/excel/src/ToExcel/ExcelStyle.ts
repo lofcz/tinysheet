@@ -18,6 +18,7 @@ import {
   escapeXmlAttr,
   findElement,
   insertWorksheetElement,
+  xmlText,
 } from "./xlsxParts";
 
 const ERROR_VALUES = new Set([
@@ -173,7 +174,7 @@ function formulaValue(
   r: number,
   c: number
 ): Xlsx.FormulaValue | Xlsx.ArrayFormulaValue {
-  const { formula, dynamic } = toExcelFormula(String(cell.f));
+  const { formula, dynamic } = toExcelFormula(xmlText(String(cell.f)));
   let result: any = plainCellValue(cell);
   if (typeof result === "string") result = clampText(result);
   if (result && typeof result === "object" && !("error" in result)) {
@@ -200,7 +201,7 @@ function writeCell(ctx: SheetExportContext, cell: any, r: number, c: number) {
   const alignment = alignmentConvert(cell);
   if (alignment) target.alignment = alignment as Xlsx.Alignment;
   const fa = cell.ct?.fa;
-  if (!isGeneral(fa)) target.numFmt = String(fa);
+  if (!isGeneral(fa)) target.numFmt = xmlText(String(fa));
   const protection = protectionConvert(cell);
   if (protection) target.protection = protection;
 

@@ -205,3 +205,74 @@ test("rule formulas are stored in the file's spelling", async () => {
   assert.match(rules[1], /<formula1>_xlfn\.LET\(_xlpm\.a,A2,_xlpm\.a&gt;1\)</);
   assert.ok((await importXlsx(bytes)).sheets[0].dataVerification["1_0"]);
 });
+
+test("characters XML forbids do not stop an export", async () => {
+  const bad = "a\u0001\ud800b";
+  const bytes = await exportToXlsx([
+    sheet({
+      name: bad,
+      celldata: [
+        cell(0, 0, bad),
+        { r: 1, c: 0, v: { f: `="${bad}"`, v: bad, ct: { fa: `0"${bad}"` } } },
+        { r: 2, c: 0, v: { v: 1, ff: bad, ct: { fa: "General", t: "n" } } },
+      ],
+      hyperlink: {
+        "0_0": { linkType: "webpage", linkAddress: bad, linkTooltip: bad },
+        "5_0": { linkType: "webpage", linkAddress: bad, linkTooltip: bad },
+      },
+      dataVerification: { "0_1": { type: "dropdown", value1: bad } },
+      luckysheet_conditionformat_save: [
+        {
+          type: "default",
+          cellrange: [{ row: [0, 3], column: [0, 0] }],
+          conditionName: "textContains",
+          conditionValue: [bad],
+          format: { textColor: "#ff0000" },
+        },
+      ],
+      definedNames: [{ name: "n", refersTo: `="${bad}"` }],
+      threadedComments: [
+        {
+          id: "t",
+          r: 0,
+          c: 0,
+          author: { id: "u", name: bad },
+          created: "2024-01-01T00:00:00Z",
+          text: bad,
+        },
+      ],
+    }),
+  ]);
+  assert.match(await zipText(bytes, "xl/workbook.xml"), /<sheet name="ab"/);
+  const xml = await zipText(bytes, SHEET1);
+  assert.match(xml, /<f>"ab"<\/f>/);
+  const [imported] = (await importXlsx(bytes)).sheets;
+  // the cell text itself is kept, through Excel's _xHHHH_ escapes
+  assert.equal(imported.celldata.find((x) => x.r === 0).v.v, bad);
+});
+
+test("sheet names follow Excel's rules after they were cut", async () => {
+  const names = [
+    `${"a".repeat(30)}'bc`,
+    `${"b".repeat(30)}😀`,
+    "History",
+    "''",
+    "x".repeat(40),
+    "X".repeat(31),
+  ];
+  const workbook = await zipText(
+    await exportToXlsx(names.map((name) => sheet({ name }))),
+    "xl/workbook.xml"
+  );
+  assert.deepEqual(
+    [...workbook.matchAll(/<sheet name="([^"]*)"/g)].map((m) => m[1]),
+    [
+      "a".repeat(30),
+      "b".repeat(30),
+      "History_",
+      "Sheet",
+      "x".repeat(31),
+      `${"X".repeat(27)} (2)`,
+    ]
+  );
+});

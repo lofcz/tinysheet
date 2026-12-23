@@ -1,5 +1,6 @@
 import type { SheetExportContext } from "./buildWorkbook";
 import { cellAddress, toExcelFormula } from "../common/formulaText";
+import { xmlText } from "./xlsxParts";
 
 const DATA_IMAGE_RE = /^data:image\/([a-z0-9.+-]+)(?:;[a-z0-9=.+-]+)*;base64,/i;
 
@@ -23,7 +24,7 @@ export function writeCellImages(ctx: SheetExportContext) {
         ctx.workbook.fullCalcOnLoad = true;
         continue;
       }
-      const alt = img.alt == null ? "" : String(img.alt);
+      const alt = img.alt == null ? "" : xmlText(String(img.alt));
       const target = worksheet.getCell(cellAddress(r, c));
       if (DATA_IMAGE_RE.test(img.src)) {
         const match = DATA_IMAGE_RE.exec(img.src)!;
@@ -35,7 +36,7 @@ export function writeCellImages(ctx: SheetExportContext) {
         const id = ctx.workbook.addImage({ buffer, extension });
         worksheet.addCellImage(id, cellAddress(r, c), alt);
       } else {
-        const args = [quote(img.src)];
+        const args = [quote(xmlText(img.src))];
         if (alt || (img.sizing && img.sizing !== 0)) args.push(quote(alt));
         if (img.sizing) {
           args.push(String(img.sizing));
