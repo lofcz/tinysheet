@@ -480,6 +480,29 @@ export function moveCellRange(
   // the AutoFilter moves with its data (Excel)
   moveAutoFilter(ctx, srcFile, dstFile, srcCfg, dstCfg, range, dest, dr, dc);
 
+  // the recalculation finds formulas through calcChain
+  const movedCalc = (srcFile.calcChain ?? []).filter(({ r, c }) =>
+    rectContains(range, r, c)
+  );
+  if (srcFile.calcChain) {
+    srcFile.calcChain = srcFile.calcChain.filter(
+      ({ r, c }) => !rectContains(range, r, c)
+    );
+  }
+  if (dstFile.calcChain || movedCalc.length > 0) {
+    dstFile.calcChain = [
+      ...(dstFile.calcChain ?? []).filter(
+        ({ r, c }) => !rectContains(dest, r, c)
+      ),
+      ...movedCalc.map((calc) => ({
+        ...calc,
+        r: calc.r + dr,
+        c: calc.c + dc,
+        id: target.sheetId,
+      })),
+    ];
+  }
+
   // keep the workbook copies of the live configs in sync
   srcFile.config = srcCfg;
   dstFile.config = dstCfg;
