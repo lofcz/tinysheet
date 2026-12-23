@@ -96,7 +96,14 @@ export default class clipboard {
 
       // Fallback when the clipboard API is blocked (context-menu paste)
       const plainText = text ?? (ele.innerText || ele.textContent || "");
-      sessionStorage.setItem("localClipboard", plainText);
+      // the styles of the copied html must not apply to the page
+      ele.replaceChildren();
+      try {
+        sessionStorage.setItem("localClipboard", plainText);
+      } catch {
+        // too large: no fallback, and not the text of an earlier copy
+        sessionStorage.removeItem("localClipboard");
+      }
 
       setTimeout(() => {
         ele?.blur();
@@ -327,18 +334,18 @@ export function rangeToClipboard(
   const cfg =
     (sheetId === ctx.currentSheetId ? ctx.config : sheet.config) || {};
 
-  const rows: number[] = [];
-  const cols: number[] = [];
+  const rowSet = new Set<number>();
+  const colSet = new Set<number>();
   ranges.forEach((range) => {
     for (let r = range.row[0]; r <= range.row[1]; r += 1) {
-      if (!rows.includes(r) && cfg.rowhidden?.[r] == null) rows.push(r);
+      if (cfg.rowhidden?.[r] == null) rowSet.add(r);
     }
     for (let c = range.column[0]; c <= range.column[1]; c += 1) {
-      if (!cols.includes(c) && cfg.colhidden?.[c] == null) cols.push(c);
+      if (cfg.colhidden?.[c] == null) colSet.add(c);
     }
   });
-  rows.sort((a, b) => a - b);
-  cols.sort((a, b) => a - b);
+  const rows = [...rowSet].sort((a, b) => a - b);
+  const cols = [...colSet].sort((a, b) => a - b);
 
   let borders: Record<string, any> = {};
   if (cfg.borderInfo && cfg.borderInfo.length > 0) {
@@ -360,8 +367,6 @@ export function rangeToClipboard(
 
   const text: string[][] = [];
   let body = "";
-  const rowSet = new Set(rows);
-  const colSet = new Set(cols);
   rows.forEach((r) => {
     const h = cfg.rowlen?.[r] ?? ctx.defaultrowlen ?? 19;
     body += `<tr height="${Math.round(h)}" style="height:${Math.round(
@@ -467,8 +472,12 @@ export function cssUnescape(s: string) {
     /\\(?:(00[0-9a-fA-F]{2}) ?|([0-9a-fA-F]{2,6}) ?|([0-9a-fA-F]) |([\s\S]))/g,
     (_m, hex4: string, hex: string, hex1: string, ch: string) => {
       const h = hex4 || hex || hex1;
-      if (h) return String.fromCodePoint(parseInt(h, 16));
-      return ch;
+      if (!h) return ch;
+      const code = parseInt(h, 16);
+      // CSS Syntax: zero, surrogates and numbers outside Unicode
+      const invalid =
+        code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff);
+      return invalid ? "\ufffd" : String.fromCodePoint(code);
     }
   );
 }
@@ -514,27 +523,61 @@ export function parseCssDeclarations(text: string): Record<string, string> {
       else if (ch === ";") break;
       k += 1;
     }
-    const value = text.slice(j + 1, k).trim();
-    if (prop) out[prop] = value.replace(/\s*!important$/i, "");
+    let value = text.slice(j + 1, k).trim();
+    if (/!important$/i.test(value)) {
+      value = value.slice(0, -"!important".length).trimEnd();
+    }
+    if (prop) out[prop] = value;
     i = k + 1;
   }
   return out;
 }
 
+function stripCssComments(css: string) {
+  let out = "";
+  let from = 0;
+  for (;;) {
+    const open = css.indexOf("/*", from);
+    if (open < 0) return out + css.slice(from);
+    out += css.slice(from, open);
+    const close = css.indexOf("*/", open + 2);
+    // an open comment reaches the end of the style sheet
+    if (close < 0) return out;
+    from = close + 2;
+  }
+}
+
 /** Parse the rules of `<style>` blocks: selector → declarations. */
 export function parseStyleSheet(css: string) {
-  const rules: Record<string, Record<string, string>> = {};
-  const text = css.replace(/<!--|-->/g, "").replace(/\/\*[\s\S]*?\*\//g, "");
-  const re = /([^{}@]+)\{([^{}]*)\}/g;
-  let m = re.exec(text);
-  while (m) {
-    const decls = parseCssDeclarations(m[2]);
-    m[1].split(",").forEach((sel) => {
-      const key = sel.trim().toLowerCase();
-      if (!key) return;
-      rules[key] = { ...(rules[key] || {}), ...decls };
-    });
-    m = re.exec(text);
+  const rules: Record<string, Record<string, string>> = Object.create(null);
+  const text = stripCssComments(css.replace(/<!--|-->/g, ""));
+  const delimiter = /[{}@]/g;
+  // selector after the last delimiter, and its opening brace once found
+  let start = 0;
+  let open = -1;
+  let lastAt = -1;
+  for (let m = delimiter.exec(text); m; m = delimiter.exec(text)) {
+    const at = m.index;
+    if (m[0] === "{") {
+      if (open >= 0) start = Math.max(open, lastAt) + 1;
+      open = at;
+    } else if (m[0] === "}") {
+      if (open > start) {
+        const decls = parseCssDeclarations(text.slice(open + 1, at));
+        text
+          .slice(start, open)
+          .split(",")
+          .forEach((sel) => {
+            const key = sel.trim().toLowerCase();
+            if (key) rules[key] = Object.assign(rules[key] ?? {}, decls);
+          });
+      }
+      open = -1;
+      start = at + 1;
+    } else {
+      lastAt = at;
+      if (open < 0) start = at + 1;
+    }
   }
   return rules;
 }
@@ -568,9 +611,10 @@ export function normalizeColor(value: string | undefined | null) {
   const v = value.trim().toLowerCase();
   if (!v || v === "transparent" || v === "none" || v === "auto") return null;
   if (v === "inherit" || v === "initial") return null;
-  if (NAMED_COLORS[v]) return NAMED_COLORS[v];
-  let m = /^#([0-9a-f]{3})$/.exec(v);
+  if (_.has(NAMED_COLORS, v)) return NAMED_COLORS[v];
+  let m = /^#([0-9a-f]{3})([0-9a-f])?$/.exec(v);
   if (m) {
+    if (m[2] === "0") return null;
     return `#${m[1]
       .split("")
       .map((x) => x + x)
@@ -592,7 +636,21 @@ export function normalizeColor(value: string | undefined | null) {
         .padStart(2, "0");
     return `#${hex(m[1])}${hex(m[2])}${hex(m[3])}`;
   }
-  return v;
+  return /^[a-z]+$/.test(v) || COLOR_FUNCTION.test(v) ? v : null;
+}
+
+const COLOR_FUNCTION =
+  /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)$/;
+
+/** The colour of a CSS `background` (`url(a.png) no-repeat #ffcc00`). */
+function backgroundColor(value: string | undefined) {
+  const parts = (value ?? "").match(/(?:[^\s()]+(?:\([^()]*\))?)/g) ?? [];
+  if (parts.length === 1) return normalizeColor(parts[0]);
+  const color = parts.find((p) => {
+    const v = p.toLowerCase();
+    return v[0] === "#" || _.has(NAMED_COLORS, v) || COLOR_FUNCTION.test(v);
+  });
+  return normalizeColor(color);
 }
 
 /** CSS length to points. */
@@ -706,29 +764,54 @@ const NAMED_NUMBER_FORMATS: Record<string, string> = {
 export function parseMsoNumberFormat(value: string | undefined | null) {
   if (!value) return null;
   const raw = cssUnescape(stripCssString(value));
-  const named = NAMED_NUMBER_FORMATS[raw.trim().toLowerCase()];
-  if (named) return named;
-  return raw;
+  const name = raw.trim().toLowerCase();
+  return _.has(NAMED_NUMBER_FORMATS, name) ? NAMED_NUMBER_FORMATS[name] : raw;
 }
 
 /** Visible text of an element: <br> and block ends are line breaks. */
 export function elementText(el: Element): string {
   const SPACE_KEEP = "\u0001";
-  let out = "";
+  const lines: string[] = [];
+  let line = "";
+  let breakBefore = false;
+  const endLine = () => {
+    // (spaces are collapsed: at most one ends the line)
+    lines.push(line.endsWith(" ") ? line.slice(0, -1) : line);
+    line = "";
+    breakBefore = false;
+  };
+  const addText = (text: string) => {
+    let t = text;
+    if (t[0] === " " && (breakBefore || line === "" || line.endsWith(" "))) {
+      t = t.slice(1);
+    }
+    if (t === "") return;
+    if (breakBefore) endLine();
+    line += t;
+  };
   const blocks = new Set(["DIV", "P", "LI", "TR", "H1", "H2", "H3", "H4"]);
   const walk = (node: Node, keepSpaces: boolean) => {
     if (node.nodeType === 3) {
       const t = node.nodeValue || "";
-      if (keepSpaces) out += t.replace(/[ \u00a0]/g, SPACE_KEEP);
-      // (\s matches a non-breaking space too: keep those first)
-      else out += t.replace(/\u00a0/g, SPACE_KEEP).replace(/\s+/g, " ");
+      if (keepSpaces) {
+        t.replace(/[ \u00a0]/g, SPACE_KEEP)
+          .split("\n")
+          .forEach((part, i) => {
+            if (i > 0) endLine();
+            addText(part);
+          });
+      } else {
+        // (\s matches a non-breaking space too: keep those first)
+        addText(t.replace(/\u00a0/g, SPACE_KEEP).replace(/\s+/g, " "));
+      }
       return;
     }
     if (node.nodeType !== 1) return;
     const e = node as Element;
     const tag = e.tagName.toUpperCase();
     if (tag === "BR") {
-      out += "\n";
+      if (breakBefore) endLine();
+      endLine();
       return;
     }
     if (tag === "STYLE" || tag === "SCRIPT") return;
@@ -738,16 +821,17 @@ export function elementText(el: Element): string {
       style.includes("mso-spacerun") ||
       /white-space\s*:\s*pre/.test(style);
     const isBlock = blocks.has(tag);
-    if (isBlock && out.length > 0 && !out.endsWith("\n")) out += "\n";
+    if (isBlock) breakBefore ||= line !== "";
     e.childNodes.forEach((child) => walk(child, keep));
+    if (isBlock) breakBefore ||= line !== "";
   };
   el.childNodes.forEach((child) => walk(child, false));
-  return out
-    .split("\n")
-    .map((line) => line.replace(/^ +| +$/g, ""))
-    .join("\n")
-    .replace(/^\n+|\n+$/g, "")
-    .replace(new RegExp(SPACE_KEEP, "g"), " ");
+  endLine();
+  let first = 0;
+  let last = lines.length;
+  while (first < last && lines[first] === "") first += 1;
+  while (last > first && lines[last - 1] === "") last -= 1;
+  return lines.slice(first, last).join("\n").replaceAll(SPACE_KEEP, " ");
 }
 
 function detectSource(html: string): ParsedClipboard["source"] {
@@ -818,7 +902,7 @@ function buildCell(
   if (format === "General") format = null;
 
   // value
-  if (opts.num != null && !Number.isNaN(opts.num)) {
+  if (opts.num != null && Number.isFinite(opts.num)) {
     cell.v = opts.num;
     const fa = format || "General";
     cell.ct = { fa, t: numberType(fa) };
@@ -885,7 +969,9 @@ function buildCell(
   const color = normalizeColor(styles.color);
   if (color && color !== "#000000") cell.fc = color;
   // Excel writes a solid fill as `background:#rrggbb; mso-pattern:auto none`
-  const bg = normalizeColor(styles["background-color"] || styles.background);
+  const bg = styles["background-color"]
+    ? normalizeColor(styles["background-color"])
+    : backgroundColor(styles.background);
   if (bg) cell.bg = bg;
   if (styles["font-size"]) {
     const pt = toPt(styles["font-size"]);
@@ -896,7 +982,7 @@ function buildCell(
     .map((f) => stripCssString(f.trim()))
     .filter(Boolean);
   if (family.length > 0) {
-    const known = family.find((f) => opts.fontjson?.[f.toLowerCase()] != null);
+    const known = family.find((f) => _.has(opts.fontjson, [f.toLowerCase()]));
     if (known) cell.ff = opts.fontjson![known.toLowerCase()];
     else if (!/^(auto|inherit|serif|sans-serif|monospace)$/i.test(family[0])) {
       [cell.ff] = family;
@@ -927,6 +1013,15 @@ function buildCell(
     if (!Number.isNaN(rt) && rt !== 0) cell.rt = rt;
   }
   return cell;
+}
+
+/** Columns of a worksheet. */
+const MAX_COLUMNS = 16384;
+
+/** `colspan` / `span`: HTML limits them to 1–1000. */
+function columnSpan(el: Element, attribute: "colspan" | "span") {
+  const span = parseInt(el.getAttribute(attribute) || "1", 10);
+  return span > 0 ? Math.min(span, 1000) : 1;
 }
 
 /** Borders of a td from its styles. */
@@ -979,6 +1074,12 @@ export function parseClipboardHtml(
   const trs = Array.from(table.querySelectorAll("tr")).filter(
     (tr) => tr.closest("table") === table
   );
+  // a rowspan ends with its row group (thead, tbody, tfoot)
+  const groupEnd: number[] = [];
+  for (let r = trs.length - 1; r >= 0; r -= 1) {
+    const sameGroup = trs[r + 1]?.parentNode === trs[r].parentNode;
+    groupEnd[r] = sameGroup ? groupEnd[r + 1] : r + 1;
+  }
   const cells: CellMatrix = [];
   const borders: ParsedBorders = {};
   const rowHeights: (number | undefined)[] = [];
@@ -1010,14 +1111,15 @@ export function parseClipboardHtml(
       const tag = td.tagName.toUpperCase();
       if (tag !== "TD" && tag !== "TH") return;
       while (taken[r][c]) c += 1;
-      const rs = Math.max(
-        1,
-        parseInt(td.getAttribute("rowspan") || "1", 10) || 1
-      );
-      const cs = Math.max(
-        1,
-        parseInt(td.getAttribute("colspan") || "1", 10) || 1
-      );
+      if (c >= MAX_COLUMNS) return;
+      const rowspan = parseInt(td.getAttribute("rowspan") || "1", 10);
+      const rowsLeft = groupEnd[r] - r;
+      // rowspan="0": down to the end of the row group
+      const rs =
+        rowspan === 0
+          ? rowsLeft
+          : Math.min(rowspan > 0 ? rowspan : 1, rowsLeft);
+      const cs = Math.min(columnSpan(td, "colspan"), MAX_COLUMNS - c);
 
       // cascade: td rule < tag-qualified/class rules < inline style
       let styles: Record<string, string> = {
@@ -1077,7 +1179,7 @@ export function parseClipboardHtml(
       if (xnum != null && xnum !== "") num = parseFloat(xnum);
       else if (sdval != null && sdval !== "") num = parseFloat(sdval);
       const cell = buildCell(text, styles, {
-        num: num != null && !Number.isNaN(num) ? num : undefined,
+        num: Number.isFinite(num) ? num : undefined,
         bool: xbool != null ? xbool.toUpperCase() === "TRUE" : undefined,
         forceText: hasXStr && xnum == null,
         typed: typedFromGoogle(td.getAttribute("data-sheets-value")),
@@ -1127,10 +1229,7 @@ export function parseClipboardHtml(
   const colWidths: (number | undefined)[] = [];
   let ci = 0;
   table.querySelectorAll("col").forEach((col) => {
-    const span = Math.max(
-      1,
-      parseInt(col.getAttribute("span") || "1", 10) || 1
-    );
+    const span = Math.min(columnSpan(col, "span"), MAX_COLUMNS - ci);
     const st = parseCssDeclarations(col.getAttribute("style") || "");
     const wPt = st.width ? toPt(st.width) : null;
     const wAttr = col.getAttribute("width");
