@@ -24,6 +24,7 @@ import {
   ERROR_VALUE,
   isValidStrict,
 } from "../error";
+import { createWildcardMatcher } from "../helper/wildcard";
 
 /* -------------------------------------------------------------------------- */
 /* Errors                                                                     */
@@ -605,23 +606,6 @@ function neg(x) {
 /* Criteria (SUMIF, COUNTIF(S), AVERAGEIF(S), MAXIFS, MINIFS)                 */
 /* -------------------------------------------------------------------------- */
 
-function wildcardRegex(pattern) {
-  let re = "";
-  for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern[i];
-    if (
-      ch === "~" &&
-      i + 1 < pattern.length &&
-      "*?~".includes(pattern[i + 1])
-    ) {
-      re += `\\${pattern[++i]}`;
-    } else if (ch === "*") re += "[\\s\\S]*";
-    else if (ch === "?") re += "[\\s\\S]";
-    else re += ch.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-  }
-  return new RegExp(`^${re}$`, "i");
-}
-
 function cellNumber(v) {
   if (typeof v === "number") return v;
   if (v instanceof Date) return dateToSerial(v);
@@ -698,8 +682,9 @@ export function makeCriteria(criteria) {
     return (v) => typeof v === "boolean" && compare(+v, +b, op);
   }
   if (op === "=" || op === "<>") {
-    const re = wildcardRegex(rhs);
-    const eq = (v) => typeof v === "string" && !isErrorValue(v) && re.test(v);
+    const matcher = createWildcardMatcher(rhs);
+    const eq = (v) =>
+      typeof v === "string" && !isErrorValue(v) && matcher.test(v);
     return op === "=" ? eq : (v) => !eq(v);
   }
   const lower = rhs.toLowerCase();

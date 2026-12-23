@@ -20,6 +20,7 @@ import errorText, {
   ERROR_NUM,
   ERROR_VALUE,
 } from "../error";
+import { createWildcardMatcher } from "../helper/wildcard";
 
 // Excel's cell text limit; longer results are #VALUE!.
 const MAX_TEXT_LENGTH = 32767;
@@ -831,32 +832,6 @@ function expandReplacement(replacement, match) {
 // Wildcards (SEARCH)
 // ---------------------------------------------------------------------------
 
-function escapeRegex(text) {
-  return text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-}
-
-function wildcardToRegex(pattern) {
-  let source = "";
-  for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern[i];
-    if (
-      ch === "~" &&
-      i + 1 < pattern.length &&
-      "*?~".includes(pattern[i + 1])
-    ) {
-      source += escapeRegex(pattern[i + 1]);
-      i++;
-    } else if (ch === "*") {
-      source += "[\\s\\S]*";
-    } else if (ch === "?") {
-      source += "[\\s\\S]";
-    } else {
-      source += escapeRegex(ch);
-    }
-  }
-  return new RegExp(source, "giu");
-}
-
 function findStart(args, withinLength) {
   const start = args.length > 2 && args[2] !== undefined ? toInt(args[2]) : 1;
   if (start < 1 || start > withinLength + 1) {
@@ -1211,13 +1186,11 @@ export default {
       const findText = toText(args[0]);
       const within = toText(args[1]);
       const start = findStart(args, within.length);
-      const re = wildcardToRegex(findText);
-      re.lastIndex = start - 1;
-      const match = re.exec(within);
-      if (!match) {
+      const at = createWildcardMatcher(findText).search(within, start - 1);
+      if (at === -1) {
         throw fail(ERROR_VALUE);
       }
-      return match.index + 1;
+      return at + 1;
     },
     [0, 1, 2]
   ),
