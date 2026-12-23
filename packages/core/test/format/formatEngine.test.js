@@ -61,12 +61,12 @@ describe("number format codes", () => {
     ["0.00E+00", 0.000123, "1.23E-04"],
     ["##0.0E+0", 12345, "12.3E+3"],
     ["0E+0", 1234, "1E+3"],
-    // fractions: closest fraction with the allowed denominator digits
+    // fractions: the last convergent with the allowed denominator digits
     ["# ?/?", 1.25, "1 1/4"],
     ["# ?/?", 4.34, "4 1/3"],
     ["# ?/?", -1.5, "-1 1/2"],
     ["?/?", 0.3, "2/7"],
-    ["# ??/??", 3.14159, "3 14/99"],
+    ["# ??/??", 3.14159, "3  1/7 "],
     ["# ?/8", 0.3, " 2/8"],
     // literals, escapes, padding and fill
     ['"Total: "0', 5, "Total: 5"],

@@ -1,39 +1,20 @@
 /* eslint-disable */
 import numeral from "numeral";
+import {
+  chooseNumberSection,
+  formatNumberSection,
+  formatTextSection,
+  parseSection,
+} from "./numberFormatSection";
+
+/* Text of a cell that a number format shows as the number it spells */
+const NUMERIC_TEXT = /^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*$/;
 
 const DEC_31_9999 = 2958465;
 
 var SSF = {};
 const make_ssf = function make_ssf(SSF) {
   SSF.version = "0.11.2";
-
-  function _strrev(x) {
-    var o = "",
-      i = x.length - 1;
-    while (i >= 0) o += x.charAt(i--);
-    return o;
-  }
-
-  function fill(c, l) {
-    var o = "";
-    while (o.length < l) o += c;
-    return o;
-  }
-
-  function pad0(v, d) {
-    var t = "" + v;
-    return t.length >= d ? t : fill("0", d - t.length) + t;
-  }
-
-  function pad_(v, d) {
-    var t = "" + v;
-    return t.length >= d ? t : fill(" ", d - t.length) + t;
-  }
-
-  function rpad_(v, d) {
-    var t = "" + v;
-    return t.length >= d ? t : t + fill(" ", d - t.length);
-  }
 
   /* Excel rounds half away from zero, on the decimal representation */
   function rround(val, d) {
@@ -46,23 +27,6 @@ const make_ssf = function make_ssf(SSF) {
     if (str.indexOf("e") !== -1 || isNaN(r))
       r = Math.round(a * Math.pow(10, d)) / Math.pow(10, d);
     return val < 0 ? -r : r;
-  }
-
-  function pad0r1(v, d) {
-    var t = "" + rround(v);
-    return t.length >= d ? t : fill("0", d - t.length) + t;
-  }
-
-  function pad0r2(v, d) {
-    var t = "" + v;
-    return t.length >= d ? t : fill("0", d - t.length) + t;
-  }
-  var p2_32 = Math.pow(2, 32);
-
-  function pad0r(v, d) {
-    if (v > p2_32 || v < -p2_32) return pad0r1(v, d);
-    var i = rround(v);
-    return pad0r2(i, d);
   }
 
   function isgeneral(s, i) {
@@ -181,73 +145,6 @@ const make_ssf = function make_ssf(SSF) {
   default_str[44] =
     '_("$"* #,##0.00_);_("$"* \\(#,##0.00\\);_("$"* "-"??_);_(@_)';
 
-  function frac(x, D, mixed) {
-    if (D <= 99999) return frac_best(x, D, mixed);
-    return frac_cf(x, D, mixed);
-  }
-
-  function frac_best(x, D, mixed) {
-    var sgn = x < 0 ? -1 : 1;
-    var ax = x * sgn;
-    var whole = mixed ? Math.floor(ax) : 0;
-    var B = ax - whole;
-    var bestP = 0,
-      bestQ = 1,
-      bestErr = Infinity;
-    for (var q = 1; q <= D; ++q) {
-      var p = Math.round(B * q);
-      var err = Math.abs(B - p / q);
-      if (err < bestErr - 1e-12) {
-        bestErr = err;
-        bestP = p;
-        bestQ = q;
-        if (err === 0) break;
-      }
-    }
-    if (mixed && bestP === bestQ) {
-      ++whole;
-      bestP = 0;
-    }
-    /* callers pass the absolute value; keep the sign convention anyway */
-    if (!mixed) return [0, sgn * bestP, bestQ];
-    return [sgn * whole, bestP, bestQ];
-  }
-
-  function frac_cf(x, D, mixed) {
-    var sgn = x < 0 ? -1 : 1;
-    var B = x * sgn;
-    var P_2 = 0,
-      P_1 = 1,
-      P = 0;
-    var Q_2 = 1,
-      Q_1 = 0,
-      Q = 0;
-    var A = Math.floor(B);
-    while (Q_1 < D) {
-      A = Math.floor(B);
-      P = A * P_1 + P_2;
-      Q = A * Q_1 + Q_2;
-      if (B - A < 0.00000005) break;
-      B = 1 / (B - A);
-      P_2 = P_1;
-      P_1 = P;
-      Q_2 = Q_1;
-      Q_1 = Q;
-    }
-    if (Q > D) {
-      if (Q_1 > D) {
-        Q = Q_2;
-        P = P_2;
-      } else {
-        Q = Q_1;
-        P = P_1;
-      }
-    }
-    if (!mixed) return [0, sgn * P, Q];
-    var q = Math.floor((sgn * P) / Q);
-    return [q, sgn * P - q * Q, Q];
-  }
-
   function convert_to_seconds(timeStr) {
     let hours, minutes;
 
@@ -329,16 +226,13 @@ const make_ssf = function make_ssf(SSF) {
     } else {
       if (date > 60) --date;
       /* 1 = Jan 1 1900 in Gregorian */
-      var d = new Date(1900, 0, 1);
-      d.setDate(d.getDate() + date - 1);
-      dout = [d.getFullYear(), d.getMonth() + 1, d.getDate()];
-      dow = d.getDay();
+      /* in UTC: a time zone may skip a whole day */
+      var d = new Date(Date.UTC(1900, 0, date));
+      dout = [d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()];
+      dow = d.getUTCDay();
       if (date < 60) dow = (dow + 6) % 7;
-      if (b2) dow = fix_hijri(d, dout);
-    }
-
-    if (v?.includes?.(":") && isNaN(time)) {
-      time = convert_to_seconds(v);
+      /* TODO: month and day of the Hijri calendar */
+      if (b2) dout[0] -= 581;
     }
 
     out.y = dout[0];
@@ -451,654 +345,6 @@ const make_ssf = function make_ssf(SSF) {
   }
   SSF._general = general_fmt;
 
-  function fix_hijri(date, o) {
-    /* TODO: properly adjust y/m/d and  */
-    o[0] -= 581;
-    var dow = date.getDay();
-    if (date < 60) dow = (dow + 6) % 7;
-    return dow;
-  }
-  var THAI_DIGITS =
-    "\u0E50\u0E51\u0E52\u0E53\u0E54\u0E55\u0E56\u0E57\u0E58\u0E59".split("");
-  /*jshint -W086 */
-  function write_date(type, fmt, val, ss0) {
-    var o = "",
-      ss = 0,
-      tt = 0,
-      y = val.y,
-      out,
-      outl = 0;
-    switch (type) {
-      case 98:
-        /* 'b' buddhist year */ y = val.y + 543;
-      /* falls through */
-      case 121:
-        /* 'y' year */ switch (fmt.length) {
-          case 1:
-          case 2:
-            out = y % 100;
-            outl = 2;
-            break;
-          default:
-            out = y % 10000;
-            outl = 4;
-            break;
-        }
-        break;
-      case 109:
-        /* 'm' month */ switch (fmt.length) {
-          case 1:
-          case 2:
-            out = val.m;
-            outl = fmt.length;
-            break;
-          case 3:
-            return months[val.m - 1][1];
-          case 5:
-            return months[val.m - 1][0];
-          default:
-            return months[val.m - 1][2];
-        }
-        break;
-      case 100:
-        /* 'd' day */ switch (fmt.length) {
-          case 1:
-          case 2:
-            out = val.d;
-            outl = fmt.length;
-            break;
-          case 3:
-            return days[val.q][0];
-          default:
-            return days[val.q][1];
-        }
-        break;
-      case 104:
-        /* 'h' 12-hour */ switch (fmt.length) {
-          case 1:
-          case 2:
-            out = 1 + ((val.H + 11) % 12);
-            outl = fmt.length;
-            break;
-          default:
-            throw "bad hour format: " + fmt;
-        }
-        break;
-      case 72:
-        /* 'H' 24-hour */ switch (fmt.length) {
-          case 1:
-          case 2:
-            out = val.H;
-            outl = fmt.length;
-            break;
-          default:
-            throw "bad hour format: " + fmt;
-        }
-        break;
-      case 77:
-        /* 'M' minutes */ switch (fmt.length) {
-          case 1:
-          case 2:
-            out = val.M;
-            outl = fmt.length;
-            break;
-          default:
-            throw "bad minute format: " + fmt;
-        }
-        break;
-      case 115:
-        /* 's' seconds */ if (
-          fmt != "s" &&
-          fmt != "ss" &&
-          fmt != ".0" &&
-          fmt != ".00" &&
-          fmt != ".000"
-        )
-          throw "bad second format: " + fmt;
-        if (val.u === 0 && (fmt == "s" || fmt == "ss"))
-          return pad0(val.S, fmt.length);
-        if (ss0 >= 2) tt = ss0 === 3 ? 1000 : 100;
-        else tt = ss0 === 1 ? 10 : 1;
-        ss = Math.round(tt * (val.S + val.u));
-        if (ss >= 60 * tt) ss = 0;
-        if (fmt === "s") return ss === 0 ? "0" : "" + ss / tt;
-        o = pad0(ss, 2 + ss0);
-        if (fmt === "ss") return o.substr(0, 2);
-        return "." + o.substr(2, fmt.length - 1);
-      case 90:
-        /* 'Z' absolute time */ switch (fmt) {
-          case "[h]":
-          case "[hh]":
-            out = val.D * 24 + val.H;
-            break;
-          case "[m]":
-          case "[mm]":
-            out = (val.D * 24 + val.H) * 60 + val.M;
-            break;
-          case "[s]":
-          case "[ss]":
-            out =
-              ((val.D * 24 + val.H) * 60 + val.M) * 60 +
-              Math.round(val.S + val.u);
-            break;
-          default:
-            throw "bad abstime format: " + fmt;
-        }
-        outl = fmt.length === 3 ? 1 : 2;
-        break;
-      case 101:
-        /* 'e' era */ out = y;
-        outl = 1;
-        break;
-    }
-    var outstr = outl > 0 ? pad0(out, outl) : "";
-    return outstr;
-  }
-  /*jshint +W086 */
-  function commaify(s) {
-    var w = 3;
-    if (s.length <= w) return s;
-    var j = s.length % w,
-      o = s.substr(0, j);
-    for (; j != s.length; j += w)
-      o += (o.length > 0 ? "," : "") + s.substr(j, w);
-    return o;
-  }
-  var write_num = (function make_write_num() {
-    var pct1 = /%/g;
-
-    function write_num_pct(type, fmt, val) {
-      var sfmt = fmt.replace(pct1, ""),
-        mul = fmt.length - sfmt.length;
-      return (
-        write_num(type, sfmt, val * Math.pow(10, 2 * mul)) + fill("%", mul)
-      );
-    }
-
-    function write_num_cm(type, fmt, val) {
-      var idx = fmt.length - 1;
-      while (fmt.charCodeAt(idx - 1) === 44) --idx;
-      return write_num(
-        type,
-        fmt.substr(0, idx),
-        val / Math.pow(10, 3 * (fmt.length - idx))
-      );
-    }
-
-    function write_num_exp(fmt, val) {
-      var o;
-      var idx =
-        fmt.indexOf(".") === -1 ? 0 : fmt.indexOf("E") - fmt.indexOf(".") - 1;
-      if (fmt.match(/^#+0.0E\+0$/)) {
-        if (val == 0) return "0.0E+0";
-        else if (val < 0) return "-" + write_num_exp(fmt, -val);
-        var period = fmt.indexOf(".");
-        if (period === -1) period = fmt.indexOf("E");
-        var ee = Math.floor(Math.log(val) * Math.LOG10E) % period;
-        if (ee < 0) ee += period;
-        o = (val / Math.pow(10, ee)).toPrecision(
-          idx + 1 + ((period + ee) % period)
-        );
-        if (o.indexOf("e") === -1) {
-          var fakee = Math.floor(Math.log(val) * Math.LOG10E);
-          if (o.indexOf(".") === -1)
-            o =
-              o.charAt(0) + "." + o.substr(1) + "E+" + (fakee - o.length + ee);
-          else o += "E+" + (fakee - ee);
-          while (o.substr(0, 2) === "0.") {
-            o = o.charAt(0) + o.substr(2, period) + "." + o.substr(2 + period);
-            o = o.replace(/^0+([1-9])/, "$1").replace(/^0+\./, "0.");
-          }
-          o = o.replace(/\+-/, "-");
-        }
-        o = o.replace(/^([+-]?)(\d*)\.(\d*)[Ee]/, function ($$, $1, $2, $3) {
-          return (
-            $1 +
-            $2 +
-            $3.substr(0, (period + ee) % period) +
-            "." +
-            $3.substr(ee) +
-            "E"
-          );
-        });
-      } else o = Number(val).toExponential(idx);
-      if (fmt.match(/E\+00$/) && o.match(/e[+-]\d$/))
-        o = o.substr(0, o.length - 1) + "0" + o.charAt(o.length - 1);
-      if (fmt.match(/E\-/) && o.match(/e\+/)) o = o.replace(/e\+/, "e");
-      return o.replace("e", "E");
-    }
-    var frac1 = /# (\?+)( ?)\/( ?)(\d+)/;
-
-    function write_num_f1(r, aval, sign) {
-      var den = parseInt(r[4], 10),
-        rr = rround(aval * den),
-        base = Math.floor(rr / den);
-      var myn = rr - base * den,
-        myd = den;
-      return (
-        sign +
-        (base === 0 ? "" : "" + base) +
-        " " +
-        (myn === 0
-          ? fill(" ", r[1].length + 1 + r[4].length)
-          : pad_(myn, r[1].length) + r[2] + "/" + r[3] + pad0(myd, r[4].length))
-      );
-    }
-
-    function write_num_f2(r, aval, sign) {
-      return (
-        sign +
-        (aval === 0 ? "" : "" + aval) +
-        fill(" ", r[1].length + 2 + r[4].length)
-      );
-    }
-    var dec1 = /^#*0*\.([0#]+)/;
-    var closeparen = /\).*[0#]/;
-    var phone = /\(###\) ###\\?-####/;
-
-    function hashq(str) {
-      var o = "",
-        cc;
-      for (var i = 0; i != str.length; ++i)
-        switch ((cc = str.charCodeAt(i))) {
-          case 35:
-            break;
-          case 63:
-            o += " ";
-            break;
-          case 48:
-            o += "0";
-            break;
-          default:
-            o += String.fromCharCode(cc);
-        }
-      return o;
-    }
-
-    function rnd(val, d) {
-      return "" + rround(val, d);
-    }
-
-    function dec(val, d) {
-      var _frac = val - Math.floor(val),
-        dd = Math.pow(10, d);
-      if (d < ("" + Math.round(_frac * dd)).length) return 0;
-      return Math.round(_frac * dd);
-    }
-
-    function carry(val, d) {
-      if (
-        d < ("" + Math.round((val - Math.floor(val)) * Math.pow(10, d))).length
-      ) {
-        return 1;
-      }
-      return 0;
-    }
-
-    function flr(val) {
-      if (val < 2147483647 && val > -2147483648)
-        return "" + (val >= 0 ? val | 0 : (val - 1) | 0);
-      return "" + Math.floor(val);
-    }
-
-    function write_num_flt(type, fmt, val) {
-      if (type.charCodeAt(0) === 40 && !fmt.match(closeparen)) {
-        var ffmt = fmt.replace(/\( */, "").replace(/ \)/, "").replace(/\)/, "");
-        if (val >= 0) return write_num_flt("n", ffmt, val);
-        return "(" + write_num_flt("n", ffmt, -val) + ")";
-      }
-      if (fmt.charCodeAt(fmt.length - 1) === 44)
-        return write_num_cm(type, fmt, val);
-      if (fmt.indexOf("%") !== -1) return write_num_pct(type, fmt, val);
-      if (fmt.indexOf("E") !== -1) return write_num_exp(fmt, val);
-      if (fmt.charCodeAt(0) === 36)
-        return (
-          "$" +
-          write_num_flt(type, fmt.substr(fmt.charAt(1) == " " ? 2 : 1), val)
-        );
-      var o;
-      var r,
-        ri,
-        ff,
-        aval = Math.abs(val),
-        sign = val < 0 ? "-" : "";
-      if (fmt.match(/^00+$/)) return sign + pad0r(aval, fmt.length);
-      if (fmt.match(/^[#?]+$/)) {
-        o = pad0r(val, 0);
-        if (o === "0") o = "";
-        return o.length > fmt.length
-          ? o
-          : hashq(fmt.substr(0, fmt.length - o.length)) + o;
-      }
-      if ((r = fmt.match(frac1))) return write_num_f1(r, aval, sign);
-      if (fmt.match(/^#+0+$/))
-        return sign + pad0r(aval, fmt.length - fmt.indexOf("0"));
-      if ((r = fmt.match(dec1))) {
-        o = rnd(val, r[1].length)
-          .replace(/^([^\.]+)$/, "$1." + hashq(r[1]))
-          .replace(/\.$/, "." + hashq(r[1]))
-          .replace(/\.(\d*)$/, function ($$, $1) {
-            return "." + $1 + fill("0", hashq(r[1]).length - $1.length);
-          });
-        return fmt.indexOf("0.") !== -1 ? o : o.replace(/^0\./, ".");
-      }
-      fmt = fmt.replace(/^#+([0.])/, "$1");
-      if ((r = fmt.match(/^(0*)\.(#*)$/))) {
-        return (
-          sign +
-          rnd(aval, r[2].length)
-            .replace(/\.(\d*[1-9])0*$/, ".$1")
-            .replace(/^(-?\d*)$/, "$1.")
-            .replace(/^0\./, r[1].length ? "0." : ".")
-        );
-      }
-      if ((r = fmt.match(/^#{1,3},##0(\.?)$/)))
-        return sign + commaify(pad0r(aval, 0));
-      if ((r = fmt.match(/^#,##0\.([#0]*0)$/))) {
-        if (val < 0) return "-" + write_num_flt(type, fmt, -val);
-        var rv = rround(val, r[1].length),
-          ip = Math.floor(rv);
-        return (
-          commaify("" + ip) +
-          "." +
-          pad0(Math.round((rv - ip) * Math.pow(10, r[1].length)), r[1].length)
-        );
-      }
-      if ((r = fmt.match(/^#,#*,#0/)))
-        return write_num_flt(type, fmt.replace(/^#,#*,/, ""), val);
-      if ((r = fmt.match(/^([0#]+)(\\?-([0#]+))+$/))) {
-        o = _strrev(write_num_flt(type, fmt.replace(/[\\-]/g, ""), val));
-        ri = 0;
-        return _strrev(
-          _strrev(fmt.replace(/\\/g, "")).replace(/[0#]/g, function (x) {
-            return ri < o.length ? o.charAt(ri++) : x === "0" ? "0" : "";
-          })
-        );
-      }
-      if (fmt.match(phone)) {
-        o = write_num_flt(type, "##########", val);
-        return "(" + o.substr(0, 3) + ") " + o.substr(3, 3) + "-" + o.substr(6);
-      }
-      var oa = "";
-      if ((r = fmt.match(/^([#0?]+)( ?)\/( ?)([#0?]+)/))) {
-        ri = Math.min(r[4].length, 7);
-        ff = frac(aval, Math.pow(10, ri) - 1, false);
-        o = "" + sign;
-        oa = write_num("n", r[1], ff[1]);
-        if (oa.charAt(oa.length - 1) == " ")
-          oa = oa.substr(0, oa.length - 1) + "0";
-        o += oa + r[2] + "/" + r[3];
-        oa = rpad_(ff[2], ri);
-        if (oa.length < r[4].length)
-          oa = hashq(r[4].substr(r[4].length - oa.length)) + oa;
-        o += oa;
-        return o;
-      }
-      if ((r = fmt.match(/^# ([#0?]+)( ?)\/( ?)([#0?]+)/))) {
-        ri = Math.min(Math.max(r[1].length, r[4].length), 7);
-        ff = frac(aval, Math.pow(10, ri) - 1, true);
-        return (
-          sign +
-          (ff[0] || (ff[1] ? "" : "0")) +
-          " " +
-          (ff[1]
-            ? pad_(ff[1], ri) + r[2] + "/" + r[3] + rpad_(ff[2], ri)
-            : fill(" ", 2 * ri + 1 + r[2].length + r[3].length))
-        );
-      }
-      if ((r = fmt.match(/^[#0?]+$/))) {
-        o = pad0r(val, 0);
-        if (fmt.length <= o.length) return o;
-        return hashq(fmt.substr(0, fmt.length - o.length)) + o;
-      }
-      if ((r = fmt.match(/^([#0?]+)\.([#0]+)$/))) {
-        o =
-          "" +
-          rround(val, Math.min(r[2].length, 10))
-            .toFixed(Math.min(r[2].length, 10))
-            .replace(/([^0])0+$/, "$1");
-        ri = o.indexOf(".");
-        var lres = fmt.indexOf(".") - ri,
-          rres = fmt.length - o.length - lres;
-        return hashq(fmt.substr(0, lres) + o + fmt.substr(fmt.length - rres));
-      }
-      if ((r = fmt.match(/^00,000\.([#0]*0)$/))) {
-        ri = dec(val, r[1].length);
-        return val < 0
-          ? "-" + write_num_flt(type, fmt, -val)
-          : commaify(flr(val))
-              .replace(/^\d,\d{3}$/, "0$&")
-              .replace(/^\d*$/, function ($$) {
-                return (
-                  "00," + ($$.length < 3 ? pad0(0, 3 - $$.length) : "") + $$
-                );
-              }) +
-              "." +
-              pad0(ri, r[1].length);
-      }
-      switch (fmt) {
-        case "###,##0.00":
-          return write_num_flt(type, "#,##0.00", val);
-        case "###,###":
-        case "##,###":
-        case "#,###":
-          var x = commaify(pad0r(aval, 0));
-          return x !== "0" ? sign + x : "";
-        case "###,###.00":
-          return write_num_flt(type, "###,##0.00", val).replace(/^0\./, ".");
-        case "#,###.00":
-          return write_num_flt(type, "#,##0.00", val).replace(/^0\./, ".");
-        default:
-      }
-      throw new Error("unsupported format |" + fmt + "|");
-    }
-
-    function write_num_cm2(type, fmt, val) {
-      var idx = fmt.length - 1;
-      while (fmt.charCodeAt(idx - 1) === 44) --idx;
-      return write_num(
-        type,
-        fmt.substr(0, idx),
-        val / Math.pow(10, 3 * (fmt.length - idx))
-      );
-    }
-
-    function write_num_pct2(type, fmt, val) {
-      var sfmt = fmt.replace(pct1, ""),
-        mul = fmt.length - sfmt.length;
-      return (
-        write_num(type, sfmt, val * Math.pow(10, 2 * mul)) + fill("%", mul)
-      );
-    }
-
-    function write_num_exp2(fmt, val) {
-      var o;
-      var idx =
-        fmt.indexOf(".") === -1 ? 0 : fmt.indexOf("E") - fmt.indexOf(".") - 1;
-      if (fmt.match(/^#+0.0E\+0$/)) {
-        if (val == 0) return "0.0E+0";
-        else if (val < 0) return "-" + write_num_exp2(fmt, -val);
-        var period = fmt.indexOf(".");
-        if (period === -1) period = fmt.indexOf("E");
-        var ee = Math.floor(Math.log(val) * Math.LOG10E) % period;
-        if (ee < 0) ee += period;
-        o = (val / Math.pow(10, ee)).toPrecision(
-          idx + 1 + ((period + ee) % period)
-        );
-        if (!o.match(/[Ee]/)) {
-          var fakee = Math.floor(Math.log(val) * Math.LOG10E);
-          if (o.indexOf(".") === -1)
-            o =
-              o.charAt(0) + "." + o.substr(1) + "E+" + (fakee - o.length + ee);
-          else o += "E+" + (fakee - ee);
-          o = o.replace(/\+-/, "-");
-        }
-        o = o.replace(/^([+-]?)(\d*)\.(\d*)[Ee]/, function ($$, $1, $2, $3) {
-          return (
-            $1 +
-            $2 +
-            $3.substr(0, (period + ee) % period) +
-            "." +
-            $3.substr(ee) +
-            "E"
-          );
-        });
-      } else o = Number(val).toExponential(idx);
-      if (fmt.match(/E\+00$/) && o.match(/e[+-]\d$/))
-        o = o.substr(0, o.length - 1) + "0" + o.charAt(o.length - 1);
-      if (fmt.match(/E\-/) && o.match(/e\+/)) o = o.replace(/e\+/, "e");
-      return o.replace("e", "E");
-    }
-
-    function write_num_int(type, fmt, val) {
-      if (type.charCodeAt(0) === 40 && !fmt.match(closeparen)) {
-        var ffmt = fmt.replace(/\( */, "").replace(/ \)/, "").replace(/\)/, "");
-        if (val >= 0) return write_num_int("n", ffmt, val);
-        return "(" + write_num_int("n", ffmt, -val) + ")";
-      }
-      if (fmt.charCodeAt(fmt.length - 1) === 44)
-        return write_num_cm2(type, fmt, val);
-      if (fmt.indexOf("%") !== -1) return write_num_pct2(type, fmt, val);
-      if (fmt.indexOf("E") !== -1) return write_num_exp2(fmt, val);
-      if (fmt.charCodeAt(0) === 36)
-        return (
-          "$" +
-          write_num_int(type, fmt.substr(fmt.charAt(1) == " " ? 2 : 1), val)
-        );
-      var o;
-      var r,
-        ri,
-        ff,
-        aval = Math.abs(val),
-        sign = val < 0 ? "-" : "";
-      if (fmt.match(/^00+$/)) return sign + pad0(aval, fmt.length);
-      if (fmt.match(/^[#?]+$/)) {
-        o = "" + val;
-        if (val === 0) o = "";
-        return o.length > fmt.length
-          ? o
-          : hashq(fmt.substr(0, fmt.length - o.length)) + o;
-      }
-      if ((r = fmt.match(frac1))) return write_num_f2(r, aval, sign);
-      if (fmt.match(/^#+0+$/))
-        return sign + pad0(aval, fmt.length - fmt.indexOf("0"));
-      if ((r = fmt.match(dec1))) {
-        o = ("" + val)
-          .replace(/^([^\.]+)$/, "$1." + hashq(r[1]))
-          .replace(/\.$/, "." + hashq(r[1]));
-        o = o.replace(/\.(\d*)$/, function ($$, $1) {
-          return "." + $1 + fill("0", hashq(r[1]).length - $1.length);
-        });
-        return fmt.indexOf("0.") !== -1 ? o : o.replace(/^0\./, ".");
-      }
-      fmt = fmt.replace(/^#+([0.])/, "$1");
-      if ((r = fmt.match(/^(0*)\.(#*)$/))) {
-        return (
-          sign +
-          ("" + aval)
-            .replace(/\.(\d*[1-9])0*$/, ".$1")
-            .replace(/^(-?\d*)$/, "$1.")
-            .replace(/^0\./, r[1].length ? "0." : ".")
-        );
-      }
-      if ((r = fmt.match(/^#{1,3},##0(\.?)$/)))
-        return sign + commaify("" + aval);
-      if ((r = fmt.match(/^#,##0\.([#0]*0)$/))) {
-        return val < 0
-          ? "-" + write_num_int(type, fmt, -val)
-          : commaify("" + val) + "." + fill("0", r[1].length);
-      }
-      if ((r = fmt.match(/^#,#*,#0/)))
-        return write_num_int(type, fmt.replace(/^#,#*,/, ""), val);
-      if ((r = fmt.match(/^([0#]+)(\\?-([0#]+))+$/))) {
-        o = _strrev(write_num_int(type, fmt.replace(/[\\-]/g, ""), val));
-        ri = 0;
-        return _strrev(
-          _strrev(fmt.replace(/\\/g, "")).replace(/[0#]/g, function (x) {
-            return ri < o.length ? o.charAt(ri++) : x === "0" ? "0" : "";
-          })
-        );
-      }
-      if (fmt.match(phone)) {
-        o = write_num_int(type, "##########", val);
-        return "(" + o.substr(0, 3) + ") " + o.substr(3, 3) + "-" + o.substr(6);
-      }
-      var oa = "";
-      if ((r = fmt.match(/^([#0?]+)( ?)\/( ?)([#0?]+)/))) {
-        ri = Math.min(r[4].length, 7);
-        ff = frac(aval, Math.pow(10, ri) - 1, false);
-        o = "" + sign;
-        oa = write_num("n", r[1], ff[1]);
-        if (oa.charAt(oa.length - 1) == " ")
-          oa = oa.substr(0, oa.length - 1) + "0";
-        o += oa + r[2] + "/" + r[3];
-        oa = rpad_(ff[2], ri);
-        if (oa.length < r[4].length)
-          oa = hashq(r[4].substr(r[4].length - oa.length)) + oa;
-        o += oa;
-        return o;
-      }
-      if ((r = fmt.match(/^# ([#0?]+)( ?)\/( ?)([#0?]+)/))) {
-        ri = Math.min(Math.max(r[1].length, r[4].length), 7);
-        ff = frac(aval, Math.pow(10, ri) - 1, true);
-        return (
-          sign +
-          (ff[0] || (ff[1] ? "" : "0")) +
-          " " +
-          (ff[1]
-            ? pad_(ff[1], ri) + r[2] + "/" + r[3] + rpad_(ff[2], ri)
-            : fill(" ", 2 * ri + 1 + r[2].length + r[3].length))
-        );
-      }
-      if ((r = fmt.match(/^[#0?]+$/))) {
-        o = "" + val;
-        if (fmt.length <= o.length) return o;
-        return hashq(fmt.substr(0, fmt.length - o.length)) + o;
-      }
-      if ((r = fmt.match(/^([#0]+)\.([#0]+)$/))) {
-        o =
-          "" +
-          val.toFixed(Math.min(r[2].length, 10)).replace(/([^0])0+$/, "$1");
-        ri = o.indexOf(".");
-        var lres = fmt.indexOf(".") - ri,
-          rres = fmt.length - o.length - lres;
-        return hashq(fmt.substr(0, lres) + o + fmt.substr(fmt.length - rres));
-      }
-      if ((r = fmt.match(/^00,000\.([#0]*0)$/))) {
-        return val < 0
-          ? "-" + write_num_int(type, fmt, -val)
-          : commaify("" + val)
-              .replace(/^\d,\d{3}$/, "0$&")
-              .replace(/^\d*$/, function ($$) {
-                return (
-                  "00," + ($$.length < 3 ? pad0(0, 3 - $$.length) : "") + $$
-                );
-              }) +
-              "." +
-              pad0(0, r[1].length);
-      }
-      switch (fmt) {
-        case "###,###":
-        case "##,###":
-        case "#,###":
-          var x = commaify("" + aval);
-          return x !== "0" ? sign + x : "";
-        default:
-          if (fmt.match(/\.[0#?]*$/))
-            return (
-              write_num_int(type, fmt.slice(0, fmt.lastIndexOf(".")), val) +
-              hashq(fmt.slice(fmt.lastIndexOf(".")))
-            );
-      }
-      throw new Error("unsupported format |" + fmt + "|");
-    }
-    return function write_num(type, fmt, val) {
-      return (val | 0) === val
-        ? write_num_int(type, fmt, val)
-        : write_num_flt(type, fmt, val);
-    };
-  })();
-
   function split_fmt(fmt) {
     var out = [];
     var in_str = false; /*, cc*/
@@ -1123,662 +369,65 @@ const make_ssf = function make_ssf(SSF) {
     return out;
   }
   SSF._split = split_fmt;
-  var abstime = /\[[HhMmSs\u0E0A\u0E19\u0E17]*\]/;
 
   function fmt_is_date(fmt) {
-    var i = 0,
-      /*cc = 0,*/ c = "",
-      o = "";
-    while (i < fmt.length) {
-      switch ((c = fmt.charAt(i))) {
-        case "G":
-          if (isgeneral(fmt, i)) i += 6;
-          i++;
-          break;
-        case '"':
-          for (; /*cc=*/ fmt.charCodeAt(++i) !== 34 && i < fmt.length;) {
-            /*empty*/
-          }
-          ++i;
-          break;
-        case "\\":
-          i += 2;
-          break;
-        case "_":
-          i += 2;
-          break;
-        case "@":
-          ++i;
-          break;
-        case "B":
-        case "b":
-          if (fmt.charAt(i + 1) === "1" || fmt.charAt(i + 1) === "2")
-            return true;
-        /* falls through */
-        case "M":
-        case "D":
-        case "Y":
-        case "H":
-        case "S":
-        case "E":
-        /* falls through */
-        case "m":
-        case "d":
-        case "y":
-        case "h":
-        case "s":
-        case "e":
-        case "g":
-          return true;
-        case "A":
-        case "a":
-        case "上":
-          if (fmt.substr(i, 3).toUpperCase() === "A/P") return true;
-          if (fmt.substr(i, 5).toUpperCase() === "AM/PM") return true;
-          if (fmt.substr(i, 5).toUpperCase() === "上午/下午") return true;
-          ++i;
-          break;
-        case "[":
-          o = c;
-          while (fmt.charAt(i++) !== "]" && i < fmt.length) o += fmt.charAt(i);
-          if (o.match(abstime)) return true;
-          break;
-        case ".":
-        /* falls through */
-        case "0":
-        case "#":
-          while (
-            i < fmt.length &&
-            ("0#?.,E+-%".indexOf((c = fmt.charAt(++i))) > -1 ||
-              (c == "\\" &&
-                fmt.charAt(i + 1) == "-" &&
-                "0#".indexOf(fmt.charAt(i + 2)) > -1))
-          ) {
-            /* empty */
-          }
-          break;
-        case "?":
-          while (fmt.charAt(++i) === c) {
-            /* empty */
-          }
-          break;
-        case "*":
-          ++i;
-          if (fmt.charAt(i) == " " || fmt.charAt(i) == "*") ++i;
-          break;
-        case "(":
-        case ")":
-          ++i;
-          break;
-        case "1":
-        case "2":
-        case "3":
-        case "4":
-        case "5":
-        case "6":
-        case "7":
-        case "8":
-        case "9":
-          while (i < fmt.length && "0123456789".indexOf(fmt.charAt(++i)) > -1) {
-            /* empty */
-          }
-          break;
-        case " ":
-          ++i;
-          break;
-        default:
-          ++i;
-          break;
-      }
+    var sections;
+    try {
+      sections = split_fmt(fmt);
+    } catch (e) {
+      return false;
     }
-    return false;
+    return sections.some(function (s) {
+      return parseSection(s).kind === "date";
+    });
   }
   SSF.is_date = fmt_is_date;
 
-  function eval_fmt(fmt, v, opts, flen) {
-    var out = [],
-      o = "",
-      i = 0,
-      c = "",
-      lst = "t",
-      dt,
-      j,
-      cc;
-    var hr = "H";
-    /* Tokenize */
-    while (i < fmt.length) {
-      switch ((c = fmt.charAt(i))) {
-        case "G":
-          /* General */ if (!isgeneral(fmt, i))
-            throw new Error("unrecognized character " + c + " in " + fmt);
-          out[out.length] = {
-            t: "G",
-            v: "General",
-          };
-          i += 7;
-          break;
-        case '"':
-          /* Literal text */ for (
-            o = "";
-            (cc = fmt.charCodeAt(++i)) !== 34 && i < fmt.length;
-          )
-            o += String.fromCharCode(cc);
-          out[out.length] = {
-            t: "t",
-            v: o,
-          };
-          ++i;
-          break;
-        case "\\":
-          var w = fmt.charAt(++i),
-            t = w === "(" || w === ")" ? w : "t";
-          out[out.length] = {
-            t: t,
-            v: w,
-          };
-          ++i;
-          break;
-        case "_":
-          out[out.length] = {
-            t: "t",
-            v: " ",
-          };
-          i += 2;
-          break;
-        case "@":
-          /* Text Placeholder */ out[out.length] = {
-            t: "T",
-            v: v,
-          };
-          ++i;
-          break;
-        case "B":
-        case "b":
-          if (fmt.charAt(i + 1) === "1" || fmt.charAt(i + 1) === "2") {
-            if (dt == null) {
-              dt = parse_date_code(v, opts, fmt.charAt(i + 1) === "2");
-              if (dt == null) return "";
-            }
-            out[out.length] = {
-              t: "X",
-              v: fmt.substr(i, 2),
-            };
-            lst = c;
-            i += 2;
-            break;
-          }
-        /* falls through */
-        case "M":
-        case "D":
-        case "Y":
-        case "H":
-        case "S":
-        case "E":
-          c = c.toLowerCase();
-        /* falls through */
-        case "m":
-        case "d":
-        case "y":
-        case "h":
-        case "s":
-        case "e":
-        case "g":
-          if (v < 0) return "";
-          if (dt == null) {
-            dt = parse_date_code(v, opts);
-            if (dt == null) return "#####";
-          }
-          o = c;
-          while (++i < fmt.length && fmt.charAt(i).toLowerCase() === c) o += c;
-          if (c === "m" && lst.toLowerCase() === "h") c = "M";
-          if (c === "h") c = hr;
-          out[out.length] = {
-            t: c,
-            v: o,
-          };
-          lst = c;
-          break;
-        case "A":
-        case "a":
-        case "上":
-          var q = {
-            t: c,
-            v: c,
-          };
-          if (dt == null) dt = parse_date_code(v, opts);
-          if (fmt.substr(i, 3).toUpperCase() === "A/P") {
-            if (dt != null) q.v = dt.H >= 12 ? "P" : "A";
-            q.t = "T";
-            hr = "h";
-            i += 3;
-          } else if (fmt.substr(i, 5).toUpperCase() === "AM/PM") {
-            if (dt != null) q.v = dt.H >= 12 ? "PM" : "AM";
-            q.t = "T";
-            i += 5;
-            hr = "h";
-          } else if (fmt.substr(i, 5).toUpperCase() === "上午/下午") {
-            if (dt != null) q.v = dt.H >= 12 ? "下午" : "上午";
-            q.t = "T";
-            i += 5;
-            hr = "h";
-          } else {
-            q.t = "t";
-            ++i;
-          }
-          if (dt == null && q.t === "T") return "";
-          out[out.length] = q;
-          lst = c;
-          break;
-        case "[":
-          o = c;
-          while (fmt.charAt(i++) !== "]" && i < fmt.length) o += fmt.charAt(i);
-          if (o.slice(-1) !== "]") throw 'unterminated "[" block: |' + o + "|";
-          if (o.match(abstime)) {
-            if (dt == null) {
-              dt = parse_date_code(v, opts);
-              if (dt == null) return "";
-            }
-            out[out.length] = {
-              t: "Z",
-              v: o.toLowerCase(),
-            };
-            lst = o.charAt(1);
-          } else if (o.indexOf("$") > -1) {
-            var cm = o.match(/\$([^-\[\]]*)/);
-            o = cm ? cm[1] : "$";
-            if (!fmt_is_date(fmt))
-              out[out.length] = {
-                t: "t",
-                v: o,
-              };
-          }
-          break;
-        /* Numbers */
-        case ".":
-          if (dt != null) {
-            o = c;
-            while (++i < fmt.length && (c = fmt.charAt(i)) === "0") o += c;
-            out[out.length] = {
-              t: "s",
-              v: o,
-            };
-            break;
-          }
-        /* falls through */
-        case "0":
-        case "#":
-          o = c;
-          while (
-            ++i < fmt.length &&
-            "0#?.,E+-%".indexOf((c = fmt.charAt(i))) > -1
-          )
-            o += c;
-          out[out.length] = {
-            t: "n",
-            v: o,
-          };
-          break;
-        case "?":
-          o = c;
-          while (fmt.charAt(++i) === c) o += c;
-          out[out.length] = {
-            t: c,
-            v: o,
-          };
-          lst = c;
-          break;
-        case "*":
-          ++i;
-          if (fmt.charAt(i) == " " || fmt.charAt(i) == "*") ++i;
-          break; // **
-        case "(":
-        case ")":
-          out[out.length] = {
-            t: flen === 1 ? "t" : c,
-            v: c,
-          };
-          ++i;
-          break;
-        case "1":
-        case "2":
-        case "3":
-        case "4":
-        case "5":
-        case "6":
-        case "7":
-        case "8":
-        case "9":
-          o = c;
-          while (i < fmt.length && "0123456789".indexOf(fmt.charAt(++i)) > -1)
-            o += fmt.charAt(i);
-          out[out.length] = {
-            t: "D",
-            v: o,
-          };
-          break;
-        case " ":
-          out[out.length] = {
-            t: c,
-            v: c,
-          };
-          ++i;
-          break;
-        case "$":
-          out[out.length] = {
-            t: "t",
-            v: "$",
-          };
-          ++i;
-          break;
-        default:
-          // if ("¤฿BsBr₵₡₫ƒFtRs.₭kr£₤Lm₥₦₱PQRSkRp৲৳R$S/.〒₮₩¥NT￥zł₴₪៛руб€＄,$-+/():!^&'~{}<>=€acfijklopqrtuvwxzP".indexOf(c) === -1) throw new Error('unrecognized character ' + c + ' in ' + fmt);
-          if (
-            "Ω¤฿BsBr₵₡₫ƒFtRs.₭kr£₤Lm₥₦₱PQRSkRp৲৳R$S/.〒₮₩¥NT￥zł₴₪៛руб€₹＄,$-+/():!^&'~{}<>=€acfijklopqrtuvwxzP$￥LekdinAf$dhAflRial?￡BirrKzMOPPGKRsGsB/R$ррlevkrKMzBsPNuFBuKPkrRD$NfkCFA?CVEGMDFrCDHTGNAfLFdjKGSFGGHSRielKCFknKshLSLL￡LtRFRONArRfMWKRMMURsMROS/KMDLMTnRC$kr€GELCHFSLLSCRDbSZLSDGSOSSomFCFPTShT$VUVQUGXгрнsomWSTNT$FtDramRpZMWFCFA".indexOf(
-              c
-            ) === -1
-          )
-            throw new Error("unrecognized character " + c + " in " + fmt);
-          out[out.length] = {
-            t: "t",
-            v: c,
-          };
-          ++i;
-          break;
-      }
+  /* The sections for numbers and the one for text (the last with "@") */
+  function read_fmt(f) {
+    var numbers = split_fmt(f).map(parseSection),
+      text = null;
+    if (numbers.length > 4)
+      throw new Error("cannot find right format for |" + f + "|");
+    var last = numbers[numbers.length - 1];
+    if (
+      numbers.length === 4 ||
+      last.tokens.some(function (t) {
+        return t.t === "text";
+      })
+    ) {
+      text = last;
+      numbers = numbers.slice(0, -1);
     }
-    /* Scan for date/time parts */
-    var bt = 0,
-      ss0 = 0,
-      ssm;
-    for (i = out.length - 1, lst = "t"; i >= 0; --i) {
-      switch (out[i].t) {
-        case "h":
-        case "H":
-          out[i].t = hr;
-          lst = "h";
-          if (bt < 1) bt = 1;
-          break;
-        case "s":
-          if ((ssm = out[i].v.match(/\.0+$/)))
-            ss0 = Math.max(ss0, ssm[0].length - 1);
-          if (bt < 3) bt = 3;
-        /* falls through */
-        case "d":
-        case "y":
-        case "M":
-        case "e":
-          lst = out[i].t;
-          break;
-        case "m":
-          if (lst === "s") {
-            out[i].t = "M";
-            if (bt < 2) bt = 2;
-          }
-          break;
-        case "X":
-          /*if(out[i].v === "B2");*/ break;
-        case "Z":
-          if (bt < 1 && out[i].v.match(/[Hh]/)) bt = 1;
-          if (bt < 2 && out[i].v.match(/[Mm]/)) bt = 2;
-          if (bt < 3 && out[i].v.match(/[Ss]/)) bt = 3;
-      }
-    }
-    /* time rounding depends on presence of minute / second / usec fields */
-    switch (bt) {
-      case 0:
-        break;
-      case 1:
-        if (dt.u >= 0.5) {
-          dt.u = 0;
-          ++dt.S;
-        }
-        if (dt.S >= 60) {
-          dt.S = 0;
-          ++dt.M;
-        }
-        if (dt.M >= 60) {
-          dt.M = 0;
-          ++dt.H;
-        }
-        break;
-      case 2:
-        if (dt.u >= 0.5) {
-          dt.u = 0;
-          ++dt.S;
-        }
-        if (dt.S >= 60) {
-          dt.S = 0;
-          ++dt.M;
-        }
-        break;
-    }
-    /* replace fields */
-    var nstr = "",
-      jj;
-    for (i = 0; i < out.length; ++i) {
-      switch (out[i].t) {
-        case "t":
-        case "T":
-        case " ":
-        case "D":
-          break;
-        case "X":
-          out[i].v = "";
-          out[i].t = ";";
-          break;
-        case "d":
-        case "m":
-        case "y":
-        case "h":
-        case "H":
-        case "M":
-        case "s":
-        case "e":
-        case "b":
-        case "Z":
-          out[i].v = write_date(out[i].t.charCodeAt(0), out[i].v, dt, ss0);
-          out[i].t = "t";
-          break;
-        case "n":
-        case "?":
-          jj = i + 1;
-          while (
-            out[jj] != null &&
-            ((c = out[jj].t) === "?" ||
-              c === "D" ||
-              ((c === " " || c === "t") &&
-                out[jj + 1] != null &&
-                (out[jj + 1].t === "?" ||
-                  (out[jj + 1].t === "t" && out[jj + 1].v === "/"))) ||
-              (out[i].t === "(" && (c === " " || c === "n" || c === ")")) ||
-              (c === "t" &&
-                (out[jj].v === "/" ||
-                  (out[jj].v === " " &&
-                    out[jj + 1] != null &&
-                    out[jj + 1].t == "?"))))
-          ) {
-            out[i].v += out[jj].v;
-            out[jj] = {
-              v: "",
-              t: ";",
-            };
-            ++jj;
-          }
-          nstr += out[i].v;
-          i = jj - 1;
-          break;
-        case "G":
-          out[i].t = "t";
-          out[i].v = general_fmt(v, opts);
-          break;
-      }
-    }
-    var vv = "",
-      myv,
-      ostr;
-    if (nstr.length > 0) {
-      if (nstr.charCodeAt(0) == 40) {
-        /* '(' */ myv = v < 0 && nstr.charCodeAt(0) === 45 ? -v : v;
-        ostr = write_num("n", nstr, myv);
-      } else {
-        myv = v < 0 && flen > 1 ? -v : v;
-        ostr = write_num("n", nstr, myv);
-        if (myv < 0 && out[0] && out[0].t == "t") {
-          ostr = ostr.substr(1);
-          out[0].v = "-" + out[0].v;
-        }
-      }
-      jj = ostr.length - 1;
-      var decpt = out.length;
-      for (i = 0; i < out.length; ++i)
-        if (out[i] != null && out[i].t != "t" && out[i].v.indexOf(".") > -1) {
-          decpt = i;
-          break;
-        }
-      var lasti = out.length;
-      if (decpt === out.length && ostr.indexOf("E") === -1) {
-        for (i = out.length - 1; i >= 0; --i) {
-          if (out[i] == null || "n?".indexOf(out[i].t) === -1) continue;
-          if (jj >= out[i].v.length - 1) {
-            jj -= out[i].v.length;
-            out[i].v = ostr.substr(jj + 1, out[i].v.length);
-          } else if (jj < 0) out[i].v = "";
-          else {
-            out[i].v = ostr.substr(0, jj + 1);
-            jj = -1;
-          }
-          out[i].t = "t";
-          lasti = i;
-        }
-        if (jj >= 0 && lasti < out.length)
-          out[lasti].v = ostr.substr(0, jj + 1) + out[lasti].v;
-      } else if (decpt !== out.length && ostr.indexOf("E") === -1) {
-        jj = ostr.indexOf(".") - 1;
-        for (i = decpt; i >= 0; --i) {
-          if (out[i] == null || "n?".indexOf(out[i].t) === -1) continue;
-          j =
-            out[i].v.indexOf(".") > -1 && i === decpt
-              ? out[i].v.indexOf(".") - 1
-              : out[i].v.length - 1;
-          vv = out[i].v.substr(j + 1);
-          for (; j >= 0; --j) {
-            if (
-              jj >= 0 &&
-              (out[i].v.charAt(j) === "0" || out[i].v.charAt(j) === "#")
-            )
-              vv = ostr.charAt(jj--) + vv;
-          }
-          out[i].v = vv;
-          out[i].t = "t";
-          lasti = i;
-        }
-        if (jj >= 0 && lasti < out.length)
-          out[lasti].v = ostr.substr(0, jj + 1) + out[lasti].v;
-        jj = ostr.indexOf(".") + 1;
-        for (i = decpt; i < out.length; ++i) {
-          if (out[i] == null || ("n?(".indexOf(out[i].t) === -1 && i !== decpt))
-            continue;
-          j =
-            out[i].v.indexOf(".") > -1 && i === decpt
-              ? out[i].v.indexOf(".") + 1
-              : 0;
-          vv = out[i].v.substr(0, j);
-          for (; j < out[i].v.length; ++j) {
-            if (jj < ostr.length) vv += ostr.charAt(jj++);
-          }
-          out[i].v = vv;
-          out[i].t = "t";
-          lasti = i;
-        }
-      }
-    }
-    for (i = 0; i < out.length; ++i)
-      if (out[i] != null && "n?".indexOf(out[i].t) > -1) {
-        myv = flen > 1 && v < 0 && i > 0 && out[i - 1].v === "-" ? -v : v;
-        out[i].v = write_num(out[i].t, out[i].v, myv);
-        out[i].t = "t";
-      }
-    var retval = "";
-    for (i = 0; i !== out.length; ++i) if (out[i] != null) retval += out[i].v;
-
-    return retval;
+    var textOnly = numbers.length === 0;
+    if (textOnly) numbers = [parseSection("General")];
+    return {
+      numbers: numbers,
+      text: text || parseSection("@"),
+      textOnly: textOnly,
+    };
   }
-  SSF._eval = eval_fmt;
-  var cfregex = /\[[=<>]/;
-  var cfregex2 = /\[(=|>[=]?|<[>=]?)(-?\d+(?:\.\d*)?)\]/;
 
-  function chkcond(v, rr) {
-    if (rr == null) return false;
-    var thresh = parseFloat(rr[2]);
-    switch (rr[1]) {
-      case "=":
-        if (v == thresh) return true;
-        break;
-      case ">":
-        if (v > thresh) return true;
-        break;
-      case "<":
-        if (v < thresh) return true;
-        break;
-      case "<>":
-        if (v != thresh) return true;
-        break;
-      case ">=":
-        if (v >= thresh) return true;
-        break;
-      case "<=":
-        if (v <= thresh) return true;
-        break;
-    }
-    return false;
+  /* No section fits the number: "[>5]0" of 3 */
+  var no_section = "#####";
+
+  function numeric(v) {
+    if (typeof v === "number") return isFinite(v) ? v : null;
+    if (typeof v === "string" && NUMERIC_TEXT.test(v)) return Number(v);
+    return null;
   }
 
   function choose_fmt(f, v) {
-    var fmt = split_fmt(f);
-    var l = fmt.length,
-      lat = fmt[l - 1].indexOf("@");
-    if (l < 4 && lat > -1) --l;
-    if (fmt.length > 4)
-      throw new Error("cannot find right format for |" + fmt.join("|") + "|");
+    var fmt = read_fmt(f),
+      n = numeric(v);
+    if (n === null) return [4, fmt.text.source];
+    var hit = chooseNumberSection(fmt.numbers, n);
+    return [fmt.numbers.length, hit === null ? "" : hit.section.source];
+  }
 
-    // if (typeof v !== "number")
-    if (parseFloat(v).toString() == "NaN")
-      return [4, fmt.length === 4 || lat > -1 ? fmt[fmt.length - 1] : "@"];
-    switch (fmt.length) {
-      case 1:
-        fmt =
-          lat > -1
-            ? ["General", "General", "General", fmt[0]]
-            : [fmt[0], fmt[0], fmt[0], "@"];
-        break;
-      case 2:
-        fmt =
-          lat > -1
-            ? [fmt[0], fmt[0], fmt[0], fmt[1]]
-            : [fmt[0], fmt[1], fmt[0], "@"];
-        break;
-      case 3:
-        fmt =
-          lat > -1
-            ? [fmt[0], fmt[1], fmt[0], fmt[2]]
-            : [fmt[0], fmt[1], fmt[2], "@"];
-        break;
-      case 4:
-        break;
-    }
-    var ff = v > 0 ? fmt[0] : v < 0 ? fmt[1] : fmt[2];
-    if (fmt[0].indexOf("[") === -1 && fmt[1].indexOf("[") === -1)
-      return [l, ff];
-    if (fmt[0].match(cfregex) != null || fmt[1].match(cfregex) != null) {
-      var m1 = fmt[0].match(cfregex2);
-      var m2 = fmt[1].match(cfregex2);
-      return chkcond(v, m1)
-        ? [l, fmt[0]]
-        : chkcond(v, m2)
-          ? [l, fmt[1]]
-          : [l, fmt[m1 != null && m2 != null ? 2 : 1]];
-    }
-    return [l, ff];
+  function calendar(serial, hijri) {
+    var date = parse_date_code(serial, null, hijri);
+    return date && { y: date.y, m: date.m, d: date.d, weekday: date.q };
   }
 
   function format(fmt, v, o) {
@@ -1921,19 +570,40 @@ const make_ssf = function make_ssf(SSF) {
       }
     }
 
-    if (typeof v === "number" && isFinite(v) && v !== 0)
-      v = Number(v.toPrecision(15));
-    if (isgeneral(sfmt, 0)) return localize_num(general_fmt(v, o), v);
+    var shown =
+      typeof v === "number" && isFinite(v) ? Number(v.toPrecision(15)) : v;
+    if (isgeneral(sfmt, 0) && sfmt.length === 7)
+      return localize_num(general_fmt(shown, o), shown);
     if (v instanceof Date) v = datenum_local(v, o.date1904);
-    var f = choose_fmt(sfmt, v);
-    if (isgeneral(f[1])) return localize_num(general_fmt(v, o), v);
-    if (v === true) v = "TRUE";
-    else if (v === false) v = "FALSE";
-    else if (v === "" || v == null) return "";
-    var out = eval_fmt(f[1], v, o, f[0]);
-    return typeof v === "number" && !fmt_is_date(f[1])
-      ? localize_num(out, v)
-      : out;
+    if (v === "" || v == null) return "";
+    var chosen = read_fmt(sfmt);
+    /* "00123" in a text cell stays as it is */
+    var n = typeof v === "string" && chosen.textOnly ? null : numeric(v);
+    if (n === null) {
+      if (typeof v === "string" && chosen.numbers[0].kind === "date") {
+        var seconds = v.includes(":") ? convert_to_seconds(v) : NaN;
+        if (!isNaN(seconds)) n = seconds / 86400;
+      }
+      if (n === null) {
+        if (v === true) v = "TRUE";
+        else if (v === false) v = "FALSE";
+        return formatTextSection(chosen.text, "" + v);
+      }
+    }
+    var hit = chooseNumberSection(chosen.numbers, n);
+    if (hit === null) return no_section;
+    if (typeof v === "string" && hit.section.kind === "general")
+      return formatTextSection(hit.section, v);
+    return formatNumberSection(hit.section, n, hit.signed, {
+      months: months,
+      days: days,
+      separators: separators,
+      date1904: !!o.date1904,
+      general: function (x) {
+        return localize_num(general_fmt(Number(x.toPrecision(15)), o), x);
+      },
+      calendar: calendar,
+    });
   }
 
   /* Locale separators of formatted numbers (Excel uses the system's: "12 345,5" in cs-CZ).
