@@ -20,6 +20,7 @@ import errorText, {
   ERROR_NUM,
   ERROR_VALUE,
 } from "../error";
+import { compilePattern, RegexError } from "../helper/regex";
 import { createWildcardMatcher } from "../helper/wildcard";
 
 // Excel's cell text limit; longer results are #VALUE!.
@@ -682,108 +683,17 @@ function textBeforeAfter(before, args) {
 }
 
 // ---------------------------------------------------------------------------
-// Regular expressions (Excel uses PCRE2; translate the common differences)
+// Regular expressions
 // ---------------------------------------------------------------------------
 
-function translatePcre(source) {
-  let out = "";
-  let inClass = false;
-  for (let i = 0; i < source.length; i++) {
-    const ch = source[i];
-    if (ch === "\\" && i + 1 < source.length) {
-      const next = source[i + 1];
-      i++;
-      if (!inClass && next === "A") {
-        out += "(?<![\\s\\S])";
-      } else if (!inClass && next === "z") {
-        out += "(?![\\s\\S])";
-      } else if (!inClass && next === "Z") {
-        out += "(?=\\n?(?![\\s\\S]))";
-      } else {
-        out += ch + next;
-      }
-    } else if (inClass) {
-      if (ch === "]") {
-        inClass = false;
-      }
-      out += ch;
-    } else if (ch === "[") {
-      inClass = true;
-      out += ch;
-      // A "]" right after "[" or "[^" is a literal in PCRE.
-      if (source[i + 1] === "^") {
-        out += "^";
-        i++;
-      }
-      if (source[i + 1] === "]") {
-        out += "\\]";
-        i++;
-      }
-    } else if (source.startsWith("(?P<", i)) {
-      out += "(?<";
-      i += 3;
-    } else if (source.startsWith("(?P=", i)) {
-      const close = source.indexOf(")", i);
-      if (close === -1) {
-        throw fail(ERROR_VALUE);
-      }
-      out += `\\k<${source.slice(i + 4, close)}>`;
-      i = close;
-    } else {
-      out += ch;
-    }
-  }
-  return out;
-}
-
-function compileRegex(patternValue, caseInsensitive, global) {
-  let source = toText(patternValue);
-  let flags = global ? "g" : "";
-  if (caseInsensitive) {
-    flags += "i";
-  }
-
-  const inline = /^\(\?([a-zA-Z]+)\)/.exec(source);
-  if (inline) {
-    for (const f of inline[1]) {
-      if (f === "i" || f === "m" || f === "s") {
-        if (!flags.includes(f)) {
-          flags += f;
-        }
-      } else {
-        throw fail(ERROR_VALUE);
-      }
-    }
-    source = source.slice(inline[0].length);
-  }
-
-  source = translatePcre(source);
+// A pattern that is not valid, or that exceeds the match limit, is #VALUE!.
+function withPattern(patternValue, caseInsensitive, search) {
+  const source = toText(patternValue);
   try {
-    return new RegExp(source, `${flags}u`);
+    return search(compilePattern(source, caseInsensitive));
   } catch (e) {
-    try {
-      return new RegExp(source, flags);
-    } catch (e2) {
-      throw fail(ERROR_VALUE);
-    }
+    throw e instanceof RegexError ? fail(ERROR_VALUE) : e;
   }
-}
-
-function allMatches(re, text) {
-  const matches = [];
-  re.lastIndex = 0;
-  let m = re.exec(text);
-  while (m) {
-    matches.push(m);
-    if (m[0] === "") {
-      re.lastIndex += 1;
-      if (re.lastIndex > text.length) {
-        break;
-      }
-    }
-    m = re.exec(text);
-  }
-  return matches;
 }
 
 /** Expand a PCRE2-style replacement string: $n, ${n}, ${name}, $$. */
@@ -818,7 +728,7 @@ function expandReplacement(replacement, match) {
       if (/^\d+$/.test(ref)) {
         out += match[Number(ref)] ?? "";
       } else {
-        out += match.groups?.[ref] ?? "";
+        out += match[match.names.get(ref)] ?? "";
       }
       i = close;
     } else {
@@ -925,7 +835,11 @@ export default {
       }
       const text = toText(args[0]);
       const caseInsensitive = toOption(args[2], 0, [0, 1]) === 1;
-      return compileRegex(args[1], caseInsensitive, false).test(text);
+      return withPattern(
+        args[1],
+        caseInsensitive,
+        (re) => re.exec(text) !== null
+      );
     },
     [0, 1, 2]
   ),
@@ -940,15 +854,18 @@ export default {
       const caseInsensitive = toOption(args[3], 0, [0, 1]) === 1;
 
       if (returnMode === 1) {
-        const re = compileRegex(args[1], caseInsensitive, true);
-        const matches = allMatches(re, text);
+        const matches = withPattern(args[1], caseInsensitive, (re) =>
+          re.matchAll(text)
+        );
         if (matches.length === 0) {
           throw fail(ERROR_NOT_AVAILABLE);
         }
         return matches.map((m) => [m[0]]);
       }
 
-      const match = compileRegex(args[1], caseInsensitive, false).exec(text);
+      const match = withPattern(args[1], caseInsensitive, (re) =>
+        re.exec(text)
+      );
       if (!match) {
         throw fail(ERROR_NOT_AVAILABLE);
       }
@@ -970,8 +887,9 @@ export default {
       const replacement = toText(args[2]);
       const occurrence = isOmitted(args[3]) ? 0 : toInt(args[3]);
       const caseInsensitive = toOption(args[4], 0, [0, 1]) === 1;
-      const re = compileRegex(args[1], caseInsensitive, true);
-      const matches = allMatches(re, text);
+      const matches = withPattern(args[1], caseInsensitive, (re) =>
+        re.matchAll(text)
+      );
 
       let target = -1;
       if (occurrence > 0) {
@@ -988,6 +906,7 @@ export default {
       matches.forEach((m, i) => {
         if (occurrence === 0 || i === target) {
           out += text.slice(last, m.index) + expandReplacement(replacement, m);
+          checkLength(out);
           last = m.index + m[0].length;
         }
       });
