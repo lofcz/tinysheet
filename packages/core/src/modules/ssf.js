@@ -294,6 +294,8 @@ const make_ssf = function make_ssf(SSF) {
       if (o.length <= w) return o;
       o = v.toPrecision(10);
       if (o.length <= w) return o;
+      /* 9999999999.9 has 11 digits once rounded */
+      if (Math.abs(v) >= 1e9) return "" + rround(v, 0);
       return Number(v).toExponential(5);
     }
     /* exponent >= 11 or <= -10 likely exponential */
@@ -346,12 +348,14 @@ const make_ssf = function make_ssf(SSF) {
   SSF._general = general_fmt;
 
   function split_fmt(fmt) {
-    var out = [];
-    var in_str = false; /*, cc*/
-    for (var i = 0, j = 0; i < fmt.length; ++i)
-      switch (/*cc=*/ fmt.charCodeAt(i)) {
-        case 34:
-          /* '"' */ in_str = !in_str;
+    var out = [],
+      j = 0;
+    for (var i = 0; i < fmt.length; ++i)
+      switch (fmt.charCodeAt(i)) {
+        case 34 /* '"': everything up to the next one is text */:
+          i = fmt.indexOf('"', i + 1);
+          if (i < 0)
+            throw new Error("Format |" + fmt + "| unterminated string ");
           break;
         case 95:
         case 42:
@@ -360,12 +364,10 @@ const make_ssf = function make_ssf(SSF) {
           ++i;
           break;
         case 59:
-          /* ';' */ out[out.length] = fmt.substr(j, i - j);
+          /* ';' */ out[out.length] = fmt.substring(j, i);
           j = i + 1;
       }
-    out[out.length] = fmt.substr(j);
-    if (in_str === true)
-      throw new Error("Format |" + fmt + "| unterminated string ");
+    out[out.length] = fmt.substring(j);
     return out;
   }
   SSF._split = split_fmt;

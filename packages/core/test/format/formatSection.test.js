@@ -5,6 +5,13 @@ import {
   is_date,
   setNumberSeparators,
 } from "../../src/modules/format";
+import {
+  formatHasDate,
+  formatHasTime,
+  isPercentFormat,
+  resolveTypedInput,
+} from "../../src/modules/inputParse";
+import { getFormatCategory } from "../../src/modules/numberFormat";
 import SSF from "../../src/modules/ssf";
 
 // Expected texts are Excel's, from the reference tables of SheetJS (ssf, frac)
@@ -92,6 +99,8 @@ describe("sections", () => {
     ['[=1]"one";[=2]"two"', 3, "#####"],
     ["[>1E3]0.0;0", 1500, "1500.0"],
     ['0" a@b"', 5, "5 a@b"],
+    ['0" a; b";"-;-"0', 5, "5 a; b"],
+    ['"C:\\"0', 5, "C:\\5"],
     ['General" kg"', 1.5, "1.5 kg"],
     ["General;-General", -5, "-5"],
     ["0.00", "5 apples", "5 apples"],
@@ -162,4 +171,32 @@ test("many fractions and long codes are formatted in linear time", () => {
   formatValue(",".repeat(200000) + "0", 5);
   formatValue('" '.repeat(200000), 5);
   expect(performance.now() - started).toBeLessThan(5000);
+});
+
+test("date, time and percent codes", () => {
+  const kind = (fa) => [formatHasDate(fa), formatHasTime(fa)];
+  expect(kind("0.00E+00")).toEqual([false, false]);
+  expect(kind("h:mm AM/PM")).toEqual([false, true]);
+  expect(kind("[h]:mm")).toEqual([false, true]);
+  expect(kind('"a;b"d.m.yyyy h:mm')).toEqual([true, true]);
+  expect(getFormatCategory("[h]:mm")).toBe("time");
+  expect(isPercentFormat('"a;b"0%')).toBe(true);
+  expect(resolveTypedInput("5", "0.00E+00")).toMatchObject({ t: "n" });
+  expect(resolveTypedInput("9:30 PM", "h:mm")).toMatchObject({ fa: "h:mm" });
+});
+
+test("long codes are classified in linear time", () => {
+  const started = performance.now();
+  ["h", "m", "[", "e", '"', "h "].forEach((x) => {
+    const fa = x.repeat(100000);
+    formatHasDate(fa);
+    formatHasTime(fa);
+    isPercentFormat(fa);
+  });
+  expect(performance.now() - started).toBeLessThan(5000);
+});
+
+test("General rounds to 11 characters before it uses an exponent", () => {
+  expect(formatValue("General", 9999999999.9)).toBe("10000000000");
+  expect(formatValue("General", 99999999999.5)).toBe("1E+11");
 });

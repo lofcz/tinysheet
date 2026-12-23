@@ -735,6 +735,38 @@ function shownHalf(token: string, afternoon: boolean) {
   return afternoon ? (token[0] === "a" ? "p" : "P") : token[0];
 }
 
+/** What a section shows of a date: its date and time parts, their order. */
+export function describeDateSection(section: FormatSection): {
+  date: boolean;
+  time: boolean;
+  /** day before month; undefined when it has not both as numbers */
+  dayFirst?: boolean;
+} {
+  const out: ReturnType<typeof describeDateSection> = {
+    date: false,
+    time: false,
+  };
+  if (section.kind !== "date") return out;
+  let day = -1;
+  let month = -1;
+  section.tokens.forEach((x, i) => {
+    if (x.t === "elapsed" || x.t === "ampm" || x.t === "fraction")
+      out.time = true;
+    if (x.t !== "date") return;
+    const { part, len } = x;
+    const minutes = part === "m" && len <= 2 && isMinutes(section.tokens, i);
+    if (part === "h" || part === "s" || minutes) {
+      out.time = true;
+      return;
+    }
+    out.date = true;
+    if (part === "d" && len <= 2 && day < 0) day = i;
+    if (part === "m" && len <= 2 && month < 0) month = i;
+  });
+  if (day >= 0 && month >= 0) out.dayFirst = day < month;
+  return out;
+}
+
 /* ------------------------------------------------------------------ */
 /* A value in a section                                                */
 /* ------------------------------------------------------------------ */

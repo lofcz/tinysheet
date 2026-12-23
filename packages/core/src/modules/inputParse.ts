@@ -7,6 +7,10 @@
  * without a workbook.
  */
 
+// @ts-ignore
+import SSF from "./ssf";
+import { describeDateSection, parseSection } from "./numberFormatSection";
+
 export type ParsedInput =
   | { type: "number"; v: number; fa: string }
   | { type: "date"; v: number; fa: string }
@@ -620,14 +624,14 @@ export function parseInput(
 /* Format-code helpers                                                 */
 /* ------------------------------------------------------------------ */
 
-/** Remove quoted literals, escapes and bracket blocks from a format code. */
-function stripLiterals(fa: string) {
-  return fa
-    .replace(/"[^"]*"/g, "")
-    .replace(/\\./g, "")
-    .replace(/_./g, "")
-    .replace(/\*./g, "")
-    .replace(/\[[^\]]*\]/g, "");
+/** The first section of a format code; null when the code is not valid. */
+function firstSection(fa: string | null | undefined) {
+  if (!fa) return null;
+  try {
+    return parseSection(SSF._split(fa)[0]);
+  } catch (e) {
+    return null;
+  }
 }
 
 export function isGeneralFormat(fa: string | null | undefined) {
@@ -639,40 +643,26 @@ export function isTextFormat(fa: string | null | undefined) {
 }
 
 export function isPercentFormat(fa: string | null | undefined) {
-  if (!fa) return false;
-  const first = fa.split(";")[0];
-  return stripLiterals(first).indexOf("%") > -1;
+  const section = firstSection(fa);
+  return !!section && section.tokens.some((x) => x.t === "percent");
 }
 
 /** Whether the first section of a format shows date parts (y, d, m-as-month). */
 export function formatHasDate(fa: string | null | undefined) {
-  if (!fa) return false;
-  const f = stripLiterals(fa.split(";")[0]).toLowerCase();
-  if (/[yd]/.test(f) || /(^|[^a-z])e+([^a-z]|$)/.test(f)) return true;
-  // "m" is a month unless it follows h or precedes s.
-  const mm = f.replace(/h+[^a-z0-9]*m+/g, "").replace(/m+[^a-z0-9]*s/g, "");
-  return /m/.test(mm);
+  const section = firstSection(fa);
+  return !!section && describeDateSection(section).date;
 }
 
 /** Whether the first section of a format shows time parts. */
 export function formatHasTime(fa: string | null | undefined) {
-  if (!fa) return false;
-  const raw = fa.split(";")[0];
-  if (/\[(h+|m+|s+)\]/i.test(raw)) return true;
-  const f = stripLiterals(raw).toLowerCase();
-  return /[hs]/.test(f) || /am\/pm|a\/p/.test(f);
+  const section = firstSection(fa);
+  return !!section && describeDateSection(section).time;
 }
 
 /** Whether a format shows the day before the month; undefined without both. */
 function formatDayFirst(fa: string | null | undefined): boolean | undefined {
-  if (!fa) return undefined;
-  const f = stripLiterals(fa.split(";")[0])
-    .toLowerCase()
-    .replace(/h+[^a-z0-9]*m+/g, "")
-    .replace(/m+[^a-z0-9]*s/g, "");
-  const day = f.search(/(^|[^d])dd?($|[^d])/);
-  const month = f.search(/(^|[^m])mm?($|[^m])/);
-  return day < 0 || month < 0 ? undefined : day < month;
+  const section = firstSection(fa);
+  return section ? describeDateSection(section).dayFirst : undefined;
 }
 
 export type TypedCellValue = {
