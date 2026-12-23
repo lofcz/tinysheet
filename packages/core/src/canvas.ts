@@ -24,6 +24,7 @@ import {
 } from "./modules";
 import { cfTextCell, drawCFDecorations } from "./modules/cfDraw";
 import { drawCornerMark } from "./modules/cellMarks";
+import { cellHasValue } from "./modules/navigation";
 import {
   CellDecoratorArgs,
   drawCellBackgroundDecorators,
@@ -2547,7 +2548,7 @@ export class Canvas {
     }
 
     const cell = data[r][traceC];
-    if (cell && (!_.isEmpty(cell.v) || cell.mc)) {
+    if (cell && (cellHasValue(cell) || cell.img || cell.mc)) {
       return {
         success: false,
         r,

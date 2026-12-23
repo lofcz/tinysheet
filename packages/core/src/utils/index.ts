@@ -25,16 +25,22 @@ export function generateRandomSheetName(
         file[i].name.replace("Sheet", "").replace(title, "")
       );
 
-      if (!Number.isNaN(suffix) && Math.ceil(suffix) > index) {
+      if (
+        Number.isSafeInteger(Math.ceil(suffix)) &&
+        Math.ceil(suffix) > index
+      ) {
         index = Math.ceil(suffix);
       }
     }
   }
 
-  if (isPivotTable) {
-    return title + (index + 1);
-  }
-  return `Sheet${index + 1}`;
+  // sheet names are not case-sensitive
+  const taken = new Set(file.map(({ name }) => name.toLowerCase()));
+  const base = isPivotTable ? title : "Sheet";
+  do {
+    index += 1;
+  } while (taken.has(`${base}${index}`.toLowerCase()));
+  return `${base}${index}`;
 }
 
 export function rgbToHex(color: string): string {
