@@ -546,9 +546,9 @@ export class FortuneFile {
    * @return drawing file string
    */
   private getDrawingFile(rid: string, sheetFile: string): string {
-    let sheetRelsPath = "xl/worksheets/_rels/";
-    let sheetFileArr = sheetFile.split("/");
-    let sheetRelsName = sheetFileArr[sheetFileArr.length - 1];
+    let slash = sheetFile.lastIndexOf("/") + 1;
+    let sheetRelsPath = sheetFile.slice(0, slash) + "_rels/";
+    let sheetRelsName = sheetFile.slice(slash);
 
     let sheetRelsFile = sheetRelsPath + sheetRelsName + ".rels";
 

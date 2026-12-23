@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import JSZip from "jszip";
+import { exportToXlsx } from "../dist/index.js";
 import { cellMap, importXlsx } from "./helpers.mjs";
 
 const NS =
@@ -568,4 +569,61 @@ test("deeply nested @ operators import without delay", async () => {
   });
   const { f } = cellMap(sheet).get("0_0");
   assert.equal(f, `=${"@".repeat(depth)}A1:A2`);
+});
+
+test("a picture anchored beyond the last cell ends there", async () => {
+  const at = (name, index) =>
+    `<xdr:${name}><xdr:col>${index}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${index}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:${name}>`;
+  const sheet = await quickly({
+    sheet: `<cols><col min="2" max="2" width="20"/></cols><sheetData/><drawing r:id="rId1"/>`,
+    rels: `<Relationship Id="rId1" Type="${REL}/drawing" Target="../drawings/drawing1.xml"/>`,
+    parts: {
+      "xl/drawings/drawing1.xml": `<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${REL}"><xdr:twoCellAnchor>${at("from", 0)}${at("to", 2000000000)}<xdr:pic><xdr:blipFill><a:blip r:embed="rId1"/></xdr:blipFill></xdr:pic></xdr:twoCellAnchor></xdr:wsDr>`,
+      "xl/drawings/_rels/drawing1.xml.rels": `<Relationships ${RELS_NS}><Relationship Id="rId1" Type="${REL}/image" Target="../media/image1.png"/></Relationships>`,
+      "xl/media/image1.png": new Uint8Array([1, 2, 3]),
+    },
+  });
+  assert.equal(sheet.images.length, 1);
+  assert.ok(Number.isFinite(sheet.images[0].width));
+});
+
+test("a sheet part outside xl/worksheets has its pictures", async () => {
+  const at = (name, index) =>
+    `<xdr:${name}><xdr:col>${index}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${index}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:${name}>`;
+  const { sheets } = await importBook({
+    parts: {
+      "xl/_rels/workbook.xml.rels": `<Relationships ${RELS_NS}><Relationship Id="rId1" Type="${REL}/worksheet" Target="tabs/s.xml"/></Relationships>`,
+      "xl/tabs/s.xml": `<worksheet ${NS}><sheetData/><drawing r:id="rId1"/></worksheet>`,
+      "xl/tabs/_rels/s.xml.rels": `<Relationships ${RELS_NS}><Relationship Id="rId1" Type="${REL}/drawing" Target="../drawings/drawing1.xml"/></Relationships>`,
+      "xl/drawings/drawing1.xml": `<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${REL}"><xdr:twoCellAnchor>${at("from", 0)}${at("to", 2)}<xdr:pic><xdr:blipFill><a:blip r:embed="rId1"/></xdr:blipFill></xdr:pic></xdr:twoCellAnchor></xdr:wsDr>`,
+      "xl/drawings/_rels/drawing1.xml.rels": `<Relationships ${RELS_NS}><Relationship Id="rId1" Type="${REL}/image" Target="../media/image1.png"/></Relationships>`,
+      "xl/media/image1.png": new Uint8Array([1, 2, 3]),
+    },
+  });
+  assert.equal(sheets[0].images.length, 1);
+});
+
+test("a column of calculated checkboxes imports without delay", async () => {
+  const bytes = await exportToXlsx([
+    {
+      name: "S",
+      order: 0,
+      celldata: Array.from({ length: 100000 }, (_, r) => ({
+        r,
+        c: 0,
+        v: {
+          f: "=1=1",
+          v: true,
+          m: "TRUE",
+          ct: { fa: "General", t: "b" },
+          cb: 1,
+        },
+      })),
+    },
+  ]);
+  const start = performance.now();
+  const result = await importXlsx(bytes);
+  const elapsed = performance.now() - start;
+  assert.ok(elapsed < LIMIT_MS, `took ${Math.round(elapsed)} ms`);
+  assert.equal(result.sheets[0].data[99999][0].cb, 1);
 });

@@ -21,8 +21,11 @@ export function readCheckboxes(ctx: SheetImportContext) {
   if (xfs.size === 0) return;
   const sheetXml = files[ctx.sheetFile];
   if (!sheetXml) return;
+  const cells = new Map(
+    ctx.sheet.celldata.map((cell) => [`${cell.r}_${cell.c}`, cell])
+  );
   checkboxCellsOf(sheetXml, xfs).forEach(({ r, c }) => {
-    const entry = ctx.sheet.celldata.find((x) => x.r === r && x.c === c);
+    const entry = cells.get(`${r}_${c}`);
     if (!entry || entry.v == null || typeof entry.v !== "object") return;
     (entry.v as any).cb = 1;
   });
