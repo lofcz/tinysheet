@@ -342,6 +342,14 @@ function colIndex(letters: string) {
   return out - 1;
 }
 
+/** Excel's sheet size: a reference past it is none. */
+const MAX_ROWS = 1048576;
+const MAX_COLUMNS = 16384;
+
+function inSheet(row: number, column: number) {
+  return row >= 0 && row < MAX_ROWS && column < MAX_COLUMNS;
+}
+
 function sheetDims(sheet: Sheet | undefined) {
   const rows = sheet?.data?.length ?? sheet?.row ?? 1000;
   const cols = sheet?.data?.[0]?.length ?? sheet?.column ?? 100;
@@ -378,29 +386,29 @@ export function splitChartArgs(text: string): string[] {
 
 /** `(x)` without its enclosing parentheses (only when they pair up). */
 export function stripChartParens(text: string) {
-  let t = text.trim();
-  while (t.startsWith("(") && t.endsWith(")")) {
-    let depth = 0;
-    let quote: string | null = null;
-    let wraps = true;
-    for (let i = 0; i < t.length; i += 1) {
-      const ch = t[i];
-      if (quote) {
-        if (ch === quote) quote = null;
-      } else if (ch === "'" || ch === '"') quote = ch;
-      else if (ch === "(") depth += 1;
-      else if (ch === ")") {
-        depth -= 1;
-        if (depth === 0 && i < t.length - 1) {
-          wraps = false;
-          break;
-        }
-      }
-    }
-    if (!wraps) break;
-    t = t.slice(1, -1).trim();
+  // where each parenthesis outside quotes is closed
+  const closedAt = new Map<number, number>();
+  const open: number[] = [];
+  let quote: string | null = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === "(") open.push(i);
+    else if (ch === ")" && open.length) closedAt.set(open.pop()!, i);
   }
-  return t;
+  const blank = (i: number) => /\s/.test(text[i]);
+  let from = 0;
+  let to = text.length;
+  for (;;) {
+    while (from < to && blank(from)) from += 1;
+    while (to > from && blank(to - 1)) to -= 1;
+    if (from >= to || closedAt.get(from) !== to - 1) break;
+    from += 1;
+    to -= 1;
+  }
+  return text.slice(from, to);
 }
 
 /**
@@ -470,7 +478,7 @@ function parseChartRangeArea(
     const r2 = parseInt(m2[2], 10) - 1;
     const c1 = colIndex(m1[1]);
     const c2 = colIndex(m2[1]);
-    if (r1 < 0 || r2 < 0) return null;
+    if (!inSheet(r1, c1) || !inSheet(r2, c2)) return null;
     return {
       sheetId,
       row: [Math.min(r1, r2), Math.max(r1, r2)],
@@ -483,6 +491,7 @@ function parseChartRangeArea(
     if (m1 && m2) {
       const c1 = colIndex(m1[1]);
       const c2 = colIndex(m2[1]);
+      if (!inSheet(0, c1) || !inSheet(0, c2)) return null;
       return {
         sheetId,
         row: [0, Math.max(0, rows - 1)],
@@ -494,7 +503,7 @@ function parseChartRangeArea(
     if (m1 && m2) {
       const r1 = parseInt(m1[1], 10) - 1;
       const r2 = parseInt(m2[1], 10) - 1;
-      if (r1 < 0 || r2 < 0) return null;
+      if (!inSheet(r1, 0) || !inSheet(r2, 0)) return null;
       return {
         sheetId,
         row: [Math.min(r1, r2), Math.max(r1, r2)],
@@ -616,7 +625,8 @@ export function readChartRange(
   const data = sheetById(ctx, range.sheetId)?.data;
   const out: ChartCell[] = [];
   const r2 = Math.min(range.row[1], (data?.length ?? 0) - 1);
-  for (let r = range.row[0]; r <= r2; r += 1) {
+  // a series is a row or a column: a block larger than one is cut
+  for (let r = range.row[0]; r <= r2 && out.length < MAX_ROWS; r += 1) {
     const row = data?.[r];
     for (let c = range.column[0]; c <= range.column[1]; c += 1) {
       out.push(readChartCell(row?.[c]));
