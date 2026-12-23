@@ -153,6 +153,11 @@ function MAP(...args) {
   return result;
 }
 
+// An initial value left out: the first element of the array takes its place
+// and the function is called from the second one on. (An empty cell is a
+// blank initial value.)
+const OMITTED = Symbol("omitted");
+
 function reduceArgs(args) {
   if (args.length === 2) {
     return [null, args[0], args[1]];
@@ -161,7 +166,7 @@ function reduceArgs(args) {
     throw Error(ERROR_VALUE);
   }
 
-  return [args[0] === void 0 ? null : args[0], args[1], args[2]];
+  return [args[0] === void 0 ? OMITTED : args[0], args[1], args[2]];
 }
 
 /**
@@ -178,6 +183,10 @@ function REDUCE(...args) {
     const row = matrix[i];
 
     for (let j = 0; j < row.length; j++) {
+      if (initial === OMITTED && i === 0 && j === 0) {
+        accumulator = row[j];
+        continue;
+      }
       accumulator = callLambdaSafe(fn, [accumulator, row[j]]);
     }
   }
@@ -198,7 +207,10 @@ function SCAN(...args) {
 
   return matrix.map((row) =>
     row.map((value) => {
-      accumulator = toElement(callLambdaSafe(fn, [accumulator, value]));
+      accumulator =
+        accumulator === OMITTED
+          ? value
+          : toElement(callLambdaSafe(fn, [accumulator, value]));
 
       return accumulator;
     })
