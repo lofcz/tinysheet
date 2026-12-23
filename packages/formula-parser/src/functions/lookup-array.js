@@ -221,6 +221,10 @@ function safeCall(fn, args) {
   }
 }
 
+// Returned, not thrown, by the lifted lookups: a column of misses would
+// otherwise create an error with its stack trace for each of them.
+const NOT_FOUND = new Error(ERROR_NOT_AVAILABLE);
+
 /**
  * Excel "lifting": when any of `values` is a multi-cell array, evaluate `fn`
  * element-wise with broadcasting (1-wide dimensions stretch, out-of-range
@@ -228,7 +232,9 @@ function safeCall(fn, args) {
  */
 function lift(values, fn) {
   if (!values.some(isMulti)) {
-    return fn(...values.map((v) => (Array.isArray(v) ? single(v) : v)));
+    const value = fn(...values.map((v) => (Array.isArray(v) ? single(v) : v)));
+    if (value === NOT_FOUND) throw value;
+    return value;
   }
   const grids = values.map((v) => (Array.isArray(v) ? to2D(v) : [[v]]));
   let rows = 1;
@@ -592,7 +598,7 @@ function XLOOKUP(
     const idx = vector.search(lookupValueOf(v), mm, sm);
     if (idx < 0) {
       if (!isOmitted(ifNotFound)) return ifNotFound;
-      return fail(ERROR_NOT_AVAILABLE);
+      return NOT_FOUND;
     }
     return lookupResult(vertical ? [ra[idx].slice()] : ra.map((r) => [r[idx]]));
   });
@@ -607,7 +613,7 @@ function XMATCH(lookupValue, lookupArray, matchMode, searchMode) {
   const vector = new LookupVector(vec, lookupValue);
   return lift([lookupValue], (v) => {
     const idx = vector.search(lookupValueOf(v), mm, sm);
-    return idx < 0 ? fail(ERROR_NOT_AVAILABLE) : idx + 1;
+    return idx < 0 ? NOT_FOUND : idx + 1;
   });
 }
 
@@ -620,7 +626,7 @@ function MATCH(lookupValue, lookupArray, matchType) {
   return lift([lookupValue], (v) => {
     const value = lookupValueOf(v);
     const idx = mt === 0 ? vector.exact(value, true) : vector.approx(value, mt);
-    return idx < 0 ? fail(ERROR_NOT_AVAILABLE) : idx + 1;
+    return idx < 0 ? NOT_FOUND : idx + 1;
   });
 }
 
@@ -636,7 +642,7 @@ function tableLookup(lookupValue, table, index, rangeLookup, horizontal) {
     if (n > size) fail(ERROR_REF);
     const value = lookupValueOf(v);
     const idx = approx ? vector.approx(value, 1) : vector.exact(value, true);
-    if (idx < 0) fail(ERROR_NOT_AVAILABLE);
+    if (idx < 0) return NOT_FOUND;
     return blankTo0(horizontal ? t[n - 1][idx] : t[idx][n - 1]);
   });
 }
@@ -674,7 +680,7 @@ function LOOKUP(lookupValue, lookupVector, resultVector) {
   const vector = new LookupVector(keys, lookupValue);
   return lift([lookupValue], (v) => {
     const idx = vector.approx(lookupValueOf(v), 1);
-    if (idx < 0 || idx >= results.length) fail(ERROR_NOT_AVAILABLE);
+    if (idx < 0 || idx >= results.length) return NOT_FOUND;
     return blankTo0(results[idx]);
   });
 }
