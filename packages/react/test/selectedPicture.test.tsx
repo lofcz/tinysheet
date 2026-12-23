@@ -32,7 +32,5 @@ it("a selected picture shows a source with spaces, quotes and parentheses", asyn
   } finally {
     spy.mockRestore();
   }
-  expect(set[0]).toBe(
-    "url(\"https://example.com/photo (1) %22a'.png\")"
-  );
+  expect(set[0]).toBe('url("https://example.com/photo (1) %22a\'.png")');
 });
