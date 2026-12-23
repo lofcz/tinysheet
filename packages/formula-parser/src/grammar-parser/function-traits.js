@@ -174,6 +174,32 @@ const SPREAD_UNION = new Set(
   )
 );
 
+const MISSING_IS_ZERO = new Set(
+  names(
+    `SUM AVERAGE AVERAGEA COUNT COUNTA MAX MAXA MIN MINA SUMSQ MEDIAN MODE
+     MODE.SNGL MODE.MULT STDEV STDEV.S STDEV.P STDEVP STDEVA STDEVPA VAR VAR.S
+     VAR.P VARP VARA VARPA AVEDEV DEVSQ GEOMEAN HARMEAN KURT SKEW SKEW.P AND OR
+     XOR TYPE`
+  )
+);
+
+/**
+ * What a function receives for an argument written empty. The aggregates read
+ * a 0 (AVERAGE(1,,3) = 4/3, MAX(,-5) = 0, COUNT(1,,2) = 3, AND(,TRUE) =
+ * FALSE), ISBLANK a blank; the others get `undefined` and apply the default
+ * of the parameter.
+ *
+ * @param {String} key Upper-case function name.
+ * @returns {0|null|undefined}
+ */
+export function missingArgument(key) {
+  if (key === "ISBLANK") {
+    return null;
+  }
+
+  return MISSING_IS_ZERO.has(canonical(key)) ? 0 : void 0;
+}
+
 const FLATTEN_UNION = new Set(
   names(
     `LARGE SMALL RANK RANK.EQ RANK.AVG PERCENTILE PERCENTILE.INC

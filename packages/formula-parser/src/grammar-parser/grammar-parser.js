@@ -247,7 +247,7 @@ class FormulaParser extends EmbeddedActionsParser {
         {
           ALT: () => {
             $.CONSUME(At);
-            const value = $.SUBRULE($.primary);
+            const value = $.SUBRULE($.unary);
 
             return $.ACTION(() => ast.implicitIntersection(value));
           },

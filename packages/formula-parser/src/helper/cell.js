@@ -82,6 +82,9 @@ export function columnIndexToLabel(column) {
 export const NON_ASCII_NAME_CHAR =
   "\\u0080-\\u009F\\u00A1-\\u167F\\u1681-\\u1FFF\\u200B-\\u2027\\u202A-\\u202E" +
   "\\u2030-\\u205E\\u2060-\\u2FFF\\u3001-\\uFEFE\\uFF00-\\uFFFF";
+const nameStart = `A-Za-z_\\\\${NON_ASCII_NAME_CHAR}`;
+export const NAME_CHAR = `${nameStart}0-9.?`;
+export const NAME = `[${nameStart}][${NAME_CHAR}]*`;
 const simpleSheetName = `(?:\\[[^\\[\\]]*\\])?[A-Za-z0-9_${NON_ASCII_NAME_CHAR}]+`;
 const quotedSheetName = "'(?:[^']|'')*'";
 export const SHEET_NAME = `(?:${simpleSheetName}|${quotedSheetName})`;

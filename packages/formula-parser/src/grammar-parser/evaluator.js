@@ -71,15 +71,21 @@ import {
   MISSING,
   MAX_COLUMN_INDEX,
   MAX_ROW_INDEX,
+  bindingName,
   isReferenceNode,
 } from "./ast";
 import {
   builtinArrayParams,
+  missingArgument,
   normalizeArrayParams,
   unionPolicy,
   wrapsReference,
 } from "./function-traits";
 
+// The value of an argument that was left empty: an omitted LAMBDA parameter,
+// IF(TRUE,,1), LET(a,,a). It passes through names, LET, LAMBDA, IF, CHOOSE,
+// IFERROR and IFNA (ISOMITTED sees it) and is blank to everything else; a
+// formula that ends in it is 0.
 const OMITTED = Symbol("omitted");
 const NOT_FOUND = Symbol("notFound");
 const FALLBACK = Symbol("fallback");
@@ -124,6 +130,7 @@ const REFERENCE_CALLS = new Set([
   "LET",
   "OFFSET",
   "INDIRECT",
+  "SINGLE",
 ]);
 
 /**
@@ -143,6 +150,11 @@ class Reference {
   }
 }
 
+// LAMBDAs made here take and return `Reference`s, so ROW(r) or SUMIF(r,...)
+// in a body see the range the LAMBDA was called with. Called from anywhere
+// else (MAP, a host) they deal in values only.
+const REFERENCE_CALL = new WeakMap();
+
 function lookup(scope, key) {
   while (scope) {
     const value = scope.vars.get(key);
@@ -154,15 +166,6 @@ function lookup(scope, key) {
   }
 
   return NOT_FOUND;
-}
-
-// LET / LAMBDA parameter name of an argument node, or null.
-function bindingName(node) {
-  if (node.type === "name" || (node.type === "cell" && node.key)) {
-    return node.key;
-  }
-
-  return null;
 }
 
 function normalizeRange(value) {
@@ -370,7 +373,9 @@ export default class Evaluator {
     this.depth = 0;
     this.lambdaCalls = 0;
     try {
-      return normalizeResult(this.evaluate(node, null));
+      const value = this.evaluateAny(node, null, false);
+
+      return normalizeResult(value === OMITTED ? 0 : this.deref(value));
     } finally {
       this.depth = depth;
       this.lambdaCalls = lambdaCalls;
@@ -398,35 +403,22 @@ export default class Evaluator {
       case "wholeRange":
         return this.readNode(node);
       case "call":
-        return this.deref(this.evaluateCall(node, scope, false));
       case "name":
-        return this.deref(this.evaluateName(node, scope));
+      case "invoke":
+      case "implicit":
+      case "plus":
+      case "intersect":
+      case "union":
+      case "rangeRef":
+        return this.deref(this.evaluateAny(node, scope, false));
       case "negate":
         return negate(this.evaluate(node.value, scope));
-      case "plus":
-        // Excel's unary plus is a no-op (=+"a" is "a").
-        return this.evaluate(node.value, scope);
       case "percent":
         return percent(this.evaluate(node.value, scope));
       case "array":
         return node.rows.map((row) => row.slice());
       case "error":
         return this.yy.throwError(node.image);
-      case "invoke": {
-        const callee = this.evaluate(node.callee, scope);
-
-        if (!isLambda(callee)) {
-          fail("VALUE");
-        }
-
-        return this.invokeLambda(callee, node.args, scope);
-      }
-      case "intersect":
-      case "union":
-      case "rangeRef":
-        return this.deref(this.evaluateRef(node, scope));
-      case "implicit":
-        return this.evaluateImplicit(node, scope);
       case "refError":
         return fail("REF");
       case "missing":
@@ -462,7 +454,8 @@ export default class Evaluator {
   }
 
   /**
-   * Evaluate a node, keeping references as `Reference` values.
+   * Evaluate a node, keeping references as `Reference` values and an empty
+   * argument as `OMITTED`.
    *
    * @param {Object} node
    * @param {Object|null} scope
@@ -476,7 +469,7 @@ export default class Evaluator {
           const bound = lookup(scope, node.key);
 
           if (bound !== NOT_FOUND) {
-            return bound === OMITTED ? null : bound;
+            return bound;
           }
         }
 
@@ -492,6 +485,25 @@ export default class Evaluator {
         return this.evaluateCall(node, scope, refMode);
       case "name":
         return this.evaluateName(node, scope);
+      case "invoke": {
+        const callee = this.evaluate(node.callee, scope);
+
+        if (!isLambda(callee)) {
+          fail("VALUE");
+        }
+
+        return this.invokeLambda(callee, node.args, scope, refMode);
+      }
+      case "implicit":
+        return this.evaluateImplicit(node, scope);
+      case "plus": {
+        // Excel's unary plus is a no-op (=+"a" is "a").
+        const value = this.evaluateAny(node.value, scope, false);
+
+        return value === OMITTED ? value : this.deref(value);
+      }
+      case "missing":
+        return OMITTED;
       default:
         return this.evaluate(node, scope);
     }
@@ -618,7 +630,7 @@ export default class Evaluator {
           const bound = lookup(scope, node.key);
 
           if (bound !== NOT_FOUND) {
-            return bound instanceof Reference;
+            return bound instanceof Reference || bound === OMITTED;
           }
         }
 
@@ -628,16 +640,21 @@ export default class Evaluator {
       case "intersect":
       case "union":
       case "rangeRef":
+      case "invoke":
         return true;
+      case "implicit":
+        return this.isReferenceCapable(node.value, scope);
       case "name": {
         // Host variables may resolve to references (createReference).
         const bound = scope ? lookup(scope, node.key) : NOT_FOUND;
 
-        return bound === NOT_FOUND || bound instanceof Reference;
+        return (
+          bound === NOT_FOUND || bound === OMITTED || bound instanceof Reference
+        );
       }
       case "call": {
-        if (scope && lookup(scope, node.key) !== NOT_FOUND) {
-          return false;
+        if (this.scopedCallee(node, scope) !== NOT_FOUND) {
+          return true;
         }
         const custom = this.customFunction(node.name);
 
@@ -653,11 +670,12 @@ export default class Evaluator {
   }
 
   /**
-   * Value of a reference (other values pass through).
+   * Value of a reference; an omitted argument is blank, other values pass
+   * through.
    */
   deref(value) {
     if (!(value instanceof Reference)) {
-      return value;
+      return value === OMITTED ? null : value;
     }
     if (value.hasValue) {
       return value.value;
@@ -704,7 +722,7 @@ export default class Evaluator {
       const bound = lookup(scope, node.key);
 
       if (bound !== NOT_FOUND) {
-        return bound === OMITTED ? null : this.deref(bound);
+        return this.deref(bound);
       }
     }
 
@@ -716,7 +734,7 @@ export default class Evaluator {
       const bound = lookup(scope, node.key);
 
       if (bound !== NOT_FOUND) {
-        return bound === OMITTED ? null : bound;
+        return bound;
       }
     }
 
@@ -772,19 +790,29 @@ export default class Evaluator {
     return typeof spec === "function" ? spec : null;
   }
 
+  /**
+   * What a LET or LAMBDA name means as the name of a call. A name bound to
+   * anything but a LAMBDA does not hide the function of the same name:
+   * LET(max,MAX(A1:A3),MAX(max,1)).
+   */
+  scopedCallee(node, scope) {
+    const bound = scope ? lookup(scope, node.key) : NOT_FOUND;
+
+    return bound !== NOT_FOUND &&
+      !isLambda(bound) &&
+      (BUILTIN_FUNCTIONS.has(node.key) || this.hasCustomFunction(node.name))
+      ? NOT_FOUND
+      : bound;
+  }
+
   evaluateCall(node, scope, refMode) {
     const key = node.key;
+    const bound = this.scopedCallee(node, scope);
 
-    if (scope) {
-      const bound = lookup(scope, key);
-
-      if (bound !== NOT_FOUND) {
-        if (isLambda(bound)) {
-          return this.invokeLambda(bound, node.args, scope);
-        }
-
-        return fail("VALUE");
-      }
+    if (bound !== NOT_FOUND) {
+      return isLambda(bound)
+        ? this.invokeLambda(bound, node.args, scope, refMode)
+        : fail("VALUE");
     }
     const special = SPECIAL_FORMS[key];
 
@@ -803,7 +831,7 @@ export default class Evaluator {
       const named = this.yy.getLambdaVariable(node.name);
 
       if (named) {
-        return this.invokeLambda(named, node.args, scope);
+        return this.invokeLambda(named, node.args, scope, refMode);
       }
     }
 
@@ -833,6 +861,9 @@ export default class Evaluator {
     }
     const key = node.key;
     const tolerant = isTolerant(key);
+    const missing = this.hasCustomFunction(node.name)
+      ? void 0
+      : missingArgument(key);
     const byReference = this.referenceParams(node);
     const params = [];
     const refs = [];
@@ -841,11 +872,6 @@ export default class Evaluator {
     for (let i = 0; i < args.length; i++) {
       const arg = args[i];
 
-      if (arg === MISSING) {
-        params.push(void 0);
-        refs.push(null);
-        continue;
-      }
       let value;
 
       if (preset && preset.has(i)) {
@@ -859,7 +885,10 @@ export default class Evaluator {
           ? this.evaluateAnySafe(arg, scope, refMode)
           : this.evaluateAny(arg, scope, refMode);
       }
-      if (value instanceof Reference) {
+      if (value === OMITTED) {
+        params.push(missing);
+        refs.push(null);
+      } else if (value instanceof Reference) {
         hasRefs = true;
         this.pushReference(params, refs, value, key, tolerant, byReference);
       } else {
@@ -1082,7 +1111,7 @@ export default class Evaluator {
   }
 
   makeLambda(params, body, closure) {
-    return createLambda(params, (args) => {
+    const call = (args, refMode) => {
       if (args.length > params.length) {
         fail("VALUE");
       }
@@ -1105,19 +1134,43 @@ export default class Evaluator {
       }
       this.depth += 1;
       try {
-        return this.evaluate(body, { vars, parent: closure });
+        return this.evaluateAny(body, { vars, parent: closure }, refMode);
       } finally {
         this.depth -= 1;
       }
+    };
+    const fn = createLambda(params, (args) => {
+      const value = call(args, false);
+
+      return value === OMITTED ? 0 : this.deref(value);
     });
+
+    REFERENCE_CALL.set(fn, call);
+
+    return fn;
   }
 
-  invokeLambda(fn, argNodes, scope) {
+  invokeLambda(fn, argNodes, scope, refMode) {
+    const call = REFERENCE_CALL.get(fn);
     const values = argNodes.map((arg) =>
-      arg === MISSING ? OMITTED : this.evaluateSafe(arg, scope)
+      this.evaluateAnySafe(arg, scope, false)
     );
 
-    return fn(...values);
+    return call
+      ? call(values, refMode)
+      : fn(
+          ...values.map((value) =>
+            value === OMITTED ? void 0 : this.derefSafe(value)
+          )
+        );
+  }
+
+  derefSafe(value) {
+    try {
+      return this.deref(value);
+    } catch (ex) {
+      return toErrorValue(ex);
+    }
   }
 
   // Value of an optional branch argument: missing → 0 (Excel).
@@ -1125,9 +1178,11 @@ export default class Evaluator {
     return node === MISSING ? 0 : this.evaluateSafe(node, scope);
   }
 
-  // Selected branch of a lazy form: may be a reference.
-  evaluateBranch(node, scope, refMode) {
-    return node === MISSING ? 0 : this.evaluateAny(node, scope, refMode);
+  // Branch of IFS or SWITCH, which give an empty one as 0.
+  evaluateFilledBranch(node, scope, refMode) {
+    const value = this.evaluateAny(node, scope, refMode);
+
+    return value === OMITTED ? 0 : value;
   }
 
   readRect(rect) {
@@ -1157,9 +1212,6 @@ export default class Evaluator {
   }
 
   evaluateImplicit(node, scope) {
-    if (!this.isReferenceCapable(node.value, scope)) {
-      return firstElement(this.evaluate(node.value, scope));
-    }
     const ref = this.evaluateAny(node.value, scope, true);
 
     if (!(ref instanceof Reference)) {
@@ -1171,7 +1223,7 @@ export default class Evaluator {
     const rect = ref.areas[0];
 
     if (rect.r1 === rect.r2 && rect.c1 === rect.c2) {
-      return this.deref(ref);
+      return ref;
     }
     const options = (this.yy.getOptions && this.yy.getOptions()) || {};
     const row = pickNumber(options.row, options.r);
@@ -1181,19 +1233,15 @@ export default class Evaluator {
       column !== null && column >= rect.c1 && column <= rect.c2;
 
     if (rect.c1 === rect.c2 && rowInside) {
-      return this.readRect({ ...rect, r1: row, r2: row });
+      return new Reference([{ ...rect, r1: row, r2: row }]);
     }
     if (rect.r1 === rect.r2 && columnInside) {
-      return this.readRect({ ...rect, c1: column, c2: column });
+      return new Reference([{ ...rect, c1: column, c2: column }]);
     }
     if (rowInside && columnInside) {
-      return this.readRect({
-        ...rect,
-        r1: row,
-        r2: row,
-        c1: column,
-        c2: column,
-      });
+      return new Reference([
+        { ...rect, r1: row, r2: row, c1: column, c2: column },
+      ]);
     }
 
     return fail("VALUE");
@@ -1278,6 +1326,8 @@ function indexReference(ref, rowArg, columnArg, areaArg, columnOmitted) {
     // A single row with one index: the index selects the column.
     column = row;
     row = 0;
+  } else if (columnOmitted && rows > 1 && cols > 1) {
+    fail("REF");
   }
   if (row > rows || column > cols) {
     fail("REF");
@@ -1333,8 +1383,12 @@ function makeIfError(test) {
     if (args.length !== 2) {
       return FALLBACK;
     }
-    const value = args[0] === MISSING ? 0 : this.evaluateSafe(args[0], scope);
+    let value = this.evaluateAnySafe(args[0], scope, false);
 
+    if (value === OMITTED) {
+      return value;
+    }
+    value = this.derefSafe(value);
     if (Array.isArray(value)) {
       if (!containsError(value, test)) {
         return value;
@@ -1344,7 +1398,7 @@ function makeIfError(test) {
       return broadcast([value, alternative], (v, alt) => (test(v) ? alt : v));
     }
     if (test(value)) {
-      return this.evaluateBranch(args[1], scope, false);
+      return this.evaluateAny(args[1], scope, false);
     }
 
     return value;
@@ -1379,6 +1433,9 @@ function referenceForm(compute) {
 
     if (value instanceof Reference) {
       return compute(value);
+    }
+    if (value === OMITTED) {
+      fail("VALUE");
     }
 
     return this.callEager(node, scope, new Map([[0, value]]));
@@ -1427,10 +1484,7 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
         fail("VALUE");
       }
       names.add(key);
-      const value =
-        args[i + 1] === MISSING
-          ? null
-          : this.evaluateAnySafe(args[i + 1], inner, false);
+      const value = this.evaluateAnySafe(args[i + 1], inner, false);
 
       inner = { vars: new Map([[key, value]]), parent: inner };
     }
@@ -1447,7 +1501,7 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
     const params = [];
 
     for (let i = 0; i < count - 1; i++) {
-      const key = bindingName(args[i]);
+      const key = bindingName(args[i], true);
 
       if (!key || params.indexOf(key) !== -1) {
         fail("VALUE");
@@ -1462,9 +1516,8 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
     if (args.length !== 1) {
       return fail("VALUE");
     }
-    const key = bindingName(args[0]);
 
-    return !!(key && scope && lookup(scope, key) === OMITTED);
+    return this.evaluateAnySafe(args[0], scope, false) === OMITTED;
   },
 
   IF(args, scope, node, refMode) {
@@ -1487,7 +1540,7 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
       return false;
     }
 
-    return this.evaluateBranch(branch, scope, refMode);
+    return this.evaluateAny(branch, scope, refMode);
   },
 
   IFS(args, scope, node, refMode) {
@@ -1523,7 +1576,7 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
         );
       }
       if (toBoolean(condition)) {
-        return this.evaluateBranch(args[i + 1], scope, refMode);
+        return this.evaluateFilledBranch(args[i + 1], scope, refMode);
       }
     }
 
@@ -1555,7 +1608,7 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
       );
     }
 
-    return this.evaluateBranch(
+    return this.evaluateAny(
       args[chooseIndex(index, args.length - 1)],
       scope,
       refMode
@@ -1601,11 +1654,11 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
       );
 
       if (compare(value, candidate) === 0) {
-        return this.evaluateBranch(args[2 + 2 * p], scope, refMode);
+        return this.evaluateFilledBranch(args[2 + 2 * p], scope, refMode);
       }
     }
     if (hasDefault) {
-      return this.evaluateBranch(args[count - 1], scope, refMode);
+      return this.evaluateFilledBranch(args[count - 1], scope, refMode);
     }
 
     return fail("N/A");
@@ -1638,17 +1691,14 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
       preset.set(k, value);
       numbers.push(value);
     }
+    if (first === OMITTED) {
+      fail("VALUE");
+    }
     if (!(first instanceof Reference) || numbers.some(Array.isArray)) {
       return this.callEager(node, scope, preset);
     }
 
-    return indexReference(
-      first,
-      numbers[0],
-      numbers[1],
-      numbers[2],
-      count < 3 || args[2] === MISSING
-    );
+    return indexReference(first, numbers[0], numbers[1], numbers[2], count < 3);
   },
 
   /**
@@ -1812,12 +1862,17 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
     }
   },
 
+  // The form in which Excel stores the operator @.
+  SINGLE(args, scope) {
+    if (args.length !== 1) {
+      return fail("VALUE");
+    }
+
+    return this.evaluateImplicit({ value: args[0] }, scope);
+  },
+
   ISREF(args, scope) {
-    if (
-      args.length !== 1 ||
-      args[0] === MISSING ||
-      !this.isReferenceCapable(args[0], scope)
-    ) {
+    if (args.length !== 1 || args[0] === MISSING) {
       return FALLBACK;
     }
 

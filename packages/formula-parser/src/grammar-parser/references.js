@@ -1,15 +1,8 @@
 /**
  * Static reference extraction from a formula AST (for dependency tracking).
  */
+import { bindingName } from "./ast";
 import { referenceInfo } from "./evaluator";
-
-function bindingKey(node) {
-  if (node.type === "name" || (node.type === "cell" && node.key)) {
-    return node.key;
-  }
-
-  return null;
-}
 
 function sameSheet(a, b) {
   if (a == null || b == null) {
@@ -126,7 +119,7 @@ function walk(node, bound, out) {
         if (key === "LET") {
           for (let i = 0; i + 1 < args.length; i += 2) {
             walk(args[i + 1], inner, out);
-            const name = bindingKey(args[i]);
+            const name = bindingName(args[i]);
 
             if (name) {
               inner.add(name);
@@ -135,7 +128,7 @@ function walk(node, bound, out) {
           walk(args[args.length - 1], inner, out);
         } else {
           args.slice(0, -1).forEach((arg) => {
-            const name = bindingKey(arg);
+            const name = bindingName(arg, true);
 
             if (name) {
               inner.add(name);

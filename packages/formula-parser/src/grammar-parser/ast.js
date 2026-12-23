@@ -25,7 +25,7 @@
  * are not both plain cell references (`A1:INDEX(B:B,5)`, `IF(x,A1,B1):C5`),
  * resolved at evaluation time to the bounding box of both references.
  */
-import { extractLabel, columnLabelToIndex } from "../helper/cell";
+import { NAME, extractLabel, columnLabelToIndex } from "../helper/cell";
 import { isValidStrict as isValidError } from "../error";
 import { toErrorValue } from "../helper/value";
 
@@ -37,7 +37,9 @@ export const REF_ERROR = Object.freeze({ type: "refError" });
 
 // Newer functions are stored as `_xlfn.LET`, some as `_xlfn._xlws.SORT`.
 const FUNCTION_PREFIX = /^(?:_xl(?:fn|ws)\.)+/i;
-const PARAM_PREFIX = /^_xlpm\./i;
+// LAMBDA(a,[b],b) is stored as LAMBDA(_xlpm.a,_xlop.b,_xlpm.b), a function
+// passed by name (BYROW(A1:B2,SUM)) as _xleta.SUM.
+const NAME_PREFIX = /^_xl(?:pm|op|eta)\./i;
 
 function syntaxError(message) {
   return new Error(`Parser error: ${message}`);
@@ -96,7 +98,7 @@ export function implicitIntersection(value) {
 }
 
 export function name(image) {
-  const stripped = image.replace(PARAM_PREFIX, "");
+  const stripped = image.replace(NAME_PREFIX, "");
 
   return { type: "name", name: stripped, key: stripped.toUpperCase() };
 }
@@ -113,6 +115,25 @@ export function call(image, args) {
   const stripped = image.replace(FUNCTION_PREFIX, "");
 
   return { type: "call", name: stripped, key: stripped.toUpperCase(), args };
+}
+
+const NAME_RE = new RegExp(`^${NAME}$`);
+
+/**
+ * LET / LAMBDA parameter name of an argument node, or null. LAMBDA writes
+ * an optional parameter in brackets: `LAMBDA(a,[b],...)`.
+ */
+export function bindingName(node, optional = false) {
+  if (node.type === "name" || (node.type === "cell" && node.key)) {
+    return node.key;
+  }
+  if (optional && node.type === "legacyArray" && node.items.length === 1) {
+    const text = node.items[0].trim();
+
+    return NAME_RE.test(text) ? name(text).key : null;
+  }
+
+  return null;
 }
 
 export function legacyArray(image) {

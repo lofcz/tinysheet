@@ -6,14 +6,12 @@
  * strings (`'My Sheet'!A1` vs `'text'`) and numbers (`1:3`).
  */
 import { createToken, createTokenInstance, Lexer } from "chevrotain";
-import { NON_ASCII_NAME_CHAR, SHEET_NAME } from "../helper/cell";
+import { NAME, NAME_CHAR, SHEET_NAME } from "../helper/cell";
 
-const nameStart = `A-Za-z_\\\\${NON_ASCII_NAME_CHAR}`;
-const nameChar = `${nameStart}0-9.?`;
 export const SHEET_PREFIX = `(?:${SHEET_NAME}!)?`;
 
 // A reference must not be the prefix of a longer identifier (`ABC1x`, `A1_b`).
-const END_OF_REF = `(?![${nameChar}(!])`;
+const END_OF_REF = `(?![${NAME_CHAR}(!])`;
 const COL = "[A-Za-z]{1,3}";
 const ROW = "[0-9]{1,7}";
 
@@ -25,7 +23,7 @@ export const WhiteSpace = createToken({
 
 export const FunctionName = createToken({
   name: "FunctionName",
-  pattern: new RegExp(`[${nameStart}][${nameChar}]*(?=\\()`),
+  pattern: new RegExp(`${NAME}(?=\\()`),
 });
 
 // What Excel writes for a deleted target: `Sheet1!#REF!` (the cells are
@@ -47,7 +45,7 @@ export const ColumnRange = createToken({
 export const RowRange = createToken({
   name: "RowRange",
   pattern: new RegExp(
-    `${SHEET_PREFIX}\\$?${ROW}:\\$?${ROW}(?![${nameChar}(!:])`
+    `${SHEET_PREFIX}\\$?${ROW}:\\$?${ROW}(?![${NAME_CHAR}(!:])`
   ),
 });
 
@@ -79,7 +77,7 @@ export const RelativeCell = createToken({
 // `Sheet1!Total`: a name defined for one sheet, looked up by the host.
 export const SheetName = createToken({
   name: "SheetName",
-  pattern: new RegExp(`${SHEET_NAME}![${nameStart}][${nameChar}]*`),
+  pattern: new RegExp(`${SHEET_NAME}!${NAME}`),
 });
 
 // Excel strings double quotes to escape them ("say ""hi"""). Single-quoted
@@ -186,7 +184,7 @@ export const Comma = createToken({ name: "Comma", pattern: /,/ });
 
 export const Variable = createToken({
   name: "Variable",
-  pattern: new RegExp(`[${nameStart}][${nameChar}]*`),
+  pattern: new RegExp(NAME),
 });
 
 // Range intersection (a space between two references); never produced by
