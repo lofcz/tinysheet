@@ -8,6 +8,7 @@ import { computeAxisScale, formatAxisTick, AxisScale } from "./axis";
 import { effectsAttr, legacyShadowEffects } from "./effects";
 import {
   AXIS_TITLE_SIZE,
+  escapeXml,
   estimateTextWidth,
   formatWithCode,
   LABEL_SIZE,
@@ -214,7 +215,7 @@ export function plotAreaRect(
   let fill = style?.plotFill ?? "transparent";
   if (f?.fill !== undefined) fill = f.fill ?? "transparent";
   const stroke = f?.line
-    ? ` stroke="${f.line}" stroke-width="${f.lineWidth ?? 1}"`
+    ? ` stroke="${escapeXml(f.line)}" stroke-width="${Number(f.lineWidth ?? 1)}"`
     : "";
   return rect(
     plot,

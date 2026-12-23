@@ -1407,9 +1407,9 @@ export function renderChartSvg(
       chartFill === "none" ? "transparent" : chartFill,
       `${
         chartLine
-          ? ` stroke="${escapeXml(chartLine)}" stroke-width="${
+          ? ` stroke="${escapeXml(chartLine)}" stroke-width="${Number(
               chartArea?.lineWidth ?? 1
-            }"`
+            )}"`
           : ""
       } data-chart-el="chartArea"`
     )
