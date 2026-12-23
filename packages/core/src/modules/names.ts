@@ -413,10 +413,17 @@ type ScanEnv = {
   c: number | null;
   /** entries being expanded (cycle guard) */
   stack: Set<DefinedNameEntry>;
+  /** characters names may still expand to, in the whole formula */
+  budget: { left: number };
 };
 
 const NAME_ERROR = "#NAME?";
 const MAX_DEPTH = 32;
+/**
+ * Names that use each other several times grow exponentially when expanded.
+ * An Excel formula has at most 8192 characters.
+ */
+const MAX_EXPANSION = 16 * 8192;
 
 function findEntry(env: ScanEnv, upper: string) {
   const own = env.index.local.get(env.sheetId)?.get(upper);
@@ -426,6 +433,7 @@ function findEntry(env: ScanEnv, upper: string) {
 
 function expandEntry(entry: DefinedNameEntry, env: ScanEnv): string {
   if (env.stack.has(entry) || env.stack.size >= MAX_DEPTH) return NAME_ERROR;
+  if (env.budget.left <= 0) return NAME_ERROR;
   let body = entry.refersTo.trim();
   if (body.startsWith("=")) body = body.slice(1).trim();
   if (!body) return NAME_ERROR;
@@ -434,6 +442,7 @@ function expandEntry(entry: DefinedNameEntry, env: ScanEnv): string {
     // eslint-disable-next-line no-use-before-define
     body = offsetRelativeReferences(body, env.r ?? 0, env.c ?? 0);
   }
+  env.budget.left -= body.length;
   if (isPureReference(body)) return body;
   env.stack.add(entry);
   try {
@@ -449,7 +458,12 @@ function expandEntry(entry: DefinedNameEntry, env: ScanEnv): string {
   }
 }
 
-type Frame = { name: string | null; arg: number };
+type Frame = {
+  name: string | null;
+  arg: number;
+  /** LET variables / LAMBDA parameters this call introduced */
+  variables?: string[];
+};
 
 function scan(s: string, env: ScanEnv): string {
   let out = "";
@@ -568,8 +582,12 @@ function scan(s: string, env: ScanEnv): string {
         ((frame.name === "LET" && frame.arg % 2 === 0) ||
           frame.name === "LAMBDA")
       ) {
-        // LET variable / LAMBDA parameter: shadows names from here on
-        shadowed.add(upper);
+        // LET variable / LAMBDA parameter: shadows names up to the end of
+        // the call
+        if (!shadowed.has(upper)) {
+          shadowed.add(upper);
+          (frame.variables ??= []).push(upper);
+        }
         out += ident;
         i = end;
         continue;
@@ -600,7 +618,7 @@ function scan(s: string, env: ScanEnv): string {
     } else if (ch === "{") {
       frames.push({ name: "{", arg: 0 });
     } else if (ch === ")" || ch === "}") {
-      frames.pop();
+      frames.pop()?.variables?.forEach((name) => shadowed.delete(name));
     } else if (ch === "," || ch === ";") {
       const frame = frames[frames.length - 1];
       if (frame) frame.arg += 1;
@@ -654,14 +672,17 @@ export function expandFormulaNames(
     : `${sheetId}|${expr}`;
   const hit = index.expanded.get(key);
   if (hit != null) return hit;
-  const out = scan(expr, {
+  const budget = { left: MAX_EXPANSION };
+  let out = scan(expr, {
     ctx,
     index,
     sheetId,
     r: r ?? null,
     c: c ?? null,
     stack: new Set(),
+    budget,
   });
+  if (budget.left <= 0) out = NAME_ERROR;
   if (index.expanded.size > 20000) index.expanded.clear();
   index.expanded.set(key, out);
   return out;
@@ -1159,6 +1180,8 @@ export function createNamesFromSelection(
     return v == null ? "" : String(v);
   };
   const created: string[] = [];
+  // written together: every change of the names rebuilds their index
+  const defined = new Map<string, DefinedName>();
   const define = (
     label: string,
     a: number,
@@ -1168,17 +1191,16 @@ export function createNamesFromSelection(
   ) => {
     const name = sanitizeName(label);
     if (!name || a > c || b > d) return;
-    removeEntry(ctx, name, null);
-    const err = saveDefinedName(
-      ctx,
-      {
-        name,
-        refersTo: `=${absoluteRangeText(sheetName, a, b, c, d)}`,
-      },
-      undefined,
-      { sheetId, recalculate: false }
-    );
-    if (!err) created.push(name);
+    // an existing name is replaced
+    const err = validateDefinedName(ctx, name, null, { name, scope: null });
+    const upper = name.toUpperCase();
+    if (err || tableIndexOf(ctx).has(upper)) return;
+    defined.delete(upper);
+    defined.set(upper, {
+      name,
+      refersTo: `=${absoluteRangeText(sheetName, a, b, c, d)}`,
+    });
+    created.push(name);
   };
   const top = !!options.top && r2 > r1;
   const bottom = !!options.bottom && r2 - (top ? 1 : 0) > r1;
@@ -1200,7 +1222,19 @@ export function createNamesFromSelection(
     if (left) define(text(r, headCol), r, c1, r, c2);
     if (right) define(text(r, footCol), r, c1, r, c2);
   }
-  if (created.length > 0) recalculateWorkbook(ctx);
+  if (created.length > 0) {
+    ctx.luckysheetfile.forEach((f) => {
+      const kept = f.definedNames?.filter(
+        (d) => d.local || !defined.has(d.name.toUpperCase())
+      );
+      if (!f.definedNames || kept!.length === f.definedNames.length) return;
+      if (kept!.length > 0) f.definedNames = kept;
+      else delete f.definedNames;
+    });
+    const target = ctx.luckysheetfile[storageSheetIndex(ctx, null)];
+    target.definedNames = [...(target.definedNames ?? []), ...defined.values()];
+    recalculateWorkbook(ctx);
+  }
   return created;
 }
 
