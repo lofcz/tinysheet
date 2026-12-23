@@ -56,7 +56,10 @@ const ImgBoxs: React.FC = () => {
             style={{
               width: activeImg.width * context.zoomRatio,
               height: activeImg.height * context.zoomRatio,
-              backgroundImage: `url(${activeImg.src})`,
+              backgroundImage: `url("${activeImg.src.replace(
+                /["\\\r\n]/g,
+                encodeURIComponent
+              )}")`,
               backgroundSize: `${activeImg.width * context.zoomRatio}px ${
                 activeImg.height * context.zoomRatio
               }px`,
