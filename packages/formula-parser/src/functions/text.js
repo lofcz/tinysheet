@@ -25,6 +25,8 @@ import { createWildcardMatcher } from "../helper/wildcard";
 
 // Excel's cell text limit; longer results are #VALUE!.
 const MAX_TEXT_LENGTH = 32767;
+// Larger arrays are #NUM!, as in ./lookup-array.js.
+const MAX_CELLS = 10000000;
 
 function fail(code) {
   return new Error(code);
@@ -115,6 +117,9 @@ function lift(fn, indices) {
       return fn(...scalarArgs);
     }
 
+    if (rows * cols > MAX_CELLS) {
+      throw fail(ERROR_NUM);
+    }
     const result = [];
     for (let r = 0; r < rows; r++) {
       const row = [];
@@ -571,22 +576,34 @@ function prepareSearch(text, needles, caseInsensitive) {
  */
 function scanForward(hay, needles, limit = Infinity) {
   const matches = [];
+  let live = needles.map((needle) => ({ needle, at: -1 }));
   let from = 0;
-  while (from <= hay.length && matches.length < limit) {
+  while (matches.length < limit) {
     let best = null;
-    needles.forEach((needle) => {
-      const at = hay.indexOf(needle, from);
-      if (
-        at !== -1 &&
-        (best === null ||
-          at < best.start ||
-          (at === best.start && needle.length > best.end - best.start))
-      ) {
-        best = { start: at, end: at + needle.length };
+    let ended = false;
+    for (const item of live) {
+      if (item.at < from) {
+        item.at = from > hay.length ? -1 : hay.indexOf(item.needle, from);
+        if (item.at === -1) {
+          ended = true;
+          continue;
+        }
       }
-    });
+      const start = item.at;
+      const end = start + item.needle.length;
+      if (
+        best === null ||
+        start < best.start ||
+        (start === best.start && end > best.end)
+      ) {
+        best = { start, end };
+      }
+    }
     if (!best) {
       break;
+    }
+    if (ended) {
+      live = live.filter((item) => item.at !== -1);
     }
     matches.push(best);
     from = best.end > best.start ? best.end : best.start + 1;
@@ -597,28 +614,35 @@ function scanForward(hay, needles, limit = Infinity) {
 /** Non-overlapping delimiter matches scanning right to left. */
 function scanBackward(hay, needles, limit) {
   const matches = [];
+  let live = needles.map((needle) => ({ needle, at: Infinity }));
   let to = hay.length;
-  while (to >= 0 && matches.length < limit) {
+  while (matches.length < limit) {
     let best = null;
-    needles.forEach((needle) => {
-      if (needle.length > to) {
-        return;
+    let ended = false;
+    for (const item of live) {
+      const { length } = item.needle;
+      if (item.at + length > to) {
+        item.at = length > to ? -1 : hay.lastIndexOf(item.needle, to - length);
+        if (item.at === -1) {
+          ended = true;
+          continue;
+        }
       }
-      const at = hay.lastIndexOf(needle, to - needle.length);
-      if (at === -1) {
-        return;
-      }
-      const end = at + needle.length;
+      const start = item.at;
+      const end = start + length;
       if (
         best === null ||
         end > best.end ||
-        (end === best.end && needle.length > best.end - best.start)
+        (end === best.end && start < best.start)
       ) {
-        best = { start: at, end };
+        best = { start, end };
       }
-    });
+    }
     if (!best) {
       break;
+    }
+    if (ended) {
+      live = live.filter((item) => item.at !== -1);
     }
     matches.push(best);
     to = best.end > best.start ? best.start : best.start - 1;
@@ -818,7 +842,10 @@ export default {
         throw fail(ERROR_CALC);
       }
 
-      const width = Math.max(...rows.map((row) => row.length));
+      const width = rows.reduce((max, row) => Math.max(max, row.length), 0);
+      if (rows.length * width > MAX_CELLS) {
+        throw fail(ERROR_NUM);
+      }
       return rows.map((row) =>
         row.length < width
           ? row.concat(Array(width - row.length).fill(padWith))
@@ -1131,7 +1158,12 @@ export default {
         return text;
       }
       if (!hasInstance) {
-        return checkLength(text.split(oldText).join(newText));
+        const parts = text.split(oldText);
+        const growth = (parts.length - 1) * (newText.length - oldText.length);
+        if (text.length + growth > MAX_TEXT_LENGTH) {
+          throw fail(ERROR_VALUE);
+        }
+        return parts.join(newText);
       }
       let at = -1;
       let from = 0;
@@ -1183,10 +1215,7 @@ export default {
   ),
 
   TRIM: lift(
-    (...args) =>
-      toText(args[0])
-        .replace(/^ +| +$/g, "")
-        .replace(/ {2,}/g, " "),
+    (...args) => toText(args[0]).replace(/ {2,}/g, " ").replace(/^ | $/g, ""),
     [0]
   ),
 

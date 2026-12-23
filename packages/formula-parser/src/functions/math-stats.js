@@ -280,7 +280,7 @@ export function parseDateTimeText(text) {
 /* Coercion                                                                   */
 /* -------------------------------------------------------------------------- */
 
-const NUMBER_RE = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
+const NUMBER_RE = /^[+-]?(\d+(?:\.\d*)?|\.\d+)(e[+-]?\d+)?$/i;
 
 /**
  * Convert text to a number the way Excel's VALUE does ("1,234.5", "50%",
@@ -747,6 +747,9 @@ function numbersOf(values) {
 /* Matrices                                                                   */
 /* -------------------------------------------------------------------------- */
 
+// Larger arrays are #NUM!, as in ./lookup-array.js.
+const MAX_CELLS = 10000000;
+
 function numericMatrix(v) {
   const g = toGrid(v);
   const cols = g[0].length;
@@ -1111,6 +1114,7 @@ const FUNCTIONS = {
     const a = numericMatrix(array1);
     const b = numericMatrix(array2);
     if (a[0].length !== b.length) fail(ERROR_VALUE);
+    if (a.length * b[0].length > MAX_CELLS) fail(ERROR_NUM);
     return a.map((row) =>
       b[0].map((_, j) => row.reduce((s, x, k) => s + x * b[k][j], 0))
     );
@@ -1120,6 +1124,7 @@ const FUNCTIONS = {
   MUNIT: (dimension) => {
     const n = Math.trunc(toNumber(dimension));
     if (n < 1) fail(ERROR_VALUE);
+    if (n * n > MAX_CELLS) fail(ERROR_NUM);
     return Array.from({ length: n }, (_, i) =>
       Array.from({ length: n }, (__, j) => (i === j ? 1 : 0))
     );
