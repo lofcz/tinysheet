@@ -36,8 +36,11 @@ import {
 } from "./names";
 import { getCurrentRegion, getSheetNavInfo } from "./navigation";
 import {
+  createSheetLookup,
+  locateRangeForChange,
   offsetFormula,
   ReferenceChange,
+  rewriteFormula,
   rewriteWorkbookFormulas,
   WorkbookFormulaSite,
 } from "./refAdjust";
@@ -323,7 +326,7 @@ function unescapeColumn(text: string) {
 
 /** Escape a column name for use inside a structured reference. */
 export function escapeColumnName(name: string) {
-  return name.replace(/(['#[\]])/g, "'$1");
+  return name.replace(/(['#@[\]])/g, "'$1");
 }
 
 /** Split `a,b,c` at top-level commas (outside brackets, honouring `'`). */
@@ -842,11 +845,18 @@ function uniqueAmong(base: string, others: string[]) {
 }
 
 /** Unique, non-empty column names from the header texts. */
-function uniqueColumnNames(texts: string[]) {
-  const used: string[] = [];
+export function uniqueColumnNames(texts: string[]) {
+  const used = new Set<string>();
+  /** the number to try first for a base name used before */
+  const next = new Map<string, number>();
   return texts.map((raw, i) => {
-    const name = uniqueAmong(raw.trim() || `Column${i + 1}`, used);
-    used.push(name);
+    const base = raw.trim() || `Column${i + 1}`;
+    const upper = base.toUpperCase();
+    let name = base;
+    let n = next.get(upper) ?? 2;
+    for (; used.has(name.toUpperCase()); n += 1) name = `${base}${n}`;
+    next.set(upper, n);
+    used.add(name.toUpperCase());
     return name;
   });
 }
@@ -1804,6 +1814,11 @@ export function onTableCellEdited(
   const data = sheetById(ctx, sheetId)?.data;
   if (!data) return false;
   const cell = data[r]?.[c];
+  /** Whether `table` can grow to `span` without reaching another table. */
+  const canGrow = (table: SheetTable, span: Span) =>
+    !tables.some(
+      (t) => t.table.name !== table.name && rangesOverlap(t.table.range, span)
+    );
   for (let i = 0; i < tables.length; i += 1) {
     const ref = tables[i];
     const { table } = ref;
@@ -1877,10 +1892,15 @@ export function onTableCellEdited(
       return true;
     }
     if (!isEmptyCell(cell)) {
-      if (!table.totalRow && r === r2 + 1 && c >= c1 && c <= c2) {
-        const next = updateTableObject(ctx, ref, {
-          range: { row: [r1, r2 + 1], column: [c1, c2] },
-        });
+      const grown: Span = { row: [r1, r2 + 1], column: [c1, c2] };
+      if (
+        !table.totalRow &&
+        r === r2 + 1 &&
+        c >= c1 &&
+        c <= c2 &&
+        canGrow(table, grown)
+      ) {
+        const next = updateTableObject(ctx, ref, { range: grown });
         // calculated columns: the new row inherits their formulas
         fillCalculatedRows(ctx, ref.sheetId, next, r, r);
         // copy [@...] formulas of the row above (columns without a
@@ -1900,7 +1920,12 @@ export function onTableCellEdited(
         recalculateWorkbook(ctx);
         return true;
       }
-      if (c === c2 + 1 && r >= r1 && r <= r2) {
+      if (
+        c === c2 + 1 &&
+        r >= r1 &&
+        r <= r2 &&
+        canGrow(table, { row: [r1, r2], column: [c1, c2 + 1] })
+      ) {
         return (
           resizeTable(ctx, table.name, {
             row: [r1, r2],
@@ -2208,6 +2233,77 @@ function adjustTableState(
  *   to deleted table columns).
  */
 export function adjustTablesForChange(
+  ctx: Context,
+  change: ReferenceChange
+): (() => void) | undefined {
+  const before = getTables(ctx).filter(({ table }) =>
+    table.columns.some((col) => col.calculatedFormula || col.totalFormula)
+  );
+  const finish = adjustTableRanges(ctx, change);
+  before.forEach((ref) => adjustStoredFormulas(ctx, ref, change));
+  return finish;
+}
+
+/**
+ * The references of the formulas a table keeps for its columns (calculated
+ * column, custom total) follow a structural change like those in its cells.
+ * A calculated formula is kept as seen from the first data row, which may be
+ * deleted or preceded by a new row: it is rewritten as seen from the first
+ * row that stays.
+ */
+function adjustStoredFormulas(
+  ctx: Context,
+  before: TableRef,
+  change: ReferenceChange
+) {
+  let after: TableRef | null = null;
+  ctx.luckysheetfile.forEach((sheet) => {
+    const table = sheet.tables?.find((t) => t.name === before.table.name);
+    if (table && sheet.id) after = { sheetId: sheet.id, table };
+  });
+  if (!after) return;
+  const { sheetId, table } = after as TableRef;
+  const lookup = createSheetLookup(ctx.luckysheetfile, change);
+  const rewrite = (formula: string) =>
+    rewriteFormula(formula, change, before.sheetId, lookup, sheetId);
+  const { dataStart, dataEnd } = tableAreas(before.table);
+  const { column } = before.table.range;
+  let row = dataStart;
+  let moved: number | null = null;
+  for (; row <= dataEnd && moved == null; row += 1) {
+    const at = locateRangeForChange(
+      { row: [row, row], column },
+      change,
+      before.sheetId
+    );
+    if (at) [moved] = at.range.row;
+  }
+  const up = row - 1 - dataStart;
+  const down = tableAreas(table).dataStart - (moved ?? 0);
+  let changed = false;
+  const columns = table.columns.map((col) => {
+    const next = { ...col };
+    const { calculatedFormula, totalFormula } = col;
+    if (calculatedFormula && moved != null) {
+      next.calculatedFormula = offsetFormula(
+        rewrite(offsetFormula(calculatedFormula, up, 0)),
+        down,
+        0
+      );
+    }
+    if (totalFormula) next.totalFormula = rewrite(totalFormula);
+    if (
+      next.calculatedFormula !== calculatedFormula ||
+      next.totalFormula !== totalFormula
+    ) {
+      changed = true;
+    }
+    return next;
+  });
+  if (changed) updateTableObject(ctx, after, { columns });
+}
+
+function adjustTableRanges(
   ctx: Context,
   change: ReferenceChange
 ): (() => void) | undefined {

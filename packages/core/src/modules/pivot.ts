@@ -47,7 +47,13 @@ import { peek } from "./dependencyGraph";
 import { is_date, update as formatWithCode } from "./format";
 import { recalculateWorkbook } from "./names";
 import { changeSheet, moveSheet } from "./sheet";
-import { createTable, findTable, getTables, tableAreas } from "./tables";
+import {
+  createTable,
+  findTable,
+  getTables,
+  tableAreas,
+  uniqueColumnNames,
+} from "./tables";
 import { valueIsError } from "./validation";
 
 type Span = { row: [number, number]; column: [number, number] };
@@ -313,18 +319,14 @@ export function readPivotSource(
   }
   const lastRow = Math.min(row[1], data.length - 1);
   const header = peek(data[row[0]]) ?? [];
-  const names: string[] = [];
+  const headers: string[] = [];
   for (let c = column[0]; c <= column[1]; c += 1) {
     const text = cellText(peek(header[c])).trim();
     if (!text) return { error: "headers" };
-    // duplicates get a number, as in Excel ("Sales2")
-    const taken = new Set(names.map((x) => x.toUpperCase()));
-    let name = text;
-    for (let n = 2; taken.has(name.toUpperCase()); n += 1) {
-      name = `${text}${n}`;
-    }
-    names.push(name);
+    headers.push(text);
   }
+  // duplicates get a number, as in Excel ("Sales2")
+  const names = uniqueColumnNames(headers);
   const records: (Cell | null)[][] = [];
   for (let r = row[0] + 1; r <= lastRow; r += 1) {
     const src = peek(data[r]) ?? [];
