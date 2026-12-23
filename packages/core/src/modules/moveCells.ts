@@ -411,6 +411,7 @@ export function moveCellRange(
   dropKeyed(dstFile.hyperlink);
   dstCfg.borderInfo = stripBorders(dstCfg.borderInfo, dest);
 
+  const movedBorders: any[] = [];
   for (let i = 0; i < h; i += 1) {
     for (let j = 0; j < w; j += 1) {
       const cell = cells[i][j];
@@ -420,15 +421,17 @@ export function moveCellRange(
       const r = dest.row[0] + i;
       const c = dest.column[0] + j;
       dstData[r][c] = cell;
-      const entries = borderEntriesForCell(
-        borders[`${range.row[0] + i}_${range.column[0] + j}`],
-        r,
-        c
+      movedBorders.push(
+        ...borderEntriesForCell(
+          borders[`${range.row[0] + i}_${range.column[0] + j}`],
+          r,
+          c
+        )
       );
-      if (entries.length > 0) {
-        dstCfg.borderInfo = [...(dstCfg.borderInfo || []), ...entries];
-      }
     }
+  }
+  if (movedBorders.length > 0) {
+    dstCfg.borderInfo = [...(dstCfg.borderInfo || []), ...movedBorders];
   }
   if (srcMerges.length > 0) {
     if (!dstCfg.merge) dstCfg.merge = {};

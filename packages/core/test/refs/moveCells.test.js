@@ -33,3 +33,24 @@ describe("a moved formula keeps being recalculated", () => {
     expect(ctx.luckysheetfile[0].calcChain).toEqual([]);
   });
 });
+
+test("a block of bordered cells is moved in linear time", () => {
+  const ctx = makeContext({ rows: 600, cols: 200 });
+  const [sheet] = ctx.luckysheetfile;
+  sheet.config = {
+    borderInfo: [
+      {
+        rangeType: "range",
+        borderType: "border-all",
+        color: "#000",
+        style: "1",
+        range: [{ row: [0, 299], column: [0, 199] }],
+      },
+    ],
+  };
+  ctx.config = sheet.config;
+  const start = Date.now();
+  move(ctx, [0, 299], [0, 199], 300, 0);
+  expect(Date.now() - start).toBeLessThan(10000);
+  expect(sheet.config.borderInfo).toHaveLength(60000);
+});
