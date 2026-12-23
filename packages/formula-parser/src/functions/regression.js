@@ -3,10 +3,11 @@
 // FORECAST.ETS.STAT.
 // See ./index.js for the calling convention.
 //
-// LINEST/LOGEST/TREND/GROWTH use ordinary least squares on centred data
-// (Gauss-Jordan with pivot detection). As in Excel, a variable that is
-// collinear with the previous ones is dropped: its coefficient and standard
-// error are 0 and it does not count towards the degrees of freedom.
+// LINEST/LOGEST/TREND/GROWTH use ordinary least squares: a QR decomposition
+// of the centred data that takes the longest remaining variable first. As in
+// Excel, a variable that is collinear with the ones taken before it is
+// dropped: its coefficient and standard error are 0 and it does not count
+// towards the degrees of freedom.
 //
 // FORECAST.ETS* implement additive Holt-Winters (level, trend, season: the
 // "AAA" exponential smoothing model Excel documents) with the smoothing
@@ -46,14 +47,7 @@ function numericGrid(v) {
     row.map((x) => {
       if (isErrorValue(x)) throw toError(x);
       if (x instanceof Date) return dateToSerial(x);
-      if (typeof x === "boolean") return x ? 1 : 0;
-      if (typeof x !== "number") {
-        if (typeof x === "string") {
-          const n = Number(x);
-          if (x.trim() !== "" && Number.isFinite(n)) return n;
-        }
-        fail(ERROR_VALUE);
-      }
+      if (typeof x !== "number") fail(ERROR_VALUE);
       return x;
     })
   );
@@ -118,6 +112,21 @@ function design(knownY, knownX) {
   return fail(ERROR_REF);
 }
 
+// A variable is collinear when the squared length left of it is at most this
+// share of its own squared length. LINEST in Excel 16 drops a predictor whose
+// share is 4.52E-13 and keeps one with 4.57E-13.
+const COLLINEAR = 2 ** -41;
+
+function dot(u, v) {
+  let sum = 0;
+  for (let i = 0; i < u.length; i++) sum += u[i] * v[i];
+  return sum;
+}
+
+function subtract(u, factor, v) {
+  for (let i = 0; i < u.length; i++) u[i] -= factor * v[i];
+}
+
 /**
  * Least squares fit of y on the columns of X.
  * Returns coefficients m (k), intercept b, standard errors and statistics.
@@ -125,104 +134,102 @@ function design(knownY, knownX) {
 function leastSquares(y, X, useConst) {
   const n = y.length;
   const k = X[0].length;
-  const meanX = new Array(k).fill(0);
-  let meanY = 0;
-  if (useConst) {
-    for (let i = 0; i < n; i++) {
-      meanY += y[i];
-      for (let j = 0; j < k; j++) meanX[j] += X[i][j];
-    }
-    meanY /= n;
-    for (let j = 0; j < k; j++) meanX[j] /= n;
-  }
-  // Normal equations on centred data: A = Xc'Xc, v = Xc'yc.
-  const A = [];
-  const v = new Array(k).fill(0);
-  for (let a = 0; a < k; a++) A.push(new Array(k).fill(0));
-  for (let i = 0; i < n; i++) {
-    const yi = y[i] - meanY;
-    for (let a = 0; a < k; a++) {
-      const xa = X[i][a] - meanX[a];
-      v[a] += xa * yi;
-      for (let b = a; b < k; b++) A[a][b] += xa * (X[i][b] - meanX[b]);
-    }
-  }
-  for (let a = 0; a < k; a++) for (let b = 0; b < a; b++) A[a][b] = A[b][a];
+  const average = (values) => values.reduce((a, v) => a + v, 0) / n;
+  const columns = [];
+  for (let j = 0; j < k; j++) columns.push(X.map((row) => row[j]));
+  const meanX = columns.map((col) => (useConst ? average(col) : 0));
+  const meanY = useConst ? average(y) : 0;
+  // What is left of each variable and of y after projecting out the basis.
+  const rest = columns.map((col, j) => col.map((x) => x - meanX[j]));
+  const residual = y.map((v) => v - meanY);
+  const sstot = dot(residual, residual);
 
-  // Gauss-Jordan inverse restricted to the non-collinear variables.
-  const inv = [];
-  for (let a = 0; a < k; a++) {
-    inv.push(new Array(k).fill(0));
-    inv[a][a] = 1;
+  const own = rest.map((col) => dot(col, col));
+  const order = []; // variables in the order they enter the basis
+  const R = []; // R[p][j]: component of variable j along basis vector p
+  const effects = [];
+  const pending = new Set(columns.keys());
+  while (pending.size && order.length < n) {
+    let pivot = -1;
+    let longest = -1;
+    pending.forEach((j) => {
+      const length = dot(rest[j], rest[j]);
+      if (length > longest) {
+        longest = length;
+        pivot = j;
+      }
+    });
+    pending.delete(pivot);
+    if (!(longest > COLLINEAR * own[pivot])) continue;
+    const row = new Array(k).fill(0);
+    row[pivot] = Math.sqrt(longest);
+    const q = rest[pivot].map((x) => x / row[pivot]);
+    // Projecting twice keeps the basis orthogonal to working precision.
+    for (let pass = 0; pass < 2; pass++) {
+      pending.forEach((j) => {
+        const component = dot(q, rest[j]);
+        row[j] += component;
+        subtract(rest[j], component, q);
+      });
+    }
+    let effect = 0;
+    for (let pass = 0; pass < 2; pass++) {
+      const component = dot(q, residual);
+      effect += component;
+      subtract(residual, component, q);
+    }
+    order.push(pivot);
+    R.push(row);
+    effects.push(effect);
   }
-  const M = A.map((row) => row.slice());
-  const active = new Array(k).fill(true);
-  for (let p = 0; p < k; p++) {
-    const pivot = M[p][p];
-    // A pivot that vanished relative to the variable's own sum of squares
-    // means the variable is a combination of the previous ones.
-    if (!(Math.abs(pivot) > 1e-10 * Math.abs(A[p][p])) || pivot === 0) {
-      active[p] = false;
-      for (let j = 0; j < k; j++) {
-        M[p][j] = 0;
-        M[j][p] = 0;
-        inv[p][j] = 0;
-        inv[j][p] = 0;
-      }
-      continue;
-    }
-    for (let j = 0; j < k; j++) {
-      M[p][j] /= pivot;
-      inv[p][j] /= pivot;
-    }
-    for (let r = 0; r < k; r++) {
-      if (r === p) continue;
-      const f = M[r][p];
-      if (f === 0) continue;
-      for (let j = 0; j < k; j++) {
-        M[r][j] -= f * M[p][j];
-        inv[r][j] -= f * inv[p][j];
-      }
+
+  // Inverse of the triangle R restricted to the variables in the basis.
+  const kEff = order.length;
+  const inverse = order.map(() => new Array(kEff).fill(0));
+  for (let c = 0; c < kEff; c++) {
+    for (let r = c; r >= 0; r--) {
+      let sum = r === c ? 1 : 0;
+      for (let i = r + 1; i <= c; i++) sum -= R[r][order[i]] * inverse[i][c];
+      inverse[r][c] = sum / R[r][order[r]];
     }
   }
   const m = new Array(k).fill(0);
-  for (let a = 0; a < k; a++) {
-    if (!active[a]) continue;
-    for (let b = 0; b < k; b++) if (active[b]) m[a] += inv[a][b] * v[b];
-  }
-  let b0 = 0;
-  if (useConst) {
-    b0 = meanY;
-    for (let j = 0; j < k; j++) b0 -= m[j] * meanX[j];
-  }
-  let ssresid = 0;
-  let sstot = 0;
-  for (let i = 0; i < n; i++) {
-    let fit = b0;
-    for (let j = 0; j < k; j++) fit += m[j] * X[i][j];
-    ssresid += (y[i] - fit) ** 2;
-    sstot += useConst ? (y[i] - meanY) ** 2 : y[i] ** 2;
-  }
-  const kEff = active.filter(Boolean).length;
+  order.forEach((j, r) => {
+    m[j] = dot(inverse[r], effects);
+  });
+  let b = meanY;
+  for (let j = 0; j < k; j++) b -= m[j] * meanX[j];
+
   const df = n - kEff - (useConst ? 1 : 0);
-  const ssreg = sstot - ssresid;
-  const sigma2 = df > 0 ? ssresid / df : NaN;
-  const se = m.map((_, a) => (active[a] ? Math.sqrt(sigma2 * inv[a][a]) : 0));
+  const left = df > 0 ? dot(residual, residual) : 0;
+  // What rounding leaves of an exact fit is not a residual.
+  const ssresid = left > n * 1e-30 * dot(y, y) ? left : 0;
+  const ssreg = dot(effects, effects);
+  const sigma2 = df > 0 ? ssresid / df : 0;
+  const se = new Array(k).fill(0);
+  order.forEach((j, r) => {
+    se[j] = Math.sqrt(sigma2 * dot(inverse[r], inverse[r]));
+  });
   let seB = NaN;
   if (useConst) {
-    let q = 0;
-    for (let a = 0; a < k; a++)
-      for (let b = 0; b < k; b++) q += meanX[a] * inv[a][b] * meanX[b];
-    seB = Math.sqrt(sigma2 * (1 / n + q));
+    let spread = 0;
+    for (let c = 0; c < kEff; c++) {
+      let along = 0;
+      order.forEach((j, r) => {
+        along += meanX[j] * inverse[r][c];
+      });
+      spread += along * along;
+    }
+    seB = Math.sqrt(sigma2 * (1 / n + spread));
   }
   return {
     m,
-    b: b0,
+    b,
     se,
     seB,
-    r2: sstot === 0 ? NaN : ssreg / sstot,
+    r2: sstot === 0 ? 1 : ssreg / sstot,
     sey: Math.sqrt(sigma2),
-    F: kEff > 0 && df > 0 ? ssreg / kEff / (ssresid / df) : NaN,
+    F: ssresid > 0 && kEff > 0 ? ssreg / kEff / sigma2 : NaN,
     df,
     ssreg,
     ssresid,
@@ -259,7 +266,7 @@ function regressionTable(fit, useConst, stats, transform) {
 }
 
 function flag(value, def) {
-  return isOmitted(value) ? def : toBoolean(value);
+  return value === undefined ? def : toBoolean(value);
 }
 
 function logValues(y) {
@@ -335,8 +342,11 @@ function predict(knownY, knownX, newX, constArg, log) {
 /* FREQUENCY                                                                  */
 /* -------------------------------------------------------------------------- */
 
-function numbersOnly(v) {
-  if (isErrorValue(v)) throw toError(v);
+function numbersOnly(v, ignoreErrors) {
+  if (isErrorValue(v)) {
+    if (ignoreErrors) return [];
+    throw toError(v);
+  }
   if (!Array.isArray(v)) {
     if (typeof v === "number") return [v];
     if (typeof v === "boolean" || v === null || v === undefined) return [];
@@ -349,7 +359,7 @@ function numbersOnly(v) {
   const out = [];
   toGrid(v).forEach((row) =>
     row.forEach((x) => {
-      if (isErrorValue(x)) throw toError(x);
+      if (isErrorValue(x) && !ignoreErrors) throw toError(x);
       if (typeof x === "number") out.push(x);
       else if (x instanceof Date) out.push(dateToSerial(x));
     })
@@ -360,8 +370,10 @@ function numbersOnly(v) {
 function FREQUENCY(data, bins) {
   if (bins === undefined) fail(ERROR_VALUE);
   const values = numbersOnly(data);
-  const edges = numbersOnly(bins);
-  if (!edges.length) return [[values.length]];
+  // An error among the bins is no bin; without bins Excel still returns the
+  // two counts of a single one.
+  const edges = numbersOnly(bins, true);
+  if (!edges.length) return [[0], [values.length]];
   const sorted = edges
     .map((edge, index) => ({ edge, index }))
     .sort((a, b) => a.edge - b.edge || a.index - b.index);
@@ -388,13 +400,13 @@ const AGGREGATORS = {
   1: (xs) => xs.reduce((a, b) => a + b, 0) / xs.length,
   2: (xs) => xs.length,
   3: (xs) => xs.length,
-  4: (xs) => Math.max(...xs),
+  4: (xs) => xs.reduce((a, b) => Math.max(a, b)),
   5: (xs) => {
     const s = xs.slice().sort((a, b) => a - b);
     const h = s.length >> 1;
     return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2;
   },
-  6: (xs) => Math.min(...xs),
+  6: (xs) => xs.reduce((a, b) => Math.min(a, b)),
   7: (xs) => xs.reduce((a, b) => a + b, 0),
 };
 
@@ -405,7 +417,7 @@ const AGGREGATORS = {
 function prepareSeries(values, timeline, completion, aggregation) {
   const vs = flat(toGrid(values));
   const ts = flat(toGrid(timeline));
-  if (vs.length !== ts.length) fail(ERROR_VALUE);
+  if (vs.length !== ts.length) fail(ERROR_NOT_AVAILABLE);
   if (vs.length < 3) fail(ERROR_NUM);
   const complete = isOmitted(completion) ? 1 : Math.trunc(toNumber(completion));
   if (complete !== 0 && complete !== 1) fail(ERROR_NUM);
@@ -437,6 +449,9 @@ function prepareSeries(values, timeline, completion, aggregation) {
     if (Math.abs(q - Math.round(q)) > 1e-9) fail(ERROR_NUM);
   }
   const length = Math.round((times[times.length - 1] - times[0]) / step) + 1;
+  // "FORECAST.ETS supports up to 30% missing data"; beyond that the timeline
+  // has no constant step.
+  if (times.length < 0.7 * length) fail(ERROR_NUM);
   const series = new Array(length).fill(null);
   times.forEach((t) => {
     const xs = byTime.get(t);

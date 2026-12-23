@@ -82,10 +82,66 @@ describe(".parse() regression functions", () => {
 
     it("drops collinear variables", () => {
       const result = value("LINEST({3;5;7;10},{1,2;2,4;3,6;4.5,9},TRUE,TRUE)");
-      // The second column is 2x the first: coefficient 0, se 0.
-      expect(result[0][0]).toBe(0);
-      expect(result[1][0]).toBe(0);
+      // The second column is 2x the first: Excel keeps the longer one.
+      expect(result[0][1]).toBe(0);
+      expect(result[1][1]).toBe(0);
       expect(result[3][1]).toBe(2);
+      expectClose(value("LINEST({1;2;3;5},{1,2;2,4;3,6;4,8})"), [
+        [0.65, 0, -0.5],
+      ]);
+      // Excel 16 drops a predictor 1.68E-6 off and keeps one 1.69E-6 off.
+      const near = (d) =>
+        value(`LINEST({1;2;3;5},{1,1;2,${2 + d};3,3;4,${4 + d}})`)[0][1];
+      expect(near(1.68e-6)).toBe(0);
+      expect(near(1.69e-6)).not.toBe(0);
+    });
+
+    it("keeps the digits of nearly collinear data (NIST Longley)", () => {
+      const rows = [
+        "83,234289,2356,1590,107608,1947",
+        "88.5,259426,2325,1456,108632,1948",
+        "88.2,258054,3682,1616,109773,1949",
+        "89.5,284599,3351,1650,110929,1950",
+        "96.2,328975,2099,3099,112075,1951",
+        "98.1,346999,1932,3594,113270,1952",
+        "99,365385,1870,3547,115094,1953",
+        "100,363112,3578,3350,116219,1954",
+        "101.2,397469,2904,3048,117388,1955",
+        "104.6,419180,2822,2857,118734,1956",
+        "108.4,442769,2936,2798,120445,1957",
+        "110.8,444546,4681,2637,121950,1958",
+        "112.6,482704,3813,2552,123366,1959",
+        "114.2,502601,3931,2514,125368,1960",
+        "115.7,518173,4806,2572,127852,1961",
+        "116.9,554894,4007,2827,130081,1962",
+      ];
+      const y =
+        "60323;61122;60171;61187;63221;63639;64989;63761;66019;67857;68169;66513;68655;69564;69331;70551";
+      const fit = value(`LINEST({${y}},{${rows.join(";")}},TRUE,TRUE)`);
+      const certified = [
+        1829.15146461355, -0.0511041056535807, -1.03322686717359,
+        -2.02022980381683, -0.035819179292591, 15.0618722713733,
+        -3482258.63459582,
+      ];
+      certified.forEach((x, i) =>
+        expect(Math.abs(fit[0][i] / x - 1)).toBeLessThan(1e-10)
+      );
+      expect(Math.abs(fit[1][0] / 455.478499142212 - 1)).toBeLessThan(1e-10);
+    });
+
+    it("reports a fit without residuals like Excel", () => {
+      const stats = value("LINEST({1,2},{1,2},TRUE,TRUE)");
+      expectClose(stats, [
+        [1, 0],
+        [0, 0],
+        [1, 0],
+        ["#NUM!", 0],
+        [0.5, 0],
+      ]);
+      expect(value("LINEST({2,4,6},,TRUE,TRUE)")[3][0]).toBe("#NUM!");
+      expect(value("LINEST({5,5,5},,TRUE,TRUE)")[2][0]).toBe(1);
+      expect(value("LINEST({1,TRUE,3})")).toBe("#VALUE!");
+      expect(value('LINEST({1,"2",3})')).toBe("#VALUE!");
     });
 
     it("row-oriented data and errors", () => {
@@ -174,7 +230,8 @@ describe(".parse() regression functions", () => {
     it("handles unsorted bins, text and empty bins", () => {
       expect(value("FREQUENCY({1,2,3,4,5},{4,2})")).toEqual([[2], [2], [1]]);
       expect(value('FREQUENCY({1,"a",3,TRUE},{2})')).toEqual([[1], [1]]);
-      expect(value('FREQUENCY({1,2,3},{"x"})')).toEqual([[3]]);
+      expect(value('FREQUENCY({1,2,3},{"x"})')).toEqual([[0], [3]]);
+      expect(value("FREQUENCY({1,5,7},{1,#DIV/0!})")).toEqual([[1], [2]]);
       expect(value("FREQUENCY({1,2,2,3},{2,2})")).toEqual([[3], [0], [1]]);
     });
   });
@@ -213,9 +270,18 @@ describe(".parse() regression functions", () => {
 
     it("validates the timeline and target", () => {
       expect(value("FORECAST.ETS(2,{1;2;3;4},{1;2;3;4})")).toBe("#NUM!");
-      expect(value("FORECAST.ETS(9,{1;2;3;4},{1;2;3})")).toBe("#VALUE!");
+      expect(value("FORECAST.ETS(9,{1;2;3;4},{1;2;3})")).toBe("#N/A");
       expect(value("FORECAST.ETS(9,{1;2;3;4},{1;2;3.3;4})")).toBe("#NUM!");
       expect(value("FORECAST.ETS.STAT({1;2;3;4},{1;2;3;4},9)")).toBe("#NUM!");
+    });
+
+    it("rejects a timeline that is mostly gaps at once", () => {
+      const started = Date.now();
+      expect(value("FORECAST.ETS(100001,{1;2;3},{1;2;100000})")).toBe("#NUM!");
+      expect(value("FORECAST.ETS(100001,{1;2;3},{1;2;4000000000})")).toBe(
+        "#NUM!"
+      );
+      expect(Date.now() - started).toBeLessThan(5000);
     });
 
     it("fills gaps and aggregates duplicates", () => {
