@@ -73,31 +73,63 @@ function rSquared(ys: number[], fitted: number[]) {
   return 1 - ssRes / ssTot;
 }
 
-/** Least-squares polynomial of `order` (1 = linear); intercept optional. */
+type PolynomialFit = {
+  /** Coefficients of x⁰, x¹, … (for the equation). */
+  coef: number[];
+  predict: (x: number) => number;
+};
+
+/**
+ * Least-squares polynomial of `order` (1 = linear); intercept optional.
+ * Fitted over x moved and scaled to -1…1: powers of the x values themselves
+ * (dates are near 45 000) leave the equations no digits to be solved with.
+ */
 function polyFit(
   xs: number[],
   ys: number[],
   order: number,
   intercept?: number
-) {
+): PolynomialFit | null {
   const fixed = intercept != null && Number.isFinite(intercept);
+  // a given value at x = 0 needs the origin to stay there
+  const shift = fixed ? 0 : xs.reduce((s, x) => s + x / xs.length, 0);
+  const scale = xs.reduce((m, x) => Math.max(m, Math.abs(x - shift)), 0);
+  if (!(scale > 0) || !Number.isFinite(scale)) return null;
+  const ts = xs.map((x) => (x - shift) / scale);
   const powers: number[] = [];
   for (let p = fixed ? 1 : 0; p <= order; p += 1) powers.push(p);
   const target = fixed ? ys.map((y) => y - intercept!) : ys;
   const a = powers.map((pi) =>
-    powers.map((pj) => xs.reduce((s, x) => s + x ** (pi + pj), 0))
+    powers.map((pj) => ts.reduce((s, t) => s + t ** (pi + pj), 0))
   );
   const b = powers.map((pi) =>
-    xs.reduce((s, x, k) => s + x ** pi * target[k], 0)
+    ts.reduce((s, t, k) => s + t ** pi * target[k], 0)
   );
   const solved = solveLinearSystem(a, b);
   if (!solved) return null;
-  const coef: number[] = new Array(order + 1).fill(0);
-  if (fixed) coef[0] = intercept!;
+  const scaled: number[] = new Array(order + 1).fill(0);
+  if (fixed) scaled[0] = intercept!;
   powers.forEach((p, i) => {
-    coef[p] = solved[i];
+    scaled[p] = solved[i];
   });
-  return coef;
+  // the same polynomial in powers of x
+  let coef = [0];
+  for (let p = order; p >= 0; p -= 1) {
+    const next: number[] = new Array(coef.length + 1).fill(0);
+    coef.forEach((c, i) => {
+      next[i + 1] += c / scale;
+      next[i] -= (c * shift) / scale;
+    });
+    next[0] += scaled[p];
+    coef = next;
+  }
+  return {
+    coef: coef.slice(0, order + 1),
+    predict: (x) => {
+      const t = (x - shift) / scale;
+      return scaled.reduceRight((sum, c) => sum * t + c, 0);
+    },
+  };
 }
 
 function polyText(coef: number[], variable = "x") {
@@ -160,9 +192,9 @@ export function fitTrendline(
         ? 1
         : Math.min(6, Math.max(2, Math.round(trend.order ?? 2)));
     if (xs.length <= (trend.intercept != null ? order - 1 : order)) return null;
-    const coef = polyFit(xs, ys, order, trend.intercept);
-    if (!coef) return null;
-    const predict = (x: number) => coef.reduce((s, c, p) => s + c * x ** p, 0);
+    const fit = polyFit(xs, ys, order, trend.intercept);
+    if (!fit) return null;
+    const { coef, predict } = fit;
     return {
       predict,
       rSquared: rSquared(
@@ -176,19 +208,19 @@ export function fitTrendline(
   if (type === "exponential") {
     if (ys.some((y) => y <= 0)) return null;
     const ly = ys.map((y) => Math.log(y));
-    let coef: number[] | null;
-    if (trend.intercept != null && trend.intercept > 0) {
-      coef = polyFit(xs, ly, 1, Math.log(trend.intercept));
-    } else coef = polyFit(xs, ly, 1);
-    if (!coef) return null;
-    const c = Math.exp(coef[0]);
-    const b = coef[1];
+    const fit =
+      trend.intercept != null && trend.intercept > 0
+        ? polyFit(xs, ly, 1, Math.log(trend.intercept))
+        : polyFit(xs, ly, 1);
+    if (!fit) return null;
+    const c = Math.exp(fit.coef[0]);
+    const b = fit.coef[1];
     return {
-      predict: (x) => c * Math.exp(b * x),
+      predict: (x) => Math.exp(fit.predict(x)),
       // Excel reports R² of the linearised fit.
       rSquared: rSquared(
         ly,
-        xs.map((x) => coef![0] + b * x)
+        xs.map((x) => fit.predict(x))
       ),
       equation: `y = ${formatCoefficient(c)}e^${formatCoefficient(b)}x`,
     };
@@ -197,15 +229,15 @@ export function fitTrendline(
   if (type === "logarithmic") {
     if (xs.some((x) => x <= 0)) return null;
     const lx = xs.map((x) => Math.log(x));
-    const coef = polyFit(lx, ys, 1);
-    if (!coef) return null;
-    const [a, b] = coef;
+    const fit = polyFit(lx, ys, 1);
+    if (!fit) return null;
+    const [a, b] = fit.coef;
     const sign = a < 0 ? "-" : "+";
     return {
-      predict: (x) => (x > 0 ? a + b * Math.log(x) : NaN),
+      predict: (x) => (x > 0 ? fit.predict(Math.log(x)) : NaN),
       rSquared: rSquared(
         ys,
-        lx.map((x) => a + b * x)
+        lx.map((x) => fit.predict(x))
       ),
       equation: `y = ${formatCoefficient(b)}ln(x) ${sign} ${formatCoefficient(
         Math.abs(a)
@@ -217,15 +249,15 @@ export function fitTrendline(
   if (xs.some((x) => x <= 0) || ys.some((y) => y <= 0)) return null;
   const lx = xs.map((x) => Math.log(x));
   const ly = ys.map((y) => Math.log(y));
-  const coef = polyFit(lx, ly, 1);
-  if (!coef) return null;
-  const c = Math.exp(coef[0]);
-  const b = coef[1];
+  const fit = polyFit(lx, ly, 1);
+  if (!fit) return null;
+  const c = Math.exp(fit.coef[0]);
+  const b = fit.coef[1];
   return {
-    predict: (x) => (x > 0 ? c * x ** b : NaN),
+    predict: (x) => (x > 0 ? Math.exp(fit.predict(Math.log(x))) : NaN),
     rSquared: rSquared(
       ly,
-      lx.map((x) => coef[0] + b * x)
+      lx.map((x) => fit.predict(x))
     ),
     equation: `y = ${formatCoefficient(c)}x^${formatCoefficient(b)}`,
   };
