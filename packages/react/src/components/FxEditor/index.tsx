@@ -2,15 +2,14 @@ import {
   locale,
   getFlowdata,
   cancelNormalSelected,
-  getCellValue,
   getInlineStringNoStyle,
   isInlineStringCell,
-  escapeScriptTag,
   moveHighlightCell,
   handleFormulaInput,
   valueShowEs,
   isShowHidenCR,
-  escapeHTMLTag,
+  escapeHtml,
+  functionHTMLGenerate,
   isAllowEdit,
   getSpilledCellFormula,
   getFunctionListMap,
@@ -109,7 +108,7 @@ const FxEditor: React.FC = () => {
       return;
     }
     const d = getFlowdata(context);
-    let value = "";
+    let value: unknown = "";
     if (objectSelected(context)) {
       // a selected chart or shape: Excel's formula bar shows no cell
       refs.fxInput.current!.innerHTML = "";
@@ -131,12 +130,16 @@ const FxEditor: React.FC = () => {
         if (isInlineStringCell(cell)) {
           value = getInlineStringNoStyle(r, c, d);
         } else if (cell.f) {
-          value = getCellValue(r, c, d, "f");
+          value = cell.f;
         } else {
           value = valueShowEs(r, c, d);
         }
       }
-      refs.fxInput.current!.innerHTML = escapeHTMLTag(escapeScriptTag(value));
+      const isFormula =
+        !spilled && !!cell?.f && value === cell.f && cell.f.startsWith("=");
+      refs.fxInput.current!.innerHTML = isFormula
+        ? functionHTMLGenerate(cell.f!)
+        : escapeHtml(value);
     } else {
       refs.fxInput.current!.innerHTML = "";
       setSpilledFormula(null);

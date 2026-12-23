@@ -8,11 +8,10 @@ import {
   getFlowdata,
   handleFormulaInput,
   moveHighlightCell,
-  escapeScriptTag,
   valueShowEs,
   createRangeHightlight,
   isShowHidenCR,
-  escapeHTMLTag,
+  escapeHtml,
   isAllowEdit,
   getEditorArrowAction,
   returnToEditSheet,
@@ -123,25 +122,23 @@ const InputBox: React.FC = () => {
       }
       const flowdata = getFlowdata(context);
       const cell = flowdata?.[row_index]?.[col_index];
-      let value = "";
+      let html = "";
       if (cell && !refs.globalCache.overwriteCell) {
         if (isInlineStringCell(cell)) {
-          value = getInlineStringHTML(row_index, col_index, flowdata);
+          html = getInlineStringHTML(row_index, col_index, flowdata);
         } else if (cell.f) {
-          value = getCellValue(row_index, col_index, flowdata, "f");
+          html = cell.f.startsWith("=")
+            ? getCellValue(row_index, col_index, flowdata, "f")
+            : escapeHtml(cell.f);
           setContext((ctx) => {
-            createRangeHightlight(ctx, value);
+            createRangeHightlight(ctx, html);
           });
         } else {
-          value = valueShowEs(row_index, col_index, flowdata);
-          if (Number(cell.qp) === 1) {
-            value = value ? `${value}` : value;
-          }
+          html = escapeHtml(valueShowEs(row_index, col_index, flowdata));
         }
       }
       refs.globalCache.overwriteCell = false;
-      if (!refs.globalCache.ignoreWriteCell)
-        inputRef.current!.innerHTML = escapeHTMLTag(escapeScriptTag(value));
+      if (!refs.globalCache.ignoreWriteCell) inputRef.current!.innerHTML = html;
       refs.globalCache.ignoreWriteCell = false;
       if (!refs.globalCache.doNotFocus) {
         setTimeout(() => {

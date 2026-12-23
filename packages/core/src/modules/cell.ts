@@ -8,7 +8,12 @@ import {
   Selection,
   SingleRange,
 } from "../types";
-import { getSheetIndex, indexToColumnChar, rgbToHex } from "../utils";
+import {
+  escapeHtml,
+  getSheetIndex,
+  indexToColumnChar,
+  rgbToHex,
+} from "../utils";
 import { checkCF, getComputeMap } from "./ConditionFormat";
 import { checkDataVerificationInput } from "./dataVerification";
 import { checkEditGuards } from "./extensions";
@@ -1299,7 +1304,9 @@ export function getInlineStringHTML(r: number, c: number, data: CellMatrix) {
         const styleStr = _.map(style, (v, key) => {
           return `${_.kebabCase(key)}:${_.isNumber(v) ? `${v}px` : v};`;
         }).join("");
-        value += `<span class="luckysheet-input-span" index='${i}' style='${styleStr}'>${strObj.v}</span>`;
+        value += `<span class="luckysheet-input-span" index='${i}' style='${escapeHtml(
+          styleStr
+        )}'>${escapeHtml(strObj.v)}</span>`;
       }
     }
     return value;

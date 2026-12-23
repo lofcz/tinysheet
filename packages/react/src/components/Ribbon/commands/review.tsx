@@ -17,6 +17,7 @@ import {
   isWorkbookStructureProtected,
   listThreadedComments,
   newComment,
+  notePlainText,
   selectRangesOnSheet,
   showHideAllComments,
   showHideComment,
@@ -221,11 +222,7 @@ function goToNote(h: RibbonCommandHelpers, dir: 1 | -1) {
 
 /** Note text without the editor's markup. */
 function plainNote(value: unknown) {
-  const html = String(value ?? "");
-  if (typeof document === "undefined") return html;
-  const div = document.createElement("div");
-  div.innerHTML = html.replace(/<br\s*\/?>/gi, "\n");
-  return (div.textContent ?? "").trim();
+  return notePlainText(value).trim();
 }
 
 export const NotesCommand: React.FC<RibbonCommandProps> = ({ size }) => {

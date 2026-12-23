@@ -4,6 +4,7 @@ import {
   forEachChangedRow,
   sourceCommentRows,
   getFlowdata,
+  notePlainText,
   onCommentBoxMoveStart,
   onCommentBoxResizeStart,
   setEditingComment,
@@ -210,7 +211,7 @@ const NotationBoxes: React.FC = () => {
                   onDoubleClick={(e) => {
                     e.stopPropagation();
                   }}
-                  initialContent={value}
+                  initialContent={notePlainText(value)}
                 />
               </div>
             </div>

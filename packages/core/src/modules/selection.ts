@@ -20,12 +20,7 @@ import { cellFocus } from "./dataVerification";
 import { checkEditGuards } from "./extensions";
 import { checkboxClearMode, clearCheckboxCell } from "./checkbox";
 import { delFunctionGroup } from "./formula";
-import {
-  escapeHTMLTag,
-  getSheetIndex,
-  isAllowEdit,
-  replaceHtml,
-} from "../utils";
+import { escapeHtml, getSheetIndex, isAllowEdit, replaceHtml } from "../utils";
 import { hasPartMC } from "./validation";
 import { getViewportFrozenCells } from "./freeze";
 import { is_date, update } from "./format";
@@ -1881,7 +1876,7 @@ export function rangeValueToHtml(
           }
         }
 
-        column = replaceHtml(column, { style, span });
+        column = replaceHtml(column, { style: escapeHtml(style), span });
 
         if (_.isNil(c_value)) {
           c_value = getCellValue(r, c, d);
@@ -1909,7 +1904,7 @@ export function rangeValueToHtml(
           c_value = "";
         }
 
-        column += escapeHTMLTag(c_value);
+        column += escapeHtml(c_value);
       } else {
         let style = "";
 
@@ -1967,7 +1962,7 @@ export function rangeValueToHtml(
           }
         }
 
-        column = replaceHtml(column, { style, span: "" });
+        column = replaceHtml(column, { style: escapeHtml(style), span: "" });
         column += "";
       }
 

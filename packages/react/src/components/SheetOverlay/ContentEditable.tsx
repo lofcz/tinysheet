@@ -5,6 +5,7 @@ type ContentEditableProps = Omit<
   React.HTMLAttributes<HTMLDivElement>,
   "onChange"
 > & {
+  /** plain text */
   initialContent?: string;
   innerRef?: (e: HTMLDivElement | null) => void;
   onChange?: (html: string, isBlur?: boolean) => void;
@@ -26,8 +27,8 @@ const ContentEditable: React.FC<ContentEditableProps> = ({ ...props }) => {
 
   // UNSAFE_componentWillUpdate
   useEffect(() => {
-    if (initialContent && root.current != null) {
-      root.current.innerHTML = initialContent;
+    if (initialContent != null && root.current != null) {
+      root.current.textContent = initialContent;
     }
   }, [initialContent]);
 

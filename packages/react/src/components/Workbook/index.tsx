@@ -745,24 +745,28 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
             // for IE
             clipboardData = window.clipboardData;
           }
-          const txtdata =
-            clipboardData!.getData("text/html") ||
-            clipboardData!.getData("text/plain");
-          const ele = document.createElement("div");
-          ele.innerHTML = txtdata;
-
-          const trList = ele.querySelectorAll("table tr");
-          const maxRow =
-            trList.length + context.luckysheet_select_save![0].row[0];
-          const rowToBeAdded =
-            maxRow -
-            context.luckysheetfile[
-              getSheetIndex(
-                context,
-                context!.currentSheetId! as string
-              ) as number
-            ].data!.length;
+          const html = clipboardData!.getData("text/html");
           const range = context.luckysheet_select_save;
+          // a table pasted into the text of a cell stays text
+          const pastedRows =
+            range?.length &&
+            context.luckysheetCellUpdate.length === 0 &&
+            html.toLowerCase().includes("<table")
+              ? (new DOMParser()
+                  .parseFromString(html, "text/html")
+                  .querySelector("table")?.rows.length ?? 0)
+              : 0;
+          const rowToBeAdded =
+            pastedRows === 0
+              ? 0
+              : pastedRows +
+                range![0].row[0] -
+                context.luckysheetfile[
+                  getSheetIndex(
+                    context,
+                    context!.currentSheetId! as string
+                  ) as number
+                ].data!.length;
           // growing the sheet and pasting are one undo step
           const endUndoGroup = beginUndoGroup(globalCache.current);
           if (rowToBeAdded > 0) {

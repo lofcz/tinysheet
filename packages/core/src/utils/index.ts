@@ -87,6 +87,16 @@ export function columnCharToIndex(a: string) {
   return numout - 1;
 }
 
+/** Plain text as HTML, for element content and quoted attribute values. */
+export function escapeHtml(text: unknown) {
+  return String(text ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export function escapeScriptTag(str: string) {
   if (typeof str !== "string") return str;
   return str
@@ -96,9 +106,6 @@ export function escapeScriptTag(str: string) {
 
 export function escapeHTMLTag(str: string) {
   if (typeof str !== "string") return str;
-  if (str.substr(0, 5) === "<span" || _.startsWith(str, "=")) {
-    return str;
-  }
   return str.replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 

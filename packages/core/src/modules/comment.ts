@@ -227,6 +227,58 @@ export function getCommentBoxByRC(
   return { r, c, rc, left, top, width, height, value, size, autoFocus: false };
 }
 
+const NOTE_BLOCKS = new Set(["DIV", "P", "LI"]);
+
+/** Text of a note editor: blocks and `<br>` are line breaks. */
+function noteElementText(root: Element) {
+  let out = "";
+  let started = false;
+  let breakBefore = false;
+  const openLine = () => {
+    if (breakBefore) out += "\n";
+    breakBefore = false;
+    started = true;
+  };
+  const walk = (parent: Node) => {
+    parent.childNodes.forEach((node) => {
+      if (node.nodeType === 3) {
+        if (!node.nodeValue) return;
+        openLine();
+        out += node.nodeValue;
+      } else if (node.nodeName === "BR") {
+        openLine();
+        // a trailing <br> only keeps its line open
+        if (node !== parent.lastChild) out += "\n";
+      } else if (NOTE_BLOCKS.has(node.nodeName)) {
+        breakBefore ||= started;
+        walk(node);
+        breakBefore ||= started;
+      } else {
+        walk(node);
+      }
+    });
+  };
+  walk(root);
+  return out.replace(/\u00a0/g, " ");
+}
+
+const NOTE_MARKUP = /<br\s*\/?>|<\/?div\b|&(?:nbsp|amp|lt|gt);/i;
+
+/**
+ * Text of a note. Notes are plain text; values saved by older versions hold
+ * the markup of the note editor (`<br>`, `<div>`, character references).
+ */
+export function notePlainText(value: unknown) {
+  const text = String(value ?? "");
+  if (!NOTE_MARKUP.test(text) || typeof DOMParser === "undefined") return text;
+  return noteElementText(
+    new DOMParser().parseFromString(
+      `<!DOCTYPE html><body><div>${text}</div>`,
+      "text/html"
+    ).body
+  );
+}
+
 export function setEditingComment(
   ctx: Context,
   flowdata: CellMatrix,
@@ -244,7 +296,7 @@ export function removeEditingComment(ctx: Context, globalCache: GlobalCache) {
   if (!r || !c || !editingCommentBoxEle) return;
   r = parseInt(r, 10);
   c = parseInt(c, 10);
-  const value = editingCommentBoxEle.innerHTML || "";
+  const value = noteElementText(editingCommentBoxEle);
   const flowdata = getFlowdata(ctx);
   globalCache.editingCommentBoxEle = undefined;
   if (!flowdata) return;
