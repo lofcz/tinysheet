@@ -225,24 +225,26 @@ function parseNumericText(input) {
     return value / 100 ** percent;
   }
 
+  // Blanks belong to the "$" or sign before them. Were they optional on their
+  // own, a run of them could be split between the parts in many ways.
   const m =
-    /^([+-]?)\s*(\$?)\s*([+-]?)\s*((?:\d{1,3}(?:,\d{3})+|\d*)(?:\.\d*)?)(?:[eE]([+-]?\d+))?$/.exec(
+    /^([+-]?)\s*(?:\$\s*)?(?:([+-])\s*)?((?:\d{1,3}(?:,\d{3})+|\d*)(?:\.\d*)?)(?:[eE]([+-]?\d+))?$/.exec(
       s
     );
-  if (!m || !/\d/.test(m[4])) {
+  if (!m || !/\d/.test(m[3])) {
     return null;
   }
-  if (m[1] && m[3]) {
+  if (m[1] && m[2]) {
     return null;
   }
-  const sign = m[1] || m[3];
+  const sign = m[1] || m[2];
   if (negative && sign) {
     return null;
   }
 
-  let value = Number(m[4].replace(/,/g, ""));
-  if (m[5] !== undefined) {
-    value *= 10 ** Number(m[5]);
+  let value = Number(m[3].replace(/,/g, ""));
+  if (m[4] !== undefined) {
+    value *= 10 ** Number(m[4]);
   }
   if (sign === "-" || negative) {
     value = -value;

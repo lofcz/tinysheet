@@ -37,41 +37,95 @@ function localName(name: string) {
   return i >= 0 ? name.slice(i + 1) : name;
 }
 
+/**
+ * Replaces every `open … close` section. An opening without a closing ends
+ * the scan: nothing after it can be closed either, so the time stays linear.
+ */
+function replaceSections(
+  xml: string,
+  open: string,
+  close: string,
+  replace: (inner: string) => string
+) {
+  let out = "";
+  let at = 0;
+  for (;;) {
+    const start = xml.indexOf(open, at);
+    if (start < 0) break;
+    const end = xml.indexOf(close, start + open.length);
+    if (end < 0) break;
+    out += xml.slice(at, start) + replace(xml.slice(start + open.length, end));
+    at = end + close.length;
+  }
+  return at === 0 ? xml : out + xml.slice(at);
+}
+
+function parseAttributes(source: string) {
+  const attrs: Record<string, string> = {};
+  // The value is optional so that a name without one is consumed whole
+  // instead of being tried again from each of its characters.
+  const re = /([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?/g;
+  let m = re.exec(source);
+  while (m) {
+    const value = m[2] ?? m[3];
+    if (value != null) attrs[localName(m[1])] = decodeXmlEntities(value);
+    m = re.exec(source);
+  }
+  return attrs;
+}
+
+/**
+ * Reads untrusted workbook parts, so every step moves forward only: the time
+ * is linear in the length of the part, well-formed or not.
+ */
 export function parseXml(xml: string): XmlNode {
   const root: XmlNode = { name: "#root", attrs: {}, children: [], text: "" };
   const stack: XmlNode[] = [root];
-  const cleaned = xml
-    .replace(/<\?[\s\S]*?\?>/g, "")
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, t: string) =>
-      t.replace(/&/g, "&amp;").replace(/</g, "&lt;")
-    );
-  const token = /<(\/?)([^\s/>]+)([^>]*?)(\/?)>|([^<]+)/g;
-  const attrRe = /([^\s=]+)\s*=\s*("([^"]*)"|'([^']*)')/g;
-  let m: RegExpExecArray | null = token.exec(cleaned);
-  while (m) {
+  let source = replaceSections(xml, "<?", "?>", () => "");
+  source = replaceSections(source, "<!--", "-->", () => "");
+  source = replaceSections(source, "<![CDATA[", "]]>", (text) =>
+    text.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+  );
+  const tagName = /(\/?)([^\s/>]+)/y;
+  let at = 0;
+  let tagEnd = -1;
+  while (at < source.length) {
     const parent = stack[stack.length - 1];
-    if (m[5] != null) {
-      parent.text += decodeXmlEntities(m[5]);
-    } else if (m[1]) {
+    if (source[at] !== "<") {
+      const next = source.indexOf("<", at);
+      const end = next < 0 ? source.length : next;
+      parent.text += decodeXmlEntities(source.slice(at, end));
+      at = end;
+      continue;
+    }
+    // One search per ">": it is only looked up again once it is behind.
+    if (tagEnd < at) {
+      tagEnd = source.indexOf(">", at);
+      if (tagEnd < 0) tagEnd = source.length;
+    }
+    tagName.lastIndex = at + 1;
+    const m = tagEnd < source.length ? tagName.exec(source) : null;
+    if (!m) {
+      at += 1; // a stray "<"
+      continue;
+    }
+    if (m[1]) {
       if (stack.length > 1) stack.pop();
     } else {
+      const selfClosing =
+        source[tagEnd - 1] === "/" && tagName.lastIndex < tagEnd;
       const node: XmlNode = {
         name: localName(m[2]),
-        attrs: {},
+        attrs: parseAttributes(
+          source.slice(tagName.lastIndex, selfClosing ? tagEnd - 1 : tagEnd)
+        ),
         children: [],
         text: "",
       };
-      let a: RegExpExecArray | null = attrRe.exec(m[3]);
-      while (a) {
-        node.attrs[localName(a[1])] = decodeXmlEntities(a[3] ?? a[4] ?? "");
-        a = attrRe.exec(m[3]);
-      }
-      attrRe.lastIndex = 0;
       parent.children.push(node);
-      if (!m[4]) stack.push(node);
+      if (!selfClosing) stack.push(node);
     }
-    m = token.exec(cleaned);
+    at = tagEnd + 1;
   }
   return root;
 }

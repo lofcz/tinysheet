@@ -744,4 +744,31 @@ describe("text functions through the Parser", () => {
       result: "alpha-1betagamma-3!",
     });
   });
+
+  describe("VALUE", () => {
+    const parser = new Parser();
+    let cell = "";
+    parser.on("callCellValue", (_coordinate, _options, done) => done(cell));
+    const value = (input) => {
+      cell = input;
+      const { error, result } = parser.parse("VALUE(A1)");
+      return error ?? result;
+    };
+
+    it("reads blanks around the currency sign and the sign", () => {
+      expect(value("-$1,234.50")).toBe(-1234.5);
+      expect(value(" - $ 5 ")).toBe(-5);
+      expect(value("$ - 5")).toBe(-5);
+      expect(value("+\t5")).toBe(5);
+      expect(value("- - 5")).toBe("#VALUE!");
+      expect(value("- $")).toBe("#VALUE!");
+    });
+
+    it("rejects a long run of blanks without delay", () => {
+      const start = performance.now();
+      expect(value(`-${"\t".repeat(20000)}x`)).toBe("#VALUE!");
+      expect(value(`-$${"\t".repeat(20000)}x`)).toBe("#VALUE!");
+      expect(performance.now() - start).toBeLessThan(5000);
+    });
+  });
 });

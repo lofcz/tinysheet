@@ -1,5 +1,7 @@
 import { cellAddress } from "../common/formulaText";
+import { findAll, parseXml, XmlNode } from "../chart/xml";
 import type { SheetExportContext } from "./buildWorkbook";
+
 export const FEATURE_BAG_PATH = "xl/featurePropertyBag/featurePropertyBag.xml";
 
 export function collectCheckboxes(ctx: SheetExportContext) {
@@ -18,26 +20,11 @@ function splitXfs(inner: string): string[] {
 /* Import                                                              */
 /* ------------------------------------------------------------------ */
 
-type Bag = { type: string; body: string };
-
-function parseBags(xml: string): Bag[] {
-  const out: Bag[] = [];
-  const re = /<(?:\w+:)?bag\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?bag>)/g;
-  let m = re.exec(xml);
-  while (m) {
-    out.push({
-      type: /\btype="([^"]*)"/.exec(m[1])?.[1] ?? "",
-      body: m[2] ?? "",
-    });
-    m = re.exec(xml);
-  }
-  return out;
-}
-
-function bagIds(body: string) {
-  return [...body.matchAll(/<(?:\w+:)?bagId\b[^>]*>\s*(\d+)\s*</g)].map((x) =>
-    Number(x[1])
-  );
+function bagIds(node: XmlNode | undefined) {
+  return findAll(node, "bagId")
+    .map((id) => id.text.trim())
+    .filter((id) => /^\d+$/.test(id))
+    .map(Number);
 }
 
 /**
@@ -50,13 +37,11 @@ export function checkboxXfIndexes(
 ): Set<number> {
   const out = new Set<number>();
   if (!stylesXml || !bagXml) return out;
-  const bags = parseBags(bagXml);
-  const mapper = bags.find((b) => b.type === "XFComplements");
-  const mappedList =
-    /<(?:\w+:)?a\b[^>]*k="MappedFeaturePropertyBags"[^>]*>([\s\S]*?)<\/(?:\w+:)?a>/.exec(
-      mapper?.body ?? ""
-    )?.[1];
-  const mapped = mappedList ? bagIds(mappedList) : [];
+  const bags = findAll(parseXml(bagXml), "bag");
+  const mapper = bags.find((b) => b.attrs.type === "XFComplements");
+  const mapped = bagIds(
+    findAll(mapper, "a").find((a) => a.attrs.k === "MappedFeaturePropertyBags")
+  );
   const reachesCheckbox = (start: number) => {
     const seen = new Set<number>();
     const stack = [start];
@@ -64,8 +49,8 @@ export function checkboxXfIndexes(
       const i = stack.pop()!;
       if (seen.has(i) || !bags[i]) continue;
       seen.add(i);
-      if (bags[i].type === "Checkbox") return true;
-      stack.push(...bagIds(bags[i].body));
+      if (bags[i].attrs.type === "Checkbox") return true;
+      stack.push(...bagIds(bags[i]));
     }
     return false;
   };
