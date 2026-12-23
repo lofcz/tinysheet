@@ -106,6 +106,8 @@ type EngineState = {
 const MAX_ROWS = 1048576;
 const MAX_COLS = 16384;
 const MAX_SPILL_PASSES = 8;
+/** Largest result of a function giving a value per cell of its argument. */
+const MAX_RESULT_CELLS = 4 * MAX_ROWS;
 
 const states = new WeakMap<object, EngineState>();
 
@@ -872,6 +874,9 @@ function perCell(
   fn: (r: number, c: number) => any
 ): any | any[][] {
   if (ref.r1 === ref.r2 && ref.c1 === ref.c2) return fn(ref.r1, ref.c1);
+  if ((ref.r2 - ref.r1 + 1) * (ref.c2 - ref.c1 + 1) > MAX_RESULT_CELLS) {
+    return errorValue(ERR_NUM);
+  }
   const out: any[][] = [];
   for (let r = ref.r1; r <= ref.r2; r += 1) {
     const row: any[] = [];
@@ -910,7 +915,8 @@ function isSubtotalFormula(f: string | null | undefined) {
 }
 
 function subtotalCompute(fn: number, values: any[]): any {
-  const err = values.find(isErrorLike);
+  // COUNT and COUNTA take errors like any value: the others return them
+  const err = fn === 2 || fn === 3 ? undefined : values.find(isErrorLike);
   if (err !== undefined) return asError(err);
   const nums = values.filter(
     (v) => typeof v === "number" && Number.isFinite(v)
@@ -1186,10 +1192,14 @@ const allFunctions: Record<string, Fn> = {
       if (ref instanceof Error) return ref;
       if (ref) {
         const { rowhidden, filtered } = hiddenRowSets(frame.ctx, ref.sheetId);
-        for (let r = ref.r1; r <= ref.r2; r += 1) {
+        // cells outside the sheet are empty and count for nothing
+        const { rows, cols } = sheetSize(frame.ctx, ref.sheetId);
+        const lastRow = Math.min(ref.r2, rows - 1);
+        const lastCol = Math.min(ref.c2, cols - 1);
+        for (let r = ref.r1; r <= lastRow; r += 1) {
           if (r in filtered) continue;
           if (ignoreHidden && r in rowhidden) continue;
-          for (let c = ref.c1; c <= ref.c2; c += 1) {
+          for (let c = ref.c1; c <= lastCol; c += 1) {
             const cell = readCell(frame.ctx, ref.sheetId, r, c);
             const f =
               cell?.f ?? formulaOfCell(frame.ctx, ref.sheetId, r, c) ?? null;

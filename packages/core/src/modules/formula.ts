@@ -75,6 +75,8 @@ export { getCircularReferences, getDirectDependents } from "./formulaHelper";
 
 let functionHTMLIndex = 0;
 let rangeIndexes: number[] = [];
+/** Cells a range reference is read with at most: four whole columns. */
+const MAX_RANGE_CELLS = 4 * 1048576;
 const operatorPriority: any = {
   "^": 0,
   "%": 1,
@@ -323,6 +325,17 @@ export class FormulaCache {
             startCol = 0;
             endCol = used.cols - 1;
           }
+        }
+
+        // more cells than can be handed over (A1:XFD1048576): the cells after
+        // the used extent are empty
+        if (
+          (endRow - startRow + 1) * (endCol - startCol + 1) >
+          MAX_RANGE_CELLS
+        ) {
+          const used = getUsedExtent(context, id, flowdata, true);
+          endRow = Math.max(startRow, Math.min(endRow, used.rows - 1));
+          endCol = Math.max(startCol, Math.min(endCol, used.cols - 1));
         }
 
         const overlay = that.getGlobalSheet(id);
