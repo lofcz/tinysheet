@@ -16,29 +16,16 @@ export type AxisScaleOverrides = {
 
 const CLUSTER_RATIO = 1 / 6;
 const PAD = 0.05;
-const MAX_TICKS = 40;
+/** Ticks of an axis; a major unit that asks for more is multiplied. */
+const MAX_TICKS = 1000;
 
 function getFirstDegree(val: number): { val: number; numPow: number } {
   if (!Number.isFinite(val) || val === 0) {
     return { val: 1, numPow: 1 };
   }
 
-  const abs = Math.abs(val);
-  let numPow = 1;
-
-  if (abs >= 1) {
-    numPow = 10 ** (String(Math.floor(abs)).length - 1);
-    return { val: abs / numPow, numPow };
-  }
-
-  let scaled = abs;
-  let exp = 0;
-  while (scaled < 1) {
-    scaled *= 10;
-    exp -= 1;
-  }
-  numPow = 10 ** exp;
-  return { val: scaled, numPow };
+  const [mantissa, exponent] = Math.abs(val).toExponential().split("e");
+  return { val: Number(mantissa), numPow: Number(`1e${exponent}`) };
 }
 
 /** Snap mantissa into Excel-like 1–2–5 buckets. */
@@ -118,21 +105,21 @@ function finiteOverride(value: number | undefined): number | undefined {
 
 function decimalsForStep(step: number): number {
   if (!(step > 0) || step >= 1) return 0;
-  let t = step;
-  let d = 0;
-  while (d < 10 && Math.abs(Math.round(t) - t) > 1e-8) {
-    t *= 10;
-    d += 1;
-  }
-  return d;
+  const [mantissa, exponent] = Number(step.toPrecision(10))
+    .toExponential()
+    .split("e");
+  const digits = mantissa.length > 1 ? mantissa.length - 2 : 0;
+  return Math.max(0, digits - Number(exponent));
 }
 
 function roundAxisValue(value: number, step: number): number {
   if (!Number.isFinite(value)) return 0;
-  if (Math.abs(value) < 1e-12) return 0;
+  if (Math.abs(value) < step * 1e-9) return 0;
   const decimals = decimalsForStep(step) + 2;
-  const factor = 10 ** Math.min(12, Math.max(0, decimals));
-  return Math.round(value * factor) / factor;
+  // toFixed knows a hundred decimals
+  return Number(
+    decimals <= 100 ? value.toFixed(decimals) : value.toPrecision(12)
+  );
 }
 
 export function buildAxisTicks(
@@ -187,9 +174,16 @@ export function buildAxisTicks(
  */
 export function formatAxisTick(value: number, step: number): string {
   if (!Number.isFinite(value)) return "";
-  if (Math.abs(value) < 1e-12) return "0";
+  if (Math.abs(value) < step * 1e-9) return "0";
 
   const decimals = decimalsForStep(step);
+  if (decimals > 10 || Math.abs(value) >= 1e21) {
+    // Excel's General: 5E-14, 1.5E+22
+    const [mantissa, exponent] = Number(value.toPrecision(10))
+      .toExponential()
+      .split("e");
+    return `${mantissa}E${exponent[0]}${exponent.slice(1).padStart(2, "0")}`;
+  }
   if (decimals === 0) {
     return String(Math.round(value));
   }
@@ -247,10 +241,11 @@ export function computeAxisScale(
     }
   }
 
-  const step =
-    majorUnit != null && majorUnit > 0
-      ? majorUnit
-      : computeAxisStep(axisMin, axisMax);
+  let step = computeAxisStep(axisMin, axisMax);
+  if (majorUnit != null && majorUnit > 0) {
+    const units = (axisMax - axisMin) / majorUnit;
+    step = majorUnit * Math.max(1, Math.ceil(units / (MAX_TICKS - 2)));
+  }
 
   const ticks = buildAxisTicks(axisMin, axisMax, step, {
     min: manualMin,
