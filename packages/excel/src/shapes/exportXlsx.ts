@@ -23,6 +23,7 @@ import {
 } from "@lofcz/tinysheet-core";
 import { escapeXmlText as esc } from "../chart/xml";
 import { appendDrawingAnchors, worksheetParts } from "../common/drawingPackage";
+import { isQuarterTurn, turnedBox } from "./anchor";
 
 export const EMU_PER_PX = 9525;
 
@@ -220,16 +221,26 @@ export function shapesToAnchorsXml(sheet: Sheet, firstId: number): string {
   let id = firstId;
   let out = "";
   const done = new Set<string>();
+  const groups = new Map<string, Shape[]>();
+  shapes.forEach((s) => {
+    if (!s.group) return;
+    const members = groups.get(s.group);
+    if (members) members.push(s);
+    else groups.set(s.group, [s]);
+  });
   shapes.forEach((shape) => {
     if (done.has(shape.id)) return;
     if (!shape.group) {
       done.add(shape.id);
       const box = anchorsToBox(geo, shape.from, shape.to);
-      out += twoCellAnchor(shape.from, shape.to, shapeXml(shape, box, id));
+      const { from, to } = isQuarterTurn(shape.rot)
+        ? boxToAnchors(geo, turnedBox(box))
+        : shape;
+      out += twoCellAnchor(from, to, shapeXml(shape, box, id));
       id += 1;
       return;
     }
-    const members = shapes.filter((s) => s.group === shape.group);
+    const members = groups.get(shape.group)!;
     members.forEach((s) => done.add(s.id));
     const boxes = members.map((s) => anchorsToBox(geo, s.from, s.to));
     const union = unionBox(boxes)!;
