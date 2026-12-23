@@ -1841,8 +1841,11 @@ function clearGhosts(
   old: SpillAnchorInfo,
   keep: { rs: number; cs: number } | null
 ) {
-  for (let i = 0; i < old.rs; i += 1) {
-    for (let j = 0; j < old.cs; j += 1) {
+  // the size comes from the file: spilled cells are inside the sheet
+  const rs = Math.min(old.rs, data.length - ar);
+  const cs = Math.min(old.cs, (data[0]?.length ?? 0) - ac);
+  for (let i = 0; i < rs; i += 1) {
+    for (let j = 0; j < cs; j += 1) {
       if (i === 0 && j === 0) continue;
       if (keep && i < keep.rs && j < keep.cs) continue;
       const r = ar + i;
