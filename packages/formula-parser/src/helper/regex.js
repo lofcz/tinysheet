@@ -1,6 +1,8 @@
 /**
  * Regular expressions for the REGEX* functions: a PCRE2-flavoured parser and
- * a backtracking matcher that cannot hang.
+ * a backtracking matcher that cannot hang. It reads patterns the way Excel
+ * compiles them: Unicode-aware \d \w \s \b and POSIX classes, set operations
+ * in character classes, and CR, LF or CR LF as line ends.
  *
  * The matcher tries alternatives in the order Perl does. A branch taken at a
  * text position either failed there before or is being explored already, so it
@@ -11,7 +13,7 @@
  */
 
 const MAX_STEPS = 1e7;
-const MAX_PROGRAM = 20000;
+const MAX_PROGRAM = 70000;
 const MAX_NESTING = 250;
 const MAX_REPEAT = 65535;
 const CACHE_SIZE = 100;
@@ -29,45 +31,53 @@ function syntaxError(message) {
 const VERTICAL = "\\n\\x0b\\f\\r\\x85\\u2028\\u2029";
 const HORIZONTAL =
   "\\t \\xa0\\u1680\\u180e\\u2000-\\u200a\\u202f\\u205f\\u3000";
+const DIGIT = "\\p{Nd}";
+const SPACE = "\\p{Z}" + HORIZONTAL + VERTICAL;
+const WORD = "\\p{L}\\p{N}\\p{Mn}\\p{Pc}";
+const LINE_END = "\\r\\n";
+
+const VISIBLE = "\\p{L}\\p{M}\\p{N}\\p{P}\\p{S}\\p{Cf}";
 const POSIX = {
-  alnum: "0-9A-Za-z",
-  alpha: "A-Za-z",
-  ascii: "\\x00-\\x7f",
-  blank: "\\t ",
-  cntrl: "\\x00-\\x1f\\x7f",
-  digit: "0-9",
-  graph: "\\x21-\\x7e",
-  lower: "a-z",
-  print: "\\x20-\\x7e",
-  punct: "\\x21-\\x2f\\x3a-\\x40\\x5b-\\x60\\x7b-\\x7e",
-  space: "\\s",
-  upper: "A-Z",
-  word: "\\w",
-  xdigit: "0-9A-Fa-f",
+  alnum: "[\\p{L}\\p{N}]",
+  alpha: "\\p{L}",
+  ascii: "[\\x00-\\x7f]",
+  blank: "[" + HORIZONTAL + "]",
+  cntrl: "\\p{Cc}",
+  digit: DIGIT,
+  graph: "(?![\\u061c\\u180e\\u2066-\\u2069])[" + VISIBLE + "]",
+  lower: "\\p{Ll}",
+  print: "(?![\\u061c\\u2066-\\u2069])[" + VISIBLE + "\\p{Zs}]",
+  punct: "[\\p{P}$+<=>^`|~]",
+  space: "[" + SPACE + "]",
+  upper: "\\p{Lu}",
+  word: "[" + WORD + "]",
+  xdigit: "[0-9A-Fa-f\\uff10-\\uff19\\uff21-\\uff26\\uff41-\\uff46]",
+};
+// PCRE2's own properties; the others go by the names the host knows.
+const PROPERTIES = {
+  any: "\\p{Any}",
+  "l&": "\\p{LC}",
+  lc: "\\p{LC}",
+  xan: "\\p{L}\\p{N}",
+  xps: SPACE,
+  xsp: SPACE,
+  xuc: "$@`\\xa0-\\ud7ff\\u{e000}-\\u{10ffff}",
+  xwd: WORD,
 };
 
 function escapeCodePoint(cp) {
   return "\\u{" + cp.toString(16) + "}";
 }
 
-/**
- * Character set out of sources for a native character class. A character is in
- * the set when it is in one of the included sources or outside one of the
- * excluded ones.
- */
+/** Test of one character against a pattern for the host's RegExp. */
+function charTest(pattern, negated, ignoreCase) {
+  const re = new RegExp("^" + pattern + "$", ignoreCase ? "iu" : "u");
+  return (ch) => re.test(ch) !== negated;
+}
+
 class CharSet {
-  constructor(included, excluded, negated, ignoreCase) {
-    const flags = ignoreCase ? "iu" : "u";
-    const compile = (source) => {
-      try {
-        return new RegExp("^[" + source + "]$", flags);
-      } catch (e) {
-        throw syntaxError("invalid character class");
-      }
-    };
-    this.included = included ? compile(included) : null;
-    this.excluded = excluded.map(compile);
-    this.negated = negated;
+  constructor(test) {
+    this.test = test;
     this.known = new Uint8Array(1024);
     this.others = new Map();
   }
@@ -75,26 +85,20 @@ class CharSet {
   has(cp) {
     if (cp < 1024) {
       if (this.known[cp] === 0) {
-        this.known[cp] = this.compute(cp) ? 1 : 2;
+        this.known[cp] = this.test(String.fromCodePoint(cp)) ? 1 : 2;
       }
       return this.known[cp] === 1;
     }
     let found = this.others.get(cp);
     if (found === undefined) {
-      found = this.compute(cp);
+      found = this.test(String.fromCodePoint(cp));
       this.others.set(cp, found);
     }
     return found;
   }
-
-  compute(cp) {
-    const ch = String.fromCodePoint(cp);
-    const inside =
-      (this.included !== null && this.included.test(ch)) ||
-      this.excluded.some((re) => !re.test(ch));
-    return inside !== this.negated;
-  }
 }
+
+const WORD_CHARS = new CharSet(charTest("[" + WORD + "]", false, false));
 
 /* -------------------------------------------------------------------------- */
 /* Parser                                                                     */
@@ -109,36 +113,40 @@ const LITERAL_ESCAPES = {
   t: 0x09,
 };
 const SET_ESCAPES = {
-  d: ["0-9", false],
-  D: ["0-9", true],
+  d: [DIGIT, false],
+  D: [DIGIT, true],
   h: [HORIZONTAL, false],
   H: [HORIZONTAL, true],
-  N: ["\\n", true],
-  s: ["\\s", false],
-  S: ["\\s", true],
+  s: [SPACE, false],
+  S: [SPACE, true],
   v: [VERTICAL, false],
   V: [VERTICAL, true],
-  w: ["\\w", false],
-  W: ["\\w", true],
+  w: [WORD, false],
+  W: [WORD, true],
 };
 const NAME = "[A-Za-z_\\u0080-\\uffff][\\w\\u0080-\\uffff]*";
 const NAME_BEFORE_ANGLE = new RegExp("(" + NAME + ")>", "y");
 const NAME_BEFORE_QUOTE = new RegExp("(" + NAME + ")'", "y");
 const NAME_BEFORE_BRACE = new RegExp("(" + NAME + ")\\}", "y");
 const NAME_BEFORE_PAREN = new RegExp("(" + NAME + ")\\)", "y");
-const REPEAT = /\{(\d+)(?:(,)(\d*))?\}/y;
-const INLINE_FLAGS = /([imsx]*)(?:-([imsx]+))?([:)])/y;
+const REPEAT = /\{ *(?:(\d+)(?: *(,) *(\d*))?|(,) *(\d+)) *\}/y;
+const INLINE_FLAGS = /(\^?)([imsx]*)(?:-([imsx]+))?([:)])/y;
+const POSIX_ITEM = /\[:(\^?)([a-z]+):\]/y;
+const POSIX_LIKE = /([:.=])[^\]\\[]*\1\]/y;
 
 class Parser {
   constructor(source, ignoreCase) {
     this.source = source;
     this.at = 0;
-    this.flags = { i: ignoreCase, m: false, s: false, x: false };
+    this.flags = { i: ignoreCase, m: false, s: false, x: false, xx: false };
     this.groups = 0;
     this.names = new Map();
     this.references = [];
     this.depth = 0;
     this.quoted = false;
+    this.lookarounds = 0;
+    // Whether the pattern names CR or LF, see Matcher.advance.
+    this.namesLineEnd = false;
   }
 
   parse() {
@@ -216,15 +224,19 @@ class Parser {
     }
   }
 
-  set(included, excluded = [], negated = false) {
+  /** Set of the characters inside (or outside) a host character class. */
+  set(source, negated = false) {
     return {
       type: "set",
-      set: new CharSet(included, excluded, negated, this.flags.i),
+      set: new CharSet(charTest("[" + source + "]", negated, this.flags.i)),
     };
   }
 
   literal(cp) {
     const ch = String.fromCodePoint(cp);
+    if (cp === 10 || cp === 13) {
+      this.namesLineEnd = true;
+    }
     if (this.flags.i && (cp > 0x7f || /[A-Za-z]/.test(ch))) {
       return this.set(escapeCodePoint(cp));
     }
@@ -282,8 +294,9 @@ class Parser {
       if (!m) {
         return atom;
       }
-      min = Number(m[1]);
-      if (!m[2]) max = min;
+      min = Number(m[1] || 0);
+      if (m[4]) max = Number(m[5]);
+      else if (!m[2]) max = min;
       else max = m[3] ? Number(m[3]) : Infinity;
       if (min > MAX_REPEAT || (max !== Infinity && max > MAX_REPEAT)) {
         throw syntaxError("number too big in {} quantifier");
@@ -291,6 +304,9 @@ class Parser {
       if (min > max) {
         throw syntaxError("numbers out of order in {} quantifier");
       }
+    }
+    if (atom.type === "keep") {
+      throw syntaxError("quantifier does not follow a repeatable item");
     }
     const possessive = this.accept("+");
     const lazy = !possessive && this.accept("?");
@@ -308,7 +324,7 @@ class Parser {
       case "\\":
         return this.escape();
       case ".":
-        return this.flags.s ? this.set("", [""]) : this.set("", ["\\n"]);
+        return this.set(this.flags.s ? "" : LINE_END, true);
       case "^":
         return { type: "assert", kind: this.flags.m ? "lineStart" : "start" };
       case "$":
@@ -317,6 +333,11 @@ class Parser {
       case "+":
       case "?":
         throw syntaxError("quantifier does not follow a repeatable item");
+      case "{":
+        if (this.isRepeat(this.at - 1)) {
+          throw syntaxError("quantifier does not follow a repeatable item");
+        }
+        return this.literal(cp);
       default:
         return this.literal(cp);
     }
@@ -324,8 +345,11 @@ class Parser {
 
   group() {
     const wrap = (node) => {
+      const isLook = node.type === "look" ? 1 : 0;
+      this.lookarounds += isLook;
       node.body = this.alternation();
       this.expect(")");
+      this.lookarounds -= isLook;
       return node;
     };
     if (!this.accept("?")) {
@@ -369,10 +393,14 @@ class Parser {
       throw syntaxError("unrecognized character after (?");
     }
     const outer = this.flags;
-    this.flags = { ...outer };
-    for (const flag of m[1]) this.flags[flag] = true;
-    for (const flag of m[2] || "") this.flags[flag] = false;
-    if (m[3] === ")") {
+    this.flags = m[1]
+      ? { i: false, m: false, s: false, x: false, xx: false }
+      : { ...outer };
+    for (const flag of m[2]) this.flags[flag] = true;
+    if (m[2].includes("x")) this.flags.xx = m[2].includes("xx");
+    for (const flag of m[3] || "") this.flags[flag] = false;
+    this.flags.xx = this.flags.xx && this.flags.x;
+    if (m[4] === ")") {
       return null;
     }
     const node = wrap({ type: "group" });
@@ -404,7 +432,20 @@ class Parser {
       case "B":
         return { type: "assert", kind: "notWord" };
       case "K":
+        if (this.lookarounds > 0) {
+          throw syntaxError("\\K is not allowed in lookarounds");
+        }
         return { type: "keep" };
+      case "N": {
+        const m = this.read(/\{U\+([0-9a-fA-F]+)\}/y);
+        if (m) {
+          return this.literal(checkCodePoint(parseInt(m[1], 16)));
+        }
+        if (this.source[this.at] === "{" && !this.isRepeat()) {
+          throw syntaxError("\\N{name} is not supported");
+        }
+        return this.set(LINE_END, true);
+      }
       case "R":
         return {
           type: "atomic",
@@ -434,18 +475,38 @@ class Parser {
         return this.namedReference();
       default:
     }
+    const octal = this.octalAt(this.at - 1, /0[0-7]{1,2}|[1-7][0-7]{2}/y);
+    if (octal !== null) {
+      return this.literal(octal);
+    }
     if (ch >= "1" && ch <= "9") {
-      const digits = ch + this.read(/\d*/y)[0];
-      if (digits.length === 1 || Number(digits) <= this.groups) {
-        return this.reference({ group: Number(digits) });
-      }
-      this.at -= digits.length - 1;
+      return this.reference({ group: Number(ch + this.read(/\d*/y)[0]) });
     }
     this.at -= 1;
     const item = this.escapedItem();
     return item.cp === undefined
-      ? this.set(...(item.negated ? ["", [item.source]] : [item.source]))
+      ? this.set(item.source, item.negated)
       : this.literal(item.cp);
+  }
+
+  isRepeat(at = this.at) {
+    REPEAT.lastIndex = at;
+    return REPEAT.test(this.source);
+  }
+
+  /** The value of an octal escape, or null without one. */
+  octalAt(at, re) {
+    re.lastIndex = at;
+    const m = re.exec(this.source);
+    if (!m) {
+      return null;
+    }
+    this.at = re.lastIndex;
+    const cp = parseInt(m[0], 8);
+    if (cp > 0o377) {
+      throw syntaxError("octal value is greater than \\377");
+    }
+    return cp;
   }
 
   namedReference() {
@@ -472,7 +533,7 @@ class Parser {
     }
     let m;
     if (ch === "p" || ch === "P") {
-      m = this.read(/(?:([A-Z])|\{(\^?)([\w=& -]+)\})/y);
+      m = this.read(/(?:([A-Za-z])|\{ *(\^?)([\w=& -]+)\})/y);
       if (!m) {
         throw syntaxError("malformed property");
       }
@@ -482,13 +543,6 @@ class Parser {
     if (ch === "x") {
       m = this.read(/(?:\{([0-9a-fA-F]+)\}|([0-9a-fA-F]{0,2}))/y);
       return { cp: checkCodePoint(parseInt(m[1] || m[2] || "0", 16)) };
-    }
-    if (ch === "u") {
-      m = this.read(/(?:\{([0-9a-fA-F]+)\}|([0-9a-fA-F]{4}))/y);
-      if (!m) {
-        throw syntaxError("malformed \\u");
-      }
-      return { cp: checkCodePoint(parseInt(m[1] || m[2], 16)) };
     }
     if (ch === "c") {
       m = this.read(/[ -~]/y);
@@ -504,80 +558,189 @@ class Parser {
       }
       return { cp: checkCodePoint(parseInt(m[1], 8)) };
     }
-    if (ch >= "0" && ch <= "7") {
-      return { cp: parseInt(ch + this.read(/[0-7]{0,2}/y)[0], 8) };
-    }
     if (/[0-9A-Za-z]/.test(ch)) {
       throw syntaxError("unrecognized character follows \\");
     }
     return { cp };
   }
 
+  /** A character class, after its opening bracket. */
   characterClass() {
+    if (this.accept("[:<:]]")) {
+      return { type: "assert", kind: "wordStart" };
+    }
+    if (this.accept("[:>:]]")) {
+      return { type: "assert", kind: "wordEnd" };
+    }
+    if (this.read(POSIX_LIKE)) {
+      throw syntaxError("POSIX syntax is only supported within a class");
+    }
+    return { type: "set", set: new CharSet(this.classTest()) };
+  }
+
+  classTest() {
+    this.depth += 1;
+    if (this.depth > MAX_NESTING) {
+      throw syntaxError("character classes are nested too deeply");
+    }
+    const ignoreCase = this.flags.i;
     const negated = this.accept("^");
-    let included = "";
-    const excluded = [];
+    const operands = [];
+    let operator = null;
+    // The operand being read: host class source, and tests of nested sets.
+    let source = "";
+    let tests = [];
     let quoted = false;
     let first = true;
 
+    const closeOperand = () => {
+      if (source) {
+        tests.push(charTest("[" + source + "]", false, ignoreCase));
+      }
+      if (tests.length === 0) {
+        throw syntaxError("missing operand in character class");
+      }
+      const parts = tests;
+      operands.push(
+        parts.length === 1 ? parts[0] : (ch) => parts.some((test) => test(ch))
+      );
+      source = "";
+      tests = [];
+    };
     const add = (item) => {
-      if (item.negated) excluded.push(item.source);
-      else included += item.source ?? escapeCodePoint(item.cp);
+      if (item.test) tests.push(item.test);
+      else if (item.cp !== undefined) source += escapeCodePoint(item.cp);
+      else if (item.negated) {
+        tests.push(charTest("[" + item.source + "]", true, ignoreCase));
+      } else source += item.source;
     };
     const next = () => {
       if (!quoted) {
-        const posix = this.read(/\[:(\^?)([a-z]+):\]/y);
+        const posix = this.read(POSIX_ITEM);
         if (posix) {
           if (!Object.hasOwn(POSIX, posix[2])) {
             throw syntaxError("unknown POSIX class name");
           }
-          return { source: POSIX[posix[2]], negated: posix[1] === "^" };
+          return {
+            test: charTest(POSIX[posix[2]], posix[1] === "^", false),
+            isType: true,
+          };
+        }
+        if (/^\[[.=:]/.test(this.source.slice(this.at, this.at + 2))) {
+          this.at += 1;
+          const other = this.read(POSIX_LIKE);
+          this.at -= 1;
+          if (other) {
+            throw syntaxError("unsupported POSIX syntax");
+          }
+        }
+        if (this.accept("[")) {
+          return { test: this.classTest() };
         }
         if (this.accept("\\")) {
-          return this.accept("b") ? { cp: 8 } : this.escapedItem();
+          if (this.accept("b")) return { cp: 8 };
+          const octal = this.octalAt(this.at, /0[0-7]{1,2}|[1-7][0-7]{0,2}/y);
+          if (octal !== null) return { cp: octal };
+          const item = this.escapedItem();
+          return item.cp === undefined ? { ...item, isType: true } : item;
         }
       }
       return { cp: this.codePoint() };
     };
     const skip = () => {
       for (;;) {
-        if (quoted && this.accept("\\E")) quoted = false;
-        else if (!quoted && this.accept("\\Q")) quoted = true;
-        else if (quoted || !this.accept("\\E")) return;
+        if (quoted) {
+          if (!this.accept("\\E")) return;
+          quoted = false;
+        } else if (this.accept("\\Q")) quoted = true;
+        else if (this.flags.xx && /[ \t]/.test(this.source[this.at] || "")) {
+          this.at += 1;
+        } else if (!this.accept("\\E")) return;
       }
+    };
+    const operatorAt = () => {
+      const ch = this.source[this.at];
+      return !quoted &&
+        ch !== undefined &&
+        "&-|~".includes(ch) &&
+        this.source[this.at + 1] === ch
+        ? ch
+        : null;
     };
 
     for (;;) {
       skip();
       if (!quoted && !first && this.accept("]")) {
-        return this.set(included, excluded, negated);
+        break;
+      }
+      const found = operatorAt();
+      if (found) {
+        this.at += 2;
+        if (
+          (operator !== null && operator !== found) ||
+          this.source[this.at] === found
+        ) {
+          throw syntaxError("invalid operator in character class");
+        }
+        operator = found;
+        closeOperand();
+        first = false;
+        continue;
       }
       first = false;
       const item = next();
       skip();
+      const follower = this.source[this.at + 1];
       const isRange =
         !quoted &&
-        item.cp !== undefined &&
+        !(item.test && !item.isType) &&
         this.source[this.at] === "-" &&
-        this.source[this.at + 1] !== "]";
+        operatorAt() === null &&
+        follower !== "]" &&
+        !(follower === "[" && !this.isPosixAt(this.at + 1));
       if (!isRange) {
+        if (item.cp === 10 || item.cp === 13) this.namesLineEnd = true;
         add(item);
         continue;
       }
       this.at += 1;
       skip();
       const end = next();
-      if (end.cp === undefined) {
-        add(item);
-        add({ cp: 45 });
-        add(end);
-      } else if (end.cp < item.cp) {
-        throw syntaxError("range out of order in character class");
-      } else {
-        included += escapeCodePoint(item.cp) + "-" + escapeCodePoint(end.cp);
+      if (item.cp === undefined || end.cp === undefined) {
+        throw syntaxError("invalid range in character class");
       }
+      if (end.cp < item.cp) {
+        throw syntaxError("range out of order in character class");
+      }
+      if ([item.cp, end.cp].some((cp) => cp === 10 || cp === 13)) {
+        this.namesLineEnd = true;
+      }
+      source += escapeCodePoint(item.cp) + "-" + escapeCodePoint(end.cp);
     }
+    closeOperand();
+    this.depth -= 1;
+    return combine(operands, operator, negated);
   }
+
+  isPosixAt(at) {
+    POSIX_ITEM.lastIndex = at;
+    return POSIX_ITEM.test(this.source);
+  }
+}
+
+function combine(operands, operator, negated) {
+  const [left, ...others] = operands;
+  let test = left;
+  if (operator === "&") {
+    test = (ch) => operands.every((operand) => operand(ch));
+  } else if (operator === "-") {
+    test = (ch) => left(ch) && !others.some((operand) => operand(ch));
+  } else if (operator === "|") {
+    test = (ch) => operands.some((operand) => operand(ch));
+  } else if (operator === "~") {
+    test = (ch) => operands.filter((operand) => operand(ch)).length % 2 === 1;
+  }
+  return negated ? (ch) => !test(ch) : test;
 }
 
 function checkCodePoint(cp) {
@@ -587,22 +750,35 @@ function checkCodePoint(cp) {
   return cp;
 }
 
-function propertySource(name) {
-  if (name === "L&") {
-    return "\\p{LC}";
+/** Host class source of a property; names are read without case or blanks. */
+function propertySource(written) {
+  const key = written.toLowerCase().replace(/[\s_-]/g, "");
+  if (Object.hasOwn(PROPERTIES, key)) {
+    return PROPERTIES[key];
   }
-  const sources = ["\\p{" + name + "}", "\\p{Script=" + name + "}"];
-  const source = sources.find((candidate) => {
+  const [prefix, value] = written.includes("=")
+    ? written.split("=").map((part) => part.trim())
+    : ["", written.trim()];
+  const title = value
+    .toLowerCase()
+    .replace(/[\s-]/g, "_")
+    .replace(/(^|_)[a-z]/g, (part) => part.toUpperCase());
+  const short = key.length <= 2 ? key[0].toUpperCase() + key.slice(1) : title;
+  const names = [...new Set([value, title, short])];
+  const candidates = /^scx?$|^script/i.test(prefix)
+    ? names.map((name) => prefix + "=" + name)
+    : [...names, ...names.map((name) => "Script_Extensions=" + name)];
+  const found = candidates.find((candidate) => {
     try {
-      return new RegExp(candidate, "u");
+      return new RegExp("\\p{" + candidate + "}", "u");
     } catch (e) {
       return false;
     }
   });
-  if (!source) {
+  if (!found || prefix.length > 6) {
     throw syntaxError("unknown property");
   }
-  return source;
+  return "\\p{" + found + "}";
 }
 
 /* -------------------------------------------------------------------------- */
@@ -772,14 +948,18 @@ class Compiler {
 /* Matcher                                                                    */
 /* -------------------------------------------------------------------------- */
 
-function isWordAt(text, at) {
+function codePointBefore(text, at) {
+  const unit = at > 0 ? text.charCodeAt(at - 1) : -1;
+  if (unit >= 0xdc00 && unit <= 0xdfff && at > 1) {
+    const pair = text.codePointAt(at - 2);
+    return pair > 0xffff ? pair : unit;
+  }
+  return unit;
+}
+
+function isLineEndAt(text, at) {
   const c = text.charCodeAt(at);
-  return (
-    (c >= 48 && c <= 57) ||
-    (c >= 65 && c <= 90) ||
-    c === 95 ||
-    (c >= 97 && c <= 122)
-  );
+  return c === 10 || c === 13;
 }
 
 function assertion(kind, text, pos) {
@@ -790,16 +970,22 @@ function assertion(kind, text, pos) {
     case "end":
       return pos === length;
     case "lineStart":
-      return pos === 0 || (pos < length && text.charCodeAt(pos - 1) === 10);
+      return pos === 0 || isLineEndAt(text, pos - 1);
     case "lineEnd":
-      return pos === length || text.charCodeAt(pos) === 10;
+      return pos === length || isLineEndAt(text, pos);
     case "lastLine":
       return (
-        pos === length || (pos === length - 1 && text.charCodeAt(pos) === 10)
+        pos === length ||
+        (pos === length - 1 && isLineEndAt(text, pos)) ||
+        (pos === length - 2 && text.startsWith("\r\n", pos))
       );
     default: {
-      const boundary = isWordAt(text, pos - 1) !== isWordAt(text, pos);
-      return boundary === (kind === "word");
+      const before = codePointBefore(text, pos);
+      const isBefore = before >= 0 && WORD_CHARS.has(before);
+      const isAfter = pos < length && WORD_CHARS.has(text.codePointAt(pos));
+      if (kind === "wordStart") return !isBefore && isAfter;
+      if (kind === "wordEnd") return isBefore && !isAfter;
+      return (isBefore !== isAfter) === (kind === "word");
     }
   }
 }
@@ -930,16 +1116,9 @@ class Matcher {
       switch (op) {
         case CHAR:
         case SET: {
-          let cp;
-          if (backward) {
-            cp = pos > 0 ? text.charCodeAt(pos - 1) : -1;
-            if (cp >= 0xdc00 && cp <= 0xdfff && pos > 1) {
-              const pair = text.codePointAt(pos - 2);
-              if (pair > 0xffff) cp = pair;
-            }
-          } else {
-            cp = pos < length ? text.codePointAt(pos) : -1;
-          }
+          let cp = -1;
+          if (backward) cp = codePointBefore(text, pos);
+          else if (pos < length) cp = text.codePointAt(pos);
           ok = cp >= 0 && (op === CHAR ? cp === a : a.has(cp));
           if (ok) {
             const width = cp > 0xffff ? 2 : 1;
@@ -1033,6 +1212,18 @@ class Matcher {
     }
   }
 
+  /**
+   * The next position to match at. A CR LF is one step, unless the pattern
+   * names one of the two.
+   */
+  advance(pos) {
+    const { text } = this;
+    if (!this.program.namesLineEnd && text.startsWith("\r\n", pos)) {
+      return pos + 2;
+    }
+    return pos + (text.codePointAt(pos) > 0xffff ? 2 : 1);
+  }
+
   /** The first match at or after a position, or null. */
   exec(from) {
     const { text, slots } = this;
@@ -1059,7 +1250,7 @@ class Matcher {
         match.names = names;
         return match;
       }
-      start += text.codePointAt(start) > 0xffff ? 2 : 1;
+      start = this.advance(start);
     }
     return null;
   }
@@ -1100,6 +1291,7 @@ export function compilePattern(source, ignoreCase) {
     memoize: parser.references.length === 0,
     groups: parser.groups,
     names: parser.names,
+    namesLineEnd: parser.namesLineEnd,
   };
   regex = {
     exec: (text) => new Matcher(program, text).exec(0),
@@ -1113,10 +1305,8 @@ export function compilePattern(source, ignoreCase) {
           break;
         }
         matches.push(match);
-        from = match.end;
-        if (match.end === match.index) {
-          from += text.codePointAt(from) > 0xffff ? 2 : 1;
-        }
+        from =
+          match.end === match.index ? matcher.advance(match.end) : match.end;
       }
       return matches;
     },

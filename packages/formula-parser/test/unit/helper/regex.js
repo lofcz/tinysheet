@@ -10,7 +10,8 @@ const evaluate = (formula) => {
   return error || result;
 };
 
-// Expected results computed with PCRE2 10.49.
+// Expected results computed with PCRE2 10.49, compiled as Excel does it:
+// UTF, UCP, ALT_EXTENDED_CLASS and line ends of any of CR, LF and CR LF.
 describe("compilePattern", () => {
   it.each([
     ["(a|ab)(c|bcd)(d*)", "abcd", [0, "abcd", "a", "bcd", ""]],
@@ -30,7 +31,18 @@ describe("compilePattern", () => {
     ["[]a-]+", "x]a-", [1, "]a-"]],
     ["\\Qa.b\\E", "axb a.b", [4, "a.b"]],
     ["a\\Rb", "a\r\nb", [0, "a\r\nb"]],
-    ["a.b", "a\rb", [0, "a\rb"]],
+    ["a.b", "a\rb", null],
+    ["a$", "a\r\n", [0, "a"]],
+    ["(?<=\\v)\\v", "\r\n", null],
+    ["\\d\\w", "٣é", [0, "٣é"]],
+    ["[[:alpha:]]", "1é", [1, "é"]],
+    ["(?i)[[:upper:]]", "a", null],
+    ["[a-z&&[^aeiou]]+", "aeb", [2, "b"]],
+    ["[\\w--\\d]+", "12ab", [2, "ab"]],
+    ["[ab~~bc]+", "bca", [1, "ca"]],
+    ["^a{,3}$", "aa", [0, "aa"]],
+    ["\\N{U+41}\\012", "A\n", [0, "A\n"]],
+    ["\\p{xwd}\\p{Greek}", "_α", [0, "_α"]],
     ["c$", "abc\n", [2, "c"]],
     ["\\p{Lu}\\P{L}", "aÉ1", [1, "É1"]],
     ["^.$", "😀", [0, "😀"]],
@@ -39,12 +51,22 @@ describe("compilePattern", () => {
     expect(actual && actual.map((v) => v ?? null)).toEqual(expected);
   });
 
-  it.each(["a**", "(", ")", "[b-a]", "[[:foo:]]", "\\y", "\\2(a)", "a{3,2}"])(
-    "rejects %s",
-    (pattern) => {
-      expect(() => compilePattern(pattern, false)).toThrow();
-    }
-  );
+  it.each([
+    "a**",
+    "(",
+    ")",
+    "[b-a]",
+    "[[:foo:]]",
+    "\\y",
+    "\\2(a)",
+    "a{3,2}",
+    "[:digit:]",
+    "[--a]",
+    "\\u0041",
+    "(?=a\\K)",
+  ])("rejects %s", (pattern) => {
+    expect(() => compilePattern(pattern, false)).toThrow();
+  });
 });
 
 describe("REGEX functions", () => {
