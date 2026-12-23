@@ -25,6 +25,7 @@ import {
   ColumnRange,
   Comma,
   CompareOperator,
+  DeletedReference,
   ErrorLiteral,
   FunctionName,
   Intersect,
@@ -39,6 +40,7 @@ import {
   RParen,
   RowRange,
   Semicolon,
+  SheetName,
   StringLiteral,
   Variable,
 } from "./lexer";
@@ -212,6 +214,13 @@ class FormulaParser extends EmbeddedActionsParser {
         },
         {
           ALT: () => {
+            const tok = $.CONSUME(SheetName);
+
+            return $.ACTION(() => ast.sheetName(tok.image));
+          },
+        },
+        {
+          ALT: () => {
             $.CONSUME(LParen);
             const items = [$.SUBRULE($.expression)];
 
@@ -279,6 +288,13 @@ class FormulaParser extends EmbeddedActionsParser {
             const tok = $.CONSUME(RowRange);
 
             return $.ACTION(() => ast.wholeRange("rows", tok.image));
+          },
+        },
+        {
+          ALT: () => {
+            $.CONSUME(DeletedReference);
+
+            return $.ACTION(() => ast.REF_ERROR);
           },
         },
       ])

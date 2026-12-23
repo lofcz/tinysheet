@@ -6,12 +6,11 @@
  * strings (`'My Sheet'!A1` vs `'text'`) and numbers (`1:3`).
  */
 import { createToken, createTokenInstance, Lexer } from "chevrotain";
+import { NON_ASCII_NAME_CHAR, SHEET_NAME } from "../helper/cell";
 
-const nameStart = "A-Za-z_\\\\À-ʯ";
-const nameChar = "A-Za-z0-9_.À-ʯ";
-const simpleSheetName = "[A-Za-z0-9_À-ʯ]+";
-const quotedSheetName = "'(?:[^']|'')*'";
-export const SHEET_PREFIX = `(?:(?:${simpleSheetName}|${quotedSheetName})!)?`;
+const nameStart = `A-Za-z_\\\\${NON_ASCII_NAME_CHAR}`;
+const nameChar = `${nameStart}0-9.?`;
+export const SHEET_PREFIX = `(?:${SHEET_NAME}!)?`;
 
 // A reference must not be the prefix of a longer identifier (`ABC1x`, `A1_b`).
 const END_OF_REF = `(?![${nameChar}(!])`;
@@ -27,6 +26,17 @@ export const WhiteSpace = createToken({
 export const FunctionName = createToken({
   name: "FunctionName",
   pattern: new RegExp(`[${nameStart}][${nameChar}]*(?=\\()`),
+});
+
+// What Excel writes for a deleted target: `Sheet1!#REF!` (the cells are
+// gone), `#REF!$A$1:$B$2` (the sheet is gone).
+const CELL = `\\$?${COL}\\$?${ROW}`;
+
+export const DeletedReference = createToken({
+  name: "DeletedReference",
+  pattern: new RegExp(
+    `${SHEET_NAME}!#REF!|#REF!(?:${CELL}(?::${CELL})?|\\$?${COL}:\\$?${COL}|\\$?${ROW}:\\$?${ROW})${END_OF_REF}`
+  ),
 });
 
 export const ColumnRange = createToken({
@@ -66,16 +76,26 @@ export const RelativeCell = createToken({
   categories: [CellReference],
 });
 
-// Excel strings double quotes to escape them ("say ""hi"""). Single-quoted
-// strings are a legacy extension of this parser.
-export const StringLiteral = createToken({
-  name: "StringLiteral",
-  pattern: /"(?:""|[^"])*"|'(?:\\[']|[^'])*'/,
+// `Sheet1!Total`: a name defined for one sheet, looked up by the host.
+export const SheetName = createToken({
+  name: "SheetName",
+  pattern: new RegExp(`${SHEET_NAME}![${nameStart}][${nameChar}]*`),
 });
 
+// Excel strings double quotes to escape them ("say ""hi"""). Single-quoted
+// strings are a legacy extension of this parser; doubled quotes are read as
+// in a quoted sheet name, so that both consume the same run of text.
+export const StringLiteral = createToken({
+  name: "StringLiteral",
+  pattern: /"(?:""|[^"])*"|'(?:\\'|''|[^'])*'/,
+});
+
+// The errors of Excel end where their name ends (`#N/A/2` is a division);
+// anything else that looks like an error is one unknown literal.
 export const ErrorLiteral = createToken({
   name: "ErrorLiteral",
-  pattern: /#[A-Z0-9/_]+[!?]?/,
+  pattern:
+    /#(?:DIV\/0!|N\/A(?![A-Z0-9_!?])|NAME\?|(?:NULL|NUM|REF|VALUE|SPILL|CALC)!)|#[A-Z0-9/_]+[!?]?/,
 });
 
 // Legacy `SUM([1,2,3])` argument list.
@@ -179,11 +199,13 @@ export const Intersect = createToken({
 export const allTokens = [
   WhiteSpace,
   FunctionName,
+  DeletedReference,
   ColumnRange,
   RowRange,
   AbsoluteCell,
   MixedCell,
   RelativeCell,
+  SheetName,
   StringLiteral,
   ErrorLiteral,
   ArrayLiteral,
@@ -220,6 +242,7 @@ export const allTokens = [
 const FormulaLexer = new Lexer(allTokens, {
   positionTracking: "onlyOffset",
   ensureOptimizations: false,
+  recoveryEnabled: false,
 });
 
 const REFERENCE_END = new Set([
@@ -228,6 +251,9 @@ const REFERENCE_END = new Set([
   RelativeCell,
   ColumnRange,
   RowRange,
+  DeletedReference,
+  Variable,
+  SheetName,
   RParen,
 ]);
 const REFERENCE_START = new Set([
@@ -236,6 +262,9 @@ const REFERENCE_START = new Set([
   RelativeCell,
   ColumnRange,
   RowRange,
+  DeletedReference,
+  Variable,
+  SheetName,
   LParen,
   FunctionName,
 ]);
@@ -265,7 +294,9 @@ export function tokenize(input) {
     if (
       next.startOffset > prevEnd &&
       REFERENCE_END.has(prev.tokenType) &&
-      REFERENCE_START.has(next.tokenType)
+      REFERENCE_START.has(next.tokenType) &&
+      // `SUM (1,2)` is a call.
+      !(next.tokenType === LParen && prev.tokenType === Variable)
     ) {
       if (!output) {
         output = tokens.slice(0, i);

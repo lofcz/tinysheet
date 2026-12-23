@@ -33,8 +33,10 @@ export const MAX_ROW_INDEX = 1048575;
 export const MAX_COLUMN_INDEX = 16383;
 
 export const MISSING = Object.freeze({ type: "missing" });
+export const REF_ERROR = Object.freeze({ type: "refError" });
 
-const FUNCTION_PREFIX = /^_xl(?:fn|ws)\./i;
+// Newer functions are stored as `_xlfn.LET`, some as `_xlfn._xlws.SORT`.
+const FUNCTION_PREFIX = /^(?:_xl(?:fn|ws)\.)+/i;
 const PARAM_PREFIX = /^_xlpm\./i;
 
 function syntaxError(message) {
@@ -48,7 +50,9 @@ export function number(image) {
 export function stringValue(image) {
   const inner = image.slice(1, -1);
 
-  return image[0] === '"' ? inner.replace(/""/g, '"') : inner;
+  return image[0] === '"'
+    ? inner.replace(/""/g, '"')
+    : inner.replace(/''/g, "'");
 }
 
 export function string(image) {
@@ -95,6 +99,14 @@ export function name(image) {
   const stripped = image.replace(PARAM_PREFIX, "");
 
   return { type: "name", name: stripped, key: stripped.toUpperCase() };
+}
+
+/**
+ * A name defined for one sheet (`Sheet1!Total`), passed to the host as
+ * written. It has no key: LET and LAMBDA names carry no sheet.
+ */
+export function sheetName(image) {
+  return { type: "name", name: image, key: null };
 }
 
 export function call(image, args) {
@@ -151,7 +163,7 @@ export function cell(image) {
 
   if (!isValidCoordinate(coords)) {
     // Beyond the grid (XFE1, A0, A2000000) it is a name, not a reference.
-    return plain ? name(image) : { type: "refError" };
+    return plain ? name(image) : REF_ERROR;
   }
 
   return {
@@ -173,7 +185,7 @@ export function range(start, end) {
   const b = cellCoordinates(end);
 
   if (!isValidCoordinate(a) || !isValidCoordinate(b)) {
-    return { type: "refError" };
+    return REF_ERROR;
   }
 
   return {
@@ -207,7 +219,7 @@ export function wholeRange(kind, image) {
   let end = toIndex(second);
 
   if (start < 0 || end < 0 || start > max || end > max) {
-    return { type: "refError" };
+    return REF_ERROR;
   }
   let absStart = startAbsolute;
   let absEnd = endAbsolute;

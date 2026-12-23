@@ -76,11 +76,17 @@ export function columnIndexToLabel(column) {
   return result.toUpperCase();
 }
 
-const simpleSheetName = "[A-Za-z0-9_\u00C0-\u02AF]+";
-const quotedSheetName = "'(?:(?!').|'')*'";
-const sheetNameRegexp = `(${simpleSheetName}|${quotedSheetName})!`;
+// Characters beyond ASCII that names and unquoted sheet names may contain:
+// everything except Unicode white space ([MS-XLSX] 2.2.2, name-base-character
+// and sheet-name-character).
+export const NON_ASCII_NAME_CHAR =
+  "\\u0080-\\u009F\\u00A1-\\u167F\\u1681-\\u1FFF\\u200B-\\u2027\\u202A-\\u202E" +
+  "\\u2030-\\u205E\\u2060-\\u2FFF\\u3001-\\uFEFE\\uFF00-\\uFFFF";
+const simpleSheetName = `(?:\\[[^\\[\\]]*\\])?[A-Za-z0-9_${NON_ASCII_NAME_CHAR}]+`;
+const quotedSheetName = "'(?:[^']|'')*'";
+export const SHEET_NAME = `(?:${simpleSheetName}|${quotedSheetName})`;
 const LABEL_EXTRACT_REGEXP = new RegExp(
-  `^(?:${sheetNameRegexp})?([$])?([A-Za-z]*)([$])?([0-9]*)$`
+  `^(?:(${SHEET_NAME})!)?([$])?([A-Za-z]*)([$])?([0-9]*)$`
 );
 
 /**
@@ -90,20 +96,16 @@ const LABEL_EXTRACT_REGEXP = new RegExp(
  * @returns {Array} Returns an array of objects.
  */
 export function extractLabel(label) {
-  if (typeof label !== "string" || !LABEL_EXTRACT_REGEXP.test(label)) {
+  const match =
+    typeof label === "string" ? LABEL_EXTRACT_REGEXP.exec(label) : null;
+
+  if (!match) {
     return [];
   }
-  const [, sheetNameStr, columnAbs, column, rowAbs, row] = label
-    .toUpperCase()
-    .match(LABEL_EXTRACT_REGEXP);
-  if (column == null && row == null) return [];
+  const [, sheet, columnAbs, columnLabel, rowAbs, row] = match;
+  const column = columnLabel.toUpperCase();
   const sheetName =
-    sheetNameStr == null
-      ? null
-      : label
-          .slice(0, sheetNameStr.length)
-          .replace(/^'|'$/g, "")
-          .replace(/''/g, "'");
+    sheet === void 0 ? null : sheet.replace(/^'|'$/g, "").replace(/''/g, "'");
 
   return [
     {
