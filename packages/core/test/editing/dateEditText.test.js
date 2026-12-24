@@ -47,6 +47,16 @@ test("in the order of the locale, and is read back as the same date", () => {
   });
 });
 
+test("the time is not left out where the format has the day first", () => {
+  expect(editText("d.m.yyyy", 44000.5)).toBe("2020-06-18 12:00");
+  expect(resolveTypedInput("2020-06-18 12:00", "d.m.yyyy").v).toBe(44000.5);
+});
+
+test("a number that is no date is edited as the number", () => {
+  expect(editText("d.m.yyyy", -1)).toBe("-1");
+  expect(resolveTypedInput("-1", "d.m.yyyy").v).toBe(-1);
+});
+
 test("Replace does not change the year of a date shown without it", () => {
   const ctx = dated("d-mmm", 43831);
   select(ctx, "C3");

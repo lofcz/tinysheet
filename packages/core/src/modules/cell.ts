@@ -18,7 +18,13 @@ import {
 import { checkCF, getComputeMap } from "./ConditionFormat";
 import { checkDataVerificationInput } from "./dataVerification";
 import { checkEditGuards } from "./extensions";
-import { formatValue, is_date, resolveTypedInput, valueShowEs } from "./format";
+import {
+  editNumber,
+  formatValue,
+  is_date,
+  resolveTypedInput,
+  valueShowEs,
+} from "./format";
 import {
   delFunctionGroup,
   execfunction,
@@ -693,10 +699,20 @@ export function dateEditText(cell: Cell): string | null {
     return typeof typed.v === "number" && Math.abs(typed.v - v) < SAME_TIME;
   };
   if (isSame(shown)) return shown;
-  const date = formatValue("m/d/yyyy", day);
+  // no date at all (a negative number): shown as #####
+  if (/^#+$/.test(shown)) return String(editNumber(v));
   const times = ["h:mm", "h:mm:ss"].map((code) => formatValue(code, v - day));
+  // (the year first is read the same whatever the format of the cell)
+  const dates = ["m/d/yyyy", "yyyy-mm-dd"].map((code) =>
+    formatValue(code, day)
+  );
   const whole =
-    day === 0 ? times : [date, ...times.map((time) => `${date} ${time}`)];
+    day === 0
+      ? times
+      : dates.flatMap((date) => [
+          date,
+          ...times.map((time) => `${date} ${time}`),
+        ]);
   return whole.find(isSame) ?? shown;
 }
 
