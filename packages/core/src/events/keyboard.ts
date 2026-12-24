@@ -31,10 +31,12 @@ import { jfrefreshgrid } from "../modules/refresh";
 import { fillSelectionFromEdge } from "../modules/dropCell";
 import { rowsHiddenByFilter } from "../modules/filteredRows";
 import {
+  canDeleteSpans,
   deleteRowCol,
   hideSelected,
   insertRowCol,
   showSelected,
+  spansToDelete,
 } from "../modules/rowcol";
 import * as nav from "../modules/navigation";
 import { openFormatCells } from "../modules/formatCells";
@@ -765,6 +767,39 @@ export function getRowColShortcutOp(
       id: ctx.currentSheetId,
     },
   };
+}
+
+/**
+ * The operations a shortcut runs one after the other, in one undo step: rows
+ * a filter hides are not deleted.
+ */
+export function rowColShortcutSteps(
+  ctx: Context,
+  op: RowColShortcutOp
+): RowColShortcutOp[] {
+  const remove = op.deleteRowColOp;
+  if (!remove) return [op];
+  const { type, start, end, id } = remove;
+  return spansToDelete(ctx, type, [[start, end]], id).map(([a, b]) => ({
+    deleteRowColOp: { ...remove, start: a, end: b },
+  }));
+}
+
+/** Whether all steps can run; when one is refused, none should. */
+export function canApplyRowColSteps(ctx: Context, steps: RowColShortcutOp[]) {
+  const removed = steps.flatMap((step) => step.deleteRowColOp ?? []);
+  if (removed.length === 0) return true;
+  const { type, id } = removed[0];
+  try {
+    return canDeleteSpans(
+      ctx,
+      type,
+      removed.map(({ start, end }) => [start, end]),
+      id
+    );
+  } catch (err) {
+    return false;
+  }
 }
 
 export function applyRowColShortcutOp(ctx: Context, op: RowColShortcutOp) {
