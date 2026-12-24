@@ -208,12 +208,11 @@ export function deleteSheet(ctx: Context, id: string) {
       ordered.slice(0, Math.max(at, 0)).reverse().find(isVisibleSheet);
   }
 
-  ctx.luckysheetfile = ctx.luckysheetfile.map((sheet) => {
-    sheet.order =
-      (sheet.order as number) < (ctx.luckysheetfile[arrIndex].order as number)
-        ? sheet.order
-        : (sheet.order as number) - 1;
-    return sheet;
+  const place = ctx.luckysheetfile[arrIndex].order as number;
+  ctx.luckysheetfile.forEach((sheet) => {
+    if ((sheet.order as number) > place) {
+      sheet.order = (sheet.order as number) - 1;
+    }
   });
 
   ctx.luckysheetfile.splice(arrIndex, 1);

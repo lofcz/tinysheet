@@ -814,6 +814,8 @@ export function applyUndoSteps(
         deletionChanges.get(history),
         "before"
       );
+      // the other sheet may have been deleted and brought back since
+      context = loadPatchedSheets(context, restored);
       context = applyContextPatches(context, [...reorder, ...restored]);
       inverse = [...inverse, ...reorder];
     } else {
