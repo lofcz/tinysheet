@@ -14,9 +14,12 @@ import {
   removeHyperlink,
   replaceHtml,
   getRangetxt,
+  getSheetProtection,
   goToLink,
+  isAllowEdit,
   isComposingKey,
   isLinkValid,
+  isProtectionActionAllowed,
   normalizeSelection,
   onRangeSelectionModalMoveStart,
 } from "@lofcz/tinysheet-core";
@@ -33,6 +36,8 @@ import {
 import { Button, ICON_STROKE, IconButton } from "../ui";
 import type { LucideIcon } from "../ui";
 import "../ui/form.css";
+import { activateOnKey } from "../SheetOverlay/activateOnKey";
+import { frozenOffset } from "../SheetOverlay/frozenOffset";
 
 export const LinkEditCard: React.FC<LinkCardProps> = ({
   r,
@@ -56,6 +61,22 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
   );
   const skipCellRangeSet = useRef(true);
   const isLinkAddressValid = isLinkValid(context, linkType, linkAddress);
+
+  const editable =
+    isAllowEdit(context, [{ row: [r, r], column: [c, c] }]) &&
+    isProtectionActionAllowed(getSheetProtection(context), "insertHyperlinks");
+  const offset = frozenOffset(
+    context,
+    refs.globalCache.freezen?.[context.currentSheetId],
+    r,
+    c
+  );
+  const left = position.cellLeft + offset.left;
+  const top = position.cellBottom + offset.top;
+  // a link shows no hidden sheet; the one it names stays in the list
+  const linkSheets = context.luckysheetfile.filter(
+    (sheet) => sheet.hide !== 1 || sheet.name === linkAddress
+  );
 
   const tooltip = (
     <div className="validation-input-tip">{isLinkAddressValid.tooltip}</div>
@@ -165,6 +186,20 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
   }, [context, selectingCellRange]);
 
   if (!isEditing) {
+    const openLink = () => {
+      leaveCard();
+      setContext((draftCtx) =>
+        goToLink(
+          draftCtx,
+          r,
+          c,
+          linkType,
+          linkAddress,
+          refs.scrollbarX.current!,
+          refs.scrollbarY.current!
+        )
+      );
+    };
     return (
       <div
         {...containerEvent}
@@ -172,24 +207,13 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
           e.stopPropagation();
         }}
         className="fortune-link-modify-modal link-toolbar"
-        style={{ left: position.cellLeft + 20, top: position.cellBottom }}
+        style={{ left: left + 20, top }}
       >
         <div
           className="link-content"
-          onClick={() => {
-            leaveCard();
-            setContext((draftCtx) =>
-              goToLink(
-                draftCtx,
-                r,
-                c,
-                linkType,
-                linkAddress,
-                refs.scrollbarX.current!,
-                refs.scrollbarY.current!
-              )
-            );
-          }}
+          role="link"
+          onClick={openLink}
+          onKeyDown={activateOnKey(openLink)}
           tabIndex={0}
         >
           {linkType === "webpage"
@@ -200,10 +224,10 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
         {context.allowEdit === true &&
           linkType === "webpage" &&
           renderToolbarButton(Copy, cardText.copy, () => {
-            navigator.clipboard.writeText(originAddress);
+            navigator.clipboard?.writeText(originAddress).catch(() => {});
             hideLinkCard();
           })}
-        {context.allowEdit === true &&
+        {editable &&
           renderToolbarButton(Pencil, cardText.edit, () =>
             setContext((draftCtx) => {
               if (draftCtx.linkCard != null && draftCtx.allowEdit) {
@@ -211,8 +235,8 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
               }
             })
           )}
-        {context.allowEdit === true && <div className="divider" />}
-        {context.allowEdit === true &&
+        {editable && <div className="divider" />}
+        {editable &&
           renderToolbarButton(Unlink, cardText.remove, () => {
             leaveCard();
             setContext((draftCtx) => {
@@ -223,17 +247,36 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
     );
   }
 
+  const confirmRange = () => {
+    if (isLinkAddressValid.isValid) setRangeModalVisible(false);
+  };
+  const cancelRange = () => {
+    setLinkAddress(originAddress);
+    setRangeModalVisible(false);
+  };
+
   return selectingCellRange ? (
     <div
       className="ts-dialog fortune-link-modify-modal range-selection-modal"
       role="dialog"
       aria-label={insertLink.selectCellRange}
-      style={{ left: position.cellLeft, top: position.cellBottom + 5 }}
+      style={{ left, top: top + 5 }}
       {..._.omit(containerEvent, ["onMouseDown", "onMouseMove", "onMouseUp"])}
       onMouseDown={(e) => {
         const { nativeEvent } = e;
         onRangeSelectionModalMoveStart(context, refs.globalCache, nativeEvent);
         e.stopPropagation();
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (isComposingKey(e.nativeEvent)) return;
+        if (e.key === "Escape") {
+          e.preventDefault();
+          cancelRange();
+        } else if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
+          e.preventDefault();
+          confirmRange();
+        }
       }}
     >
       <div className="ts-dialog-header">
@@ -251,7 +294,9 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
         </button>
       </div>
       <input
-        {...containerEvent}
+        {..._.omit(containerEvent, ["onKeyDown"])}
+        // eslint-disable-next-line jsx-a11y/no-autofocus
+        autoFocus
         className={`range-selection-input ${
           !linkAddress || isLinkAddressValid.isValid ? "" : "error-input"
         }`}
@@ -261,15 +306,7 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
       />
       {tooltip}
       <div className="modal-footer">
-        {renderBottomButton(
-          () => {
-            if (isLinkAddressValid.isValid) setRangeModalVisible(false);
-          },
-          () => {
-            setLinkAddress(originAddress);
-            setRangeModalVisible(false);
-          }
-        )}
+        {renderBottomButton(confirmRange, cancelRange)}
       </div>
     </div>
   ) : (
@@ -278,8 +315,8 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
       role="dialog"
       aria-labelledby="fortune-link-dialog-title"
       style={{
-        left: position.cellLeft + 20,
-        top: position.cellBottom,
+        left: left + 20,
+        top,
       }}
       {...containerEvent}
       onKeyDown={(e) => {
@@ -326,10 +363,9 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
           value={linkType}
           onChange={(e) => {
             if (e.target.value === "sheet") {
-              if (!linkText) {
-                setLinkText(context.luckysheetfile[0].name);
-              }
-              setLinkAddress(context.luckysheetfile[0].name);
+              const first = linkSheets[0]?.name ?? "";
+              if (!linkText) setLinkText(first);
+              setLinkAddress(first);
             } else {
               setLinkAddress("");
             }
@@ -403,7 +439,7 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
               }}
               value={linkAddress}
             >
-              {context.luckysheetfile.map((sheet) => (
+              {linkSheets.map((sheet) => (
                 <option key={sheet.id} value={sheet.name}>
                   {sheet.name}
                 </option>

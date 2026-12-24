@@ -15,6 +15,7 @@ import {
   isHiddenAt,
   checkProtection,
   autofitRows,
+  filterOwnedRows,
   getAutofitTargets,
 } from "@lofcz/tinysheet-core";
 import _ from "lodash";
@@ -144,8 +145,14 @@ const RowHeader: React.FC = () => {
         if (!checkProtection(draftCtx, "formatRows")) return;
         // on the double line of a hidden row: unhide it and fit it
         if (isHiddenAt(draftCtx.visibledatarow, index)) {
-          delete draftCtx.config.rowhidden?.[index];
           const i = getSheetIndex(draftCtx, draftCtx.currentSheetId);
+          // a filter shows its rows again, not the border
+          if (
+            i != null &&
+            filterOwnedRows(draftCtx.luckysheetfile[i])[index] != null
+          )
+            return;
+          delete draftCtx.config.rowhidden?.[index];
           if (i != null) draftCtx.luckysheetfile[i].config = draftCtx.config;
           autofitRows(draftCtx, [index]);
           return;

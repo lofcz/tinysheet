@@ -11,6 +11,7 @@ import {
   updateCell,
 } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
+import { frozenOffset } from "./frozenOffset";
 
 /**
  * Excel-style AutoComplete for plain values: while typing text into a cell,
@@ -181,10 +182,18 @@ const AutocompleteList: React.FC = () => {
     });
   };
 
-  const col = context.visibledatacolumn[editCol];
+  // under the whole merged area
+  const merged = context.config.merge?.[`${editRow}_${editCol}`];
+  const col = context.visibledatacolumn[editCol + (merged?.cs ?? 1) - 1];
   const colPre = editCol === 0 ? 0 : context.visibledatacolumn[editCol - 1];
-  const row = context.visibledatarow[editRow];
+  const row = context.visibledatarow[editRow + (merged?.rs ?? 1) - 1];
   if (col == null || row == null) return null;
+  const offset = frozenOffset(
+    context,
+    refs.globalCache.freezen?.[context.currentSheetId],
+    editRow,
+    editCol
+  );
 
   return (
     <div
@@ -200,8 +209,8 @@ const AutocompleteList: React.FC = () => {
       }}
       style={{
         position: "absolute",
-        left: colPre,
-        top: row,
+        left: colPre + offset.left,
+        top: row + offset.top,
         minWidth: Math.max(col - colPre, 120),
         maxHeight: 200,
         overflowY: "auto",

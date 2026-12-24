@@ -9,6 +9,7 @@ import {
   locale,
 } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
+import { frozenOffset } from "./frozenOffset";
 import "./SpillRange.css";
 
 const BADGE_SIZE = 18;
@@ -75,6 +76,7 @@ const SpillRange: React.FC = () => {
 
   // the badge sits left of the anchor, or right of it in column A
   const anchorRight = cols[range.c];
+  const offset = frozenOffset(context, freeze, range.r, range.c);
   const badgeLeft =
     left >= BADGE_SIZE + 2 ? left - BADGE_SIZE - 2 : anchorRight + 2;
 
@@ -90,7 +92,10 @@ const SpillRange: React.FC = () => {
       {isBlockedAnchor && (
         <div
           className="fortune-spill-error"
-          style={{ left: badgeLeft, top: top + 1 }}
+          style={{
+            left: badgeLeft + offset.left,
+            top: top + 1 + offset.top,
+          }}
           onMouseDown={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
         >

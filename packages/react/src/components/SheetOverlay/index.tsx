@@ -42,6 +42,7 @@ import {
   frozenScrollMin,
   isCancelableGridDrag,
   cancelGridDrag,
+  isComposingKey,
   api,
 } from "@lofcz/tinysheet-core";
 import _ from "lodash";
@@ -68,6 +69,7 @@ import AutocompleteList from "./AutocompleteList";
 import SpillRange from "./SpillRange";
 import { TrackedScope } from "../../context/store";
 import { getSheetOverlays } from "../../extensions";
+import { activateOnKey } from "./activateOnKey";
 
 // Children as constant elements, each rendered in its own TrackedScope: they
 // re-render for the context fields they read, not with the overlay.
@@ -237,16 +239,22 @@ const SheetOverlay: React.FC = () => {
           r: number,
           c: number,
           isEditing: boolean,
+          sheetId: string,
           skip = false
         ) => {
           if (skip || globalCache.linkCard?.mouseEnter) return;
           setContext((draftCtx) => {
-            showLinkCard(draftCtx, r, c, isEditing);
+            if (draftCtx.currentSheetId === sheetId)
+              showLinkCard(draftCtx, r, c, isEditing);
           });
         },
         800
       ),
     [setContext]
+  );
+  useEffect(
+    () => () => debouncedShowLinkCard.cancel(),
+    [debouncedShowLinkCard]
   );
 
   const overShowLinkCard = useCallback(
@@ -260,15 +268,19 @@ const SheetOverlay: React.FC = () => {
     ) => {
       const rc = getCellRowColumn(ctx, e, container, scrollX, scrollY);
       if (rc == null) return;
-      const link = getCellHyperlink(ctx, rc.r, rc.c);
+      const id = ctx.currentSheetId;
+      // the pointer may be on the ribbon or a dialog over the cell
+      const link = refs.cellArea.current?.contains(e.target as Node)
+        ? getCellHyperlink(ctx, rc.r, rc.c)
+        : undefined;
       if (link == null) {
-        debouncedShowLinkCard(globalCache, rc.r, rc.c, false);
+        debouncedShowLinkCard(globalCache, rc.r, rc.c, false, id);
       } else {
         showLinkCard(ctx, rc.r, rc.c, false);
-        debouncedShowLinkCard(globalCache, rc.r, rc.c, false, true);
+        debouncedShowLinkCard(globalCache, rc.r, rc.c, false, id, true);
       }
     },
-    [debouncedShowLinkCard]
+    [debouncedShowLinkCard, refs.cellArea]
   );
 
   // Auto-scroll: while a drag (selecting, filling, moving cells) holds the
@@ -470,6 +482,10 @@ const SheetOverlay: React.FC = () => {
     handleOverlayTouchEnd(refs.globalCache);
   }, [refs.globalCache]);
 
+  const backToTop = () =>
+    setContext((ctx) => {
+      ctx.scrollTop = 0;
+    });
   const handleBottomAddRow = useCallback(() => {
     const valueStr =
       bottomAddRowInputRef.current?.value || context.addDefaultRows.toString();
@@ -787,6 +803,7 @@ const SheetOverlay: React.FC = () => {
         <div
           className="fortune-left-top"
           onClick={onLeftTopClick}
+          onKeyDown={activateOnKey(onLeftTopClick)}
           tabIndex={0}
           data-all-selected={allSelected || undefined}
           style={{
@@ -939,6 +956,18 @@ const SheetOverlay: React.FC = () => {
                       width: col - col_pre - 1,
                       top: row_pre,
                       height: row - row_pre - 1,
+                      ...fixRowStyleOverflowInFreeze(
+                        context,
+                        r1,
+                        r2,
+                        freezeCache
+                      ),
+                      ...fixColumnStyleOverflowInFreeze(
+                        context,
+                        c1,
+                        c2,
+                        freezeCache
+                      ),
                     }}
                   >
                     <div className="fortune-selection-copy-top fortune-copy" />
@@ -972,6 +1001,7 @@ const SheetOverlay: React.FC = () => {
                   style={selectionBoxStyle(selection)}
                   onMouseDown={(e) => {
                     e.stopPropagation();
+                    if (e.button !== 0) return;
                     const { nativeEvent } = e;
                     setContext((draftCtx) => {
                       onCellsMoveStart(
@@ -1065,6 +1095,12 @@ const SheetOverlay: React.FC = () => {
                 backgroundColor: color,
               };
               _.set(usernameStyle, r === 0 ? "top" : "bottom", height);
+              const frozenRow = fixRowStyleOverflowInFreeze(
+                context,
+                r,
+                r,
+                freezeCache
+              );
 
               return (
                 <div
@@ -1072,9 +1108,16 @@ const SheetOverlay: React.FC = () => {
                   className="fortune-presence-selection"
                   style={{
                     left: col_pre,
-                    top: row_pre - 2,
                     width,
                     height,
+                    ...frozenRow,
+                    ...fixColumnStyleOverflowInFreeze(
+                      context,
+                      c,
+                      c,
+                      freezeCache
+                    ),
+                    top: (frozenRow.top ?? row_pre) - 2,
                     borderColor: color,
                     borderWidth: 1,
                   }}
@@ -1168,9 +1211,8 @@ const SheetOverlay: React.FC = () => {
                 >
                   <div
                     className="fortune-add-row-button"
-                    onClick={() => {
-                      handleBottomAddRow();
-                    }}
+                    onClick={handleBottomAddRow}
+                    onKeyDown={activateOnKey(handleBottomAddRow)}
                     tabIndex={0}
                   >
                     {info.add}
@@ -1180,6 +1222,11 @@ const SheetOverlay: React.FC = () => {
                     type="text"
                     style={{ width: 50 }}
                     placeholder={context.addDefaultRows.toString()}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !isComposingKey(e.nativeEvent)) {
+                        handleBottomAddRow();
+                      }
+                    }}
                   />{" "}
                   <span style={{ fontSize: 14 }}>{info.row}</span>{" "}
                   <span style={{ fontSize: 14, color: "#9c9c9c" }}>
@@ -1187,11 +1234,8 @@ const SheetOverlay: React.FC = () => {
                   </span>
                   <span
                     className="fortune-add-row-button"
-                    onClick={() => {
-                      setContext((ctx) => {
-                        ctx.scrollTop = 0;
-                      });
-                    }}
+                    onClick={backToTop}
+                    onKeyDown={activateOnKey(backToTop)}
                     tabIndex={0}
                   >
                     {info.backTop}

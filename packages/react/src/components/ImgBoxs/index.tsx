@@ -1,20 +1,16 @@
 import _ from "lodash";
-import {
-  locale,
-  onImageMoveStart,
-  onImageResizeStart,
-} from "@lofcz/tinysheet-core";
+import { onImageMoveStart, onImageResizeStart } from "@lofcz/tinysheet-core";
 import React, { useContext, useMemo } from "react";
 import WorkbookContext from "../../context";
 
 const ImgBoxs: React.FC = () => {
   const { context, setContext, refs } = useContext(WorkbookContext);
-  const { info, button } = locale(context);
   const activeImg = useMemo(() => {
     return _.find(context.insertedImgs, { id: context.activeImg });
   }, [context.activeImg, context.insertedImgs]);
   // right-click: select the picture and open its menu (Place in Cell, ...)
   const openImageMenu = (e: React.MouseEvent, id: string) => {
+    if (context.allowEdit === false) return;
     e.preventDefault();
     e.stopPropagation();
     const wb = refs.workbookContainer.current?.getBoundingClientRect();
@@ -97,35 +93,6 @@ const ImgBoxs: React.FC = () => {
               />
             ))}
           </div>
-          <div className="luckysheet-modal-dialog-controll">
-            <span
-              className="luckysheet-modal-controll-btn luckysheet-modal-controll-crop"
-              role="button"
-              tabIndex={0}
-              aria-label={info.imageCrop}
-              title={info.imageCrop}
-            >
-              <i className="fa fa-pencil" aria-hidden="true" />
-            </span>
-            <span
-              className="luckysheet-modal-controll-btn luckysheet-modal-controll-restore"
-              role="button"
-              tabIndex={0}
-              aria-label={info.imageRestore}
-              title={info.imageRestore}
-            >
-              <i className="fa fa-window-maximize" aria-hidden="true" />
-            </span>
-            <span
-              className="luckysheet-modal-controll-btn luckysheet-modal-controll-del"
-              role="button"
-              tabIndex={0}
-              aria-label={button.delete}
-              title={button.delete}
-            >
-              <i className="fa fa-trash" aria-hidden="true" />
-            </span>
-          </div>
         </div>
       )}
       <div className="img-list">
@@ -188,63 +155,6 @@ const ImgBoxs: React.FC = () => {
           );
         })}
       </div>
-      <div
-        id="luckysheet-modal-dialog-cropping"
-        className="luckysheet-modal-dialog"
-        style={{
-          display: "none",
-          padding: 0,
-          position: "absolute",
-          zIndex: 300,
-        }}
-      >
-        <div className="cropping-mask" />
-        <div className="cropping-content" />
-        <div
-          className="luckysheet-modal-dialog-border"
-          style={{ position: "absolute" }}
-        />
-        <div className="luckysheet-modal-dialog-resize">
-          <div className="resize-item lt" data-type="lt" />
-          <div className="resize-item mt" data-type="mt" />
-          <div className="resize-item lm" data-type="lm" />
-          <div className="resize-item rm" data-type="rm" />
-          <div className="resize-item rt" data-type="rt" />
-          <div className="resize-item lb" data-type="lb" />
-          <div className="resize-item mb" data-type="mb" />
-          <div className="resize-item rb" data-type="rb" />
-        </div>
-        <div className="luckysheet-modal-dialog-controll">
-          <span
-            className="luckysheet-modal-controll-btn luckysheet-modal-controll-crop"
-            role="button"
-            tabIndex={0}
-            aria-label={info.imageCrop}
-            title={info.imageCrop}
-          >
-            <i className="fa fa-pencil" aria-hidden="true" />
-          </span>
-          <span
-            className="luckysheet-modal-controll-btn luckysheet-modal-controll-restore"
-            role="button"
-            tabIndex={0}
-            aria-label={info.imageRestore}
-            title={info.imageRestore}
-          >
-            <i className="fa fa-window-maximize" aria-hidden="true" />
-          </span>
-          <span
-            className="luckysheet-modal-controll-btn luckysheet-modal-controll-del"
-            role="button"
-            tabIndex={0}
-            aria-label={button.delete}
-            title={button.delete}
-          >
-            <i className="fa fa-trash" aria-hidden="true" />
-          </span>
-        </div>
-      </div>
-
       <div className="cell-date-picker" />
     </div>
   );
