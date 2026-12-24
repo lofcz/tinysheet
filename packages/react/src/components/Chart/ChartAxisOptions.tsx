@@ -18,7 +18,6 @@ import {
   ChartTickLabelPosition,
   ChartTimeUnit,
   ChartToolsLocale,
-  ChartType,
   ChartValueAxisOptions,
   defaultTickLabelPosition,
   locale,
