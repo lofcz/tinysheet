@@ -8,8 +8,6 @@ import { collectReferences } from "./grammar-parser/references";
 import { isLambda } from "./functions/lambda";
 import { callShared } from "./helper/shared-range";
 import { isReference } from "./helper/reference";
-import { trimEdges } from "./helper/string";
-import { toNumber, invertNumber } from "./helper/number";
 import errorParser, {
   isValidStrict as isErrorValid,
   ERROR,
@@ -32,12 +30,8 @@ class Parser extends Emitter {
     super();
     this.parser = new GrammarParser();
     this.parser.yy = {
-      toNumber,
-      trimEdges,
-      invertNumber,
       throwError: (errorName) => this._throwError(errorName),
       callVariable: (variable) => this._callVariable(variable),
-      evaluateByOperator,
       callFunction: (name, params, refs) =>
         this._callFunction(name, params, refs),
       cellValue: (value) => this._callCellValue(value),

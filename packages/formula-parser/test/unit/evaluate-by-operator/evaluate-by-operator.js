@@ -21,81 +21,9 @@ describe(".evaluateByOperator()", () => {
     }).toThrow("NAME");
   });
 
-  it("should not to throw exception for `add` operator", () => {
-    expect(() => {
-      evaluateByOperator("+", [2, 8.8]);
-    }).not.toThrow();
-  });
-
-  it("should not to throw exception for `ampersand` operator", () => {
-    expect(() => {
-      evaluateByOperator("&", [2, 8.8]);
-    }).not.toThrow();
-  });
-
-  it("should not to throw exception for `divide` operator", () => {
-    expect(() => {
-      evaluateByOperator("/", [2, 8.8]);
-    }).not.toThrow();
-  });
-
-  it("should not to throw exception for `equal` operator", () => {
-    expect(() => {
-      evaluateByOperator("=", [2, 8.8]);
-    }).not.toThrow();
-  });
-
   it("should not to throw exception for `formula function` operator", () => {
     expect(() => {
       evaluateByOperator("SUM", [2, 8.8]);
-    }).not.toThrow();
-  });
-
-  it("should not to throw exception for `greater than` operator", () => {
-    expect(() => {
-      evaluateByOperator(">", [2, 8.8]);
-    }).not.toThrow();
-  });
-
-  it("should not to throw exception for `greater than or equal` operator", () => {
-    expect(() => {
-      evaluateByOperator(">=", [2, 8.8]);
-    }).not.toThrow();
-  });
-
-  it("should not to throw exception for `less than` operator", () => {
-    expect(() => {
-      evaluateByOperator("<", [2, 8.8]);
-    }).not.toThrow();
-  });
-
-  it("should not to throw exception for `less than or equal` operator", () => {
-    expect(() => {
-      evaluateByOperator("<=", [2, 8.8]);
-    }).not.toThrow();
-  });
-
-  it("should not to throw exception for `minus` operator", () => {
-    expect(() => {
-      evaluateByOperator("-", [2, 8.8]);
-    }).not.toThrow();
-  });
-
-  it("should not to throw exception for `multiply` operator", () => {
-    expect(() => {
-      evaluateByOperator("*", [2, 8.8]);
-    }).not.toThrow();
-  });
-
-  it("should not to throw exception for `not equal` operator", () => {
-    expect(() => {
-      evaluateByOperator("<>", [2, 8.8]);
-    }).not.toThrow();
-  });
-
-  it("should not to throw exception for `power` operator", () => {
-    expect(() => {
-      evaluateByOperator("^", [2, 2]);
     }).not.toThrow();
   });
 });

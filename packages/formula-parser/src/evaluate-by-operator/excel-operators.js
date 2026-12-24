@@ -11,9 +11,6 @@
  * - Numbers: overflow (Infinity/NaN) is #NUM!, division by zero, a blank or
  *   a subnormal number is #DIV/0!, and a sum or difference that is the last
  *   operation of a formula and cancels to rounding noise is 0.
- *
- * The legacy operator modules in ./operator stay registered for
- * `evaluateByOperator` (and the callFunction fallback) unchanged.
  */
 import {
   MIN_NORMAL,
