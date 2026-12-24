@@ -331,3 +331,44 @@ test("a rule about another cell or without regard to case stays a formula", asyn
     ]
   );
 });
+
+test("a link on a cell without a text leaves it empty", async () => {
+  const { bytes, result } = await roundTrip([
+    {
+      name: "S",
+      celldata: [{ r: 0, c: 0, v: { bg: "#ff0000" } }],
+      hyperlink: {
+        "0_0": { linkType: "webpage", linkAddress: "mailto:a@example.com" },
+      },
+    },
+  ]);
+  assert.match(await zipText(bytes, SHEET1), /<c r="A1" s="\d+"\/>/);
+  const [sheet] = result.sheets;
+  assert.equal(cellMap(sheet).get("0_0")?.v, undefined);
+  assert.equal(sheet.hyperlink["0_0"].linkAddress, "mailto:a@example.com");
+});
+
+test("a number under a style with quotePrefix stays a number", async () => {
+  const { bytes } = await roundTrip([
+    { name: "S", celldata: [cell(0, 0, 1, { qp: 1 })] },
+  ]);
+  assert.match(await zipText(bytes, SHEET1), /<c r="A1"[^>]*><v>1<\/v>/);
+});
+
+test("typed cells with an empty value are blank", async () => {
+  const bytes = await patchZip(
+    await exportToXlsx([{ name: "S", celldata: [cell(0, 0, "x")] }]),
+    {
+      [SHEET1]: (xml) =>
+        xml.replace(
+          /<sheetData>.*<\/sheetData>/s,
+          '<sheetData><row r="1"><c r="A1" t="b"><v></v></c><c r="B1" t="e"><v/></c><c r="C1"><v></v></c><c r="D1" t="b"><v>0</v></c></row></sheetData>'
+        ),
+    }
+  );
+  const cells = cellMap((await importXlsx(bytes)).sheets[0]);
+  assert.deepEqual(
+    ["0_0", "0_1", "0_2", "0_3"].map((key) => cells.get(key)?.v),
+    [undefined, undefined, undefined, false]
+  );
+});

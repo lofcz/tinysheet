@@ -805,7 +805,11 @@ export class FortuneSheetCelldata extends FortuneSheetCelldataBase {
     // No value; generators (openpyxl/XlsxWriter) also often emit `<v></v>`
     // for formulas that were never calculated: leave `v` unset so the
     // formula is evaluated.
-    if (raw == null || (raw === "" && cellValue.f != null)) {
+    // An empty `<v>` of a number, boolean or error is no value either.
+    if (
+      raw == null ||
+      (raw === "" && (cellValue.f != null || t != ST_CellType["String"]))
+    ) {
       if (cellValue.ct != null && cellValue.ct.t == null) cellValue.ct.t = "n";
       return;
     }

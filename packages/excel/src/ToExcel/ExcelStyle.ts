@@ -317,12 +317,15 @@ function writeCell(ctx: SheetExportContext, cell: any, r: number, c: number) {
   }
 
   let value = plainCellValue(cell);
-  if (cell.qp === 1 && value != null && typeof value !== "object") {
-    value = String(cell.v ?? value);
+  if (
+    cell.qp === 1 &&
+    typeof cell.v === "string" &&
+    !["n", "d", "b", "e"].includes(cell.ct?.t) &&
+    typeof value === "string"
+  ) {
     if (cell.ct?.fa !== "@" && readsAsOther(value)) target.quotePrefix = true;
   }
   if (value == null && hasFormula(cell)) value = { error: "#REF!" };
-  if (value == null && written) value = String(link.linkAddress);
   // longer text makes Excel "repair" the file
   if (value != null)
     target.value = typeof value === "string" ? clampText(value) : value;
