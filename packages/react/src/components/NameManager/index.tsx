@@ -10,6 +10,7 @@ import {
   absoluteRangeText,
   createNamesFromSelection,
   deleteDefinedName,
+  editGroupedSheets,
   evaluateDefinedName,
   getDefinedNames,
   locale,
@@ -108,6 +109,8 @@ const NameEditor: React.FC<{
       return;
     }
     setContext((ctx) => {
+      // formulas that follow a renamed name are no entries
+      editGroupedSheets(ctx);
       saveDefinedName(
         ctx,
         {

@@ -4,6 +4,7 @@ import {
   canInsertSpans,
   deleteCells,
   deleteRowCol,
+  editGroupedSheets,
   filterOwnedRows,
   getSheetIndex,
   insertCells,
@@ -70,9 +71,20 @@ export function runInsertDelete(
         deleteRowCol(draftCtx, { type, start, end, id });
       }
     } else if (mode === "insert") {
-      insertCells(draftCtx, range, choice === "shiftRight" ? "right" : "down");
+      const shift = choice === "shiftRight" ? "right" : "down";
+      if (insertCells(draftCtx, range, shift)) {
+        // each grouped sheet shifts its own cells (Excel)
+        editGroupedSheets(draftCtx, (sheetId) =>
+          insertCells(draftCtx, range, shift, sheetId)
+        );
+      }
     } else {
-      deleteCells(draftCtx, range, choice === "shiftLeft" ? "left" : "up");
+      const shift = choice === "shiftLeft" ? "left" : "up";
+      if (deleteCells(draftCtx, range, shift)) {
+        editGroupedSheets(draftCtx, (sheetId) =>
+          deleteCells(draftCtx, range, shift, sheetId)
+        );
+      }
     }
   } catch (e: any) {
     return e?.message || "error";

@@ -1,7 +1,14 @@
 import _ from "lodash";
 import { current, isDraft } from "immer";
 import { v4 as uuidv4 } from "uuid";
-import { checkWorkbookStructure } from "./protection";
+import {
+  checkWorkbookStructure,
+  getSheetProtection,
+  isProtectionActionAllowed,
+} from "./protection";
+import type { SheetProtectionAction } from "./protection";
+import { formatValue, is_date } from "./format";
+import { isRealNull } from "./validation";
 import { initSheetData } from "../api/sheet";
 import { Context } from "../context";
 import { locale } from "../locale";
@@ -904,10 +911,180 @@ const MIRRORED_CONFIG_MAPS = [
   "merge",
 ] as const;
 
+/** What a cell holds; everything else about it is its format. */
+const CONTENT_KEYS = ["v", "m", "f", "qp", "img"] as const;
+/** Not mirrored: spilled results, and what belongs to its own sheet. */
+const OWN_KEYS = ["spill", "spillFrom", "ps", "hl"] as const;
+const NOT_FORMATS = new Set<string>([...CONTENT_KEYS, ...OWN_KEYS, "ct"]);
+
+type CellLike = Record<string, any> | null | undefined;
+
+const richTextRuns = (cell: CellLike): any[] | null =>
+  cell?.ct?.t === "inlineStr" && Array.isArray(cell.ct.s) ? cell.ct.s : null;
+
+const richText = (cell: CellLike) =>
+  richTextRuns(cell)
+    ?.map((run) => run?.v ?? "")
+    .join("") ?? null;
+
+/** Whether the contents were edited; results of formulas are no edit. */
+function contentEdited(before: CellLike, after: CellLike) {
+  if (after?.spillFrom) return false;
+  const formula = after?.f ?? null;
+  if (formula !== (before?.f ?? null)) return true;
+  if (formula != null) return false;
+  // a spill that went away
+  if (before?.spillFrom && isRealNull(after?.v) && !richTextRuns(after)) {
+    return false;
+  }
+  return (
+    !_.isEqual(before?.v ?? null, after?.v ?? null) ||
+    richText(before) !== richText(after) ||
+    !_.isEqual(before?.img, after?.img) ||
+    (before?.qp ?? 0) !== (after?.qp ?? 0)
+  );
+}
+
+/** The format attributes an edit set (undefined: took away). */
+function editedFormats(before: CellLike, after: CellLike) {
+  const edited = new Map<string, any>();
+  _.union(_.keys(before), _.keys(after)).forEach((key) => {
+    if (!NOT_FORMATS.has(key) && !_.isEqual(before?.[key], after?.[key])) {
+      edited.set(key, after?.[key]);
+    }
+  });
+  // formats of rich text are on its parts
+  const runs = richTextRuns(after);
+  const old = richTextRuns(before);
+  if (runs && old && runs !== old) {
+    _.without(_.uniq([...old, ...runs].flatMap(_.keys)), "v").forEach((key) => {
+      const value = runs[0]?.[key];
+      if (
+        runs.every((run) => _.isEqual(run?.[key], value)) &&
+        !old.every((run) => _.isEqual(run?.[key], value))
+      ) {
+        edited.set(key, value);
+      }
+    });
+  }
+  return edited;
+}
+
+/** `cell` with the text and type of its value under the number format `fa`. */
+function withNumberFormat(cell: Cell, fa: string) {
+  if (richTextRuns(cell)) {
+    cell.ct = { ...cell.ct, fa };
+    return;
+  }
+  const { v } = cell;
+  const old = cell.ct?.t;
+  let t = old ?? "g";
+  if (fa === "@") t = "s";
+  else if (isRealNull(v)) t = is_date(fa) ? "d" : "n";
+  else if (typeof v === "number") t = is_date(fa) ? "d" : "n";
+  cell.ct = { fa, t };
+  if (isRealNull(v)) delete cell.m;
+  else if (typeof v === "number") cell.m = formatValue(fa, v);
+}
+
+/** The cell of a grouped sheet after the edit that made `before` `after`. */
+function repeatEdit(
+  target: CellLike,
+  before: CellLike,
+  after: CellLike,
+  mayFormat: (key: string) => boolean
+): { cell: Cell | null; edited: boolean } {
+  const edited = contentEdited(before, after);
+  if (after == null && mayFormat("ct")) {
+    // cleared altogether, but not out of a merge of this sheet
+    return {
+      cell:
+        target?.mc && !(before?.mc && mayFormat("mc"))
+          ? ({ mc: target.mc } as Cell)
+          : null,
+      edited: edited || !!target?.f,
+    };
+  }
+  const cell: any = target ? _.cloneDeep(target) : {};
+  editedFormats(before, after).forEach((value, key) => {
+    if (!mayFormat(key)) return;
+    const runs = key === "mc" ? null : richTextRuns(cell);
+    [cell, ...(runs ?? [])].forEach((part) => {
+      if (value === undefined) delete part[key];
+      else part[key] = _.cloneDeep(value);
+    });
+  });
+  const format = after?.ct?.fa ?? "General";
+  const formatEdited =
+    mayFormat("ct") && format !== (before?.ct?.fa ?? "General");
+  if (edited) {
+    CONTENT_KEYS.forEach((key) => delete cell[key]);
+    delete cell.spill;
+    delete cell.spillFrom;
+    const fa = formatEdited ? format : (cell.ct?.fa ?? "General");
+    if (richTextRuns(after)) {
+      cell.ct = { ..._.cloneDeep(after!.ct), fa };
+    } else {
+      cell.ct = { fa, t: after?.ct?.t ?? "g" };
+      if (after && !after.f) {
+        Object.assign(
+          cell,
+          _.cloneDeep(_.pick(after, ["v", "m", "qp", "img"]))
+        );
+        if (fa !== format) withNumberFormat(cell, fa);
+      }
+    }
+  } else if (formatEdited) {
+    withNumberFormat(cell, format);
+  }
+  if (!target && _.isEqual(Object.keys(cell), ["ct"]) && !formatEdited) {
+    return { cell: null, edited };
+  }
+  return { cell: _.isEmpty(cell) ? null : (cell as Cell), edited };
+}
+
+/**
+ * For an update that rearranges cells or applies itself to every grouped
+ * sheet: nothing of it is mirrored. `edit` runs for each other sheet of the
+ * group.
+ */
+export function editGroupedSheets(
+  ctx: Context,
+  edit?: (sheetId: string) => void
+) {
+  const ids = getGroupedSheetIds(ctx);
+  if (ids.length < 2) return;
+  GROUP_EDIT_HANDLED.add(ctx);
+  if (!edit) return;
+  ids.forEach((id) => {
+    const j = getSheetIndex(ctx, id);
+    if (j == null || id === ctx.currentSheetId) return;
+    const sheet = ctx.luckysheetfile[j];
+    if (sheet.chartSheet) return;
+    if (_.isEmpty(sheet.data)) initSheetData(ctx, j, sheet);
+    edit(id);
+  });
+}
+
+/** Which of the mirrored maps a protected sheet lets change. */
+const CONFIG_ACTIONS: Partial<
+  Record<(typeof MIRRORED_CONFIG_MAPS)[number], SheetProtectionAction>
+> = {
+  rowlen: "formatRows",
+  customHeight: "formatRows",
+  rowhidden: "formatRows",
+  columnlen: "formatColumns",
+  customWidth: "formatColumns",
+  colhidden: "formatColumns",
+};
+
 /**
  * Grouped sheets: repeats on every other grouped sheet the cell edits and
  * formatting (cells, row heights, column widths, hidden rows/columns, merges
- * and new borders) that one context update made on the active sheet.
+ * and new borders) that one context update made on the active sheet. Only
+ * what the edit changed is repeated (Excel): a format leaves the contents and
+ * other formats of the sheets alone, an entry leaves their formats, and
+ * recalculated or spilled results are no edit.
  * `base` is the context before the update, `draft` the updated one; call it
  * at the end of the update so everything lands in the same undo step.
  * Structural changes (sheet added/removed/switched, rows or columns
@@ -939,7 +1116,7 @@ export function mirrorGroupedSheetEdits(base: Context, draft: Context) {
     return;
   }
 
-  const changed: [number, number, Cell | null][] = [];
+  const changed: [number, number, CellLike, CellLike][] = [];
   if (after !== before) {
     for (let r = 0; r < after.length; r += 1) {
       const nr = after[r];
@@ -947,7 +1124,7 @@ export function mirrorGroupedSheetEdits(base: Context, draft: Context) {
       if (nr !== br) {
         for (let c = 0; c < nr.length; c += 1) {
           if (nr[c] !== br?.[c] && !_.isEqual(nr[c], br?.[c])) {
-            changed.push([r, c, nr[c]]);
+            changed.push([r, c, br?.[c], nr[c]]);
           }
         }
       }
@@ -976,32 +1153,39 @@ export function mirrorGroupedSheetEdits(base: Context, draft: Context) {
     const formulas: [number, number, string][] = [];
     const values: { r: number; c: number; id: string }[] = [];
     const isKept = keptCells(draft, id);
-    changed.forEach(([r, c, cell]) => {
+    const protection = getSheetProtection(draft, id);
+    const canFormat = isProtectionActionAllowed(protection, "formatCells");
+    // a protected sheet merges no cells
+    const mayFormat = (key: string) =>
+      canFormat && !(protection && key === "mc");
+    changed.forEach(([r, c, was, is]) => {
       if (r >= rows || c >= cols || isKept(r, c)) return;
-      if (cell == null) {
-        data[r][c] = null;
-        values.push({ r, c, id });
-        return;
+      const target = plainValue(data[r][c]);
+      const { cell, edited } = repeatEdit(target, was, is, mayFormat);
+      const { mc } = cell ?? {};
+      const covered = !!mc && (mc.r !== r || mc.c !== c);
+      if (covered) {
+        // a merge keeps its upper-left cell only (Excel)
+        CONTENT_KEYS.forEach((key) => delete cell![key]);
+        if (richTextRuns(cell)) cell!.ct = { fa: "General", t: "g" };
       }
-      const copy: any = _.cloneDeep(cell);
-      delete copy.spill;
-      delete copy.spillFrom;
-      if (copy.f) {
-        const { f } = copy;
-        delete copy.f;
-        delete copy.v;
-        delete copy.m;
-        data[r][c] = copy;
-        formulas.push([r, c, f]);
-      } else {
-        data[r][c] = copy;
-        values.push({ r, c, id });
-      }
+      if (edited && target?.f) delFunctionGroup(draft, r, c, id);
+      data[r][c] = cell;
+      if (!edited) return;
+      if (is?.f && !covered) formulas.push([r, c, is.f]);
+      else values.push({ r, c, id });
     });
     if (configChanged) {
       target.config ??= {};
       const cfg: any = target.config;
       MIRRORED_CONFIG_MAPS.forEach((key) => {
+        const action = CONFIG_ACTIONS[key];
+        if (
+          protection &&
+          !(action && isProtectionActionAllowed(protection, action))
+        ) {
+          return;
+        }
         const a = baseConfig[key] ?? {};
         const b = nextConfig[key] ?? {};
         if (a === b) return;
@@ -1014,7 +1198,7 @@ export function mirrorGroupedSheetEdits(base: Context, draft: Context) {
       });
       const ba = baseConfig.borderInfo ?? [];
       const bb = nextConfig.borderInfo ?? [];
-      if (bb.length > ba.length) {
+      if (bb.length > ba.length && canFormat) {
         cfg.borderInfo = [
           ...(cfg.borderInfo ?? []),
           ..._.cloneDeep(bb.slice(ba.length)),

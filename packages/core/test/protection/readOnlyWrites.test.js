@@ -221,9 +221,8 @@ test.each([
     clearGroupedSheetsContents(draft);
   });
   expect(value(cleared, "A1", "id_2")).toBe("kept");
-  expect(value(cleared, "B1", "id_2") ?? null).toBe(
-    name === "locked" ? "y" : null
-  );
+  // typing on the other sheet left the cell unlocked
+  expect(value(cleared, "B1", "id_2") ?? null).toBeNull();
 });
 
 test("Flash Fill leaves the locked cells of a protected sheet", () => {

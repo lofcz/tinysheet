@@ -28,7 +28,7 @@ import {
   rewriteFormula,
 } from "./refAdjust";
 import type { ReferenceChange } from "./refAdjust";
-import { expandRowsAndColumns } from "./sheet";
+import { editGroupedSheets, expandRowsAndColumns } from "./sheet";
 // eslint-disable-next-line import/no-cycle
 import { deleteCells, insertCells } from "./shiftCells";
 // eslint-disable-next-line import/no-cycle
@@ -526,6 +526,8 @@ export function moveCellRange(
   const sameSheet = source.sheetId === target.sheetId;
   if (sameSheet && dr === 0 && dc === 0) return false;
   if (target.row < 0 || target.column < 0) return false;
+  // moved cells are no entries: grouped sheets keep theirs
+  editGroupedSheets(ctx);
   const moved = { sheetId: source.sheetId, range };
   if (
     !checkProtection(ctx, "editCells", [range], source.sheetId, moved) ||
@@ -992,6 +994,7 @@ function insertCellRange(
   drop: CellsDrop,
   copy: boolean
 ): Rect | null {
+  editGroupedSheets(ctx);
   const h = source.row[1] - source.row[0] + 1;
   const w = source.column[1] - source.column[0] + 1;
   const down = drop.shift === "down";

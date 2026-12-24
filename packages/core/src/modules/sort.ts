@@ -10,6 +10,7 @@ import { peekCell } from "./dependencyGraph";
 import { jfrefreshgrid } from "./refresh";
 import { reconcileSpills } from "./spill";
 import { compareTexts } from "./textOrder";
+import { editGroupedSheets } from "./sheet";
 import { mayWriteCells } from "./writeGuard";
 
 /*
@@ -486,6 +487,8 @@ export function sortRange(ctx: Context, options: SortOptions): string | null {
   if (!mayWriteCells(ctx, [moving])) return null;
   dropSingleCellMerges(ctx, data, moving);
 
+  // (Excel sorts no grouped sheets: only the active one is sorted)
+  editGroupedSheets(ctx);
   // snapshot the moving lines, then write them to their new places
   const [k1, k2] = byColumns ? [r1, r2] : [c1, c2];
   const snapshot: Record<number, (Cell | null)[]> = {};
