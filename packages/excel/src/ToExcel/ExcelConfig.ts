@@ -108,7 +108,9 @@ export function frozenSplit(frozen: any): { xSplit: number; ySplit: number } {
 export function writeSheetViews(ctx: SheetExportContext) {
   const { sheet, worksheet } = ctx;
   const view: Partial<Xlsx.SheetView> & Record<string, any> = {};
-  const { xSplit, ySplit } = frozenSplit(sheet.frozen);
+  const split = frozenSplit(sheet.frozen);
+  const xSplit = clamp(Math.trunc(split.xSplit), MAX_COLUMN - 1);
+  const ySplit = clamp(Math.trunc(split.ySplit), MAX_ROW - 1);
   if (xSplit > 0 || ySplit > 0) {
     Object.assign(view, {
       state: "frozen",

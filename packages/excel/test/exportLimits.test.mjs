@@ -131,3 +131,25 @@ test("table header cells carry the names of the columns", async () => {
     .map((x) => x.v.v);
   assert.deepEqual(header, names);
 });
+
+test("a formula Excel would repair is exported as its value", async () => {
+  const xml = await zipText(
+    await exportToXlsx([
+      sheet({
+        celldata: [
+          cell(0, 0, 7, { f: `=1${"+1".repeat(4096)}` }),
+          cell(1, 0, 8, { f: `=11${"+1".repeat(4095)}` }),
+          cell(2, 0, "=", { f: "=" }),
+        ],
+        frozen: {
+          type: "rangeBoth",
+          range: { row_focus: 1048575, column_focus: 16383 },
+        },
+      }),
+    ]),
+    SHEET1
+  );
+  assert.equal(xml.match(/<f>/g).length, 1);
+  assert.match(xml, /<c r="A1"[^>]*>(<is><t>|<v>)7</);
+  assert.match(xml, /xSplit="16383" ySplit="1048575"/);
+});

@@ -42,6 +42,9 @@ const ERROR_VALUES = new Set([
 const MAX_ROW = 1048576;
 const MAX_COLUMN = 16384;
 
+/** Excel's limit for the contents of a formula. */
+const MAX_FORMULA_TEXT = 8192;
+
 /** Excel's limit for the text of one cell. */
 export const MAX_CELL_TEXT = 32767;
 
@@ -177,6 +180,15 @@ function excelLink(link: any, sheetName: string) {
   return { target, ...(tooltip ? { tooltip } : {}) };
 }
 
+const hasFormula = (cell: any) =>
+  cell.f != null && String(cell.f).trim() !== "";
+
+/** Excel repairs a file with an empty formula or one over 8,192 characters. */
+function isWritableFormula(f: string) {
+  const text = f.trim().replace(/^=/, "");
+  return text !== "" && text.length <= MAX_FORMULA_TEXT;
+}
+
 function spillRef(cell: any, r: number, c: number) {
   const { spill } = cell;
   if (!spill || spill.blocked) return null;
@@ -227,7 +239,7 @@ function writeCell(ctx: SheetExportContext, cell: any, r: number, c: number) {
   const { mc } = cell;
   if (mc && (mc.r !== r || mc.c !== c)) return;
 
-  if (cell.f != null && String(cell.f).trim() !== "") {
+  if (hasFormula(cell) && isWritableFormula(String(cell.f))) {
     target.value = formulaValue(ctx, cell, r, c);
     return;
   }
@@ -297,7 +309,8 @@ function collectLinksWithoutValue(ctx: SheetExportContext) {
     if (cell && typeof cell === "object") {
       const { mc } = cell;
       if (mc && (mc.r !== r || mc.c !== c)) return;
-      if (cell.f == null || String(cell.f).trim() === "") return;
+      // links of other cells are written with their value
+      if (!hasFormula(cell) || !isWritableFormula(String(cell.f))) return;
     }
     if (r >= MAX_ROW || c >= MAX_COLUMN) return;
     const link = excelLink(links[key], worksheet.name);
