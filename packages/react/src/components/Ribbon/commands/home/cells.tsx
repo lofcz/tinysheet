@@ -28,7 +28,6 @@ import {
   applyFormatCells,
   autofitColumns,
   autofitRows,
-  beginUndoGroup,
   Context,
   deleteSheet,
   getSheetIndex,
@@ -45,6 +44,7 @@ import {
   sheetNameErrorMessage,
   showSelected,
   validateSheetName,
+  withUndoGroup,
 } from "@lofcz/tinysheet-core";
 import _ from "lodash";
 import { ModalContext } from "../../../../context/modal";
@@ -155,17 +155,11 @@ function useInsertDelete(mode: "insert" | "delete") {
       return;
     }
     const type = choice === "entireRow" ? "row" : "column";
-    const endGroup = beginUndoGroup(home.h.refs.globalCache);
-    try {
-      // from the end, so the blocks before keep their place
-      blocks(ranges, type)
-        .reverse()
-        .forEach((span) =>
-          runner(mode, choice, { ...ranges[0], [type]: span })
-        );
-    } finally {
-      endGroup();
-    }
+    // from the end, so the blocks before keep their place
+    const spans = blocks(ranges, type)
+      .reverse()
+      .map((span) => ({ ...ranges[0], [type]: span }));
+    withUndoGroup(home.h.refs.globalCache, () => runner(mode, choice, spans));
   };
   const dialog = () => {
     const [range] = rangesOf(home.context);

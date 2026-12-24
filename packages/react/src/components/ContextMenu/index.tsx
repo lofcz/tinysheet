@@ -36,6 +36,7 @@ import {
   SheetProtectionAction,
   handlePasteSpecial,
   PasteSpecialOptions,
+  spansToDelete,
 } from "@lofcz/tinysheet-core";
 import _ from "lodash";
 import React, {
@@ -271,8 +272,8 @@ const ContextMenu: React.FC = () => {
       if (mode === "delete") {
         const d = getFlowdata(context);
         const total = type === "row" ? (d?.length ?? 0) : (d?.[0]?.length ?? 0);
-        const [a, b] = type === "row" ? last.row : last.column;
-        if (b - a + 1 >= total) {
+        const deleted = spansToDelete(context, type, [range[type]]);
+        if (_.sumBy(deleted, ([a, b]) => b - a + 1) >= total) {
           close();
           showAlert(
             type === "row"

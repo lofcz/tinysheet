@@ -1,5 +1,6 @@
 import {
   api,
+  canDeleteSpans,
   deleteCells,
   deleteRowCol,
   filterOwnedRows,
@@ -7,6 +8,8 @@ import {
   insertCells,
   insertRowCol,
   locale,
+  spansToDelete,
+  withUndoGroup,
   Context,
 } from "@lofcz/tinysheet-core";
 import React, { useContext, useEffect, useRef, useState } from "react";
@@ -102,23 +105,64 @@ export function insertDeleteOptions(
   return { deleteRowColOp: { type, start, end, id } };
 }
 
+/**
+ * Inserts or deletes; entire rows or columns of several ranges are deleted in
+ * one undo step, all or none, without the rows a filter hides.
+ */
 export function useInsertDeleteRunner() {
-  const { setContext, context } = useContext(WorkbookContext);
+  const { setContext, context, refs } = useContext(WorkbookContext);
   const { showAlert } = useAlert();
   const { cellMenu, rightclick } = locale(context);
   return (
     mode: "insert" | "delete",
     choice: InsertDeleteChoice,
-    range: Range
+    selection: Range | Range[]
   ) => {
     let error: string | null = null;
-    setContext(
-      (draftCtx) => {
-        error = runInsertDelete(draftCtx, mode, choice, range);
-        draftCtx.contextMenu = {};
-      },
-      insertDeleteOptions(context, mode, choice, range)
-    );
+    const ranges = [selection].flat().map(normalizeRange);
+    const change = (
+      range: Range,
+      allowed: (draftCtx: Context) => boolean = () => true
+    ) =>
+      setContext(
+        (draftCtx) => {
+          if (allowed(draftCtx)) {
+            error = runInsertDelete(draftCtx, mode, choice, range) ?? error;
+          }
+          draftCtx.contextMenu = {};
+        },
+        insertDeleteOptions(context, mode, choice, range)
+      );
+    if (mode === "insert" || !choice.startsWith("entire")) {
+      ranges.forEach((range) => change(range));
+    } else {
+      const type = choice === "entireRow" ? "row" : "column";
+      const spans = spansToDelete(
+        context,
+        type,
+        ranges.map((range) => range[type])
+      );
+      let allowed = false;
+      withUndoGroup(refs.globalCache, () =>
+        spans.forEach((span, i) =>
+          change({ ...ranges[0], [type]: span }, (draftCtx) => {
+            if (i > 0) return allowed;
+            try {
+              allowed = canDeleteSpans(draftCtx, type, spans);
+            } catch (e: any) {
+              allowed = false;
+              error = e?.message || "error";
+            }
+            return allowed;
+          })
+        )
+      );
+      if (spans.length === 0) {
+        setContext((draftCtx) => {
+          draftCtx.contextMenu = {};
+        });
+      }
+    }
     // setContext runs the recipe synchronously in event handlers; report
     // refusals once it has
     window.setTimeout(() => {

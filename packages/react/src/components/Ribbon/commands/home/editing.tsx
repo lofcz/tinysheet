@@ -467,13 +467,16 @@ export const ClearCommand: React.FC<RibbonCommandProps> = () => {
   const { t } = home;
   const { generalDialog } = locale(home.context);
   const { h } = home;
-  /** Clears the contents and does `more` as one step. */
-  const clearContents = (apply: (recipe: (ctx: Context) => void) => void) => {
+  /** Clears the contents; the recipe tells whether that was allowed. */
+  const clearContents = (
+    apply: (recipe: (ctx: Context) => boolean) => void
+  ) => {
     let msg = "";
     apply((ctx) => {
       msg = deleteSelectedCellText(ctx);
       if (msg === "success") clearGroupedSheetsContents(ctx);
       jfrefreshgrid(ctx, null, undefined);
+      return msg === "success";
     });
     h.focusSheet();
     if (msg === "partMC") home.alert(generalDialog.partiallyError);
@@ -486,14 +489,19 @@ export const ClearCommand: React.FC<RibbonCommandProps> = () => {
       label: t.clearAll,
       icon: Eraser,
       onSelect: () =>
-        clearContents((recipe) =>
-          deleteThreads(h, ranges(), (ctx) => {
-            recipe(ctx);
+        clearContents((recipe) => {
+          const cleared = ranges();
+          deleteThreads(h, cleared, (ctx) => {
+            if (!recipe(ctx)) {
+              // refused: the comments stay as well
+              cleared.length = 0;
+              return;
+            }
             handleClearFormat(ctx);
             clearNotes(ctx, home);
             clearHyperlinks(ctx, false);
-          })
-        ),
+          });
+        }),
     },
     {
       id: "clear-formats",
