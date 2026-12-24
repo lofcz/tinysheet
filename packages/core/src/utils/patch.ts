@@ -141,6 +141,8 @@ export function filterPatch(patches: Patch[]) {
 
 export function extractFormulaCellOps(ops: Op[]) {
   // ops are ensured to be cell data ops
+  // The cells are there once the rows or columns are: "add" would put
+  // another one into the row.
   const formulaOps: Op[] = [];
   ops.forEach((op) => {
     if (op.op === "remove") return;
@@ -157,7 +159,7 @@ export function extractFormulaCellOps(ops: Op[]) {
         }
       }
     } else if (op.path.length === 3 && op.value?.f) {
-      formulaOps.push(op);
+      formulaOps.push({ ...op, op: "replace" });
     } else if (op.path.length === 4 && op.path[3] === "f") {
       formulaOps.push(op);
     }

@@ -10,6 +10,7 @@ import {
   insertRowCol,
   Op,
   opToPatch,
+  recalcAfterStructuralChange,
   removeEditingComment,
   Range,
   Selection,
@@ -397,6 +398,8 @@ export function generateAPIs(
           try {
             applyPatches(ctx_, validPatches);
             syncContextAfterHistory(ctx_, validPatches);
+            // the formulas were calculated without the cells of the patches
+            if (after) recalcAfterStructuralChange(ctx_);
             // cells may now hold spill anchors the anchor index does not know
             invalidateSpillAnchors(ctx_);
           } catch (e) {
