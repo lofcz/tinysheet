@@ -58,6 +58,25 @@ export function detectDuplicatesHeader(
 }
 
 /**
+ * The part of a selection Remove Duplicates works on: without the empty rows
+ * and columns after the used range of the sheet.
+ */
+export function clipDuplicatesRange(
+  data: CellMatrix,
+  range: { row: number[]; column: number[] }
+) {
+  const [lastRow, lastColumn] = getLastUsedCell(data);
+  const clip = ([from, to]: number[], last: number) => [
+    from,
+    Math.max(from, Math.min(to, last)),
+  ];
+  return {
+    row: clip(range.row, lastRow),
+    column: clip(range.column, lastColumn),
+  };
+}
+
+/**
  * Which rows Remove Duplicates keeps, without changing anything: the first
  * data row (`start`), the kept rows and how many go.
  */
@@ -65,9 +84,9 @@ export function analyzeDuplicates(
   data: CellMatrix,
   options: RemoveDuplicatesOptions
 ): { start: number; keep: number[]; removed: number } {
-  const [r1] = options.range.row;
-  const r2 = Math.min(options.range.row[1], getLastUsedCell(data)[0]);
-  const [c1, c2] = options.range.column;
+  const range = clipDuplicatesRange(data, options.range);
+  const [r1, r2] = range.row;
+  const [c1, c2] = range.column;
   const columns = (
     options.columns?.length ? options.columns : _.range(c1, c2 + 1)
   ).filter((c) => c >= c1 && c <= c2);
@@ -96,9 +115,9 @@ export function removeDuplicates(
   const data = getFlowdata(ctx);
   if (data == null || !isAllowEdit(ctx, [options.range]))
     return { removed: 0, unique: 0 };
-  const [r1] = options.range.row;
-  const r2 = Math.min(options.range.row[1], getLastUsedCell(data)[0]);
-  const [c1, c2] = options.range.column;
+  const range = clipDuplicatesRange(data, options.range);
+  const [r1, r2] = range.row;
+  const [c1, c2] = range.column;
   for (let r = r1; r <= r2; r += 1) {
     for (let c = c1; c <= c2; c += 1) {
       if (data[r]?.[c]?.mc != null) {

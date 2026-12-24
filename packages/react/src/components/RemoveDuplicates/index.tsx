@@ -1,6 +1,6 @@
 import {
-  analyzeDuplicates,
   cellText,
+  clipDuplicatesRange,
   dataToolsLocale,
   detectHeaderRow,
   formatLocaleText,
@@ -9,6 +9,7 @@ import {
   indexToColumnChar,
   locale,
   removeDuplicates,
+  RemoveDuplicatesResult,
 } from "@lofcz/tinysheet-core";
 import React, { useContext, useMemo, useState } from "react";
 import WorkbookContext from "../../context";
@@ -26,7 +27,7 @@ const RemoveDuplicates: React.FC = () => {
   const { context, setContext } = useContext(WorkbookContext);
   const { showDialog, hideDialog } = useDialog();
   const t = dataToolsLocale(context).removeDuplicates;
-  const { sort: sortLocale } = locale(context);
+  const { sort: sortLocale, drag } = locale(context);
   const data = getFlowdata(context);
 
   const range = useMemo(() => {
@@ -35,7 +36,7 @@ const RemoveDuplicates: React.FC = () => {
     if (sel.row[0] === sel.row[1] && sel.column[0] === sel.column[1]) {
       return getSortRegion(data, sel.row[0], sel.column[0]);
     }
-    return { row: sel.row.slice(), column: sel.column.slice() };
+    return clipDuplicatesRange(data, sel);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -52,6 +53,21 @@ const RemoveDuplicates: React.FC = () => {
   const [error, setError] = useState("");
 
   if (!range || !data) return null;
+  if ((context.luckysheet_select_save?.length ?? 0) > 1) {
+    return (
+      <DialogShell
+        title={t.title}
+        onClose={hideDialog}
+        footer={
+          <Button variant="primary" onClick={hideDialog}>
+            {t.ok}
+          </Button>
+        }
+      >
+        {drag.noMulti}
+      </DialogShell>
+    );
+  }
 
   const label = (c: number) => {
     const name = `${dataToolsLocale(context).sort.column} ${indexToColumnChar(
@@ -79,26 +95,30 @@ const RemoveDuplicates: React.FC = () => {
       columns: checked,
       hasHeader: hasHeaders,
     };
-    const { keep, removed } = analyzeDuplicates(data, options);
-    if (removed > 0) {
-      setContext((ctx) => {
-        removeDuplicates(ctx, options);
-        ctx.luckysheet_select_save = [
-          {
-            row: range.row,
-            column: range.column,
-            row_focus: range.row[0],
-            column_focus: range.column[0],
-          },
-        ];
-      });
-    }
-    showDialog(
-      removed > 0
-        ? formatLocaleText(t.result, { removed, unique: keep.length })
-        : t.none,
-      "ok"
-    );
+    let result: RemoveDuplicatesResult | undefined;
+    setContext((ctx) => {
+      result = removeDuplicates(ctx, options);
+      if (result.removed === 0) return;
+      ctx.luckysheet_select_save = [
+        {
+          row: range.row,
+          column: range.column,
+          row_focus: range.row[0],
+          column_focus: range.column[0],
+        },
+      ];
+    });
+    hideDialog();
+    // (React has run the update by then)
+    window.setTimeout(() => {
+      // refused: the protection has its own message
+      if (!result || result.unique === 0) return;
+      const { removed, unique } = result;
+      showDialog(
+        removed > 0 ? formatLocaleText(t.result, { removed, unique }) : t.none,
+        "ok"
+      );
+    });
   };
 
   return (
