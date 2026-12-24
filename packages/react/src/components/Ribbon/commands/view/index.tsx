@@ -286,6 +286,7 @@ const FreezePanesCommand: React.FC<RibbonCommandProps> = ({ size }) => {
       label={t.freezePanes}
       description={frozen ? t.unfreezePanesItem : t.freezePanesTip}
       pressed={frozen}
+      disabled={context.allowEdit === false}
       onClick={() => run(frozen ? "unfreeze" : "freeze-panes")}
       menu={menu}
     />
@@ -303,6 +304,7 @@ const SplitCommand: React.FC<RibbonCommandProps> = ({ size }) => {
       label={t.split}
       description={t.splitTip}
       pressed={split}
+      disabled={context.allowEdit === false}
       onClick={() =>
         setContext((ctx) => {
           handleFreeze(ctx, "split");

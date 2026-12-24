@@ -3,7 +3,7 @@
  * Illustrations, Charts, Sparklines, Filters, Links, Comments, Text and
  * Controls. Each wires a ribbon button to the existing feature.
  */
-import React, { useContext, useRef } from "react";
+import React, { useContext, useMemo, useRef } from "react";
 import {
   Camera,
   Images,
@@ -23,6 +23,7 @@ import {
   Globe,
 } from "lucide-react";
 import {
+  checkProtection,
   clearShapeSelection,
   editComment,
   getFlowdata,
@@ -120,9 +121,12 @@ const PicturesCommand: React.FC<RibbonCommandProps> = ({ size }) => {
   const onInCell = (file: File | undefined) => {
     if (!file) return;
     const { r, c } = activeCell(context);
+    const sheetId = context.currentSheetId;
     readPictureFile(file).then(
       (src) =>
         setContext((ctx) => {
+          // a big picture is read for a while: the sheet may be another one
+          if (ctx.currentSheetId !== sheetId) return;
           placeImageInCell(ctx, r, c, { src });
         }),
       () => {}
@@ -130,12 +134,13 @@ const PicturesCommand: React.FC<RibbonCommandProps> = ({ size }) => {
   };
   const onOver = (file: File | undefined) => {
     if (!file) return;
+    const sheetId = context.currentSheetId;
     readPictureFile(file).then(
       (src) => {
         const image = new Image();
         image.onload = () =>
           setContext((ctx) => {
-            insertImage(ctx, image);
+            if (ctx.currentSheetId === sheetId) insertImage(ctx, image);
           });
         image.src = src;
       },
@@ -232,6 +237,7 @@ const ShapesCommand: React.FC<RibbonCommandProps> = ({ size }) => {
   const pick = (key: string, byKeyboard: boolean) => {
     if (!editable) return;
     setContext((ctx) => {
+      if (!checkProtection(ctx, "editObjects")) return;
       if (byKeyboard) {
         const shape = insertShape(ctx, key);
         if (shape?.textBox) ctx.editingShape = shape.id;
@@ -479,6 +485,7 @@ const TextBoxCommand: React.FC<RibbonCommandProps> = ({ size }) => {
             ctx.shapeDrawKind = undefined;
             return;
           }
+          if (!checkProtection(ctx, "editObjects")) return;
           clearShapeSelection(ctx);
           ctx.shapeDrawKind = "textBox";
         })
@@ -504,9 +511,11 @@ const HeaderFooterCommand: React.FC<RibbonCommandProps> = ({ size }) => {
 const CheckboxCommand: React.FC<RibbonCommandProps> = ({ size }) => {
   const { context, setContext } = useContext(WorkbookContext);
   const t = useTabsText().insert;
-  const on = selectionHasCheckboxes(
-    getFlowdata(context),
-    context.luckysheet_select_save
+  const data = getFlowdata(context);
+  const selection = context.luckysheet_select_save;
+  const on = useMemo(
+    () => selectionHasCheckboxes(data, selection, context.config),
+    [data, selection, context.config]
   );
   return (
     <Cmd
