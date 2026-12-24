@@ -446,7 +446,7 @@ function readBox(series: ChartSeries, node: XmlNode, theme: ThemeColors) {
   if (child(layoutPr, "statistics")?.attrs.quartileMethod === "inclusive")
     box.quartileMethod = "inclusive";
   if (Object.keys(box).length) series.box = box;
-  const { line } = shapeFormat(child(node, "spPr"), theme);
+  const line = shapeFormat(child(node, "spPr"), theme)?.line;
   if (line !== undefined) series.outline = line;
   if (on(node.attrs.hidden)) series.filtered = true;
 }

@@ -110,11 +110,13 @@ test("a part with the least a file may have is read", async () => {
     [PART]: (xml) =>
       xml
         .replace(/<cx:layoutPr>.*?<\/cx:layoutPr>/, "")
+        .replace(/<cx:spPr>.*?<\/cx:spPr>/g, "")
         .replace(/ gapWidth="[^"]*"/, ""),
   });
   const { sheets } = await importXlsx(patched);
   const [chart] = sheets[0].charts;
   assert.equal(chart.type, "boxWhisker");
   assert.equal(chart.series[0].box, undefined);
+  assert.equal(chart.series[0].outline, undefined);
   assert.equal(chart.gapWidth, undefined);
 });
