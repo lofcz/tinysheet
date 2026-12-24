@@ -190,12 +190,15 @@ function pasteHandler(ctx: Context, parsed: ParsedClipboard) {
     }
   });
   cfg.borderInfo = stripBorders(cfg.borderInfo, target);
+  const file = ctx.luckysheetfile[getSheetIndex(ctx, ctx.currentSheetId)!];
 
   for (let i = 0; i < h; i += 1) {
     for (let j = 0; j < w; j += 1) {
       const R = anchor.r + i;
       const C = anchor.c + j;
       const old = d[R][C];
+      // a link goes with the content it belonged to
+      if (file.hyperlink) delete file.hyperlink[`${R}_${C}`];
       if (old?.f) delFunctionGroup(ctx, R, C, ctx.currentSheetId);
       const src = cells[i][j];
       let cell: Cell | null = src ? _.cloneDeep(src) : null;
@@ -237,7 +240,6 @@ function pasteHandler(ctx: Context, parsed: ParsedClipboard) {
     }
   }
 
-  const file = ctx.luckysheetfile[getSheetIndex(ctx, ctx.currentSheetId)!];
   file.config = cfg;
   ctx.config = cfg;
   selectPasted(ctx, selection);
@@ -297,6 +299,8 @@ function pasteTextHandler(ctx: Context, rows: string[][]) {
       const raw = rows[i][j] ?? "";
       const old = line[C];
       if (raw === "" && !old) continue;
+      // merged cells stay merged: what they cover would be out of sight
+      if (old?.mc && (old.mc.r !== R || old.mc.c !== C)) continue;
       if (old?.f) delFunctionGroup(ctx, R, C, ctx.currentSheetId);
       const cell: Cell = old ? _.cloneDeep(old) : {};
       delete cell.v;
