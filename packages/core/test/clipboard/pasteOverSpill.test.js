@@ -97,3 +97,16 @@ test("a merged area a paste takes away stays away when the sheet grows", () => {
   expect(cellAt(host.ctx, "G3")).not.toHaveProperty("mc");
   expect(["G3", "H3", "J3"].map((a) => val(host.ctx, a))).toEqual([1, 2, 4]);
 });
+
+test("a pasted formula is shown when an array that reads it grows the sheet", () => {
+  const host = makeHost();
+  type(host, "A1", "3");
+  type(host, "B1", "=A1+1");
+  type(host, "F12", "=SEQUENCE(E1+1)");
+  copy(host, "B1", "B1");
+  host.select("E1");
+  type(host, "D1", "3");
+  host.act((d) => pasteClipboardContent(d, clip.html, clip.text));
+  expect(cellAt(host.ctx, "E1")).toMatchObject({ f: "=D1+1", v: 4, m: "4" });
+  expect(val(host.ctx, "F16")).toBe(5);
+});

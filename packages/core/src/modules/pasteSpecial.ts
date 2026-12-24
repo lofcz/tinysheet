@@ -486,7 +486,11 @@ export function pasteSpecial(
 
           const t: Cell | null = peekCell(d, R, C) ?? null;
           // a merged cell that stays merged takes only its own content
-          if (!parts.merges && t?.mc && (t.mc.r !== R || t.mc.c !== C)) {
+          if (
+            (!parts.merges || options.pasteLink) &&
+            t?.mc &&
+            (t.mc.r !== R || t.mc.c !== C)
+          ) {
             continue;
           }
           const n: Cell = t ? _.cloneDeep(t) : {};
@@ -802,8 +806,10 @@ export function pasteSpecial(
     const cell = d[r][c];
     if (!cell?.f) return;
     const res = execfunction(ctx, cell.f, r, c, dstId, undefined, true);
-    [, cell.v, cell.f] = res;
-    refreshDisplay(cell);
+    // (the cells were moved when the sheet grew)
+    const pasted = d[r][c]!;
+    [, pasted.v, pasted.f] = res;
+    refreshDisplay(pasted);
   });
 
   last.row = [minh, maxh];

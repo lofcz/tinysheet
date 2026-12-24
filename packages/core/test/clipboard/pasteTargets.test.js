@@ -81,6 +81,22 @@ describe("a merged cell is one cell to paste into", () => {
       [undefined, undefined],
     ]);
   });
+
+  test.each(["all", "formats"])(
+    "a link leaves the covered cells (%s)",
+    (paste) => {
+      const ctx = makeContext();
+      input(ctx, "A1", "5");
+      merge(ctx, 0, 2, 2, 2);
+      copy(ctx, "A1");
+      select(ctx, "C1", "D2");
+      expect(handlePasteSpecial(ctx, { paste, pasteLink: true })).toBe(true);
+      expect(cell(ctx, "C1")).toMatchObject({ f: "=$A$1", v: 5 });
+      ["D1", "C2", "D2"].forEach((a1) =>
+        expect(cell(ctx, a1)).toEqual({ mc: { r: 0, c: 2 } })
+      );
+    }
+  );
 });
 
 describe("cut", () => {
