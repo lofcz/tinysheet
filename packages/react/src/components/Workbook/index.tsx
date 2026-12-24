@@ -11,6 +11,9 @@ import {
   shortcutLetter,
   getRowColShortcutOp,
   applyRowColShortcutOp,
+  canApplyRowColSteps,
+  rowColShortcutSteps,
+  withUndoGroup,
   getSheetIndex,
   handlePaste,
   isAllowEdit,
@@ -755,9 +758,16 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
         if (rowColOp) {
           e.preventDefault();
           e.stopPropagation();
-          setContextWithProduce((draftCtx) => {
-            applyRowColShortcutOp(draftCtx, rowColOp);
-          }, rowColOp);
+          const steps = rowColShortcutSteps(context, rowColOp);
+          let allowed = false;
+          withUndoGroup(globalCache.current, () =>
+            steps.forEach((step, i) =>
+              setContextWithProduce((draftCtx) => {
+                if (i === 0) allowed = canApplyRowColSteps(draftCtx, steps);
+                if (allowed) applyRowColShortcutOp(draftCtx, step);
+              }, step)
+            )
+          );
           return;
         }
         setContextWithProduce((draftCtx) => {

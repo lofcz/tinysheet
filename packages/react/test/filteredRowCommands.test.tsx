@@ -91,6 +91,15 @@ const ways: [string, (book: Book) => void][] = [
     },
   ],
   ["the context menu", (book) => book.menu("delete-")],
+  [
+    "Ctrl+-",
+    (book) =>
+      fireEvent.keyDown(book.workbook, {
+        key: "-",
+        code: "Minus",
+        ctrlKey: true,
+      }),
+  ],
 ];
 
 describe("deleting entire rows of a filtered list", () => {
@@ -113,10 +122,10 @@ describe("deleting entire rows of a filtered list", () => {
     expect(book.column()).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
-  it("nothing goes when one of the rows is read-only", () => {
+  it.each(ways)("%s: nothing goes when a row is read-only", (_n, run) => {
     const book = mount(list({ rowReadOnly: { 1: 1 } }));
     book.select(rows(1, 4));
-    book.pick("cells-delete", "delete-rows");
+    run(book);
     expect(book.column()).toEqual([1, 2, 3, 4, 5, 6]);
   });
 });
