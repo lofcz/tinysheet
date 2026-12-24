@@ -1,6 +1,6 @@
 /**
- * Excel wildcards (`*` any run, `?` one UTF-16 code unit, `~` escapes a
- * wildcard or itself) matched without backtracking: the pieces between the
+ * Excel wildcards (`*` any run, `?` one UTF-16 code unit, `~` takes the next
+ * character literally) matched without backtracking: the pieces between the
  * asterisks are located left to right, each at its first possible position,
  * so the work is bounded by pattern length x text length.
  */
@@ -63,11 +63,7 @@ function parsePattern(pattern) {
     if (ch === "?") {
       any = any || new Set();
       any.add(chars.length);
-    } else if (
-      ch === "~" &&
-      i + 1 < pattern.length &&
-      "*?~".includes(pattern[i + 1])
-    ) {
+    } else if (ch === "~" && i + 1 < pattern.length) {
       i++;
       ch = pattern[i];
     }

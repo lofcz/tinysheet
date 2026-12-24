@@ -154,10 +154,11 @@ describe("math-stats functions", () => {
       ok("MODE.MULT(1, 2, 2, 3, 3)", [[2], [3]]);
     });
 
-    it("LARGE/SMALL validate k (rounded up)", () => {
+    it("LARGE rounds k up, SMALL cuts it (recorded from Excel 16)", () => {
       ok("LARGE(B1:B6, 2)", 50);
       ok("SMALL(B1:B6, 1)", 10);
-      ok("SMALL(B1:B6, 1.5)", 20);
+      ok("SMALL(B1:B6, 1.5)", 10);
+      ok("LARGE(B1:B6, 1.5)", 50);
       err("LARGE(B1:B6, 7)", "#NUM!");
       err("LARGE(B1:B6, 0)", "#NUM!");
     });

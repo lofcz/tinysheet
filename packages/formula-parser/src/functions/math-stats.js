@@ -185,7 +185,7 @@ function monthFromName(name) {
 
 function parseTimeText(t) {
   const m =
-    /^(\d{1,2})(?::(\d{1,2}))?(?::(\d{1,2}(?:\.\d+)?))?\s*(am|pm|a|p)?$/i.exec(
+    /^(\d{1,4})(?::(\d{1,2}))?(?::(\d{1,2}(?:\.\d+)?))?(?:\s+(am|pm|a|p))?$/i.exec(
       t
     );
   if (!m || (m[2] === undefined && !m[4])) return undefined;
@@ -306,6 +306,18 @@ export function parseNumberText(text) {
   return undefined;
 }
 
+/**
+ * A number for one of the functions that came with the Analysis ToolPak:
+ * unlike the others they answer an argument left empty with #N/A and take no
+ * logical values.
+ */
+export function strictNumber(v) {
+  const x = scalar(v);
+  if (x === undefined) fail(ERROR_NOT_AVAILABLE);
+  if (typeof x === "boolean") fail(ERROR_VALUE);
+  return toNumber(x);
+}
+
 /** First element of a (possibly nested) array, or the value itself. */
 export function scalar(v) {
   let x = v;
@@ -325,7 +337,7 @@ export function toNumber(v) {
     return x;
   }
   if (typeof x === "boolean") return x ? 1 : 0;
-  if (x === null || x === undefined || x === "") return 0;
+  if (x === null || x === undefined) return 0;
   if (x instanceof Date) return dateToSerial(x);
   if (isErrorValue(x)) throw toError(x);
   if (typeof x === "string") {
@@ -335,10 +347,10 @@ export function toNumber(v) {
   return fail(ERROR_VALUE);
 }
 
-/** Like toNumber but returns `def` for a missing/blank argument. */
+/** Like toNumber but returns `def` for a missing argument. */
 export function optNumber(v, def) {
   const x = scalar(v);
-  return x === undefined || x === null || x === "" ? def : toNumber(x);
+  return x === undefined ? def : toNumber(x);
 }
 
 export function toBoolean(v) {
@@ -431,9 +443,34 @@ function sum(nums) {
   return s;
 }
 
-function average(nums) {
+const float = new Float64Array(1);
+const floatWords = new Uint32Array(float.buffer);
+const highWord = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1 ? 1 : 0;
+
+/** Exponent field of the binary representation of a number. */
+function exponentField(x) {
+  float[0] = x;
+  return (floatWords[highWord] >>> 20) & 0x7ff;
+}
+
+/**
+ * SUM and AVERAGE take a last addition that cancels down to the final bits of
+ * its operand for 0, like `+` at the end of a formula. The conditional sums
+ * keep the residue.
+ */
+function sumCancelled(nums) {
+  let previous = 0;
+  let total = 0;
+  for (let i = 0; i < nums.length; i++) {
+    previous = total;
+    total += nums[i];
+  }
+  return exponentField(previous) - exponentField(total) >= 50 ? 0 : total;
+}
+
+function average(nums, add = sumCancelled) {
   if (!nums.length) fail(ERROR_DIV_ZERO);
-  return sum(nums) / nums.length;
+  return add(nums) / nums.length;
 }
 
 function max(nums) {
@@ -474,7 +511,9 @@ function median(nums) {
   if (!nums.length) fail(ERROR_NUM);
   const s = sortedAsc(nums);
   const mid = s.length >> 1;
-  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+  if (s.length % 2) return s[mid];
+  const mean = (s[mid - 1] + s[mid]) / 2;
+  return Number.isFinite(mean) ? mean : s[mid - 1] / 2 + s[mid] / 2;
 }
 
 /** Modes in order of first occurrence (only values that repeat). */
@@ -495,7 +534,8 @@ function modes(nums) {
 }
 
 function kth(nums, kArg, largest) {
-  const k = Math.ceil(clean15(toNumber(kArg)));
+  const position = clean15(toNumber(kArg));
+  const k = largest ? Math.ceil(position) : Math.trunc(position);
   if (!nums.length || k < 1 || k > nums.length) fail(ERROR_NUM);
   const s = sortedAsc(nums);
   return largest ? s[s.length - k] : s[k - 1];
@@ -576,10 +616,17 @@ function shift(x, digits) {
   return Number(`${m}e${Number(e || 0) + digits}`);
 }
 
+/** Number of decimals in the shortest decimal form of a number. */
+function decimalsOf(x) {
+  const [mantissa, exponent] = String(x).split("e");
+  const point = mantissa.indexOf(".");
+  return (point < 0 ? 0 : mantissa.length - point - 1) - Number(exponent || 0);
+}
+
 function roundWith(value, digitsArg, mode) {
   const x = toNumber(value);
-  const digits = Math.trunc(toNumber(digitsArg));
-  if (x === 0) return 0;
+  const digits = Math.max(Math.trunc(toNumber(digitsArg)), -400);
+  if (x === 0 || decimalsOf(x) <= digits) return x;
   const abs = clean15(Math.abs(x));
   const scaled = shift(abs, digits);
   let r;
@@ -593,6 +640,8 @@ function roundWith(value, digitsArg, mode) {
 /** Round x to a multiple of sig using `fn` (Math.ceil/floor) on x/sig. */
 function roundToMultiple(x, sig, fn) {
   if (sig === 0 || x === 0) return 0;
+  // Beyond 15 digits the quotient of whole numbers cannot be cleaned.
+  if (Number.isInteger(x) && Number.isInteger(sig) && x % sig === 0) return x;
   const q = clean15(x / sig);
   return clean15(fn(q) * sig) || 0;
 }
@@ -616,6 +665,12 @@ function cellNumber(v) {
   return undefined;
 }
 
+/** Order of two numbers by their first 15 significant digits. */
+function compareNumbers(a, b) {
+  if (a === b || clean15(a) === clean15(b)) return 0;
+  return a < b ? -1 : 1;
+}
+
 function compare(a, b, op) {
   switch (op) {
     case "<":
@@ -633,13 +688,19 @@ function compare(a, b, op) {
   }
 }
 
+function equalsNumber(cell, number) {
+  if (typeof cell === "boolean") return false;
+  const n = cellNumber(cell);
+  return n !== undefined && compareNumbers(n, number) === 0;
+}
+
 /** Build a predicate for an Excel criteria value. */
 export function makeCriteria(criteria) {
   let c = scalar(criteria);
   if (c instanceof Date) c = dateToSerial(c);
   if (c === null || c === undefined) c = 0; // empty criteria cell acts as 0
   if (typeof c === "number") {
-    return (v) => cellNumber(v) === c && typeof v !== "boolean";
+    return (v) => equalsNumber(v, c);
   }
   if (typeof c === "boolean") return (v) => v === c;
   if (c instanceof Error) {
@@ -666,13 +727,11 @@ export function makeCriteria(criteria) {
   }
   const num = parseNumberText(rhs);
   if (num !== undefined) {
-    if (op === "=")
-      return (v) => typeof v !== "boolean" && cellNumber(v) === num;
-    if (op === "<>")
-      return (v) => !(typeof v !== "boolean" && cellNumber(v) === num);
+    if (op === "=") return (v) => equalsNumber(v, num);
+    if (op === "<>") return (v) => !equalsNumber(v, num);
     return (v) =>
       (typeof v === "number" || v instanceof Date) &&
-      compare(cellNumber(v), num, op);
+      compare(compareNumbers(cellNumber(v), num), 0, op);
   }
   const upper = rhs.toUpperCase();
   if (upper === "TRUE" || upper === "FALSE") {
@@ -682,7 +741,10 @@ export function makeCriteria(criteria) {
     return (v) => typeof v === "boolean" && compare(+v, +b, op);
   }
   if (op === "=" || op === "<>") {
-    const matcher = createWildcardMatcher(rhs);
+    // Without a wildcard a tilde stands for itself.
+    const matcher = createWildcardMatcher(
+      /[*?]/.test(rhs) ? rhs : rhs.replace(/~/g, "~~")
+    );
     const eq = (v) =>
       typeof v === "string" && !isErrorValue(v) && matcher.test(v);
     return op === "=" ? eq : (v) => !eq(v);
@@ -835,7 +897,7 @@ const REF_FUNCTIONS = {
   6: (args, o) => product(collectNumbers(args, o)),
   7: (args, o) => Math.sqrt(variance(collectNumbers(args, o), true)),
   8: (args, o) => Math.sqrt(variance(collectNumbers(args, o), false)),
-  9: (args, o) => sum(collectNumbers(args, o)),
+  9: (args, o) => sumCancelled(collectNumbers(args, o)),
   10: (args, o) => variance(collectNumbers(args, o), true),
   11: (args, o) => variance(collectNumbers(args, o), false),
   12: (args, o) => median(collectNumbers(args, o)),
@@ -964,7 +1026,7 @@ function sumproduct(...args) {
 
 const FUNCTIONS = {
   // Basic aggregates
-  SUM: (...args) => sum(collectNumbers(args)),
+  SUM: (...args) => sumCancelled(collectNumbers(args)),
   AVERAGE: (...args) => average(collectNumbers(args)),
   AVERAGEA: (...args) => average(collectNumbers(args, { a: true })),
   COUNT: (...args) => countNumbers(args),
@@ -1026,9 +1088,9 @@ const FUNCTIONS = {
     return filterByCriteria(pairs[0], pairs).length;
   },
   AVERAGEIF: (range, criteria, averageRange) =>
-    average(numbersOf(filterSingle(range, criteria, averageRange))),
+    average(numbersOf(filterSingle(range, criteria, averageRange)), sum),
   AVERAGEIFS: (averageRange, ...pairs) =>
-    average(numbersOf(filterByCriteria(averageRange, pairs))),
+    average(numbersOf(filterByCriteria(averageRange, pairs)), sum),
   MAXIFS: (maxRange, ...pairs) =>
     max(numbersOf(filterByCriteria(maxRange, pairs))),
   MINIFS: (minRange, ...pairs) =>
@@ -1039,10 +1101,11 @@ const FUNCTIONS = {
   ROUNDUP: (number, digits) => roundWith(number, digits, "up"),
   ROUNDDOWN: (number, digits) => roundWith(number, digits, "down"),
   MROUND: (number, multiple) => {
-    const x = toNumber(number);
-    const m = toNumber(multiple);
+    const x = strictNumber(number);
+    const m = strictNumber(multiple);
     if (m === 0) return 0;
     if (x * m < 0) fail(ERROR_NUM);
+    if (Number.isInteger(x) && Number.isInteger(m) && x % m === 0) return x;
     const q = clean15(x / m);
     return clean15(Math.sign(q) * Math.floor(Math.abs(q) + 0.5) * m);
   },
@@ -1050,11 +1113,12 @@ const FUNCTIONS = {
     const x = toNumber(number);
     const d = toNumber(divisor);
     if (d === 0) fail(ERROR_DIV_ZERO);
-    const q = x / d;
-    const fq = Math.floor(q);
-    // A quotient that is an integer up to FP noise leaves no remainder.
-    if (q !== fq && Math.abs(q - Math.round(q)) < 1e-12 * Math.abs(q)) return 0;
-    return x - d * fq;
+    // Excel's limit: MOD(1125900000000,1) is #NUM!.
+    if (Math.abs(x / d) >= 1.1259e12) fail(ERROR_NUM);
+    const remainder = x % d;
+    if (remainder === 0) return 0;
+    const result = remainder < 0 === d < 0 ? remainder : remainder + d;
+    return result === d ? 0 : result;
   },
   INT: (number) => Math.floor(toNumber(number)),
   CEILING: ceilingExcel,

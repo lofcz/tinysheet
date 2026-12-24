@@ -19,7 +19,7 @@ describe("createWildcardMatcher", () => {
   it("takes escaped wildcards literally", () => {
     expect(test("~*~?~~", "*?~")).toBe(true);
     expect(test("~*", "a")).toBe(false);
-    expect(test("~a", "~a")).toBe(true);
+    expect(test("a~b~", "ab~")).toBe(true);
   });
 
   it("finds the first match at or after an index", () => {
