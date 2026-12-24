@@ -226,28 +226,21 @@ export function updateFormat(
   foucsStatus: any,
   canvas?: CanvasRenderingContext2D
 ) {
+  const inEditor =
+    attr in inlineStyleAffectAttribute &&
+    ctx.luckysheetCellUpdate.length > 0 &&
+    !$input.innerText.startsWith("=");
   // formatting is its own permission on a protected sheet
-  if (
-    ctx.luckysheetCellUpdate.length === 0 &&
-    !checkProtection(ctx, "formatCells")
-  ) {
-    return;
-  }
+  if (!checkProtection(ctx, "formatCells")) return;
   const allowEdit = isAllowEdit(ctx, undefined, true);
   if (!allowEdit) return;
 
-  if (attr in inlineStyleAffectAttribute) {
-    if (ctx.luckysheetCellUpdate.length > 0) {
-      const value = $input.innerText;
-      if (value.substring(0, 1) !== "=") {
-        const cell =
-          d[ctx.luckysheetCellUpdate[0]][ctx.luckysheetCellUpdate[1]];
-        if (cell) {
-          updateInlineStringFormat(ctx, cell, attr, foucsStatus, $input);
-        }
-        return;
-      }
+  if (inEditor) {
+    const cell = d[ctx.luckysheetCellUpdate[0]][ctx.luckysheetCellUpdate[1]];
+    if (cell) {
+      updateInlineStringFormat(ctx, cell, attr, foucsStatus, $input);
     }
+    return;
   }
 
   const cfg = _.cloneDeep(ctx.config);

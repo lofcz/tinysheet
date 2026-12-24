@@ -1,8 +1,11 @@
 import _ from "lodash";
 import { checkPivotReports, checkProtection } from "./protection";
 import { Context } from "../context";
+import { locale } from "../locale";
+import { cellToolsLocale } from "../locale/cellTools";
 import type { Cell, Range } from "../types";
 import { getSheetIndex } from "../utils";
+import { dataTableBody } from "./dataTableMoves";
 import { delFunctionGroup, insertUpdateFunctionGroup } from "./formula";
 import { recalculate, setFormulaCellInfoList } from "./formulaHelper";
 import { isInlineStringCT } from "./inline-string";
@@ -47,6 +50,11 @@ function targetAreas(area: Area, type: string): Area[] {
   }
   return [];
 }
+
+const meets = (
+  { r, c, rs, cs }: Area,
+  { row, column }: { row: number[]; column: number[] }
+) => row[0] < r + rs && row[1] >= r && column[0] < c + cs && column[1] >= c;
 
 const sameArea = (a: Area, b: Area) =>
   a.r === b.r && a.c === b.c && a.rs === b.rs && a.cs === b.cs;
@@ -98,6 +106,16 @@ export function mergeCells(
   });
 
   const targets = selected.flatMap((area) => targetAreas(area, type));
+  const meetsTarget = (range: { row: number[]; column: number[] }) =>
+    targets.some((target) => meets(target, range));
+  if (sheet.tables?.some(({ range }) => meetsTarget(range))) {
+    ctx.warnDialog = locale(ctx).tables.errorMerged;
+    return;
+  }
+  if (sheet.dataTables?.some((table) => meetsTarget(dataTableBody(table)))) {
+    ctx.warnDialog = cellToolsLocale(ctx).dataTable.partError;
+    return;
+  }
   const areas = Array.from(merged.values());
   const undo =
     targets.length > 0 &&
@@ -128,9 +146,15 @@ export function mergeCells(
     }
     const stays = !from || (from.r === r && from.c === c);
     const kept: Cell = {
+      // the note of the first cell stays when another value moves there
+      ...(d[r][c]?.ps && { ps: d[r][c]!.ps }),
       ..._.omit(_.cloneDeep(d[from?.r ?? r][from?.c ?? c]), "sourceBorder"),
       ...ownBorder(d[r][c]),
     };
+    if (kept.hl) kept.hl = { ...kept.hl, r, c };
+    // the link of the value that is kept moves too, those of lost cells go
+    const links = sheet.hyperlink;
+    const link = links?.[`${from?.r ?? r}_${from?.c ?? c}`];
     for (let i = r; i < r + rs; i += 1) {
       for (let j = c; j < c + cs; j += 1) {
         const cell = d[i][j];
@@ -139,9 +163,11 @@ export function mergeCells(
           if (cell!.f) delFunctionGroup(ctx, i, j, sheetId);
           changed.push({ r: i, c: j, id: sheetId });
         }
+        if (links) delete links[`${i}_${j}`];
         d[i][j] = first ? kept : { mc: { r, c }, ...ownBorder(cell) };
       }
     }
+    if (links && link) links[`${r}_${c}`] = link;
     kept.mc = { r, c, rs, cs };
     merge[`${r}_${c}`] = { r, c, rs, cs };
     if (!stays) {

@@ -508,8 +508,10 @@ export function freezePanes(
     return "ok";
   }
   // re-freezing works from what the window shows now
-  const current = sheet.frozen && !sheet.frozen.split ? sheet.frozen : null;
-  const [top, left] = current ? frozenTopLeft(current) : visibleTopLeft(ctx);
+  const current = getFrozenCells(sheet.frozen?.split ? null : sheet);
+  const [visibleTop, visibleLeft] = visibleTopLeft(ctx);
+  const top = current.rows > 0 ? current.top : visibleTop;
+  const left = current.columns > 0 ? current.left : visibleLeft;
   let frozen: Frozen | null;
   if (mode === "topRow") {
     frozen = { type: "rangeRow", range: { row_focus: top, column_focus: 0 } };
