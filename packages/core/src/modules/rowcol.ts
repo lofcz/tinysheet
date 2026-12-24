@@ -1801,123 +1801,45 @@ export function computeRowlenArr(ctx: Context, rowHeight: number, cfg: any) {
   return rowlenArr;
 }
 
-export function hideSelected(ctx: Context, type: string) {
-  if (!ctx.luckysheet_select_save || ctx.luckysheet_select_save.length > 1)
-    return "noMulti";
+function setSelectionHidden(ctx: Context, type: string, hidden: boolean) {
+  const selection = ctx.luckysheet_select_save;
+  if (!selection) return "noMulti";
   if (!checkProtection(ctx, type === "row" ? "formatRows" : "formatColumns")) {
     return "protected";
   }
+  const key = type === "row" ? "rowhidden" : "colhidden";
+  const map = ctx.config[key] ?? {};
+  selection.forEach((range) => {
+    const [start, end] = type === "row" ? range.row : range.column;
+    for (let i = start; i <= end; i += 1) {
+      if (hidden) map[i] = 0;
+      else delete map[i];
+    }
+  });
+  ctx.config[key] = map;
   const index = getSheetIndex(ctx, ctx.currentSheetId) as number;
-
-  if (type === "row") {
-    const rowhidden = ctx.config.rowhidden ?? {};
-    const r1 = ctx.luckysheet_select_save[0].row[0];
-    const r2 = ctx.luckysheet_select_save[0].row[1];
-    const rowhiddenNumber = r2;
-    for (let r = r1; r <= r2; r += 1) {
-      rowhidden[r] = 0;
-    }
-
-    ctx.config.rowhidden = rowhidden;
-    const rowLen = ctx.luckysheetfile[index].data!.length;
-
-    const isEndRow =
-      rowLen - 1 === rowhiddenNumber ||
-      Object.keys(rowhidden).findIndex(
-        (o) => parseInt(o, 10) - 1 === rowhiddenNumber
-      ) >= 0;
-    if (isEndRow) {
-      ctx.luckysheet_select_save[0].row[0] -= 1;
-      ctx.luckysheet_select_save[0].row[1] -= 1;
-    } else {
-      ctx.luckysheet_select_save[0].row[0] += 1;
-      ctx.luckysheet_select_save[0].row[1] += 1;
-    }
-  } else if (type === "column") {
-    const colhidden = ctx.config.colhidden ?? {};
-    const c1 = ctx.luckysheet_select_save[0].column[0];
-    const c2 = ctx.luckysheet_select_save[0].column[1];
-    const colhiddenNumber = c2;
-    for (let c = c1; c <= c2; c += 1) {
-      colhidden[c] = 0;
-    }
-    ctx.config.colhidden = colhidden;
-    const columnLen = ctx.luckysheetfile[index].data![0].length;
-
-    const isEndColumn =
-      columnLen - 1 === colhiddenNumber ||
-      Object.keys(colhidden).findIndex(
-        (o) => parseInt(o, 10) - 1 === colhiddenNumber
-      ) >= 0;
-    if (isEndColumn) {
-      ctx.luckysheet_select_save[0].column[0] -= 1;
-      ctx.luckysheet_select_save[0].column[1] -= 1;
-    } else {
-      ctx.luckysheet_select_save[0].column[0] += 1;
-      ctx.luckysheet_select_save[0].column[1] += 1;
-    }
-  }
   ctx.luckysheetfile[index].config = ctx.config;
   return "";
+}
+
+/** Hides the selected rows or columns; they stay selected, like in Excel. */
+export function hideSelected(ctx: Context, type: string) {
+  return setSelectionHidden(ctx, type, true);
 }
 
 export function showSelected(ctx: Context, type: string) {
-  if (!ctx.luckysheet_select_save || ctx.luckysheet_select_save.length > 1)
-    return "noMulti";
-  if (!checkProtection(ctx, type === "row" ? "formatRows" : "formatColumns")) {
-    return "protected";
-  }
-  const index = getSheetIndex(ctx, ctx.currentSheetId) as number;
-
-  if (type === "row") {
-    const rowhidden = ctx.config.rowhidden ?? {};
-    const r1 = ctx.luckysheet_select_save[0].row[0];
-    const r2 = ctx.luckysheet_select_save[0].row[1];
-    for (let r = r1; r <= r2; r += 1) {
-      delete rowhidden[r];
-    }
-    ctx.config.rowhidden = rowhidden;
-  } else if (type === "column") {
-    const colhidden = ctx.config.colhidden ?? {};
-    const c1 = ctx.luckysheet_select_save[0].column[0];
-    const c2 = ctx.luckysheet_select_save[0].column[1];
-    for (let c = c1; c <= c2; c += 1) {
-      delete colhidden[c];
-    }
-    ctx.config.colhidden = colhidden;
-  }
-  ctx.luckysheetfile[index].config = ctx.config;
-  return "";
+  return setSelectionHidden(ctx, type, false);
 }
 
+/** Whether the active cell is in a hidden row or column. */
 export function isShowHidenCR(ctx: Context): boolean {
-  if (
-    !ctx.luckysheet_select_save ||
-    (!ctx.config.colhidden && !ctx.config.rowhidden)
-  )
-    return false;
-
-  if (!!ctx.config.colhidden && _.size(ctx.config.colhidden) >= 1) {
-    const ctxColumn = ctx.luckysheet_select_save[0]?.column?.[0];
-    const isHidenColumn =
-      Object.keys(ctx.config.colhidden).findIndex((o) => {
-        return ctxColumn === parseInt(o, 10);
-      }) >= 0;
-    if (isHidenColumn) {
-      return true;
-    }
-  }
-  if (!!ctx.config.rowhidden && _.size(ctx.config.rowhidden) >= 1) {
-    const ctxRow = ctx.luckysheet_select_save[0]?.row?.[0];
-    const isHidenRow =
-      Object.keys(ctx.config.rowhidden).findIndex((o) => {
-        return ctxRow === parseInt(o, 10);
-      }) >= 0;
-    if (isHidenRow) {
-      return true;
-    }
-  }
-  return false;
+  const active = _.last(ctx.luckysheet_select_save);
+  if (!active) return false;
+  const { rowhidden, colhidden } = ctx.config;
+  return (
+    rowhidden?.[active.row_focus ?? active.row[0]] != null ||
+    colhidden?.[active.column_focus ?? active.column[0]] != null
+  );
 }
 
 export function hideCRCount(ctx: Context, type: string): number {

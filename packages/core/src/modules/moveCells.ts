@@ -16,8 +16,15 @@ import { normalizeSelection } from "./selection";
 import { getSheetIndex, isAllowEdit } from "../utils";
 import { Cell, GlobalCache, Sheet } from "../types";
 import { reconcileSpillsAfterMove } from "./spill";
-import { CFSplitRange } from "./ConditionFormat";
-import { adjustReferences, recalcAfterStructuralChange } from "./refAdjust";
+import { cfRangesIntersect } from "./cfRules";
+import { moveCFRuleTo, subtractCFRules } from "./cfManage";
+import {
+  adjustReferences,
+  createSheetLookup,
+  recalcAfterStructuralChange,
+  rewriteFormula,
+} from "./refAdjust";
+import type { ReferenceChange } from "./refAdjust";
 import { expandRowsAndColumns } from "./sheet";
 // eslint-disable-next-line import/no-cycle
 import { deleteCells, insertCells } from "./shiftCells";
@@ -357,6 +364,104 @@ function moveAutoFilter(
   syncLiveFilter(ctx, dstFile);
 }
 
+type CFMove = {
+  /** the cells of the rule that stay, in the source sheet's list */
+  stays: boolean;
+  carried?: any;
+  /** the carried part holds formulas, which have their own first cell */
+  relative: boolean;
+};
+
+const isCFFormula = (value: unknown) =>
+  typeof value === "string" && value.trim().startsWith("=");
+
+/**
+ * Splits the conditional formats of `file` into the cells that stay (left in
+ * the sheet) and the ones that move with the block. The formulas of the moved
+ * ones are rewritten like the formulas of moved cells.
+ */
+function takeCFRules(
+  ctx: Context,
+  file: Sheet,
+  target: Sheet,
+  dest: Rect,
+  change: ReferenceChange & { type: "move" },
+  dr: number,
+  dc: number
+): CFMove[] {
+  // the cells written over lose theirs, before references to them break
+  const cut = file === target ? [dest] : [];
+  const replaced = target.luckysheet_conditionformat_save;
+  if (file !== target && replaced) {
+    target.luckysheet_conditionformat_save = subtractCFRules(replaced, [dest]);
+  }
+  const rules = file.luckysheet_conditionformat_save;
+  if (!rules || rules.length === 0) return [];
+  const { range } = change;
+  const lookup = createSheetLookup(ctx.luckysheetfile, change);
+  const left: any[] = [];
+  const moves = rules.map((rule: any): CFMove => {
+    const inside: Rect[] = (rule.cellrange || [])
+      .filter((part: Rect) => cfRangesIntersect(part, range as Rect))
+      .map((part: Rect) => intersectRects(part, range as Rect));
+    const rest = subtractCFRules([rule], [range as Rect, ...cut]);
+    left.push(...rest);
+    if (inside.length === 0) return { stays: rest.length > 0, relative: false };
+    const carried = _.cloneDeep(moveCFRuleTo(rule, inside)) as any;
+    carried.cellrange = inside.map(({ row, column }) => ({
+      row: [row[0] + dr, row[1] + dr],
+      column: [column[0] + dc, column[1] + dc],
+    }));
+    const values: unknown[] = Array.isArray(carried.conditionValue)
+      ? carried.conditionValue
+      : [];
+    const relative = values.some(isCFFormula);
+    if (relative) {
+      carried.conditionValue = values.map((value) =>
+        isCFFormula(value)
+          ? rewriteFormula(
+              value as string,
+              change,
+              change.sheetId,
+              lookup,
+              change.toSheetId
+            )
+          : value
+      );
+    }
+    return { stays: rest.length > 0, carried, relative };
+  });
+  file.luckysheet_conditionformat_save = left;
+  return moves;
+}
+
+/** Adds the moved conditional formats, each next to the part that stayed. */
+function placeCFRules(srcFile: Sheet, dstFile: Sheet, moves: CFMove[]) {
+  if (!moves.some((move) => move.carried)) return;
+  const target = dstFile.luckysheet_conditionformat_save ?? [];
+  if (srcFile !== dstFile) {
+    dstFile.luckysheet_conditionformat_save = [
+      ...target,
+      ...moves.flatMap((move) => move.carried ?? []),
+    ];
+    return;
+  }
+  let next = 0;
+  dstFile.luckysheet_conditionformat_save = moves.flatMap(
+    ({ stays, carried, relative }): any[] => {
+      const rule: any = stays ? target[next] : undefined;
+      if (stays) next += 1;
+      if (!carried) return rule ? [rule] : [];
+      if (!rule) return [carried];
+      if (relative) return [rule, carried];
+      // one rule: a colour scale goes on comparing all of its cells
+      return [
+        { ...rule, cellrange: [...rule.cellrange, ...carried.cellrange] },
+      ];
+    }
+  );
+}
+
 export type MoveSource = { sheetId: string; range: Rect };
 export type MoveTarget = { sheetId: string; row: number; column: number };
 
@@ -432,14 +537,16 @@ export function moveCellRange(
   }
 
   // 1. references everywhere (moved formulas are rewritten in place)
-  adjustReferences(ctx, {
+  const change: ReferenceChange & { type: "move" } = {
     type: "move",
     sheetId: source.sheetId,
     range,
     toSheetId: target.sheetId,
     toRow: target.row,
     toColumn: target.column,
-  });
+  };
+  const cfRules = takeCFRules(ctx, srcFile, dstFile, dest, change, dr, dc);
+  adjustReferences(ctx, change);
 
   // 2. snapshot the source block
   const cells: (Cell | null)[][] = [];
@@ -539,35 +646,7 @@ export function moveCellRange(
     dstFile.hyperlink = { ...(dstFile.hyperlink || {}), ...movedLinks };
   }
 
-  // conditional formats: the moved part of a rule goes with the cells
-  const srcCF = srcFile.luckysheet_conditionformat_save;
-  if (srcCF && srcCF.length > 0) {
-    const carried: any[] = [];
-    srcFile.luckysheet_conditionformat_save = srcCF
-      .map((rule: any) => {
-        let rest: any[] = [];
-        let moved: any[] = [];
-        (rule.cellrange || []).forEach((cr: Rect) => {
-          if (sameSheet) {
-            rest = rest.concat(CFSplitRange(cr, range, dest, "allPart"));
-          } else {
-            rest = rest.concat(CFSplitRange(cr, range, dest, "restPart"));
-            moved = moved.concat(CFSplitRange(cr, range, dest, "operatePart"));
-          }
-        });
-        if (moved.length > 0) {
-          carried.push({ ..._.cloneDeep(rule), cellrange: moved });
-        }
-        return { ...rule, cellrange: rest };
-      })
-      .filter((rule: any) => rule.cellrange.length > 0);
-    if (carried.length > 0) {
-      dstFile.luckysheet_conditionformat_save = [
-        ...(dstFile.luckysheet_conditionformat_save || []),
-        ...carried,
-      ];
-    }
-  }
+  placeCFRules(srcFile, dstFile, cfRules);
 
   // the AutoFilter moves with its data (Excel)
   moveAutoFilter(ctx, srcFile, dstFile, srcCfg, dstCfg, range, dest, dr, dc);

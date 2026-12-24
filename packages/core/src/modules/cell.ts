@@ -35,6 +35,7 @@ import {
 } from "./inline-string";
 import { sheetPrefix } from "./refAdjust";
 import { isRealNull, isRealNum, valueIsError } from "./validation";
+import { isCellContentHidden } from "./protection";
 import { autoGrowRowAfterEdit } from "./autofit";
 import { setFormulaCellInfo } from "./formulaHelper";
 import {
@@ -689,6 +690,13 @@ export function updateCell(
     return;
   }
 
+  // a formula hidden on a protected sheet is not in the editor either:
+  // leaving it untouched must not erase the cell
+  if ($input && !inputText?.trim() && isCellContentHidden(ctx, r, c)) {
+    cancelNormalSelected(ctx);
+    return;
+  }
+
   let curv = flowdata[r][c];
 
   // ctx.old value for hook function
@@ -773,8 +781,12 @@ export function updateCell(
         return;
       }
     } else if (curv && curv.qp !== 1) {
+      // digits stored as text become a number once they are entered again
+      const reentered =
+        curv.ct?.t === "s" && curv.ct.fa !== "@" && !curv.f && isRealNum(value);
       if (
         _.isPlainObject(curv) &&
+        !reentered &&
         (value === curv.f || value === curv.v || value === curv.m)
       ) {
         cancelNormalSelected(ctx);
