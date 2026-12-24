@@ -226,15 +226,20 @@ export function generateAPIs(
             // the change was made where it was allowed
             const { allowEdit } = ctx_;
             ctx_.allowEdit = true;
+            const locked = ctx_.luckysheetfile.find(
+              (sheet) => sheet.workbookProtection
+            );
+            const workbookProtection = locked?.workbookProtection;
+            if (locked) delete locked.workbookProtection;
             const [specialOp] = specialOps;
             if (specialOp.op === "insertRowCol") {
               try {
-                insertRowCol(ctx_, specialOp.value, false);
+                insertRowCol(ctx_, specialOp.value, false, true);
               } catch (e: any) {
                 console.error(e);
               }
             } else if (specialOp.op === "deleteRowCol") {
-              deleteRowCol(ctx_, specialOp.value);
+              deleteRowCol(ctx_, specialOp.value, true);
             } else if (specialOp.op === "addSheet") {
               const name = opPatches.filter(
                 (path) => path.path[0] === "name"
@@ -260,6 +265,7 @@ export function generateAPIs(
               patches = [];
             }
             ctx_.allowEdit = allowEdit;
+            if (locked) locked.workbookProtection = workbookProtection;
           }
           // ops of a sheet that is not (or no longer) here have no place
           patches = patches.filter(

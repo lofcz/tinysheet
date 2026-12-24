@@ -174,20 +174,23 @@ export function insertRowCol(
     direction: "lefttop" | "rightbottom";
     id: string;
   },
-  changeSelection: boolean = true
+  changeSelection: boolean = true,
+  /** already done by another editor: what is allowed here does not matter */
+  applied: boolean = false
 ) {
   let { count, id } = op;
   const { type, index, direction } = op;
   id = id || ctx.currentSheetId;
 
   const insertAction = type === "row" ? "insertRows" : "insertColumns";
-  if (!checkProtection(ctx, insertAction, null, id)) return;
+  if (!applied && !checkProtection(ctx, insertAction, null, id)) return;
   const from = direction === "rightbottom" ? index + 1 : index;
   const following =
     type === "row"
       ? { row: [from, Infinity], column: [0, Infinity] }
       : { row: [0, Infinity], column: [from, Infinity] };
   if (
+    !applied &&
     !checkPivotReports(ctx, [following], id, { sheetId: id, range: following })
   ) {
     return;
@@ -206,7 +209,7 @@ export function insertRowCol(
 
   const cfg = file.config || {};
 
-  if (changeSelection) {
+  if (changeSelection && !applied) {
     if (type === "row") {
       if (cfg.rowReadOnly?.[index]) {
         throw new Error("readOnly");
@@ -238,7 +241,7 @@ export function insertRowCol(
     index: first,
     count,
   } as const;
-  if (!checkDataTables(ctx, change)) return;
+  if (!applied && !checkDataTables(ctx, change)) return;
   const insertion = { sheetId: id, axis: type, index: first };
   const inherits = insertionInherits(ctx, insertion);
   const newSize = inheritedSize(ctx, insertion);
@@ -1129,13 +1132,15 @@ export function deleteRowCol(
     start: number;
     end: number;
     id?: string;
-  }
+  },
+  /** already done by another editor: what is allowed here does not matter */
+  applied: boolean = false
 ) {
   const { type } = op;
   let { start, end, id } = op;
   id = id || ctx.currentSheetId;
 
-  if (!checkDeleteRowCol(ctx, type, start, end, id)) return;
+  if (!applied && !checkDeleteRowCol(ctx, type, start, end, id)) return;
 
   const curOrder = getSheetIndex(ctx, id);
   if (curOrder == null) return;
@@ -1143,7 +1148,9 @@ export function deleteRowCol(
   const file = ctx.luckysheetfile[curOrder];
   if (!file) return;
   const cfg = file.config || {};
-  if (holdsReadOnly(cfg, type, start, end)) throw new Error("readOnly");
+  if (!applied && holdsReadOnly(cfg, type, start, end)) {
+    throw new Error("readOnly");
+  }
 
   const d = file.data;
   if (!d) return;
@@ -1186,7 +1193,7 @@ export function deleteRowCol(
     start,
     end,
   } as const;
-  if (!checkDataTables(ctx, change)) return;
+  if (!applied && !checkDataTables(ctx, change)) return;
 
   const slen = end - start + 1;
 
