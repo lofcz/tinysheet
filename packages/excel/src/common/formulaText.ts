@@ -483,7 +483,16 @@ export function toExcelFormula(formula: string): ExcelFormulaInfo {
     if (t.type === "spill") {
       // A1# / Sheet1!A1# / 'My sheet'!A1# -> _xlfn.ANCHORARRAY(...)
       let start = out.length - 1;
-      if (start >= 0 && out[start].type === "ident") {
+      if (out[start]?.type === "rparen") {
+        let depth = 0;
+        for (; start >= 0; start -= 1) {
+          if (out[start].type === "rparen") depth += 1;
+          else if (out[start].type === "lparen") depth -= 1;
+          if (depth === 0) break;
+        }
+        if (start > 0 && out[start - 1].type === "ident") start -= 1;
+      }
+      if (start >= 0) {
         if (
           start >= 2 &&
           out[start - 1].type === "op" &&
@@ -559,6 +568,11 @@ export function toExcelFormula(formula: string): ExcelFormulaInfo {
         { type: "ident", text: inner },
         { type: "rparen", text: ")" }
       );
+        // the parentheses of (A1)# become those of the call
+        if (ref[0].type === "lparen") {
+          ref.pop();
+          ref.shift();
+        }
       dynamic = true;
       i = j;
       continue;
@@ -609,19 +623,29 @@ export function fromExcelFormula(formula: string): string {
     const upper = bare.toUpperCase();
     const open = nextNonWs(tokens, i);
     const close = closes[open];
+      if (tokens[j + 1]?.type === "spill") {
+        // @A1# is a cell of the spill
+        operand.push(tokens[j + 1]);
+        j += 1;
+      }
     if (close !== undefined && single.has(open)) {
       const simple = others[close] === others[open + 1];
-      if (upper === "ANCHORARRAY" && simple) {
-        ends.set(close, "#");
-        i = nextNonWs(tokens, open) - 1;
+      const first = nextNonWs(tokens, open);
+      const isCall =
+        tokens[first]?.type === "ident" &&
+        closes[nextNonWs(tokens, first)] !== undefined &&
+        closes[nextNonWs(tokens, first)] === prevNonWs(tokens, close);
+      if (upper === "ANCHORARRAY") {
+        const isRange = tokens
+          .slice(first, close)
+          .some((u) => u.type === "op" && u.text === ":");
+        const bareOperand = (simple && !isRange) || isCall;
+        if (!bareOperand) out.push("(");
+        ends.set(close, bareOperand ? "#" : ")#");
+        i = first - 1;
         continue;
       }
       if (upper === "SINGLE") {
-        const first = nextNonWs(tokens, open);
-        const isCall =
-          tokens[first]?.type === "ident" &&
-          closes[nextNonWs(tokens, first)] !== undefined &&
-          closes[nextNonWs(tokens, first)] === prevNonWs(tokens, close);
         const bareOperand = simple || isCall;
         out.push(bareOperand ? "@" : "@(");
         ends.set(close, bareOperand ? "" : ")");
