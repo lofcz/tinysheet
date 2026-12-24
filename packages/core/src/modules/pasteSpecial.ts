@@ -17,6 +17,7 @@ import type { Context } from "../context";
 import type { Cell, CellMatrix } from "../types";
 import { getSheetIndex } from "../utils";
 import { getBorderInfoCompute } from "./border";
+import { moveCFRuleTo, subtractCFRules } from "./cfManage";
 import { execfunction, delFunctionGroup } from "./formula";
 import { update } from "./format";
 import { jfrefreshgrid } from "./refresh";
@@ -65,6 +66,11 @@ export type PasteSpecialOptions = {
   transpose?: boolean;
   /** paste formulas linking to the source cells instead */
   pasteLink?: boolean;
+  /**
+   * fill exactly the selection, also when it is no multiple of the copied
+   * size (Format Painter); a single cell still takes the whole block
+   */
+  fillSelection?: boolean;
 };
 
 type Parts = {
@@ -132,8 +138,15 @@ export const STYLE_KEYS = [
   "tb",
   "tr",
   "rt",
+  "sk", // shrink to fit
+  "ind", // indent
+  "lo", // locked
+  "hi", // hidden formula
   "cb", // checkbox cell format
 ] as const;
+
+/** The formats a part of a rich text can have of its own. */
+const RUN_STYLE_KEYS = ["bl", "it", "ff", "fs", "fc", "cl", "un", "va"];
 
 const CONTENT_KEYS = ["v", "m", "f", "qp", "img"] as const;
 
@@ -322,11 +335,12 @@ export function pasteSpecial(
   const selH = last.row[1] - last.row[0] + 1;
   const selW = last.column[1] - last.column[0] + 1;
   // an exact multiple of the copied size is filled by repeating it (Excel)
-  const tile = selH % bh === 0 && selW % bw === 0;
-  const timesH = tile ? selH / bh : 1;
-  const timesW = tile ? selW / bw : 1;
-  const maxh = minh + bh * timesH - 1;
-  const maxc = minc + bw * timesW - 1;
+  const fill = !!options.fillSelection && (selH > 1 || selW > 1);
+  const tile = fill || (selH % bh === 0 && selW % bw === 0);
+  const timesH = tile ? Math.ceil(selH / bh) : 1;
+  const timesW = tile ? Math.ceil(selW / bw) : 1;
+  const maxh = fill ? last.row[1] : minh + bh * timesH - 1;
+  const maxc = fill ? last.column[1] : minc + bw * timesW - 1;
   const target = { row: [minh, maxh], column: [minc, maxc] } as {
     row: [number, number];
     column: [number, number];
@@ -400,6 +414,7 @@ export function pasteSpecial(
         for (let j = 0; j < bw; j += 1) {
           const R = minh + th * bh + i;
           const C = minc + tw * bw + j;
+          if (R > maxh || C > maxc) continue;
           if (hiddenRows[R] != null || hiddenCols[C] != null) continue;
           const item = items[i][j];
           const s = srcCells[i][j];
@@ -407,6 +422,8 @@ export function pasteSpecial(
 
           const t = d[R]?.[C] ?? null;
           const n: Cell = t ? _.cloneDeep(t) : {};
+          const paintsBlank = !t && !!parts.styles && !parts.content;
+          if (needBorders) delete n.sourceBorder;
 
           if (options.pasteLink) {
             // =Sheet1!A1 (absolute for a single cell, like Excel)
@@ -437,14 +454,21 @@ export function pasteSpecial(
           // formatting
           if (parts.styles === "all") {
             STYLE_KEYS.forEach((k) => {
-              delete n[k];
-              if (s && s[k] != null) (n as any)[k] = _.cloneDeep(s[k]);
+              delete (n as any)[k];
+              const format = (s as any)?.[k];
+              if (format != null) (n as any)[k] = _.cloneDeep(format);
             });
             if (s?.ct && s.ct.t !== "inlineStr") {
               n.ct = { ...(n.ct?.t === "inlineStr" ? {} : n.ct), fa: s.ct.fa };
             } else if (n.ct && n.ct.t !== "inlineStr") {
               // the source is General: drop the target's number format
               n.ct = { ...n.ct, fa: "General" };
+            }
+            if (!parts.content && n.ct?.t === "inlineStr") {
+              // the formats of the cell replace those of its parts
+              const style = _.pick(n, RUN_STYLE_KEYS);
+              const runs: { v?: string }[] = n.ct.s ?? [];
+              n.ct = { ...n.ct, s: runs.map(({ v }) => ({ ...style, v })) };
             }
           } else if (parts.styles === "numberFormat") {
             if (n.ct?.t !== "inlineStr") {
@@ -539,7 +563,12 @@ export function pasteSpecial(
             const rs = options.transpose ? (s.mc.cs ?? 1) : s.mc.rs;
             const cs = options.transpose ? s.mc.rs : (s.mc.cs ?? 1);
             if (!cfg.merge) cfg.merge = {};
-            cfg.merge[`${R}_${C}`] = { r: R, c: C, rs, cs };
+            cfg.merge[`${R}_${C}`] = {
+              r: R,
+              c: C,
+              rs: Math.min(rs, maxh - R + 1),
+              cs: Math.min(cs, maxc - C + 1),
+            };
           }
 
           if (needBorders) {
@@ -581,6 +610,8 @@ export function pasteSpecial(
           }
           if (touchesContent || parts.comments || parts.merges) {
             d[R][C] = _.isEmpty(n) ? null : n;
+            // a blank cell with formats, as formatting it by hand leaves it
+            if (paintsBlank && d[R][C]) (d[R][C] as any).v ??= null;
           }
         }
       }
@@ -609,6 +640,13 @@ export function pasteSpecial(
   }
 
   // conditional formats: rules covering the copied cells are copied along
+  if (parts.cf && !options.skipBlanks && !options.pasteLink) {
+    // they replace the ones of the cells pasted over
+    const own = dstFile.luckysheet_conditionformat_save;
+    if (own?.length) {
+      dstFile.luckysheet_conditionformat_save = subtractCFRules(own, [target]);
+    }
+  }
   if (parts.cf && block.range && srcCF.length > 0) {
     const src = block.range;
     const added: any[] = [];
@@ -630,14 +668,17 @@ export function pasteSpecial(
         if (options.transpose) [i1, i2, j1, j2] = [j1, j2, i1, i2];
         for (let th = 0; th < timesH; th += 1) {
           for (let tw = 0; tw < timesW; tw += 1) {
+            const row = minh + th * bh;
+            const column = minc + tw * bw;
+            if (row + i1 > maxh || column + j1 > maxc) continue;
             ranges.push({
-              row: [minh + th * bh + i1, minh + th * bh + i2],
-              column: [minc + tw * bw + j1, minc + tw * bw + j2],
+              row: [row + i1, Math.min(row + i2, maxh)],
+              column: [column + j1, Math.min(column + j2, maxc)],
             });
           }
         }
       });
-      if (ranges.length > 0) added.push({ ...rule, cellrange: ranges });
+      if (ranges.length > 0) added.push(moveCFRuleTo(rule, ranges));
     });
     if (added.length > 0) {
       dstFile.luckysheet_conditionformat_save = [

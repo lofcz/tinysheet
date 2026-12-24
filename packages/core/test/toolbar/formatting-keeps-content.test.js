@@ -1,3 +1,4 @@
+import _ from "lodash";
 import { makeContext, input, cell, parseA1 } from "../formula/helpers";
 import {
   autoSelectionFormula,
@@ -148,7 +149,8 @@ describe("format painter", () => {
     };
     data(ctx)[1][1] = { v: "x" };
     paint(ctx, "A1", "B2");
-    expect(cell(ctx, "B2")).toEqual({ v: "x", bl: 1 });
+    expect(cell(ctx, "B2")).toMatchObject({ v: "x", bl: 1 });
+    expect(_.pick(cell(ctx, "B2"), ["ps", "hl", "img", "qp"])).toEqual({});
   });
 
   test("can be turned off on another sheet", () => {

@@ -6,8 +6,9 @@ import { Context, getFlowdata } from "../context";
 import { Cell, CellMatrix, GlobalCache } from "../types";
 import { getSheetIndex, isAllowEdit } from "../utils";
 import { getRangetxt, isAllSelectedCellsInStatus, setCellValue } from "./cell";
-import { cellWithoutFormats } from "./clearFormat";
+import { clearRangeFormats } from "./clearFormat";
 import { referenceColors as colors } from "./color";
+import { rowsHiddenByFilter } from "./filteredRows";
 import { adjustDecimals, buildFormatCode, is_date, update } from "./format";
 import {
   execfunction,
@@ -37,7 +38,6 @@ import {
   isRealNum,
 } from "./validation";
 import { showLinkCard } from "./hyperlink";
-import { cfSplitRange } from "./conditionalFormat";
 import { getCellTextInfo } from "./text";
 import { setFormulaCellInfo } from "./formulaHelper";
 import { FreezeMode, freezePanes, toggleSplitPanes } from "./freeze";
@@ -64,11 +64,10 @@ export function updateFormatCell(
   if (_.isNil(d) || _.isNil(attr)) {
     return;
   }
+  const skipped = rowsHiddenByFilter(ctx);
   if (attr === "ct") {
     for (let r = row_st; r <= row_ed; r += 1) {
-      if (!_.isNil(ctx.config.rowhidden) && !_.isNil(ctx.config.rowhidden[r])) {
-        continue;
-      }
+      if (skipped(r)) continue;
 
       for (let c = col_st; c <= col_ed; c += 1) {
         const cell = d[r][c];
@@ -180,9 +179,7 @@ export function updateFormatCell(
       return;
     }
     for (let r = row_st; r <= row_ed; r += 1) {
-      if (!_.isNil(ctx.config.rowhidden) && !_.isNil(ctx.config.rowhidden[r])) {
-        continue;
-      }
+      if (skipped(r)) continue;
 
       for (let c = col_st; c <= col_ed; c += 1) {
         const value = d[r][c];
@@ -1211,80 +1208,13 @@ export function handleFormatPainter(ctx: Context) {
 export function handleClearFormat(ctx: Context) {
   if (ctx.allowEdit === false) return;
   if (!checkProtection(ctx, "formatCells")) return;
-  const flowdata = getFlowdata(ctx);
-  if (!flowdata) return;
-  ctx.luckysheet_select_save?.every((selection) => {
-    const [rowSt, rowEd] = selection.row;
-    const [colSt, colEd] = selection.column;
-    for (let r = rowSt; r <= rowEd; r += 1) {
-      if (!_.isNil(ctx.config.rowhidden) && !_.isNil(ctx.config.rowhidden[r])) {
-        continue;
-      }
-      for (let c = colSt; c <= colEd; c += 1) {
-        const cell = flowdata[r][c];
-        if (!cell) continue;
-        flowdata[r][c] = cellWithoutFormats(cell);
-      }
-    }
-
-    const index = getSheetIndex(ctx, ctx.currentSheetId);
-    if (index == null) return false;
-
-    const cfg = ctx.config || {};
-    if (cfg.borderInfo && cfg.borderInfo.length > 0) {
-      const source_borderInfo = [];
-
-      for (let i = 0; i < cfg.borderInfo.length; i += 1) {
-        const bd_rangeType = cfg.borderInfo[i].rangeType;
-
-        if (
-          bd_rangeType === "range" &&
-          cfg.borderInfo[i].borderType !== "border-slash"
-        ) {
-          const bd_range = cfg.borderInfo[i].range;
-          let bd_emptyRange: any = [];
-
-          for (let j = 0; j < bd_range.length; j += 1) {
-            bd_emptyRange = bd_emptyRange.concat(
-              cfSplitRange(
-                bd_range[j],
-                { row: [rowSt, rowEd], column: [colSt, colEd] },
-                { row: [rowSt, rowEd], column: [colSt, colEd] },
-                "restPart"
-              )
-            );
-          }
-
-          cfg.borderInfo[i].range = bd_emptyRange;
-
-          source_borderInfo.push(cfg.borderInfo[i]);
-        } else if (bd_rangeType === "cell") {
-          const bd_r = cfg.borderInfo[i].value.row_index;
-          const bd_c = cfg.borderInfo[i].value.col_index;
-
-          if (
-            !(bd_r >= rowSt && bd_r <= rowEd && bd_c >= colSt && bd_c <= colEd)
-          ) {
-            source_borderInfo.push(cfg.borderInfo[i]);
-          }
-        } else if (
-          bd_rangeType === "range" &&
-          cfg.borderInfo[i].borderType === "border-slash" &&
-          !(
-            cfg.borderInfo[i].range[0].row[0] >= rowSt &&
-            cfg.borderInfo[i].range[0].row[0] <= rowEd &&
-            cfg.borderInfo[i].range[0].column[0] >= colSt &&
-            cfg.borderInfo[i].range[0].column[0] <= colEd
-          )
-        ) {
-          source_borderInfo.push(cfg.borderInfo[i]);
-        }
-      }
-
-      ctx.luckysheetfile[index].config!.borderInfo = source_borderInfo;
-    }
-    return true;
-  });
+  ctx.luckysheet_select_save?.forEach(({ row, column }) =>
+    clearRangeFormats(
+      ctx,
+      { row: [row[0], row[1]], column: [column[0], column[1]] },
+      true
+    )
+  );
 }
 
 export function handleTextColor(
@@ -1358,12 +1288,12 @@ export function handleBorder(
     };
     cfg.borderInfo.push(borderInfo);
   } else {
-    const rangeList: string[] = [];
+    const done = new Set<string>();
     _.forEach(ctx.luckysheet_select_save, (selection) => {
       for (let r = selection.row[0]; r <= selection.row[1]; r += 1) {
         for (let c = selection.column[0]; c <= selection.column[1]; c += 1) {
           const range = `${r}_${c}`;
-          if (_.includes(rangeList, range)) continue;
+          if (done.has(range)) continue;
           const borderInfo = {
             rangeType: "range",
             borderType: type,
@@ -1372,7 +1302,7 @@ export function handleBorder(
             range: normalizeSelection(ctx, [{ row: [r, r], column: [c, c] }]),
           };
           cfg.borderInfo!.push(borderInfo);
-          rangeList.push(range);
+          done.add(range);
         }
       }
     });

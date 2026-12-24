@@ -3,7 +3,7 @@ import { checkProtection } from "./protection";
 import { Context, getFlowdata } from "../context";
 import { getSheetIndex, isAllowEdit } from "../utils";
 import { mergeBorder } from "./cell";
-import { cellWithoutFormats } from "./clearFormat";
+import { clearRangeFormats } from "./clearFormat";
 import { peekCell } from "./dependencyGraph";
 import { delFunctionGroup, getcellrange, iscelldata } from "./formula";
 import { selectRangesOnSheet } from "./goTo";
@@ -106,9 +106,9 @@ export function removeHyperlink(ctx: Context, r: number, c: number) {
     );
     _.set(ctx.luckysheetfile[sheetIndex], "hyperlink", hyperlink);
     const cell = flowdata[r][c];
-    if (cell != null) {
-      flowdata[r][c] = _.omit(cellWithoutFormats(cell), "hl");
-    }
+    const { rs = 1, cs = 1 } = cell?.mc ?? {};
+    clearRangeFormats(ctx, { row: [r, r + rs - 1], column: [c, c + cs - 1] });
+    delete flowdata[r][c]?.hl;
   }
   ctx.linkCard = undefined;
 }

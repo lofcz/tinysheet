@@ -11,6 +11,7 @@ import type {
 } from "./cfTypes";
 import { cleanCFRanges, cfRangesIntersect } from "./cfRules";
 import { checkProtectionFormatCells } from "./protection";
+import { offsetFormula } from "./refAdjust";
 
 /*
  * Editing conditional-formatting rules. Every function mutates `ctx` and is
@@ -138,6 +139,62 @@ export function cfRulesInRanges(
 }
 
 /**
+ * `rule` applied to other ranges. Its formulas are written for the first
+ * cell of the rule, so they are rewritten for the new first cell.
+ */
+export function moveCFRuleTo(rule: CFRule, cellrange: SingleRange[]): CFRule {
+  const from = rule.cellrange?.[0];
+  const to = cellrange[0];
+  const dr = from && to ? to.row[0] - from.row[0] : 0;
+  const dc = from && to ? to.column[0] - from.column[0] : 0;
+  if ((dr === 0 && dc === 0) || !rule.conditionValue) {
+    return { ...rule, cellrange };
+  }
+  const conditionValue = rule.conditionValue.map((value) => {
+    if (typeof value !== "string") return value;
+    if (value.trim().startsWith("=")) return offsetFormula(value, dr, dc);
+    return rule.conditionName === "formula"
+      ? offsetFormula(`=${value}`, dr, dc)
+      : value;
+  });
+  return { ...rule, cellrange, conditionValue };
+}
+
+/** The rules without the cells of `cut`, except those in `keep`. */
+export function subtractCFRules(
+  rules: CFRule[],
+  cut: SingleRange[],
+  keep: SingleRange[] = []
+): CFRule[] {
+  const next: CFRule[] = [];
+  rules.forEach((rule) => {
+    const before = cleanCFRanges(rule.cellrange);
+    let ranges = before;
+    cut.forEach((range) => {
+      ranges = _.flatMap(ranges, (r) => subtractCFRange(r, range));
+    });
+    if (_.isEqual(ranges, before)) {
+      next.push(rule);
+      return;
+    }
+    before.forEach((a) =>
+      keep.forEach((b) => {
+        if (!cfRangesIntersect(a, b)) return;
+        ranges.push({
+          row: [Math.max(a.row[0], b.row[0]), Math.min(a.row[1], b.row[1])],
+          column: [
+            Math.max(a.column[0], b.column[0]),
+            Math.min(a.column[1], b.column[1]),
+          ],
+        });
+      })
+    );
+    if (ranges.length > 0) next.push(moveCFRuleTo(rule, ranges));
+  });
+  return next;
+}
+
+/**
  * Excel's "Clear Rules": from the selected cells (the selection is cut out
  * of every applies-to range) or from the entire sheet.
  */
@@ -154,19 +211,10 @@ export function clearCFRules(
     file.luckysheet_conditionformat_save = [];
     return true;
   }
-  const selection = cleanCFRanges(ctx.luckysheet_select_save);
-  const rules = (file.luckysheet_conditionformat_save ?? []) as CFRule[];
-  const next: CFRule[] = [];
-  rules.forEach((rule) => {
-    let ranges = cleanCFRanges(rule.cellrange);
-    selection.forEach((sel) => {
-      ranges = _.flatMap(ranges, (r) => subtractCFRange(r, sel));
-    });
-    if (ranges.length === 0) return;
-    if (_.isEqual(ranges, cleanCFRanges(rule.cellrange))) next.push(rule);
-    else next.push({ ...rule, cellrange: ranges });
-  });
-  file.luckysheet_conditionformat_save = next;
+  file.luckysheet_conditionformat_save = subtractCFRules(
+    (file.luckysheet_conditionformat_save ?? []) as CFRule[],
+    cleanCFRanges(ctx.luckysheet_select_save)
+  );
   return true;
 }
 
