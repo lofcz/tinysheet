@@ -687,6 +687,7 @@ export const CalculationOptionsCommand: React.FC<RibbonCommandProps> = ({
       icon={Calculator}
       label={t.options}
       description={f.calculationOptionsTip}
+      disabled={h.context.allowEdit === false}
       menu={[
         option("auto", t.automatic),
         option("autoNoTable", t.automaticExceptTables),

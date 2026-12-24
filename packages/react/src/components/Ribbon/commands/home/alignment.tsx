@@ -24,13 +24,18 @@ import {
 } from "lucide-react";
 import {
   applyFormatCells,
+  Cell,
   cellRotation,
+  checkProtection,
   Context,
+  getFlowdata,
   handleHorizontalAlign,
   handleMerge,
   handleVerticalAlign,
+  isAllowEdit,
   normalizedCellAttr,
   openFormatCells,
+  visibleRowSpans,
 } from "@lofcz/tinysheet-core";
 import {
   IconButton,
@@ -264,30 +269,50 @@ export const MergeCommand: React.FC<RibbonCommandProps> = () => {
   );
 };
 
+type IndentCell = Cell & { ind?: number };
+
+/** Moves the indent of every selected cell one step from where it is. */
+function changeIndent(ctx: Context, dir: 1 | -1) {
+  if (!checkProtection(ctx, "formatCells")) return;
+  if (!isAllowEdit(ctx, undefined, true)) return;
+  const d = getFlowdata(ctx);
+  if (!d) return;
+  const change = (r: number, c: number) => {
+    const cell = d[r][c] as IndentCell | null;
+    const level = Number(cell?.ind ?? 0) || 0;
+    const indent = Math.max(0, Math.min(15, level + dir));
+    if (indent === level) return;
+    const next: IndentCell = { ...cell };
+    if (indent) next.ind = indent;
+    else delete next.ind;
+    // indenting General or centred text left-aligns it, like Excel
+    if (dir > 0 && !["1", "2"].includes(`${next.ht ?? ""}`)) next.ht = 1;
+    d[r][c] = next;
+  };
+  ctx.luckysheet_select_save?.forEach(({ row, column }) =>
+    visibleRowSpans(ctx, row[0], Math.min(row[1], d.length - 1)).forEach(
+      ([r1, r2]) => {
+        for (let r = r1; r <= r2; r += 1) {
+          const last = Math.min(column[1], (d[r]?.length ?? 0) - 1);
+          for (let c = column[0]; c <= last; c += 1) change(r, c);
+        }
+      }
+    )
+  );
+}
+
 function useIndent(dir: 1 | -1) {
   const home = useHome();
-  const level = Number((home.cell as any)?.ind ?? 0) || 0;
-  const apply = () =>
-    home.run((ctx) => {
-      const indent = Math.max(0, Math.min(15, level + dir));
-      if (indent === level) return;
-      // indenting General or centred text left-aligns it, like Excel
-      const ht = `${home.cell?.ht ?? ""}`;
-      applyFormatCells(
-        ctx,
-        dir > 0 && ht !== "2" && ht !== "1" ? { indent, ht: "1" } : { indent }
-      );
-    });
-  return { home, level, apply };
+  return { home, apply: () => home.run((ctx) => changeIndent(ctx, dir)) };
 }
 
 export const DecreaseIndentCommand: React.FC<RibbonCommandProps> = () => {
-  const { home, level, apply } = useIndent(-1);
+  const { home, apply } = useIndent(-1);
   return (
     <IconButton
       icon={IndentDecrease}
       label={home.t.decreaseIndent}
-      disabled={!home.editable || level === 0}
+      disabled={!home.editable}
       onClick={apply}
     />
   );

@@ -268,6 +268,8 @@ export function fillSeries(ctx: Context, opts: SeriesOptions) {
         const value = opts.growth
           ? start * opts.step ** i
           : start + opts.step * i;
+        // past the largest number a cell holds
+        if (!Number.isFinite(value)) break;
         if (opts.stop != null) {
           const [at, stop] = [size(value), size(opts.stop)];
           if (falls ? at < stop : at > stop) break;
@@ -277,11 +279,13 @@ export function fillSeries(ctx: Context, opts: SeriesOptions) {
         const mc = d[r]?.[c]?.mc;
         if (visible.has(r) && (!mc || mc.rs != null)) {
           const v = Number(value.toPrecision(15));
+          delete d[r][c]?.qp;
           api.setCellValue(ctx, r, c, first.ct ? { v, ct: first.ct } : v, null);
         }
       }
     });
   });
+  jfrefreshgrid(ctx, d, ranges);
 }
 
 const SeriesDialog: React.FC<{ home: Home }> = ({ home }) => {
@@ -449,12 +453,18 @@ function clearNotes(ctx: Context, home: Home) {
 
 /** The keys ("r_c") of a sheet's per-cell map that lie in the selection. */
 function selectedKeys(ctx: Context, map: Record<string, unknown>) {
-  const ranges = selectionRanges(ctx);
+  const ranges = (ctx.luckysheet_select_save ?? []).map(({ row, column }) => ({
+    column,
+    rows: new Set(
+      visibleRowSpans(ctx, row[0], row[1]).flatMap(([a, b]) =>
+        _.range(a, b + 1)
+      )
+    ),
+  }));
   return Object.keys(map).filter((key) => {
     const [r, c] = key.split("_").map(Number);
     return ranges.some(
-      ({ row, column }) =>
-        r >= row[0] && r <= row[1] && c >= column[0] && c <= column[1]
+      ({ rows, column }) => c >= column[0] && c <= column[1] && rows.has(r)
     );
   });
 }
@@ -497,9 +507,10 @@ export const ClearCommand: React.FC<RibbonCommandProps> = () => {
     let msg = "";
     apply((ctx) => {
       msg = deleteSelectedCellText(ctx);
-      if (msg === "success") clearGroupedSheetsContents(ctx);
+      if (msg !== "success") return false;
+      clearGroupedSheetsContents(ctx);
       jfrefreshgrid(ctx, null, undefined);
-      return msg === "success";
+      return true;
     });
     h.focusSheet();
     if (msg === "partMC") home.alert(generalDialog.partiallyError);

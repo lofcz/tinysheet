@@ -30,6 +30,7 @@ import {
   autofitRows,
   Context,
   deleteSheet,
+  getGroupedSheetIds,
   getSheetIndex,
   getSheetProtection,
   hideSelected,
@@ -121,15 +122,29 @@ function insertSheet(home: Home) {
   );
 }
 
-function deleteActiveSheet(home: Home) {
-  const visible = home.context.luckysheetfile.filter((s) => s.hide !== 1);
-  if (visible.length <= 1) return;
-  const id = home.context.currentSheetId;
-  home.run(
-    (ctx) => {
-      deleteSheet(ctx, id);
-    },
-    { deleteSheetOp: { id } }
+/** The sheets a sheet command applies to: the selected tabs (Excel). */
+function targetSheets(ctx: Context) {
+  const grouped = getGroupedSheetIds(ctx);
+  return grouped.length > 0 ? grouped : [ctx.currentSheetId];
+}
+
+/** Whether a visible sheet is left without the target sheets. */
+const leavesSheet = (ctx: Context) =>
+  ctx.luckysheetfile.filter((s) => s.hide !== 1).length >
+  targetSheets(ctx).length;
+
+function deleteActiveSheets(home: Home) {
+  if (!leavesSheet(home.context)) return;
+  const ids = targetSheets(home.context);
+  withUndoGroup(home.h.refs.globalCache, () =>
+    ids.forEach((id) =>
+      home.run(
+        (ctx) => {
+          deleteSheet(ctx, id);
+        },
+        { deleteSheetOp: { id } }
+      )
+    )
   );
 }
 
@@ -227,7 +242,6 @@ export const DeleteCommand: React.FC<RibbonCommandProps> = ({ size }) => {
   const { home, run, dialog, main } = useInsertDelete("delete");
   const { t } = home;
   const multi = (home.context.luckysheet_select_save?.length ?? 0) > 1;
-  const visible = home.context.luckysheetfile.filter((s) => s.hide !== 1);
   const menu: MenuItem[] = [
     {
       id: "delete-cells",
@@ -254,8 +268,8 @@ export const DeleteCommand: React.FC<RibbonCommandProps> = ({ size }) => {
       id: "delete-sheet",
       label: t.deleteSheet,
       icon: FileX,
-      disabled: visible.length <= 1,
-      onSelect: () => deleteActiveSheet(home),
+      disabled: !leavesSheet(home.context),
+      onSelect: () => deleteActiveSheets(home),
     },
   ];
   const Comp = size === "small" ? SplitButton : LargeButton;
@@ -443,10 +457,10 @@ export const FormatCommand: React.FC<RibbonCommandProps> = ({ size }) => {
         {
           id: "hide-sheet",
           label: t.hideSheet,
-          disabled: visible.length <= 1,
+          disabled: !leavesSheet(context),
           onSelect: () =>
             home.run((ctx) => {
-              hideSheets(ctx, [ctx.currentSheetId]);
+              hideSheets(ctx, targetSheets(ctx));
             }),
         },
         { type: "separator" },
@@ -482,7 +496,11 @@ export const FormatCommand: React.FC<RibbonCommandProps> = ({ size }) => {
       label: t.moveCopySheet,
       icon: ArrowRightLeft,
       disabled: !sheet,
-      onSelect: () => sheet && h.showDialog(<MoveOrCopyDialog sheet={sheet} />),
+      onSelect: () =>
+        sheet &&
+        h.showDialog(
+          <MoveOrCopyDialog sheet={sheet} group={getGroupedSheetIds(context)} />
+        ),
     },
     {
       id: "format-tab-color",
@@ -499,11 +517,7 @@ export const FormatCommand: React.FC<RibbonCommandProps> = ({ size }) => {
               reset={{ label: t.noColor, kind: "none" }}
               onPick={(color) =>
                 home.run((ctx) =>
-                  setSheetTabColor(
-                    ctx,
-                    [ctx.currentSheetId],
-                    color ?? undefined
-                  )
+                  setSheetTabColor(ctx, targetSheets(ctx), color ?? undefined)
                 )
               }
               close={close}
@@ -526,6 +540,8 @@ export const FormatCommand: React.FC<RibbonCommandProps> = ({ size }) => {
       id: "format-lock-cell",
       label: t.lockCell,
       checked: locked,
+      // what is locked cannot change while the sheet is protected (Excel)
+      disabled: protectedSheet,
       onSelect: () =>
         home.run((ctx) => applyFormatCells(ctx, { locked: !locked })),
     },
