@@ -1,9 +1,9 @@
 import React, { useContext, useId, useMemo, useState } from "react";
 import {
   findPivotTable,
-  groupPivotDateField,
   PIVOT_AGGREGATES,
   PIVOT_DATE_GROUPS,
+  pivotDateGroupPatch,
   pivotFieldItems,
   pivotFieldList,
   pivotLocale,
@@ -14,7 +14,9 @@ import type {
   PivotDateGroup,
   PivotFieldSettings,
   PivotLabelFilter,
+  PivotPatch,
   PivotShowAs,
+  PivotTable,
   PivotValueField,
   PivotValueFilter,
 } from "@lofcz/tinysheet-core";
@@ -64,10 +66,15 @@ export const ValueFieldSettingsDialog: React.FC<{
   );
   if (!pivot || !current || !draft) return null;
   const caption = pivotValueCaption(context, { ...draft, name: undefined });
+  // the base field may have left the axes since
+  const baseField = axisFields.includes(draft.baseField ?? "")
+    ? draft.baseField
+    : axisFields[0];
   const baseItems =
-    draft.baseField != null
-      ? pivotFieldItems(context, pivot, draft.baseField)
-      : [];
+    baseField != null ? pivotFieldItems(context, pivot, baseField) : [];
+  const fieldNames = new Map(
+    pivotFieldList(context, pivot).map((f) => [f.id, f.name])
+  );
   const set = (patch: Partial<PivotValueField>) =>
     setDraft((d) => ({ ...d!, ...patch }));
   const ok = () => {
@@ -75,7 +82,8 @@ export const ValueFieldSettingsDialog: React.FC<{
     const next: PivotValueField = { ...draft };
     if (!next.name || next.name === caption) delete next.name;
     if (next.showAs === "normal") delete next.showAs;
-    if (!next.showAs?.includes("ifference")) {
+    if (next.showAs?.includes("ifference")) next.baseField = baseField;
+    else {
       delete next.baseField;
       delete next.baseItem;
     }
@@ -141,13 +149,7 @@ export const ValueFieldSettingsDialog: React.FC<{
           value={draft.showAs ?? "normal"}
           onChange={(e) => {
             const showAs = e.target.value as PivotShowAs;
-            set({
-              showAs,
-              baseField:
-                showAs.includes("ifference") && !draft.baseField
-                  ? axisFields[0]
-                  : draft.baseField,
-            });
+            set({ showAs });
           }}
         >
           {SHOW_AS.map((s) => (
@@ -163,14 +165,14 @@ export const ValueFieldSettingsDialog: React.FC<{
             <span>{t.baseField}</span>
             <select
               id={`${uid}-bf`}
-              value={draft.baseField ?? ""}
+              value={baseField ?? ""}
               onChange={(e) =>
                 set({ baseField: e.target.value, baseItem: undefined })
               }
             >
               {axisFields.map((f) => (
                 <option key={f} value={f}>
-                  {f}
+                  {fieldNames.get(f) ?? f}
                 </option>
               ))}
             </select>
@@ -236,6 +238,24 @@ const VALUE_OPS: PivotValueFilter["op"][] = [
   "bottom",
 ];
 
+/** The unchecked items of a field: only those it still has. */
+export function hiddenItemsOf(
+  pivot: PivotTable | null,
+  field: string,
+  items: { key: string }[]
+) {
+  const filter = pivot?.filters.find((f) => f.field === field);
+  const { selected } = filter ?? {};
+  const hidden = new Set(
+    filter ? undefined : (pivot?.fields?.[field]?.hiddenItems ?? [])
+  );
+  return new Set(
+    items
+      .map((i) => i.key)
+      .filter((k) => (selected ? !selected.includes(k) : hidden.has(k)))
+  );
+}
+
 type SortChoice = "asc" | "desc" | "none" | "value";
 
 /**
@@ -265,8 +285,9 @@ export const FieldSettingsDialog: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [pivotId, field]
   );
-  const [hidden, setHidden] = useState(
-    () => new Set(settings.hiddenItems ?? [])
+  const filterIndex = pivot?.filters.findIndex((f) => f.field === field) ?? -1;
+  const [hidden, setHidden] = useState(() =>
+    hiddenItemsOf(pivot, field, items)
   );
   const [sort, setSort] = useState<SortChoice>(
     settings.sortByValue != null ? "value" : (settings.sort ?? "asc")
@@ -284,12 +305,17 @@ export const FieldSettingsDialog: React.FC<{
     settings.dateGroups ?? []
   );
   if (!pivot) return null;
-  const isFilterField = pivot.filters.some((f) => f.field === field);
+  const isFilterField = filterIndex >= 0;
   const canGroup = !!info?.isDate && !field.includes("|");
 
+  const nothingChecked = items.length > 0 && hidden.size === items.length;
+
   const ok = () => {
+    if (nothingChecked) return;
     const next: PivotFieldSettings = { ...settings };
-    next.hiddenItems = hidden.size ? [...hidden] : undefined;
+    if (!isFilterField) {
+      next.hiddenItems = hidden.size ? [...hidden] : undefined;
+    }
     if (sort === "value") {
       next.sortByValue = sortValue;
       next.sort = sortDesc ? "desc" : "asc";
@@ -304,15 +330,27 @@ export const FieldSettingsDialog: React.FC<{
       if (next[k] === undefined) delete next[k];
     });
     const fields = { ...(pivot.fields ?? {}), [field]: next };
-    const same =
-      JSON.stringify([...(settings.dateGroups ?? [])].sort()) ===
-      JSON.stringify([...groups].sort());
-    const done = apply(sheetId, pivotId, { fields }, (ctx) => {
-      if (canGroup && !same) {
-        groupPivotDateField(ctx, sheetId, pivotId, field, groups);
-      }
-    });
-    if (done) hideDialog();
+    const regroup =
+      canGroup &&
+      JSON.stringify([...(settings.dateGroups ?? [])].sort()) !==
+        JSON.stringify([...groups].sort());
+    const patch: PivotPatch = regroup
+      ? pivotDateGroupPatch({ ...pivot, fields }, field, groups)
+      : { fields };
+    if (isFilterField) {
+      patch.filters = (patch.filters ?? pivot.filters).map((f) =>
+        f.field === field
+          ? {
+              ...f,
+              selected:
+                hidden.size && !regroup
+                  ? items.map((i) => i.key).filter((k) => !hidden.has(k))
+                  : undefined,
+            }
+          : f
+      );
+    }
+    if (apply(sheetId, pivotId, patch)) hideDialog();
   };
 
   const allChecked = hidden.size === 0;

@@ -8,7 +8,7 @@ import type { PivotFieldSettings, PivotTable } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
 import { useDialog } from "../../hooks/useDialog";
 import { PivotButton, PivotCheck } from "./CreatePivotDialog";
-import { FieldSettingsDialog } from "./FieldSettingsDialog";
+import { FieldSettingsDialog, hiddenItemsOf } from "./FieldSettingsDialog";
 import { usePivotUpdate } from "./usePivotUpdate";
 
 const BUTTON = 16;
@@ -111,14 +111,7 @@ const Popover: React.FC<{
     [pivot.id, field]
   );
   const settings: PivotFieldSettings = pivot.fields?.[field] ?? {};
-  const initialHidden = () => {
-    if (dropdown.kind === "filter") {
-      const sel = pivot.filters[dropdown.filterIndex!]?.selected;
-      if (!sel) return new Set<string>();
-      return new Set(items.map((i) => i.key).filter((k) => !sel.includes(k)));
-    }
-    return new Set(settings.hiddenItems ?? []);
-  };
+  const initialHidden = () => hiddenItemsOf(pivot, field, items);
   const [hidden, setHidden] = useState(initialHidden);
   useEffect(() => setHidden(initialHidden()), [field]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -289,21 +282,42 @@ const ReportDropdowns: React.FC<{
   const { visibledatarow: rows, visibledatacolumn: cols } = context;
   if (!rows.length || !cols.length || context.allowEdit === false) return null;
   const list = dropdownsOf(pivot).filter(
-    (d) => d.r < rows.length && d.c < cols.length
+    (d) =>
+      d.r < rows.length &&
+      d.c < cols.length &&
+      // hidden rows and columns have no buttons
+      rows[d.r] - (rows[d.r - 1] ?? 0) > 2 &&
+      cols[d.c] - (cols[d.c - 1] ?? 0) > 2
   );
   return (
     <>
       {list.map((d) => {
         const top = d.r === 0 ? 0 : rows[d.r - 1];
         const bottom = rows[d.r];
+        const left = d.c === 0 ? 0 : cols[d.c - 1];
         const right = cols[d.c];
         const h = Math.min(BUTTON, bottom - top - 2);
+        // frozen panes: the cell moves along with the scroll, or is (partly)
+        // under them
+        const cell = style(d.r, d.c, d.r, d.c);
+        if (
+          cell.display === "none" ||
+          (cell.height != null && Number(cell.height) < h) ||
+          (cell.width != null && Number(cell.width) < BUTTON)
+        ) {
+          return null;
+        }
+        const dy =
+          cell.top != null && cell.height == null ? Number(cell.top) - top : 0;
+        const dx =
+          cell.left != null && cell.width == null
+            ? Number(cell.left) - left
+            : 0;
         const box: React.CSSProperties = {
-          left: right - BUTTON - 2,
-          top: bottom - h - 2,
+          left: right - BUTTON - 2 + dx,
+          top: bottom - h - 2 + dy,
           width: BUTTON,
           height: h,
-          ...style(d.r, d.c, d.r, d.c),
         };
         const isOpen = open === d.key;
         const filtered =
@@ -344,8 +358,8 @@ const ReportDropdowns: React.FC<{
               <div
                 className="fortune-pivot-popover-anchor"
                 style={{
-                  left: right - BUTTON - 2,
-                  top: bottom + 2,
+                  left: right - BUTTON - 2 + dx,
+                  top: bottom + 2 + dy,
                 }}
               >
                 <Popover

@@ -11,7 +11,7 @@
  * adjusters (modelSync.ts).
  */
 import _ from "lodash";
-import { checkProtection } from "./protection";
+import { checkPivotReports, checkProtection } from "./protection";
 import type { Context } from "../context";
 import type { Cell, Sheet } from "../types";
 import { getSheetIndex } from "../utils";
@@ -379,6 +379,23 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
   return true;
 }
 
+/** The cells of `range` and those that shift with them hold no part of a report. */
+function canShift(
+  ctx: Context,
+  sheetId: string,
+  range: { row: number[]; column: number[] },
+  vertical: boolean,
+  remove: boolean
+) {
+  const band = vertical
+    ? { row: [range.row[0], Infinity], column: range.column }
+    : { row: range.row, column: [range.column[0], Infinity] };
+  return (
+    checkPivotReports(ctx, [band], sheetId, { sheetId, range: band }) &&
+    (!remove || checkPivotReports(ctx, [range], sheetId, { sheetId, range }))
+  );
+}
+
 /**
  * Insert blank cells in `range`, shifting the cells below it down or the
  * cells to its right right. Throws Error("partMC") when a merged area would
@@ -391,6 +408,7 @@ export function insertCells(
   sheetId: string = ctx.currentSheetId
 ) {
   if (!checkProtection(ctx, "protected", null, sheetId)) return false;
+  if (!canShift(ctx, sheetId, range, shift === "down", false)) return false;
   return shiftCells(ctx, sheetId, {
     insert: true,
     vertical: shift === "down",
@@ -413,6 +431,7 @@ export function deleteCells(
   sheetId: string = ctx.currentSheetId
 ) {
   if (!checkProtection(ctx, "protected", null, sheetId)) return false;
+  if (!canShift(ctx, sheetId, range, shift === "up", true)) return false;
   return shiftCells(ctx, sheetId, {
     insert: false,
     vertical: shift === "up",

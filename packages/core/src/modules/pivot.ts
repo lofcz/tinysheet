@@ -43,10 +43,14 @@ import type {
 } from "../types";
 import { generateRandomSheetName, getSheetIndex } from "../utils";
 import { pivotLocale, pivotText, PivotLocale } from "../locale/pivot";
+import { customListOf } from "./autofill";
 import { peek } from "./dependencyGraph";
 import { is_date, update as formatWithCode } from "./format";
+import { parseInput } from "./inputParse";
 import { recalculateWorkbook } from "./names";
+import { MAX_COLUMNS, MAX_ROWS } from "./refAdjust";
 import { changeSheet, moveSheet } from "./sheet";
+import { compareTexts } from "./textOrder";
 import {
   createTable,
   findTable,
@@ -55,6 +59,7 @@ import {
   uniqueColumnNames,
 } from "./tables";
 import { valueIsError } from "./validation";
+import { createWildcardMatcher } from "./wildcard";
 
 type Span = { row: [number, number]; column: [number, number] };
 
@@ -102,6 +107,7 @@ export type PivotError =
   | "overlapPivot"
   | "overlapTable"
   | "replaceData"
+  | "duplicateName"
   | "notFound";
 
 export type CreatePivotOptions = {
@@ -130,9 +136,54 @@ export type PivotPatch = Partial<
   >
 > & { options?: Partial<PivotOptions> };
 
+/**
+ * The settings of the fields after the value fields changed: sorting by a
+ * value and value filters stay with their value field, and end with it.
+ */
+function followValues(
+  fields: PivotTable["fields"],
+  before: PivotValueField[],
+  after: PivotValueField[]
+) {
+  if (!fields || _.isEqual(before, after)) return fields;
+  const taken = new Set<number>();
+  const to = before.map((v, i) => {
+    const same = (j: number) => !taken.has(j) && _.isEqual(after[j], v);
+    const j = same(i) ? i : after.findIndex((_v, k) => same(k));
+    if (j >= 0) taken.add(j);
+    return j;
+  });
+  // a field edited in place keeps its position
+  if (before.length === after.length) {
+    to.forEach((j, i) => {
+      if (j < 0 && !taken.has(i)) to[i] = i;
+    });
+  }
+  return _.mapValues(fields, (settings) => {
+    const next = { ...settings };
+    if (next.sortByValue != null) {
+      const j = to[next.sortByValue] ?? -1;
+      if (j >= 0) next.sortByValue = j;
+      else {
+        delete next.sortByValue;
+        delete next.sort;
+      }
+    }
+    if (next.valueFilter) {
+      const j = to[next.valueFilter.valueIndex] ?? -1;
+      if (j >= 0) next.valueFilter = { ...next.valueFilter, valueIndex: j };
+      else delete next.valueFilter;
+    }
+    return next;
+  });
+}
+
 function applyPatch(prev: PivotTable, patch: PivotPatch): PivotTable {
   return {
     ...prev,
+    ...(patch.values && {
+      fields: followValues(prev.fields, prev.values, patch.values),
+    }),
     ...patch,
     options: { ...prev.options, ...patch.options },
   } as PivotTable;
@@ -257,7 +308,7 @@ export type PivotSourceData = {
 export function resolvePivotSource(
   ctx: Context,
   source: PivotSource
-): { sheetId: string; range: Span } | null {
+): { sheetId: string; range: Span; headers?: string[] } | null {
   if (source.table) {
     const t = findTable(ctx, source.table);
     if (!t) return null;
@@ -269,6 +320,10 @@ export function resolvePivotSource(
         row: [top, Math.max(top, dataEnd)],
         column: [...t.table.range.column] as [number, number],
       },
+      // a table whose header row is off keeps its column names
+      headers: t.table.headerRow
+        ? undefined
+        : t.table.columns.map((col) => col.name),
     };
   }
   if (!source.sheetId || !source.range) return null;
@@ -319,8 +374,8 @@ export function readPivotSource(
   }
   const lastRow = Math.min(row[1], data.length - 1);
   const header = peek(data[row[0]]) ?? [];
-  const headers: string[] = [];
-  for (let c = column[0]; c <= column[1]; c += 1) {
+  const headers: string[] = resolved.headers ?? [];
+  for (let c = column[0]; !resolved.headers && c <= column[1]; c += 1) {
     const text = cellText(peek(header[c])).trim();
     if (!text) return { error: "headers" };
     headers.push(text);
@@ -328,7 +383,7 @@ export function readPivotSource(
   // duplicates get a number, as in Excel ("Sales2")
   const names = uniqueColumnNames(headers);
   const records: (Cell | null)[][] = [];
-  for (let r = row[0] + 1; r <= lastRow; r += 1) {
+  for (let r = row[0] + (resolved.headers ? 0 : 1); r <= lastRow; r += 1) {
     const src = peek(data[r]) ?? [];
     const rec: (Cell | null)[] = [];
     let any = false;
@@ -361,7 +416,12 @@ export function readPivotSource(
       isNumeric: seen && isNumeric,
     };
   });
-  return { ...resolved, fields, records };
+  return {
+    sheetId: resolved.sheetId,
+    range: resolved.range,
+    fields,
+    records,
+  };
 }
 
 /* ------------------------------------------------------------------------ */
@@ -417,14 +477,16 @@ function itemOfCell(cell: Cell | null | undefined, t: PivotLocale): Item {
     key: pivotItemKey(s),
     label: s,
     rank: 1,
-    sort: s.toLowerCase(),
+    sort: s,
     raw: s,
   };
 }
 
-/** Days since 1899-12-30 -> UTC date parts. */
+/** Excel serial number (1900 date system) -> UTC date parts. */
 function serialToDate(serial: number) {
-  const ms = Math.round((serial - 25569) * 86400000);
+  // Excel counts a 29 February 1900
+  const days = serial < 60 ? serial + 1 : serial;
+  const ms = Math.round((days - 25569) * 86400000);
   const d = new Date(ms);
   return {
     year: d.getUTCFullYear(),
@@ -474,9 +536,31 @@ function dateGroupItem(
 
 function compareItems(a: Item, b: Item) {
   if (a.rank !== b.rank) return a.rank - b.rank;
+  if (typeof a.sort === "string" && typeof b.sort === "string") {
+    return compareTexts(a.sort, b.sort);
+  }
   if (a.sort < b.sort) return -1;
   if (a.sort > b.sort) return 1;
   return 0;
+}
+
+/**
+ * The order of a field's items: like Excel, items of a custom list (months,
+ * weekdays, ...) come in the order of the list, before the other texts.
+ */
+function itemOrder(items: Item[], lang: string | null | undefined) {
+  const list = customListOf(
+    items.filter((i) => i.rank === 1).map((i) => String(i.raw)),
+    lang
+  );
+  if (!list) return compareItems;
+  const at = (i: Item) =>
+    (i.rank === 1 ? list.get(String(i.raw).toLowerCase()) : undefined) ??
+    Infinity;
+  return (a: Item, b: Item) => {
+    if (a.rank === 1 && b.rank === 1 && at(a) !== at(b)) return at(a) - at(b);
+    return compareItems(a, b);
+  };
 }
 
 /* ------------------------------------------------------------------------ */
@@ -566,8 +650,9 @@ export function pivotFieldItems(
     const item = levelItem(level, rec, t);
     if (!map.has(item.key)) map.set(item.key, item);
   });
-  return [...map.values()]
-    .sort(compareItems)
+  const items = [...map.values()];
+  return items
+    .sort(itemOrder(items, ctx.lang))
     .map((i) => ({ key: i.key, label: i.label }));
 }
 
@@ -729,37 +814,49 @@ function build(
   return { rowTree, colTree, accs };
 }
 
-function matchesLabelFilter(label: string, f: PivotLabelFilter) {
-  const a = label.toLowerCase();
-  const b = String(f.value ?? "").toLowerCase();
-  const num = Number(label);
-  const bn = Number(f.value);
-  const numeric = label !== "" && !Number.isNaN(num) && !Number.isNaN(bn);
+/** Test of a label filter; texts take the wildcards ? and *, as in Excel. */
+function labelTest(f: PivotLabelFilter): (item: Item) => boolean {
+  const text = String(f.value ?? "");
+  const like = (anchor: "full" | "start" | "end" | "any") => {
+    const matcher = createWildcardMatcher(text, anchor);
+    return (item: Item) => matcher.test(item.label);
+  };
+  // numbers and dates compare with the number or date typed
+  const compare = (item: Item, typed: string) => {
+    if (typeof item.raw === "number") {
+      const parsed = parseInput(typed);
+      if (parsed.type === "number" || parsed.type === "date") {
+        return item.raw - parsed.v;
+      }
+    }
+    return compareTexts(item.label, typed);
+  };
   switch (f.op) {
     case "equals":
-      return a === b;
-    case "notEquals":
-      return a !== b;
-    case "beginsWith":
-      return a.startsWith(b);
-    case "endsWith":
-      return a.endsWith(b);
-    case "contains":
-      return a.includes(b);
-    case "notContains":
-      return !a.includes(b);
-    case "greaterThan":
-      return numeric ? num > bn : a > b;
-    case "lessThan":
-      return numeric ? num < bn : a < b;
-    case "between": {
-      const c = String(f.value2 ?? "").toLowerCase();
-      const cn = Number(f.value2);
-      if (numeric && !Number.isNaN(cn)) return num >= bn && num <= cn;
-      return a >= b && a <= c;
+      return like("full");
+    case "notEquals": {
+      const same = like("full");
+      return (item) => !same(item);
     }
+    case "beginsWith":
+      return like("start");
+    case "endsWith":
+      return like("end");
+    case "contains":
+      return like("any");
+    case "notContains": {
+      const has = like("any");
+      return (item) => !has(item);
+    }
+    case "greaterThan":
+      return (item) => compare(item, text) > 0;
+    case "lessThan":
+      return (item) => compare(item, text) < 0;
+    case "between":
+      return (item) =>
+        compare(item, text) >= 0 && compare(item, String(f.value2 ?? "")) <= 0;
     default:
-      return true;
+      return () => true;
   }
 }
 
@@ -795,6 +892,8 @@ export type PivotComputed = {
   keys: RecordKeys[];
   built: Built;
   valuesAxis: "rows" | "columns" | null;
+  /** Language of the custom lists items are ordered by. */
+  lang?: string | null;
 };
 
 /** Caption of a value field ("Sum of Sales" or its custom name). */
@@ -809,9 +908,14 @@ export function pivotValueCaption(ctx: Context, v: PivotValueField) {
 function sortedChildren(
   node: Tree,
   settings: PivotFieldSettings,
-  total: (n: Node) => number | string | null
+  total: (n: Node) => number | string | null,
+  lang: string | null | undefined
 ) {
   const list = [...node.children.values()];
+  const order = itemOrder(
+    list.map((n) => n.item),
+    lang
+  );
   const sort = settings.sort ?? "asc";
   if (settings.sortByValue != null) {
     const dir = sort === "desc" ? -1 : 1;
@@ -820,11 +924,11 @@ function sortedChildren(
       return typeof v === "number" ? v : -Infinity;
     };
     return list.sort(
-      (a, b) => dir * (num(a) - num(b)) || compareItems(a.item, b.item)
+      (a, b) => dir * (num(a) - num(b) || 0) || order(a.item, b.item)
     );
   }
   if (sort === "none") return list.sort((a, b) => a.order - b.order);
-  list.sort((a, b) => compareItems(a.item, b.item));
+  list.sort((a, b) => order(a.item, b.item));
   if (sort === "desc") list.reverse();
   return list;
 }
@@ -902,9 +1006,8 @@ export function computePivot(
       const children = [...node.children.values()];
       let visible = children;
       if (s.labelFilter) {
-        visible = visible.filter((n) =>
-          matchesLabelFilter(n.item.label, s.labelFilter!)
-        );
+        const passes = labelTest(s.labelFilter);
+        visible = visible.filter((n) => passes(n.item));
       }
       const vf = s.valueFilter;
       if (vf && values[vf.valueIndex]) {
@@ -977,6 +1080,7 @@ export function computePivot(
     keys,
     built,
     valuesAxis,
+    lang: ctx.lang,
   };
 }
 
@@ -1034,13 +1138,15 @@ function emitAxis(
       axis === "row"
         ? aggregateAt(comp, [...p, n.key], [], idx)
         : aggregateAt(comp, [], [...p, n.key], idx);
-    sortedChildren(node, settings, total).forEach((n) => {
+    sortedChildren(node, settings, total, comp.lang).forEach((n) => {
       const path = [...p, n.key];
       const lab = [...labels, n.item.label];
       const last = depth === levels.length - 1;
       if (last) {
         if (withValues) {
-          if (axis === "row") out.push({ t: "label", p: path, labels: lab });
+          // tabular: the first value is on the row of the item
+          if (axis === "row" && !tabular)
+            out.push({ t: "label", p: path, labels: lab });
           emitValues("item", path, lab);
         } else {
           out.push({ t: "item", p: path, labels: lab });
@@ -1154,7 +1260,8 @@ function showAsValue(
       const siblings = sortedChildren(
         node,
         settingsOf(pivot, levels[at].id),
-        () => 0
+        () => 0,
+        comp.lang
       );
       const cur = siblings.findIndex((n) => n.key === path[at]);
       let baseKey: string | undefined;
@@ -1595,7 +1702,14 @@ function planRefresh(
       anchor.c + Math.max(width, report.filters.length ? 2 : 1) - 1,
     ],
   };
-  if (anchor.r < 0 || anchor.c < 0) return { error: "location" };
+  if (
+    anchor.r < 0 ||
+    anchor.c < 0 ||
+    span.row[1] >= MAX_ROWS ||
+    span.column[1] >= MAX_COLUMNS
+  ) {
+    return { error: "location" };
+  }
   if (
     comp.source.sheetId === sheetId &&
     spansOverlap(comp.source.range, span)
@@ -1633,6 +1747,22 @@ function planRefresh(
   return { report, anchor, span, top };
 }
 
+/** Another PivotTable of the sheet has the new name. */
+function nameTaken(
+  ctx: Context,
+  sheetId: string,
+  id: string,
+  patch: PivotPatch
+) {
+  const name = patch.name?.toUpperCase();
+  return (
+    name != null &&
+    getPivotTables(ctx, sheetId).some(
+      (p) => p.pivot.id !== id && p.pivot.name.toUpperCase() === name
+    )
+  );
+}
+
 /**
  * Whether a change to a PivotTable (or its refresh, without `patch`) can be
  * applied; the error it would give otherwise ("replaceData": ask the user,
@@ -1646,6 +1776,7 @@ export function checkPivotUpdate(
 ): PivotError | null {
   const pivot = findPivotTable(ctx, sheetId, id);
   if (!pivot) return "notFound";
+  if (patch && nameTaken(ctx, sheetId, id, patch)) return "duplicateName";
   const next = patch ? applyPatch(pivot, patch) : pivot;
   const plan = planRefresh(ctx, sheetId, next);
   return "error" in plan ? plan.error : null;
@@ -1763,7 +1894,9 @@ export function pivotSourceSignature(ctx: Context, pivot: PivotTable) {
   };
   add(src.fields.map((f) => f.name).join("\u0001"));
   src.records.forEach((rec) => {
-    rec.forEach((cell) => add(`${cell?.v ?? ""}\u0001`));
+    rec.forEach((cell) =>
+      add(`${typeof cell?.v}${cell?.v ?? ""}\u0002${cell?.ct?.fa ?? ""}\u0001`)
+    );
     add("\u0002");
   });
   return `${src.records.length}:${h}`;
@@ -1985,6 +2118,7 @@ export function updatePivotTable(
   const sheet = sheetOf(ctx, sheetId);
   const index = sheet?.pivotTables?.findIndex((p) => p.id === id) ?? -1;
   if (!sheet || index < 0) return { error: "notFound" };
+  if (nameTaken(ctx, sheetId, id, patch)) return { error: "duplicateName" };
   const prev = sheet.pivotTables![index];
   const next = applyPatch(prev, patch);
   const list = [...sheet.pivotTables!];
@@ -2035,6 +2169,20 @@ export function groupPivotDateField(
 ) {
   const pivot = findPivotTable(ctx, sheetId, id);
   if (!pivot) return { error: "notFound" as PivotError };
+  return updatePivotTable(
+    ctx,
+    sheetId,
+    id,
+    pivotDateGroupPatch(pivot, field, groups)
+  );
+}
+
+/** The change of a PivotTable grouping a date field (groupPivotDateField). */
+export function pivotDateGroupPatch(
+  pivot: PivotTable,
+  field: string,
+  groups: PivotDateGroup[]
+): PivotPatch {
   const ordered = PIVOT_DATE_GROUPS.filter((g) => groups.includes(g));
   const finest = ordered[ordered.length - 1];
   const coarser = ordered.slice(0, -1).map((g) => `${field}|${g}`);
@@ -2054,17 +2202,21 @@ export function groupPivotDateField(
     dateGroups: finest ? ordered : undefined,
   };
   if (!finest) delete fields[field].dateGroups;
+  // the field has other items now
+  if (!_.isEqual(pivot.fields?.[field]?.dateGroups ?? [], ordered)) {
+    delete fields[field].hiddenItems;
+  }
   Object.keys(fields).forEach((k) => {
     if (isGroupLevel(k) && !coarser.includes(k)) delete fields[k];
   });
-  return updatePivotTable(ctx, sheetId, id, {
+  return {
     fields,
     rows: rebuild(pivot.rows),
     columns: rebuild(pivot.columns),
     filters: pivot.filters.filter(
       (f) => !isGroupLevel(f.field) || coarser.includes(f.field)
     ),
-  });
+  };
 }
 
 /** The fields a PivotTable can use: source fields plus date-group levels. */
@@ -2414,8 +2566,8 @@ export function getPivotData(
   ) => {
     if (item.t === "label") return false;
     if (axisHasValues && item.v !== vi) return false;
-    const depth = w.size ? Math.max(...w.keys()) + 1 : 0;
-    if (item.p.length !== depth) return false;
+    // a value of an inner field is named with the outer fields, too
+    if (item.p.length !== w.size) return false;
     return [...w.entries()].every(([l, keys]) => keys.has(item.p[l]));
   };
   const rowsHaveValues = layout.rowItems.some((it) => it.v != null);
@@ -2477,51 +2629,64 @@ export function adjustPivotTablesForChange(
   locate: AdjustRange,
   deletedSheetId?: string
 ) {
-  (ctx.luckysheetfile ?? []).forEach((sheet) => {
+  const sheets = ctx.luckysheetfile ?? [];
+  const carried: { sheetId: string; pivot: PivotTable }[] = [];
+  sheets.forEach((sheet) => {
     if (!sheet.pivotTables?.length || !sheet.id) return;
     const hostId = sheet.id;
-    sheet.pivotTables = sheet.pivotTables.map((p) => {
+    const kept: PivotTable[] = [];
+    sheet.pivotTables.forEach((p) => {
       let next = p;
       const { source } = p;
       if (source.sheetId && source.range) {
-        if (source.sheetId === deletedSheetId) {
+        const moved =
+          source.sheetId === deletedSheetId
+            ? null
+            : locate(source.range, source.sheetId);
+        if (!moved) {
           next = { ...next, source: { ...source, sheetId: undefined } };
-        } else {
-          const moved = locate(source.range, source.sheetId);
-          if (
-            moved &&
-            moved.sheetId === source.sheetId &&
-            !_.isEqual(moved.range, source.range)
-          ) {
-            next = {
-              ...next,
-              source: { sheetId: moved.sheetId, range: moved.range },
-            };
-          }
+        } else if (
+          moved.sheetId !== source.sheetId ||
+          !_.isEqual(moved.range, source.range)
+        ) {
+          next = {
+            ...next,
+            source: { sheetId: moved.sheetId, range: moved.range },
+          };
         }
       }
-      if (p.output) {
+      let host = hostId;
+      if (p.output && hostId !== deletedSheetId) {
         const moved = locate(p.output, hostId);
-        if (moved && moved.sheetId === hostId) {
-          const dr = moved.range.row[0] - p.output.row[0];
-          const dc = moved.range.column[0] - p.output.column[0];
-          if (dr || dc || !_.isEqual(moved.range, p.output)) {
-            next = {
-              ...next,
-              anchor: { r: p.anchor.r + dr, c: p.anchor.c + dc },
-              output: moved.range,
-              layout: p.layout
-                ? {
-                    ...p.layout,
-                    row: p.layout.row + dr,
-                    col: p.layout.col + dc,
-                  }
-                : p.layout,
-            };
-          }
+        // the cells of the report are deleted, and the report with them
+        if (!moved) return;
+        host = moved.sheetId;
+        const dr = moved.range.row[0] - p.output.row[0];
+        const dc = moved.range.column[0] - p.output.column[0];
+        if (!_.isEqual(moved.range, p.output)) {
+          next = {
+            ...next,
+            anchor: { r: p.anchor.r + dr, c: p.anchor.c + dc },
+            output: moved.range,
+            layout: p.layout
+              ? { ...p.layout, row: p.layout.row + dr, col: p.layout.col + dc }
+              : p.layout,
+          };
         }
       }
-      return next;
+      if (host === hostId) kept.push(next);
+      else carried.push({ sheetId: host, pivot: next });
     });
+    if (
+      kept.length !== sheet.pivotTables.length ||
+      kept.some((p, i) => p !== sheet.pivotTables![i])
+    ) {
+      if (kept.length) sheet.pivotTables = kept;
+      else delete sheet.pivotTables;
+    }
+  });
+  carried.forEach(({ sheetId, pivot }) => {
+    const sheet = sheetOf(ctx, sheetId);
+    if (sheet) sheet.pivotTables = [...(sheet.pivotTables ?? []), pivot];
   });
 }

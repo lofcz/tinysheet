@@ -12,11 +12,12 @@ import type { Cell, CellMatrix, SheetConfig } from "../types";
 import { getSheetIndex } from "../utils";
 import { formatLocaleText } from "../locale/dataTools";
 import { outlineLocale } from "../locale/outline";
+import { checkPivotReports, checkProtection } from "./protection";
 import { deleteRowCol, insertRowCol } from "./rowcol";
 import { execfunction } from "./formula";
 import { update } from "./format";
 import { cellText, getSortRegion } from "./sort";
-import { indexToColumn } from "./refAdjust";
+import { indexToColumn, MAX_ROWS } from "./refAdjust";
 import { MAX_OUTLINE_LEVEL, getCollapsedIndices } from "./outline";
 import { refreshFilterFormulas } from "./filter";
 
@@ -85,7 +86,13 @@ export type SubtotalResult =
   | { ok: true; range: SubtotalRange }
   | {
       ok: false;
-      error: "noData" | "noColumns" | "tooManyLevels" | "tooManyRows";
+      error:
+        | "noData"
+        | "noColumns"
+        | "tooManyLevels"
+        | "tooManyRows"
+        /** a protected sheet or a PivotTable report (the user was told) */
+        | "protected";
     };
 
 const SUBTOTAL_RE = /(^|[^A-Za-z0-9_.])SUBTOTAL\s*\(/i;
@@ -421,7 +428,7 @@ function addSubtotals(
   });
   const addGrand = !nest;
   const inserted = groups.length + (addGrand ? 1 : 0);
-  if (file.data.length + inserted >= 10000) {
+  if (file.data.length + inserted > MAX_ROWS) {
     return { ok: false, error: "tooManyRows" };
   }
 
@@ -541,6 +548,17 @@ function addSubtotals(
 }
 
 /**
+ * Whole rows come and go: not on a protected sheet, and none of the list's
+ * may cross a PivotTable report. Tells the user why not.
+ */
+function rowsCanChange(ctx: Context, range: SubtotalRange, sheetId: string) {
+  return (
+    checkProtection(ctx, "protected", null, sheetId) &&
+    checkPivotReports(ctx, [{ row: range.row, column: [0, Infinity] }], sheetId)
+  );
+}
+
+/**
  * Remove All: delete the SUBTOTAL rows of the list and its row outline.
  * Returns the list's range afterwards.
  */
@@ -549,6 +567,7 @@ export function removeSubtotals(
   range: SubtotalRange,
   sheetId: string = ctx.currentSheetId
 ): SubtotalRange {
+  if (!rowsCanChange(ctx, range, sheetId)) return range;
   return onPlainCopy(ctx, (work) => removeSubtotalRows(work, range, sheetId));
 }
 
@@ -562,5 +581,8 @@ export function applySubtotals(
   options: SubtotalOptions,
   sheetId: string = ctx.currentSheetId
 ): SubtotalResult {
+  if (!rowsCanChange(ctx, options.range, sheetId)) {
+    return { ok: false, error: "protected" };
+  }
   return onPlainCopy(ctx, (work) => addSubtotals(work, options, sheetId));
 }

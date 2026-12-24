@@ -18,6 +18,7 @@ import { checkProtection } from "./protection";
 import type { Context } from "../context";
 import type {
   Cell,
+  PivotSource,
   Sheet,
   SheetTable,
   SheetTableColumn,
@@ -1244,6 +1245,21 @@ export function checkHeaderRow(
   return null;
 }
 
+/** PivotTables reading table `name` read `source` from now on. */
+function changePivotSources(ctx: Context, name: string, source: PivotSource) {
+  const upper = name.toUpperCase();
+  ctx.luckysheetfile.forEach((sheet) => {
+    if (
+      !sheet.pivotTables?.some((p) => p.source.table?.toUpperCase() === upper)
+    ) {
+      return;
+    }
+    sheet.pivotTables = sheet.pivotTables.map((p) =>
+      p.source.table?.toUpperCase() === upper ? { ...p, source } : p
+    );
+  });
+}
+
 /**
  * The columns with their stored formulas (calculated column, custom total)
  * mapped by `fn`, or null when none changed.
@@ -1355,6 +1371,7 @@ export function setTableOptions(
   let updated = updateTableObject(ctx, ref, next);
   if (patch.name != null && patch.name !== table.name) {
     renameTableReferences(ctx, table.name, patch.name);
+    changePivotSources(ctx, table.name, { table: patch.name });
     const renamed = renameInStoredFormulas(updated, (formula) =>
       mapStructuredReferences(formula, (refTable, content) => {
         if (refTable == null) return null;
@@ -1766,6 +1783,14 @@ export function resizeTable(
 export function structuredReferencesToA1(ctx: Context, tableName: string) {
   const ref = findTable(ctx, tableName);
   if (!ref) return 0;
+  const { header, dataStart, dataEnd } = tableAreas(ref.table);
+  changePivotSources(ctx, ref.table.name, {
+    sheetId: ref.sheetId,
+    range: {
+      row: [header ?? dataStart, dataEnd],
+      column: ref.table.range.column,
+    },
+  });
   const upper = ref.table.name.toUpperCase();
   const { range } = ref.table;
   return rewriteWorkbookFormulas(ctx, (formula, site) => {

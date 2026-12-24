@@ -8,6 +8,7 @@ import { normalizedAttr } from "./cell";
 import { checkCF, getComputeMap } from "./ConditionFormat";
 import { jfrefreshgrid } from "./refresh";
 import { reconcileSpills } from "./spill";
+import { compareTexts } from "./textOrder";
 
 /*
  * Sorting with Excel's semantics.
@@ -119,18 +120,6 @@ export function cellText(cell: Cell | null | undefined): string {
   return v == null ? "" : `${v}`;
 }
 
-const collators: Record<string, Intl.Collator> = {};
-function collator(caseSensitive: boolean) {
-  const key = caseSensitive ? "cs" : "ci";
-  if (!collators[key]) {
-    collators[key] = new Intl.Collator(undefined, {
-      sensitivity: caseSensitive ? "variant" : "accent",
-      caseFirst: "lower",
-    });
-  }
-  return collators[key];
-}
-
 /**
  * Compare two non-blank cells in ascending order (numbers < text < booleans
  * < errors). Errors are all equal.
@@ -146,7 +135,7 @@ export function compareCellValues(
   if (ra === 0) return (a!.v as number) - (b!.v as number);
   if (ra === 2) return Number(a!.v) - Number(b!.v);
   if (ra === 3) return 0;
-  return collator(caseSensitive).compare(cellText(a), cellText(b));
+  return compareTexts(cellText(a), cellText(b), caseSensitive);
 }
 
 function normalizeHex(color: string | null | undefined): string | null {

@@ -25,6 +25,8 @@ export function pivotErrorText(t: PivotLocale, error: PivotError) {
       return t.errorOverlapPivot;
     case "overlapTable":
       return t.errorOverlapTable;
+    case "duplicateName":
+      return t.errorName;
     case "replaceData":
       return t.confirmReplace;
     default:

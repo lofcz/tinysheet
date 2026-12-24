@@ -29,6 +29,7 @@
  * Modules performing structural changes import this module, so the
  * adjusters are registered before the first change.
  */
+import { v4 as uuidv4 } from "uuid";
 import type { Context } from "../context";
 import type { Sheet } from "../types";
 import { remapDuplicatedCharts, adjustChartsForChange } from "./chart";
@@ -266,6 +267,9 @@ export function prepareDuplicatedSheet(
 
   if (copy.charts?.length) {
     copy.charts = remapDuplicatedCharts(copy.charts, source.id, copy.id);
+  }
+  if (copy.pivotTables?.length) {
+    copy.pivotTables = copy.pivotTables.map((p) => ({ ...p, id: uuidv4() }));
   }
   // threaded comments are found by id: the copy's get their own
   if (copy.threadedComments?.length) {

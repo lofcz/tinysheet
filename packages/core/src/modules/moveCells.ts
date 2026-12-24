@@ -400,9 +400,10 @@ export function moveCellRange(
   const sameSheet = source.sheetId === target.sheetId;
   if (sameSheet && dr === 0 && dc === 0) return false;
   if (target.row < 0 || target.column < 0) return false;
+  const moved = { sheetId: source.sheetId, range };
   if (
-    !checkProtection(ctx, "editCells", [range], source.sheetId) ||
-    !checkProtection(ctx, "editCells", [dest], target.sheetId)
+    !checkProtection(ctx, "editCells", [range], source.sheetId, moved) ||
+    !checkProtection(ctx, "editCells", [dest], target.sheetId, moved)
   ) {
     return false;
   }
