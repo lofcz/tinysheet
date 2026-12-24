@@ -101,7 +101,9 @@ export type SubtotalResult =
         | "tooManyLevels"
         | "tooManyRows"
         /** a protected sheet or a PivotTable report (the user was told) */
-        | "protected";
+        | "protected"
+        /** merged cells in the list (the user was told) */
+        | "merged";
     };
 
 const SUBTOTAL_RE = /(^|[^A-Za-z0-9_.])SUBTOTAL\s*\(/i;
@@ -577,6 +579,21 @@ function rowsCanChange(ctx: Context, range: SubtotalRange, sheetId: string) {
   return false;
 }
 
+/** Whether merged cells lie in the list, below its header. */
+function holdsMerges(ctx: Context, range: SubtotalRange, sheetId: string) {
+  const [header, last] = range.row;
+  const [first, end] = range.column;
+  return _.some(
+    configOf(ctx, sheetId).merge,
+    ({ r, c, rs, cs }) =>
+      rs * cs > 1 &&
+      r <= last &&
+      r + rs - 1 > header &&
+      c <= end &&
+      c + cs - 1 >= first
+  );
+}
+
 /**
  * Remove All: delete the SUBTOTAL rows of the list and its row outline.
  * Returns the list's range afterwards.
@@ -605,6 +622,10 @@ export function applySubtotals(
 ): SubtotalResult {
   if (!rowsCanChange(ctx, options.range, sheetId)) {
     return { ok: false, error: "protected" };
+  }
+  if (holdsMerges(ctx, options.range, sheetId)) {
+    ctx.warnDialog = locale(ctx).sort.mergeError;
+    return { ok: false, error: "merged" };
   }
   return onPlainCopy(ctx, (work) => addSubtotals(work, options, sheetId));
 }

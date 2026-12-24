@@ -2,11 +2,13 @@ import {
   cellAt,
   makeHost,
   sheetOf,
+  snapshot,
   type,
   val,
 } from "../editing/historyHarness";
 import { applySubtotals, removeSubtotals } from "../../src/modules/subtotal";
 import { registerReferenceAdjuster } from "../../src/modules/refAdjust";
+import { mergeCells } from "../../src/modules/merge";
 import { createFilter } from "../../src/modules/filter";
 import { createDataTable } from "../../src/modules/whatIf";
 import { insertRowCol } from "../../src/modules/rowcol";
@@ -128,6 +130,54 @@ test("the rows of all groups come and go in one structural change", () => {
   unregister();
   expect(sheetOf(host.ctx).data).toHaveLength(rows);
   expect(changes).toEqual(["insert", "delete"]);
+});
+
+describe("merged cells in the list", () => {
+  // LibreOffice: SubTotalsOperation does not insert into merged cells
+  const list = { row: [0, 5], column: [0, 1] };
+  const setup = (area) => {
+    const host = makeHost({ rows: 12, cols: 4 });
+    host.act((d) => {
+      const { data } = d.luckysheetfile[0];
+      for (let r = 0; r <= 5; r += 1) {
+        data[r][0] = { v: r < 3 ? "a" : "b", m: r < 3 ? "a" : "b" };
+        data[r][1] = { v: r, m: `${r}` };
+      }
+      mergeCells(d, "id_1", [area], "merge-all");
+    });
+    return host;
+  };
+  const apply = (host) => {
+    let result;
+    host.act((d) => {
+      result = applySubtotals(d, {
+        range: list,
+        groupBy: 0,
+        fn: "sum",
+        columns: [1],
+      });
+    });
+    return result;
+  };
+
+  test.each([
+    ["over the end of a group", { row: [2, 3], column: [1, 1] }],
+    ["over the last row", { row: [5, 7], column: [0, 0] }],
+    ["across the edge of the list", { row: [4, 4], column: [1, 2] }],
+  ])("%s keep it as it is", (_where, area) => {
+    const host = setup(area);
+    const before = snapshot(host.ctx);
+    expect(apply(host)).toEqual({ ok: false, error: "merged" });
+    expect(snapshot(host.ctx)).toEqual(before);
+    expect(host.ctx.warnDialog).toBeTruthy();
+  });
+
+  test.each([
+    ["in the header", { row: [0, 0], column: [0, 1] }],
+    ["beside the list", { row: [2, 3], column: [2, 3] }],
+  ])("%s do not matter", (_where, area) => {
+    expect(apply(setup(area)).ok).toBe(true);
+  });
 });
 
 test("a data table does not hold the rows of other sheets", () => {

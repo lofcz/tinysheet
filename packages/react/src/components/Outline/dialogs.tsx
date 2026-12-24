@@ -217,7 +217,7 @@ export const SubtotalDialog: React.FC = () => {
         summaryBelow: below,
       });
       // shown by the sheet overlay once this dialog is gone
-      if ("error" in res && res.error !== "protected")
+      if ("error" in res && res.error !== "protected" && res.error !== "merged")
         ctx.warnDialog = t[res.error];
     }, outlineStep());
   };
