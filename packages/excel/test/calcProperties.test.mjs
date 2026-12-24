@@ -72,3 +72,27 @@ test("calcPr written by other applications is read", async () => {
     iterate: true,
   });
 });
+
+test("calcPr stands before the later children of the workbook part", async () => {
+  const { bytes, result } = await roundTrip([
+    sheet("S", {
+      calcSettings: { mode: "manual" },
+      definedNames: [{ name: "N", refersTo: "=S!$A$1" }],
+      tables: [
+        {
+          name: "T",
+          range: { row: [2, 4], column: [0, 0] },
+          headerRow: true,
+          columns: [{ name: "a" }],
+          slicers: [{ name: "a", column: "a", caption: "a", r: 0, c: 3 }],
+        },
+      ],
+    }),
+  ]);
+  const xml = await zipText(bytes, "xl/workbook.xml");
+  const at = ["</definedNames>", "<calcPr", "<extLst"].map((s) =>
+    xml.indexOf(s)
+  );
+  assert.ok(at[0] > 0 && at[0] < at[1] && at[1] < at[2], xml);
+  assert.equal(result.sheets[0].calcSettings.mode, "manual");
+});

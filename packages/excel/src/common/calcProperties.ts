@@ -22,6 +22,29 @@ export type CalcSettingsModel = {
   fullCalcOnLoad?: boolean;
 };
 
+/** Children of `<workbook>` in the order of CT_Workbook. */
+const WORKBOOK_CHILDREN = [
+  "fileVersion",
+  "fileSharing",
+  "workbookPr",
+  "workbookProtection",
+  "bookViews",
+  "sheets",
+  "functionGroups",
+  "externalReferences",
+  "definedNames",
+  "calcPr",
+  "oleSize",
+  "customWorkbookViews",
+  "pivotCaches",
+  "smartTagPr",
+  "smartTagTypes",
+  "webPublishing",
+  "fileRecoveryPr",
+  "webPublishObjects",
+  "extLst",
+];
+
 const MODES = ["auto", "autoNoTable", "manual"];
 
 /** `<calcPr>` of a workbook.xml as calculation options (null: defaults). */
@@ -69,7 +92,11 @@ export function writeCalcPr(workbookXml: string, s: CalcSettingsModel) {
       workbookXml.slice(existing.end)
     );
   }
-  const at = workbookXml.lastIndexOf("</workbook>");
+  const next = elementSpans(workbookXml, WORKBOOK_CHILDREN.join("|")).find(
+    ({ name }) =>
+      WORKBOOK_CHILDREN.indexOf(name) > WORKBOOK_CHILDREN.indexOf("calcPr")
+  );
+  const at = next?.start ?? workbookXml.lastIndexOf("</workbook>");
   if (at < 0) return workbookXml;
   return workbookXml.slice(0, at) + calcPrElement(s) + workbookXml.slice(at);
 }
