@@ -59,6 +59,7 @@ import {
   LinePoint,
   widestText,
 } from "./svg";
+import { dateAxisOf, dateInBounds } from "./dateAxis";
 import { chartThemes } from "./theme";
 import {
   ChartReflection,
@@ -590,7 +591,15 @@ function renderCategory(
   out: string[]
 ) {
   const style = model.style ?? {};
-  const count = categoryCount(model);
+  // a secondary category axis that is shown has its own categories
+  const second = model.secondaryCategoryAxis?.visible
+    ? model.secondaryCategories
+    : undefined;
+  const count = categoryCount(
+    second
+      ? { ...model, series: model.series.filter((s) => !onSecondary(model, s)) }
+      : model
+  );
   const horizontal = model.type === "bar";
   const grouping = model.grouping ?? "clustered";
   const percent = grouping === "percentStacked";
@@ -619,7 +628,13 @@ function renderCategory(
     if (v < e[0]) e[0] = v;
     if (v > e[1]) e[1] = v;
   };
-  groups.forEach((g) => stackGroup(model, g, count, track));
+  let secondCount = second?.length ?? 0;
+  model.series.forEach((s) => {
+    if (second && onSecondary(model, s))
+      secondCount = Math.max(secondCount, s.values.length);
+  });
+  const countOf = (g: Group) => (g.secondary && second ? secondCount : count);
+  groups.forEach((g) => stackGroup(model, g, countOf(g), track));
   // error bars extend the value axis
   model.series.forEach((s) => {
     if (!s.errorBars || stacked) return;
@@ -681,6 +696,18 @@ function renderCategory(
         : allArea,
     wideBands: bars,
     categoryAxis: catOptions,
+    secondaryCategoryAxis: model.secondaryCategoryAxis && {
+      ...model.secondaryCategoryAxis,
+      visible: !!second,
+      labels: Array.from({ length: secondCount }, (_, i) =>
+        String(second?.[i] || i + 1)
+      ),
+      edgeToEdge:
+        (model.secondaryCategoryAxis.crossBetween ??
+          catOptions?.crossBetween ??
+          (allArea ? "midCat" : "between")) === "midCat",
+    },
+    ...dateAxisOf(model),
     categoryTitle: model.categoryAxisTitle,
     valueTitle: model.valueAxisTitle,
     secondaryTitle: model.secondaryValueAxisTitle,
@@ -730,6 +757,12 @@ function renderCategory(
     );
 
   sorted.forEach((g) => {
+    const cats = g.secondary ? frame.secondaryCategories : frame;
+    const points = countOf(g);
+    const backwards =
+      g.secondary && second
+        ? (model.secondaryCategoryAxis?.reversed ?? catOptions?.reversed)
+        : catOptions?.reversed;
     const vPos = (v: number) => frame.vPos(v, g.secondary);
     const base = frame.baseline(g.secondary);
     if (g.kind === "column" || g.kind === "bar") {
@@ -750,11 +783,11 @@ function renderCategory(
         ) ?? (clustered ? 0 : 1);
       // in bar widths, without the gap
       const barsWide = g.members.length - (g.members.length - 1) * overlap;
-      const barW = frame.band / (barsWide + gap);
+      const barW = cats.band / (barsWide + gap);
       const reversed = !!(g.secondary ? secondary : primary)?.scale.reversed;
       // the bars of a category follow the axis: from the left, in bar charts
       // from the bottom up
-      const mirrored = !!catOptions?.reversed !== horizontal;
+      const mirrored = !!backwards !== horizontal;
       const { plot } = frame;
       const from = horizontal ? plot.y : plot.x;
       const to = from + (horizontal ? plot.height : plot.width);
@@ -764,7 +797,7 @@ function renderCategory(
         const spans = g.spans.get(si)!;
         const centers: (number | null)[] = [];
         const marks: string[] = [];
-        for (let i = 0; i < count; i += 1) {
+        for (let i = 0; i < points; i += 1) {
           const span = spans[i];
           if (!span) {
             centers[i] = null;
@@ -774,7 +807,7 @@ function renderCategory(
           const p1 = vPos(a);
           const p2 = vPos(b);
           const offset =
-            frame.bandStart(i) + ((gap / 2) * barW + gi * barW * (1 - overlap));
+            cats.bandStart(i) + ((gap / 2) * barW + gi * barW * (1 - overlap));
           // bars on the ends of the axis reach past the plot
           const cut = offset < from - 0.01 || offset + barW > to + 0.01;
           const start = cut ? Math.max(from, offset) : offset;
@@ -839,10 +872,10 @@ function renderCategory(
           drawTrendlines(
             overlays,
             s,
-            s.values.map((_, i) => i + 1),
+            s.values.map((_, i) => cats.slot(i) + 1),
             s.values,
             (x, y) => {
-              const c = frame.catCoord(x - 1);
+              const c = cats.slotCoord(x - 1);
               return frame.point(c, vPos(y));
             },
             tc
@@ -858,12 +891,12 @@ function renderCategory(
     g.members.forEach((si, member) => {
       const s = model.series[si];
       const spans = g.spans.get(si)!;
-      const xAt = (i: number) => frame.catCoord(i);
+      const xAt = (i: number) => cats.catCoord(i);
       const marks: string[] = [];
       if (isArea) {
         const top: string[] = [];
         const bottom: string[] = [];
-        for (let i = 0; i < count; i += 1) {
+        for (let i = 0; i < points; i += 1) {
           const span = spans[i];
           // the first area of a stack reaches to the axis (Excel); stacked
           // bars start at zero wherever the axis crosses
@@ -884,27 +917,27 @@ function renderCategory(
           );
         }
       } else {
-        const points: LinePoint[] = [];
+        const path: LinePoint[] = [];
         let gap = false;
-        for (let i = 0; i < count; i += 1) {
+        for (let i = 0; i < points; i += 1) {
           const span = spans[i];
           if (!span || (!stacked && !finite(s.values[i]))) {
             // #N/A and "connect data points with line" pass over the gap
             if (!s.connect?.[i]) gap = true;
             continue;
           }
-          points.push({ x: xAt(i), y: vPos(span[1]), gap });
+          path.push({ x: xAt(i), y: vPos(span[1]), gap });
           gap = false;
         }
-        if (points.length) {
+        if (path.length) {
           marks.push(
-            `<path d="${linePath(points, s.smooth)}" fill="none" stroke="${escapeXml(
+            `<path d="${linePath(path, s.smooth)}" fill="none" stroke="${escapeXml(
               s.color
             )}" stroke-width="${lineW}" stroke-linejoin="round" stroke-linecap="round"/>`
           );
         }
         if (model.dropLines && !stacked) {
-          for (let i = 0; i < count; i += 1) {
+          for (let i = 0; i < points; i += 1) {
             const span = spans[i];
             if (!span || !finite(s.values[i])) continue;
             const [x1, y1] = frame.point(xAt(i), vPos(span[1]));
@@ -913,7 +946,7 @@ function renderCategory(
           }
         }
         if (model.markers !== false) {
-          for (let i = 0; i < count; i += 1) {
+          for (let i = 0; i < points; i += 1) {
             const span = spans[i];
             if (!span || !finite(s.values[i])) continue;
             marks.push(
@@ -932,7 +965,7 @@ function renderCategory(
       }
       out.push(tagged(seriesEl(s, si), marks, seriesFx(s)));
       if (model.dataLabels) {
-        for (let i = 0; i < count; i += 1) {
+        for (let i = 0; i < points; i += 1) {
           const span = spans[i];
           const raw = s.values[i];
           if (!span || !finite(raw) || !labelVisible(model, s, i)) continue;
@@ -953,9 +986,9 @@ function renderCategory(
         drawTrendlines(
           overlays,
           s,
-          s.values.map((_, i) => i + 1),
+          s.values.map((_, i) => cats.slot(i) + 1),
           s.values,
-          (x, y) => [frame.catCoord(x - 1), vPos(y)],
+          (x, y) => [cats.slotCoord(x - 1), vPos(y)],
           tc
         );
       }
@@ -1429,47 +1462,89 @@ function visibleModel(model: ChartRenderModel): ChartRenderModel {
     m = { ...m, series: m.series.filter((s) => !s.hidden) };
   }
   const hidden = m.hiddenPoints;
-  if (!hidden || !hidden.some(Boolean)) return m;
-  const keep = <T>(arr: T[] | undefined): T[] | undefined =>
-    arr ? arr.filter((_, i) => !hidden[i]) : arr;
-  // waterfall totals follow their points
-  const newIndex: number[] = [];
-  let next = 0;
-  const count = categoryCount(m);
-  for (let i = 0; i < count; i += 1) {
-    newIndex[i] = hidden[i] ? -1 : next;
-    if (!hidden[i]) next += 1;
+  if (hidden?.some(Boolean)) {
+    const shown: number[] = [];
+    const count = categoryCount(m);
+    for (let i = 0; i < count; i += 1) if (!hidden[i]) shown.push(i);
+    m = pickPoints(m, shown);
   }
+  return inOrderOfDate(m);
+}
+
+/** The model with these points only, in this order. */
+function pickPoints(model: ChartRenderModel, order: number[]) {
+  const pick = <T>(arr: T[] | undefined): T[] | undefined =>
+    arr && order.filter((i) => i < arr.length).map((i) => arr[i]);
+  // waterfall totals and outlines follow their points
+  const newIndex: number[] = [];
+  order.forEach((from, to) => {
+    newIndex[from] = to;
+  });
+  const { categoryDates: dates } = model;
   return {
-    ...m,
-    categories: keep(m.categories) ?? [],
-    waterfallTotals: m.waterfallTotals
+    ...model,
+    categories: pick(model.categories) ?? [],
+    secondaryCategories: pick(model.secondaryCategories),
+    ...(dates
+      ? { categoryDates: { ...dates, values: pick(dates.values) ?? [] } }
+      : {}),
+    waterfallTotals: model.waterfallTotals
       ?.map((i) => newIndex[i])
-      .filter((i) => i != null && i >= 0),
-    series: m.series.map((s) => ({
+      .filter((i) => i != null),
+    series: model.series.map((s) => ({
       ...s,
-      values: keep(s.values) ?? [],
-      labels: keep(s.labels),
-      xValues: keep(s.xValues),
-      pointColors: keep(s.pointColors),
+      values: pick(s.values) ?? [],
+      labels: pick(s.labels),
+      xValues: pick(s.xValues),
+      pointColors: pick(s.pointColors),
       pointOutlines: s.pointOutlines
         ? Object.fromEntries(
             Object.entries(s.pointOutlines)
               .map(([k, v]) => [newIndex[Number(k)], v] as const)
-              .filter(([k]) => k != null && k >= 0)
+              .filter(([k]) => k != null)
           )
         : undefined,
-      sizes: keep(s.sizes),
-      connect: keep(s.connect),
+      sizes: pick(s.sizes),
+      connect: pick(s.connect),
       errorBars: s.errorBars
         ? {
             ...s.errorBars,
-            plusValues: keep(s.errorBars.plusValues),
-            minusValues: keep(s.errorBars.minusValues),
+            plusValues: pick(s.errorBars.plusValues),
+            minusValues: pick(s.errorBars.minusValues),
           }
         : undefined,
     })),
   };
+}
+
+/**
+ * Points of a date axis from the first date to the last; those without a
+ * date or out of the axis' bounds are left out. Charts with a data table
+ * keep a column for each category.
+ */
+function inOrderOfDate(model: ChartRenderModel): ChartRenderModel {
+  const { categoryDates, dataTable, ...rest } = model;
+  const options = model.categoryAxisOptions?.date;
+  const count = categoryCount(model);
+  const order = (categoryDates?.values ?? [])
+    .map((date, i) => ({ date, i }))
+    .filter(
+      (x): x is { date: number; i: number } =>
+        finite(x.date) && x.i < count && dateInBounds(x.date, options ?? {})
+    )
+    .sort((a, b) => a.date - b.date || a.i - b.i)
+    .map((x) => x.i);
+  if (!options || dataTable || !order.length) return { ...rest, dataTable };
+  // (a shorter list would lose its place in another order)
+  const filled = (values: (number | null)[]) =>
+    Array.from({ length: count }, (_, i) => values[i] ?? null);
+  return pickPoints(
+    {
+      ...model,
+      series: model.series.map((s) => ({ ...s, values: filled(s.values) })),
+    },
+    order
+  );
 }
 
 /** Render a chart model to a standalone SVG string. */

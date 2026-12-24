@@ -17,7 +17,11 @@ import {
   ChartRenderModel,
   ChartSeries,
   ChartTrendline,
+  ChartCategoryAxisOptions,
+  ChartDateAxisOptions,
+  ChartTickLabelPosition,
   chartAxisFormats,
+  defaultTickLabelPosition,
   ChartElementFormat,
   legacyShadowEffects,
   readChartRange,
@@ -414,6 +418,19 @@ function dLblsXml(chart: Chart, kind: GroupKind, stacked: boolean) {
   return `${x}</c:dLbls>`;
 }
 
+/** Base unit and units of a date axis, in schema order. */
+function dateUnits(date: ChartDateAxisOptions) {
+  const unit = (name: string, v: string | number | undefined) =>
+    v == null || v === 0 ? "" : `<c:${name} val="${v}"/>`;
+  return (
+    unit("baseTimeUnit", date.baseUnit) +
+    unit("majorUnit", date.majorUnit) +
+    unit("majorTimeUnit", date.majorTimeUnit) +
+    unit("minorUnit", date.minorUnit) +
+    unit("minorTimeUnit", date.minorTimeUnit)
+  );
+}
+
 /** A whole percentage within the bounds the schema gives it. */
 const percent = (v: number, least: number, most: number) =>
   Math.min(most, Math.max(least, Math.round(v)));
@@ -801,10 +818,18 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
     return `${out}</c:scaling>`;
   };
   // tick marks, then the axis line (spPr) and label colour (txPr)
-  const common = (key: "categoryAxis" | "valueAxis") =>
-    `<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>${shapeProps(
+  const common = (
+    key: "categoryAxis" | "valueAxis",
+    labels: ChartTickLabelPosition = "nextTo"
+  ) =>
+    `<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="${labels}"/>${shapeProps(
       { line: formats[key]?.line }
     )}${textProps(formats[key])}`;
+  const valueLabels =
+    chart.valueAxis?.labelPosition ?? defaultTickLabelPosition(chart, "value");
+  const categoryLabels =
+    chart.categoryAxisOptions?.labelPosition ??
+    defaultTickLabelPosition(chart, "category");
   const units = (bounds?: Chart["valueAxis"]) =>
     (["majorUnit", "minorUnit"] as const)
       .map((unit) => {
@@ -851,21 +876,39 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
       : numFmt(options, source);
   const deleted = (axis: "category" | "value") =>
     chart.axes?.[axis] === false ? 1 : 0;
+  const second = chart.secondaryCategoryAxis;
   const catAx = (id: number, cross: number, secondary: boolean, title = "") => {
     const value = secondary ? chart.secondaryValueAxis : chart.valueAxis;
-    return `<c:catAx><c:axId val="${id}"/>${scaling(
-      undefined,
-      category?.reversed
+    const own: ChartCategoryAxisOptions = {
+      ...category,
+      ...(secondary ? { text: second?.text, labelPosition: undefined } : {}),
+      ...(secondary && second?.visible ? { date: undefined } : {}),
+      ...(secondary
+        ? Object.fromEntries(
+            Object.entries(second ?? {}).filter(([, v]) => v !== undefined)
+          )
+        : {}),
+    };
+    const name = own.date ? "dateAx" : "catAx";
+    const auto = own.date ? own.date.auto !== false : !own.text;
+    return `<c:${name}><c:axId val="${id}"/>${scaling(
+      own.date && { min: own.date.min, max: own.date.max },
+      own.reversed
     )}<c:delete val="${
-      secondary ? 1 : deleted("category")
+      secondary ? Number(!second?.visible) : deleted("category")
     }"/><c:axPos val="${catPos(value)}"/>${
       secondary ? "" : categoryGrid
     }${title}${numFmt(
       secondary ? undefined : chart.categoryAxisFormat,
       undefined
-    )}${common("categoryAxis")}<c:crossAx val="${cross}"/>${crosses(
-      value
-    )}<c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>`;
+    )}${common(
+      "categoryAxis",
+      secondary ? own.labelPosition : categoryLabels
+    )}<c:crossAx val="${cross}"/>${crosses(value)}<c:auto val="${Number(auto)}"/>${
+      own.date
+        ? `<c:lblOffset val="100"/>${dateUnits(own.date)}`
+        : '<c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/>'
+    }</c:${name}>`;
   };
   const between =
     category?.crossBetween ?? (type === "area" ? "midCat" : "between");
@@ -884,7 +927,8 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
         chart.categoryAxisTitle,
         "categoryAxisTitle"
       )}${numFmt(chart.categoryAxisFormat, linked.category)}${common(
-        "categoryAxis"
+        "categoryAxis",
+        categoryLabels
       )}<c:crossAx val="${
         AX.val
       }"/>${crosses(chart.valueAxis)}<c:crossBetween val="midCat"/>${units(
@@ -900,7 +944,8 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
         chart.valueAxisTitle,
         "valueAxisTitle"
       )}${valueNumFmt(chart.valueAxis, linked.value)}${common(
-        "valueAxis"
+        "valueAxis",
+        valueLabels
       )}<c:crossAx val="${
         AX.cat
       }"/>${crosses(category)}<c:crossBetween val="midCat"/>${units(
@@ -922,13 +967,19 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
         chart.valueAxisTitle,
         "valueAxisTitle"
       )}${valueNumFmt(chart.valueAxis, linked.value)}${common(
-        "valueAxis"
+        "valueAxis",
+        valueLabels
       )}<c:crossAx val="${AX.cat}"/>${crosses(
         category
       )}<c:crossBetween val="${between}"/>${units(chart.valueAxis)}</c:valAx>`;
     if (hasSecondary) {
       axes +=
-        catAx(AX.cat2, AX.val2, true) +
+        catAx(
+          AX.cat2,
+          AX.val2,
+          true,
+          axisTitle(second?.title, "categoryAxisTitle")
+        ) +
         `<c:valAx><c:axId val="${AX.val2}"/>${scaling(
           chart.secondaryValueAxis
         )}<c:delete val="0"/><c:axPos val="${
@@ -937,10 +988,13 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
           chart.secondaryValueAxisTitle,
           "valueAxisTitle"
         )}${valueNumFmt(chart.secondaryValueAxis, linked.secondary)}${common(
-          "valueAxis"
-        )}<c:crossAx val="${AX.cat2}"/><c:crosses val="${
-          category?.crosses === "max" ? "min" : "max"
-        }"/><c:crossBetween val="${between}"/>${units(
+          "valueAxis",
+          chart.secondaryValueAxis?.labelPosition
+        )}<c:crossAx val="${AX.cat2}"/>${crosses(
+          second?.crosses || second?.crossesAt != null
+            ? second
+            : { crosses: category?.crosses === "max" ? "min" : "max" }
+        )}<c:crossBetween val="${second?.crossBetween ?? between}"/>${units(
           chart.secondaryValueAxis
         )}</c:valAx>`;
     }

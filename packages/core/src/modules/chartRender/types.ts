@@ -146,6 +146,9 @@ export type ChartGrouping = "clustered" | "stacked" | "percentStacked";
 
 export type ChartLegendPosition = "right" | "left" | "top" | "bottom" | "none";
 
+/** Format Axis › Labels › Label Position (c:tickLblPos). */
+export type ChartTickLabelPosition = "nextTo" | "low" | "high" | "none";
+
 /** Explicit value-axis bounds / major unit (c:scaling / c:majorUnit). */
 export type ChartValueAxisOptions = {
   min?: number;
@@ -166,6 +169,12 @@ export type ChartValueAxisOptions = {
    */
   crosses?: "min" | "max";
   crossesAt?: number;
+  /**
+   * Tick labels beside the axis line, at the low or high end of the axis
+   * across, or none; absent: beside the line where the place the axis
+   * crosses is set, else at the low end.
+   */
+  labelPosition?: ChartTickLabelPosition;
   /** Logarithmic scale with this base, 2–1000 (c:logBase). */
   logBase?: number;
   /**
@@ -192,8 +201,8 @@ export type ChartCategoryAxisOptions = {
   reversed?: boolean;
   /**
    * Where the value axis crosses this one: at the first or last category, or
-   * at `crossesAt` (a category's number from 1; the X value of scatter and
-   * bubble charts); absent: at the first. (In xlsx: c:crosses, c:crossesAt
+   * at `crossesAt` (a category's number from 1; the serial number of a date
+   * axis' date; the X value of scatter and bubble charts); absent: at the first. (In xlsx: c:crosses, c:crossesAt
    * of the value axis.)
    */
   crosses?: "min" | "max";
@@ -203,6 +212,45 @@ export type ChartCategoryAxisOptions = {
    * (c:crossBetween); absent: on them in area charts, else between.
    */
   crossBetween?: "between" | "midCat";
+  /** Where the labels stand, see `ChartValueAxisOptions`. */
+  labelPosition?: ChartTickLabelPosition;
+  /** Format Axis › Axis Type › Text axis: dates stay categories. */
+  text?: boolean;
+  /**
+   * Format Axis › Axis Type › Date axis (c:dateAx): the categories, when
+   * they are dates, stand at their distance in time.
+   */
+  date?: ChartDateAxisOptions;
+};
+
+export type ChartTimeUnit = "days" | "months" | "years";
+
+export type ChartDateAxisOptions = {
+  /** Smallest unit shown; absent: that of the dates' smallest distance. */
+  baseUnit?: ChartTimeUnit;
+  majorUnit?: number;
+  majorTimeUnit?: ChartTimeUnit;
+  minorUnit?: number;
+  minorTimeUnit?: ChartTimeUnit;
+  /** First and last date, serial numbers. */
+  min?: number;
+  max?: number;
+  /** False: a date axis by choice, not by the type of the data (c:auto). */
+  auto?: boolean;
+};
+
+/**
+ * The category axis of the series on the secondary axis. Order and axis
+ * position are those of the primary one when absent; the secondary value
+ * axis crosses it opposite the primary one unless set.
+ */
+export type ChartSecondaryCategoryAxis = ChartCategoryAxisOptions & {
+  /**
+   * The axis is shown. One that is not (Excel's default) is kept for the
+   * file; the series follow the primary axis.
+   */
+  visible?: boolean;
+  title?: string;
 };
 
 /** Number format of the category (X) axis: Format Axis › Number. */
@@ -321,6 +369,11 @@ export type ChartRenderModel = {
   /** X axis bounds and scale (scatter, bubble). */
   categoryAxisScale?: ChartAxisScale;
   categoryAxisOptions?: ChartCategoryAxisOptions;
+  secondaryCategoryAxis?: ChartSecondaryCategoryAxis;
+  /** The labels of a secondary category axis that is shown. */
+  secondaryCategories?: string[];
+  /** The dates of a date axis, serial numbers, and their number format. */
+  categoryDates?: { values: (number | null)[]; format: string };
   /** Secondary value axis bounds (combo charts). */
   secondaryValueAxis?: ChartValueAxisOptions;
   /**

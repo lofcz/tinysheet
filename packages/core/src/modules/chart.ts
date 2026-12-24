@@ -44,6 +44,8 @@ import {
   ChartAxisNumberFormat,
   ChartAxisScale,
   ChartCategoryAxisOptions,
+  ChartSecondaryCategoryAxis,
+  ChartTickLabelPosition,
   ChartEffects,
   formatWithCode,
 } from "./chartRender";
@@ -219,6 +221,7 @@ export type Chart = {
   categoryAxisScale?: ChartAxisScale;
   /** Order, crossing and position of the category (horizontal / X) axis. */
   categoryAxisOptions?: ChartCategoryAxisOptions;
+  secondaryCategoryAxis?: ChartSecondaryCategoryAxis;
   /**
    * Format Axis › Number of the category (horizontal / X) axis; linked to
    * the category cells' formats by default.
@@ -329,6 +332,22 @@ export function chartSupportsSecondaryAxis(type: ChartType) {
 /** Types that read X values from the first column (scatter, bubble). */
 function isXYType(type: ChartType | undefined) {
   return type === "scatter" || type === "bubble";
+}
+
+/**
+ * Where an axis' tick labels stand while `labelPosition` is absent: beside
+ * the axis line when the place it crosses is set; else those of a category
+ * axis (and of XY axes) keep to the low end, clear of negative values.
+ */
+export function defaultTickLabelPosition(
+  chart: Pick<Chart, "type" | "valueAxis" | "categoryAxisOptions">,
+  axis: "category" | "value"
+): ChartTickLabelPosition {
+  const across =
+    axis === "category" ? chart.valueAxis : chart.categoryAxisOptions;
+  if (across?.crosses || across?.crossesAt != null) return "nextTo";
+  if (chart.type === "radar") return "nextTo";
+  return axis === "value" && !isXYType(chart.type) ? "nextTo" : "low";
 }
 
 let chartIdSeed = 0;
@@ -1396,6 +1415,31 @@ export function resolveChartModel(
       ?.categories;
     if (cached) categories = cached.slice();
   }
+  let categoryDates: ChartRenderModel["categoryDates"];
+  if (chart.categoryAxisOptions?.date) {
+    const values = categorySource
+      ? readChartRange(ctx, categorySource).map((c) =>
+          c.numeric == null && c.display !== "" ? NaN : c.numeric
+        )
+      : categories.map((c) => (c === "" ? null : Number(c)));
+    // (texts make a text axis)
+    if (values.some((v) => v != null) && !values.some(Number.isNaN))
+      categoryDates = {
+        values,
+        format: catCode ?? categoryCellFormat ?? "m/d/yyyy",
+      };
+  }
+  let secondaryCategories: string[] | undefined;
+  if (chart.secondaryCategoryAxis?.visible) {
+    const own = chart.series.find(
+      (s) => s.secondary && (s.categories || s.cache?.categories)
+    );
+    if (own?.categories)
+      secondaryCategories = readChartRange(ctx, own.categories).map(
+        (c) => c.display
+      );
+    else secondaryCategories = own?.cache?.categories?.slice();
+  }
   const pie = chart.type === "pie" || chart.type === "doughnut";
   const vary = pie || !!chart.varyColors;
   const pick = (i: number) => chartColor(chart, i);
@@ -1543,6 +1587,11 @@ export function resolveChartModel(
     ...(chart.categoryAxisOptions
       ? { categoryAxisOptions: chart.categoryAxisOptions }
       : {}),
+    ...(chart.secondaryCategoryAxis
+      ? { secondaryCategoryAxis: chart.secondaryCategoryAxis }
+      : {}),
+    ...(secondaryCategories ? { secondaryCategories } : {}),
+    ...(categoryDates ? { categoryDates } : {}),
     secondaryValueAxis: chart.secondaryValueAxis,
     secondaryValueAxisTitle: chart.secondaryValueAxisTitle,
     dataLabelOptions: chart.dataLabelOptions,

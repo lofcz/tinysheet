@@ -397,6 +397,17 @@ test.describe("sheet interplay", () => {
       .poll(async () => (await chartOf(page)).valueAxis)
       .toEqual({ minorUnit: 5, crosses: "max", reversed: true });
 
+    await pane.getByLabel("Label position").selectOption({ label: "None" });
+    await expect
+      .poll(async () => (await chartOf(page)).valueAxis.labelPosition)
+      .toBe("none");
+    await pane
+      .getByLabel("Label position")
+      .selectOption({ label: "Next to axis" });
+    await expect
+      .poll(async () => (await chartOf(page)).valueAxis.labelPosition)
+      .toBeUndefined();
+
     // the category axis: the values move to the right
     expect(await left("valueAxis")).toBeLessThan(0);
     const cat = await label("categoryAxis").boundingBox();

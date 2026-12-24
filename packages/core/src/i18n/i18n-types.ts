@@ -2336,6 +2336,26 @@ export type NamespaceChartToolsTranslation = {
 		 */
 		betweenTickMarks: string
 		/**
+		 * L​a​b​e​l​ ​p​o​s​i​t​i​o​n
+		 */
+		labelPosition: string
+		/**
+		 * N​e​x​t​ ​t​o​ ​a​x​i​s
+		 */
+		nextToAxis: string
+		/**
+		 * H​i​g​h
+		 */
+		labelsHigh: string
+		/**
+		 * L​o​w
+		 */
+		labelsLow: string
+		/**
+		 * N​o​n​e
+		 */
+		noLabels: string
+		/**
 		 * S​e​r​i​e​s​ ​o​v​e​r​l​a​p
 		 */
 		seriesOverlap: string
@@ -20877,6 +20897,26 @@ export type TranslationFunctions = {
 			 * Between tick marks
 			 */
 			betweenTickMarks: () => LocalizedString
+			/**
+			 * Label position
+			 */
+			labelPosition: () => LocalizedString
+			/**
+			 * Next to axis
+			 */
+			nextToAxis: () => LocalizedString
+			/**
+			 * High
+			 */
+			labelsHigh: () => LocalizedString
+			/**
+			 * Low
+			 */
+			labelsLow: () => LocalizedString
+			/**
+			 * None
+			 */
+			noLabels: () => LocalizedString
 			/**
 			 * Series overlap
 			 */

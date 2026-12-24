@@ -3,6 +3,7 @@
  * waterfall, histogram / Pareto, funnel and stock.
  */
 import { axisFraction } from "./axis";
+import { dateAxisOf } from "./dateAxis";
 import { layoutCategoryFrame, makeValueAxis } from "./frame";
 import { barLabelPlace, pointLabelPlace } from "./marks";
 import { computeHistogramBins } from "./stats";
@@ -44,7 +45,7 @@ function barGap(model: ChartRenderModel, otherwise: number) {
 /** Waterfall and histogram axes always run upwards from zero (cx:axis). */
 function upright(axis: ChartRenderModel["valueAxis"]) {
   if (!axis) return undefined;
-  const { reversed, crosses, crossesAt, ...rest } = axis;
+  const { reversed, crosses, crossesAt, labelPosition, ...rest } = axis;
   return rest;
 }
 
@@ -145,6 +146,7 @@ export function renderRadar(
     );
   }
   scale.ticks.forEach((t) => {
+    if (axis.labels === "none") return;
     // the outermost ring's label would sit on the first category label
     if (t < scale.min - 1e-9 || t > scale.max + 1e-9) return;
     if (Math.abs(t - outer) <= 1e-9) return;
@@ -579,6 +581,7 @@ export function renderStock(
     style: model.style,
     categoryAxis: model.categoryAxisOptions,
     edgeToEdge: model.categoryAxisOptions?.crossBetween === "midCat",
+    ...dateAxisOf(model),
   });
   out.push(...frame.pre);
   const bodyW = Math.max(2, Math.min(24, frame.band * 0.5));

@@ -2,8 +2,10 @@ import React from "react";
 import {
   Chart,
   ChartSeries,
+  ChartTickLabelPosition,
   ChartToolsLocale,
   ChartType,
+  defaultTickLabelPosition,
 } from "@lofcz/tinysheet-core";
 import { CheckField, NumberField, SelectField } from "./ChartEditorParts";
 
@@ -45,7 +47,7 @@ function patchAxis<K extends AxisField>(
   else delete chart[key];
 }
 
-/** Format Axis › minor unit, crossing, axis position and reverse order. */
+/** Format Axis › minor unit, crossing, position, labels, reverse order. */
 export const AxisPlacement: React.FC<
   Props & { axis: "value" | "category" }
 > = ({ tt, chart, disabled, update, axis }) => {
@@ -57,6 +59,9 @@ export const AxisPlacement: React.FC<
   const unitKey = value ? "valueAxis" : "categoryAxisScale";
   const options = chart[key];
   const byCategory = !value && !xy;
+  // a date axis crosses at a date, which is not entered here
+  const byDate = byCategory && !!chart.categoryAxisOptions?.date;
+  const usualLabels = defaultTickLabelPosition(chart, axis);
   let crossing: string = options?.crosses ?? "auto";
   if (!options?.crosses && options?.crossesAt != null) crossing = "at";
   const between =
@@ -87,10 +92,17 @@ export const AxisPlacement: React.FC<
         disabled={disabled}
         options={[
           { value: "auto", label: names.auto },
-          {
-            value: "at",
-            label: byCategory ? names.atCategoryNumber : names.axisValue,
-          },
+          ...(byDate && crossing !== "at"
+            ? []
+            : [
+                {
+                  value: "at",
+                  label:
+                    byCategory && !byDate
+                      ? names.atCategoryNumber
+                      : names.axisValue,
+                },
+              ]),
           {
             value: "max",
             label: byCategory
@@ -113,7 +125,9 @@ export const AxisPlacement: React.FC<
       />
       {crossing === "at" && (
         <NumberField
-          label={byCategory ? names.atCategoryNumber : names.axisValue}
+          label={
+            byCategory && !byDate ? names.atCategoryNumber : names.axisValue
+          }
           value={options?.crossesAt}
           min={byCategory ? 1 : undefined}
           disabled={disabled}
@@ -142,6 +156,25 @@ export const AxisPlacement: React.FC<
           }
         />
       )}
+      <SelectField
+        label={names.labelPosition}
+        value={options?.labelPosition ?? usualLabels}
+        disabled={disabled}
+        options={[
+          { value: "nextTo", label: names.nextToAxis },
+          { value: "high", label: names.labelsHigh },
+          { value: "low", label: names.labelsLow },
+          { value: "none", label: names.noLabels },
+        ]}
+        onChange={(v) =>
+          update((c) =>
+            patchAxis(c, key, {
+              labelPosition:
+                v === usualLabels ? undefined : (v as ChartTickLabelPosition),
+            })
+          )
+        }
+      />
       <CheckField
         label={byCategory ? names.categoriesReversed : names.valuesReversed}
         checked={!!options?.reversed}

@@ -284,3 +284,97 @@ test("axes as a new chart has them set nothing", () => {
     );
   });
 });
+
+test("label positions are written and read for each axis", () => {
+  const positions = (xml) =>
+    Array.from(xml.matchAll(/<c:tickLblPos val="(\w+)"\/>/g)).map((m) => m[1]);
+  ["column", "scatter"].forEach((type) => {
+    ["nextTo", "low", "high", "none"].forEach((labelPosition) => {
+      const xml = xmlOf({
+        type,
+        valueAxis: { labelPosition },
+        categoryAxisOptions: { labelPosition },
+      });
+      assert.deepEqual(positions(xml), [labelPosition, labelPosition]);
+      const again = chartToXml({ luckysheetfile: [sheet] }, chart(read(xml)));
+      assert.deepEqual(positions(again), [labelPosition, labelPosition]);
+    });
+  });
+  // a new chart: category labels clear of negative values, as it is drawn
+  const plain = xmlOf({ type: "column" });
+  assert.deepEqual(positions(plain), ["low", "nextTo"]);
+  assert.equal(read(plain).categoryAxisOptions, undefined);
+  // Excel's own: beside the axis
+  const excel = read(plain.replace('"low"', '"nextTo"'));
+  assert.deepEqual(excel.categoryAxisOptions, { labelPosition: "nextTo" });
+  const without = read(plain.replace(/<c:tickLblPos [^>]*>/g, ""));
+  assert.deepEqual(without.categoryAxisOptions, { labelPosition: "nextTo" });
+});
+
+const pair = [undefined, true].map((secondary) => ({
+  name: "s",
+  values: range(1),
+  categories: range(0),
+  secondary,
+}));
+
+test("the secondary category axis is kept, shown or not", () => {
+  const cases = [
+    { visible: true, title: "Top", reversed: true, crosses: "min" },
+    { visible: true, crossesAt: 2, crossBetween: "midCat" },
+    { visible: true, labelPosition: "high", text: true },
+    { reversed: true },
+    { visible: true, date: { baseUnit: "months", majorUnit: 2 } },
+  ];
+  cases.forEach((secondaryCategoryAxis) => {
+    const xml = xmlOf({ type: "column", series: pair, secondaryCategoryAxis });
+    assert.deepEqual(read(xml).secondaryCategoryAxis, secondaryCategoryAxis);
+  });
+  const xml = xmlOf({ type: "column", series: pair });
+  assert.equal(read(xml).secondaryCategoryAxis, undefined);
+  // with a reversed primary axis the hidden one is written the same way
+  const reversed = xmlOf({
+    type: "column",
+    series: pair,
+    categoryAxisOptions: { reversed: true },
+  });
+  assert.equal(read(reversed).secondaryCategoryAxis, undefined);
+  assert.equal(reversed.match(/maxMin/g).length, 2);
+});
+
+test("a date axis is written in schema order and read", () => {
+  const date = {
+    baseUnit: "days",
+    majorUnit: 2,
+    majorTimeUnit: "months",
+    minorUnit: 14,
+    minorTimeUnit: "days",
+    min: 45292,
+    max: 45657,
+    auto: false,
+  };
+  const options = { date, crossesAt: 45400, reversed: true };
+  const xml = xmlOf({ type: "line", categoryAxisOptions: options });
+  assert.match(
+    axisXml(xml, "dateAx"),
+    /<c:scaling><c:orientation val="maxMin"\/><c:max val="45657"\/><c:min val="45292"\/><\/c:scaling>/
+  );
+  assert.match(
+    xml,
+    /<c:auto val="0"\/><c:lblOffset val="100"\/><c:baseTimeUnit val="days"\/><c:majorUnit val="2"\/><c:majorTimeUnit val="months"\/><c:minorUnit val="14"\/><c:minorTimeUnit val="days"\/><\/c:dateAx>/
+  );
+  assert.match(axisXml(xml, "valAx"), /<c:crossesAt val="45400"\/>/);
+  assert.deepEqual(read(xml).categoryAxisOptions, options);
+  // the hidden secondary axis is a date axis too
+  const both = xmlOf({
+    type: "line",
+    series: pair,
+    categoryAxisOptions: { date: {} },
+  });
+  assert.equal(both.match(/<c:dateAx>/g).length, 2);
+  assert.equal(read(both).secondaryCategoryAxis, undefined);
+  const text = { text: true };
+  const textual = xmlOf({ type: "line", categoryAxisOptions: text });
+  assert.match(axisXml(textual, "catAx"), /<c:auto val="0"\/>/);
+  assert.deepEqual(read(textual).categoryAxisOptions, text);
+});

@@ -10,6 +10,8 @@
 import type {
   Chart,
   ChartCategoryAxisOptions,
+  ChartDateAxisOptions,
+  ChartTimeUnit,
   ChartDataLabelOptions,
   ChartEffects,
   ChartElementFormat,
@@ -21,8 +23,11 @@ import type {
   ChartSeriesType,
   ChartTrendline,
   ChartType,
+  ChartSecondaryCategoryAxis,
+  ChartTickLabelPosition,
   ChartValueAxisOptions,
 } from "@lofcz/tinysheet-core";
+import { defaultTickLabelPosition } from "@lofcz/tinysheet-core";
 import { child, children, find, findAll, parseXml, val, XmlNode } from "./xml";
 import { readEffects, readTextDecor } from "./effectsXml";
 import { colorIn, DEFAULT_THEME_COLORS, ThemeColors } from "../shapes/color";
@@ -489,9 +494,94 @@ function axisCrossing(
       ? { reversed: true }
       : {}),
     ...(crosses === "min" || crosses === "max" ? { crosses } : {}),
-    // (the days of a date axis are no category numbers)
-    ...(at != null && axis?.name !== "dateAx" ? { crossesAt: at } : {}),
+    ...(at != null ? { crossesAt: at } : {}),
   };
+}
+
+const LABEL_POSITIONS = ["nextTo", "low", "high", "none"] as const;
+
+/** Where an axis' labels stand, unless that is the usual place. */
+function labelPosition(
+  axis: XmlNode | undefined,
+  usual: ChartTickLabelPosition
+) {
+  const node = child(axis, "tickLblPos");
+  const position =
+    LABEL_POSITIONS.find((p) => p === node?.attrs.val) ?? "nextTo";
+  return axis && position !== usual ? { labelPosition: position } : {};
+}
+
+const TIME_UNITS: ChartTimeUnit[] = ["days", "months", "years"];
+
+/** Units and bounds of a c:dateAx; a c:catAx that is a text axis by choice. */
+function axisType(axis: XmlNode | undefined): ChartCategoryAxisOptions {
+  const auto = flag(axis, "auto", true);
+  if (axis?.name !== "dateAx")
+    return axis?.name === "catAx" && !auto ? { text: true } : {};
+  const unit = (name: string) => {
+    const node = child(axis, name);
+    if (!node) return undefined;
+    return TIME_UNITS.find((u) => u === (node.attrs.val ?? "days"));
+  };
+  const date: ChartDateAxisOptions = {
+    baseUnit: unit("baseTimeUnit"),
+    majorUnit: numberVal(axis, "majorUnit"),
+    majorTimeUnit: unit("majorTimeUnit"),
+    minorUnit: numberVal(axis, "minorUnit"),
+    minorTimeUnit: unit("minorTimeUnit"),
+    min: numberVal(axis, "scaling", "min"),
+    max: numberVal(axis, "scaling", "max"),
+    auto: auto ? undefined : false,
+  };
+  return {
+    date: Object.fromEntries(
+      Object.entries(date).filter(([, v]) => v !== undefined)
+    ),
+  };
+}
+
+/**
+ * The secondary category axis, as far as it differs from what a chart has
+ * without one: hidden, as the primary axis, the value axis across from the
+ * primary one.
+ */
+function secondaryCategory(
+  axis: XmlNode | undefined,
+  valueAxis: XmlNode | undefined,
+  primary: ChartCategoryAxisOptions,
+  between: string
+): ChartSecondaryCategoryAxis | undefined {
+  if (!axis) return undefined;
+  const visible = !flag(axis, "delete", false);
+  const {
+    reversed = false,
+    crosses,
+    crossesAt,
+  } = axisCrossing(axis, valueAxis);
+  const { date, text } = axisType(axis);
+  const usual = primary.crosses === "max" ? "min" : "max";
+  // zero is no category: the axis crosses at the first
+  const at = crossesAt == null ? (crosses ?? "min") : undefined;
+  const crossBetween = val(valueAxis, "crossBetween");
+  const title = axisTitle(axis);
+  const out: ChartSecondaryCategoryAxis = {
+    ...(visible ? { visible } : {}),
+    ...(title ? { title } : {}),
+    ...(reversed !== !!primary.reversed ? { reversed } : {}),
+    ...(at && at !== usual ? { crosses: at } : {}),
+    ...(crossesAt != null ? { crossesAt } : {}),
+    ...((crossBetween === "between" || crossBetween === "midCat") &&
+    crossBetween !== between
+      ? { crossBetween }
+      : {}),
+    ...labelPosition(axis, "nextTo"),
+    ...(text ? { text } : {}),
+    ...(date &&
+    (visible || JSON.stringify(date) !== JSON.stringify(primary.date))
+      ? { date }
+      : {}),
+  };
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** Scale, order, crossing and number format of a value axis. */
@@ -778,6 +868,7 @@ export function importChartXml(
     const usual = type === "area" ? "midCat" : "between";
     const category: ChartCategoryAxisOptions = {
       ...axisCrossing(categoryAxis, valueAxis),
+      ...axisType(categoryAxis),
       ...(type !== "scatter" &&
       type !== "bubble" &&
       type !== "radar" &&
@@ -787,6 +878,14 @@ export function importChartXml(
         : {}),
     };
     if (Object.keys(category).length) out.categoryAxisOptions = category;
+    const usualAt = (axis: "category" | "value") =>
+      defaultTickLabelPosition({ ...out, type }, axis);
+    const valueLabels = labelPosition(valueAxis, usualAt("value"));
+    const categoryLabels = labelPosition(categoryAxis, usualAt("category"));
+    if (valueLabels.labelPosition)
+      out.valueAxis = { ...out.valueAxis, ...valueLabels };
+    if (categoryLabels.labelPosition)
+      out.categoryAxisOptions = { ...category, ...categoryLabels };
   } else {
     out.gridlines = false;
   }
@@ -796,11 +895,23 @@ export function importChartXml(
     );
     const secTitle = axisTitle(secondaryAxis);
     if (secTitle) out.secondaryValueAxisTitle = secTitle;
-    const bounds = valueAxisOptions(
-      secondaryAxis,
-      catAxes.find((a) => val(a, "axId") === val(secondaryAxis, "crossAx"))
+    const across = catAxes.find(
+      (a) =>
+        a !== categoryAxis && val(a, "axId") === val(secondaryAxis, "crossAx")
     );
-    if (bounds) out.secondaryValueAxis = bounds;
+    const bounds = {
+      ...valueAxisOptions(secondaryAxis, across),
+      ...labelPosition(secondaryAxis, "nextTo"),
+    };
+    if (Object.keys(bounds).length) out.secondaryValueAxis = bounds;
+    const primary = out.categoryAxisOptions ?? {};
+    const second = secondaryCategory(
+      across,
+      secondaryAxis,
+      primary,
+      primary.crossBetween ?? (type === "area" ? "midCat" : "between")
+    );
+    if (second) out.secondaryCategoryAxis = second;
   }
   out.legend = legendPosition(chart);
   readElements(out, chart, plot, used, categoryAxis, valueAxis, opts.theme);

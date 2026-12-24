@@ -19,17 +19,21 @@ import {
   formatWithCode,
   LABEL_SIZE,
   line,
+  pushAll,
   rect,
   Rect,
   svgText,
   truncateText,
   widestText,
 } from "./svg";
+import type { DateScale } from "./dateAxis";
 import type {
   ChartCategoryAxisOptions,
   ChartFormats,
+  ChartSecondaryCategoryAxis,
   ChartStyleSpec,
   ChartTheme,
+  ChartTickLabelPosition,
   ChartValueAxisOptions,
 } from "./types";
 
@@ -41,6 +45,8 @@ export type ValueAxis = {
    * and at category 1 or the lowest X value.
    */
   crossing?: number;
+  /** Where the tick labels stand (c:tickLblPos). */
+  labels?: ChartTickLabelPosition;
 };
 
 /** The place on an axis where the other one crosses it. */
@@ -55,14 +61,53 @@ function crossingValue({ scale, crossing }: ValueAxis) {
   return Math.min(scale.max, Math.max(scale.min, crossing ?? 0));
 }
 
+/** Where the tick labels of an axis stand in the plot. */
+type LabelPlace = {
+  /** The line they stand at, 0–1 from the plot's left or bottom edge. */
+  at: number;
+  /** To the right of it or above it. */
+  far: boolean;
+};
+
 /**
- * Whether the labels of the crossing axis stand at the top or right edge.
- * They keep to the axis' low end, unless the axis crosses at its high end.
+ * The place of an axis' labels along the axis it crosses. Beside the line
+ * they are towards the low end, but outside of an axis at the high end.
  */
-function crossesHigh({ scale, crossing }: ValueAxis) {
-  return (
-    (crossing != null && crossing >= scale.max) !== (scale.reversed === true)
-  );
+function labelPlace(
+  across: ValueAxis,
+  position: ChartTickLabelPosition | undefined
+): LabelPlace {
+  const { scale, crossing } = across;
+  const reversed = !!scale.reversed;
+  const where = position ?? (crossing != null ? "nextTo" : "low");
+  if (where !== "nextTo") {
+    const far = (where === "high") !== reversed;
+    return { at: Number(far), far };
+  }
+  return {
+    at: axisFraction(scale, crossingValue(across)),
+    far: (crossing != null && crossing >= scale.max) !== reversed,
+  };
+}
+
+/** Whether labels stand outside the plot, at the same edge as others. */
+const sameEdge = (a: LabelPlace, b: LabelPlace) =>
+  a.far === b.far && a.at === Number(a.far) && b.at === Number(b.far);
+
+const opposite = ({ far }: LabelPlace): LabelPlace => ({
+  at: Number(!far),
+  far: !far,
+});
+
+/**
+ * Room needed beside the plot by labels of this size, of which those at a
+ * line within the plot have some already (`total`: plot and room).
+ */
+function labelRoom(size: number, { at, far }: LabelPlace, total: number) {
+  const from = far ? 1 - at : at;
+  if (from <= 0) return size;
+  if (from >= 1) return 6;
+  return Math.max(6, (size - from * total) / (1 - from));
 }
 
 /** Whether an axis crosses within the plot rather than on its edge. */
@@ -91,6 +136,7 @@ export function makeValueAxis(
   return {
     ...axis,
     ...crossingOf(options),
+    ...(options?.labelPosition ? { labels: options.labelPosition } : {}),
     scale: {
       ...axis.scale,
       ...(options?.reversed ? { reversed: true } : {}),
@@ -222,19 +268,26 @@ export function pushAxisTitles(
   }
 }
 
-export type CategoryFrame = {
+/** The categories along the category axis, in pixels. */
+export type CategoryScale = {
+  /** Size of one category band. */
+  band: number;
+  /** Start of band `i`. */
+  bandStart: (i: number) => number;
+  /** Centre of category `i`. */
+  catCoord: (i: number) => number;
+  /** Centre of a (fractional, 0-based) place on the axis. */
+  slotCoord: (slot: number) => number;
+  /** The place of category `i`: its number, or its date. */
+  slot: (i: number) => number;
+};
+
+export type CategoryFrame = CategoryScale & {
   plot: Rect;
   count: number;
-  /** Size of one category band along the category axis. */
-  band: number;
+  /** The categories of the series on the secondary axis. */
+  secondaryCategories: CategoryScale;
   horizontal: boolean;
-  /**
-   * Start of band `i` (bar charts list the first category at the bottom, in
-   * reverse order at the top).
-   */
-  bandStart: (i: number) => number;
-  /** Pixel of a (fractional, 0-based) category position's centre. */
-  catCoord: (i: number) => number;
   /** Value → pixel along the value axis. */
   vPos: (v: number, secondary?: boolean) => number;
   /** The value where bars start (0 clamped into the axis). */
@@ -262,6 +315,14 @@ export type CategoryFrameOptions = {
   wideBands?: boolean;
   /** Order and crossing of the category axis. */
   categoryAxis?: ChartCategoryAxisOptions;
+  /** Category axis of the secondary series, when it is shown. */
+  secondaryCategoryAxis?: ChartSecondaryCategoryAxis & {
+    labels: string[];
+    edgeToEdge: boolean;
+  };
+  /** Categories at their dates. */
+  dates?: DateScale;
+  dateFormat?: (serial: number) => string;
   categoryTitle?: string;
   valueTitle?: string;
   secondaryTitle?: string;
@@ -328,9 +389,13 @@ export function layoutCategoryFrame(
   const { count } = o;
   const pScale = o.primary.scale;
   const valueLabels = pScale.ticks.map((t) => o.primary.format(t));
-  const valueLabelW = o.hideValueAxis
-    ? 0
-    : widestText(valueLabels, LABEL_SIZE, 8);
+  const showValues = !o.hideValueAxis && o.primary.labels !== "none";
+  const valueLabelW = showValues ? widestText(valueLabels, LABEL_SIZE, 8) : 0;
+  const dateLabels = (most: number) =>
+    (o.dates?.ticks(most) ?? []).map(({ at, serial }) => ({
+      slot: at,
+      text: o.dateFormat?.(serial) ?? String(serial),
+    }));
   const sScale = o.secondary?.scale;
   const secondaryLabels = sScale
     ? sScale.ticks.map((t) => o.secondary!.format(t))
@@ -345,49 +410,127 @@ export function layoutCategoryFrame(
   const leftTitle = horizontal ? catTitle : valTitle;
   const bottomTitle = horizontal ? valTitle : catTitle;
 
-  const reversed = !!o.categoryAxis?.reversed;
-  const edge = !!o.edgeToEdge && count > 1;
-  // the category axis from 0 to 1; crossing at a category is on its tick,
-  // or before its band when the axis crosses between the categories
-  const catSteps = Math.max(1, edge ? count - 1 : count);
-  const { crossing } = crossingOf(o.categoryAxis);
-  const catAxis: ValueAxis = {
-    scale: { min: 0, max: 1, step: 1, ticks: [], reversed },
-    format: String,
-    ...(crossing != null ? { crossing: (crossing - 1) / catSteps } : {}),
+  const slots = o.dates?.slots ?? count;
+  // a category axis from 0 to 1; crossing at a category is on its tick, or
+  // before its band when the axis crosses between the categories
+  const unitAxis = (
+    options: ChartCategoryAxisOptions | undefined,
+    size: number,
+    onTicks: boolean,
+    dates?: DateScale
+  ): ValueAxis => {
+    const steps = Math.max(1, onTicks && size > 1 ? size - 1 : size);
+    const { crossing } = crossingOf(options);
+    const place =
+      crossing != null && dates && Number.isFinite(crossing)
+        ? dates.slotOf(crossing)
+        : (crossing ?? 1) - 1;
+    return {
+      scale: {
+        min: 0,
+        max: 1,
+        step: 1,
+        ticks: [],
+        reversed: !!options?.reversed,
+      },
+      format: String,
+      ...(crossing != null ? { crossing: place / steps } : {}),
+    };
   };
-  // sides that change places: value labels to the right (or top of bar
-  // charts), category labels to the top (or right of bar charts)
-  const valueSwap = crossesHigh(catAxis);
-  const catSwap = crossesHigh(o.primary);
-  const swapX = horizontal ? catSwap : valueSwap;
-  const swapY = horizontal ? valueSwap : catSwap && !o.bottomReserve;
+  const edge = !!o.edgeToEdge && slots > 1;
+  const catAxis = unitAxis(o.categoryAxis, slots, edge, o.dates);
+  const reversed = !!catAxis.scale.reversed;
+  const valueAt = labelPlace(catAxis, o.primary.labels);
+  const catAt = labelPlace(o.primary, o.categoryAxis?.labelPosition);
+  // the secondary axes, by default across from the primary ones; two axes
+  // on one edge would cover each other's labels
+  const second =
+    sScale && o.secondaryCategoryAxis?.visible
+      ? o.secondaryCategoryAxis
+      : undefined;
+  const { crosses, crossesAt } = o.secondaryCategoryAxis ?? {};
+  const secondAxis = unitAxis(
+    {
+      reversed: second?.reversed ?? reversed,
+      crosses:
+        crosses ??
+        (o.categoryAxis?.crosses === "max" ? ("min" as const) : "max"),
+      crossesAt,
+      ...(crosses == null && crossesAt != null ? { crosses: undefined } : {}),
+    },
+    second ? second.labels.length : slots,
+    second ? second.edgeToEdge : edge,
+    second ? undefined : o.dates
+  );
+  let secondValueAt = labelPlace(secondAxis, o.secondary?.labels);
+  if (sameEdge(secondValueAt, valueAt)) secondValueAt = opposite(valueAt);
+  let secondCatAt = second
+    ? labelPlace(o.secondary!, second.labelPosition ?? "nextTo")
+    : opposite(catAt);
+  if (sameEdge(secondCatAt, catAt)) secondCatAt = opposite(catAt);
+  const showSecondValues = !!sScale && o.secondary!.labels !== "none";
+  const showSecondCats = !!second && second.labelPosition !== "none";
+  const secondCatTitle = second?.title?.trim() || "";
+  const swapX = horizontal ? catAt.far : valueAt.far;
+  const swapY = horizontal ? valueAt.far : catAt.far && !o.bottomReserve;
 
   const hideCat = !!o.hideCategoryAxis;
-  const catLabelsShown = !hideCat && !o.bottomReserve;
-  let leftLabelW: number;
-  if (horizontal) {
-    const maxCat = widestText(o.labels, LABEL_SIZE, 8);
-    leftLabelW = hideCat ? 0 : Math.min(maxCat, area.width * 0.3);
-  } else {
-    leftLabelW = valueLabelW;
-  }
+  const catLabelsShown =
+    !hideCat && !o.bottomReserve && o.categoryAxis?.labelPosition !== "none";
+  const shownLabels = o.dates ? dateLabels(20).map((l) => l.text) : o.labels;
+  const catLabelW =
+    horizontal && catLabelsShown
+      ? Math.min(widestText(shownLabels, LABEL_SIZE, 8), area.width * 0.3)
+      : 0;
+  const leftLabelW = horizontal ? catLabelW : valueLabelW;
   const leftTitleW = leftTitle ? AXIS_TITLE_SIZE + 8 : 0;
   const rightTitleW = secTitle ? AXIS_TITLE_SIZE + 8 : 0;
   const bottomTitleH = bottomTitle ? AXIS_TITLE_SIZE + 8 : 0;
-  let bottomLabelH = LABEL_SIZE + 8;
-  if (o.bottomReserve) bottomLabelH = o.bottomReserve;
-  else if (!horizontal && hideCat) bottomLabelH = 6;
-  else if (horizontal && o.hideValueAxis) bottomLabelH = 6;
+  const topTitleH = secondCatTitle ? AXIS_TITLE_SIZE + 8 : 0;
+  const textH = LABEL_SIZE + 8;
+  const bottomShown = horizontal ? showValues : catLabelsShown;
 
-  const labelSide = leftTitleW + leftLabelW + 6;
-  let otherSide = horizontal ? valueLabelW / 2 : 6;
-  if (sScale) otherSide = secondaryLabelW + 8 + rightTitleW;
-  const [leftPad, rightPad] = swapX
-    ? [otherSide, labelSide]
-    : [labelSide, otherSide];
-  const labelH = bottomTitleH + bottomLabelH;
-  const [topPad, bottomPad] = swapY ? [labelH, 6] : [6, labelH];
+  // room on the primary axis' side and across from it
+  const [xAt, yAt] = horizontal ? [catAt, valueAt] : [valueAt, catAt];
+  const rooms = (
+    total: number,
+    first: [size: number, at: LabelPlace, title: number],
+    other: [size: number, at: LabelPlace, title: number] | null,
+    least: number
+  ) => {
+    const space = total - first[2] - (other?.[2] ?? 0) - 6;
+    let near = first[2] + labelRoom(first[0], first[1], space);
+    let across = least;
+    if (other) {
+      const room = labelRoom(other[0], other[1], space);
+      const same = other[1].far === first[1].far;
+      if (same) near += room;
+      across = (same ? least : room) + other[2];
+    }
+    return first[1].far ? [across, near] : [near, across];
+  };
+  const [leftPad, rightPad] = rooms(
+    area.width,
+    [leftLabelW + 6, xAt, leftTitleW],
+    sScale
+      ? [
+          showSecondValues ? secondaryLabelW + 8 : 6,
+          horizontal ? opposite(xAt) : secondValueAt,
+          rightTitleW,
+        ]
+      : null,
+    horizontal ? valueLabelW / 2 : 6
+  );
+  const [bottomPad, topPad] = o.bottomReserve
+    ? [bottomTitleH + o.bottomReserve, showSecondCats ? textH + topTitleH : 6]
+    : rooms(
+        area.height,
+        [bottomShown ? textH : 6, yAt, bottomTitleH],
+        second && !horizontal
+          ? [showSecondCats ? textH : 6, secondCatAt, topTitleH]
+          : null,
+        6
+      );
   const plot: Rect = {
     x: Math.max(area.x + leftPad, area.x + (o.minLeft ?? 0)),
     y: area.y + topPad,
@@ -409,26 +552,70 @@ export function layoutCategoryFrame(
   const baseline = (secondary?: boolean) =>
     crossingValue(secondary && o.secondary ? o.secondary : o.primary);
   const catSpan = horizontal ? plot.height : plot.width;
-  const wide = edge && !!o.wideBands;
-  const band = catSpan / Math.max(1, wide ? count - 1 : count);
-  /** The place of category `i` counted from the left or bottom. */
-  const place = (i: number) => (reversed ? count - 1 - i : i);
-  const bandStart = (i: number) => {
-    const at = place(i) - (wide ? 0.5 : 0);
-    return horizontal
-      ? plot.y + plot.height - (at + 1) * band
-      : plot.x + at * band;
-  };
-  const catCoord = (i: number) => {
-    if (edge && !wide)
+  const categoriesAt = (
+    size: number,
+    toEdge: boolean,
+    backwards: boolean,
+    slot: (i: number) => number
+  ): CategoryScale & { wide: boolean } => {
+    const wide = toEdge && size > 1 && !!o.wideBands;
+    const band = catSpan / Math.max(1, wide ? size - 1 : size);
+    /** The place on the axis counted from the left or bottom. */
+    const place = (s: number) => (backwards ? size - 1 - s : s);
+    const slotStart = (s: number) => {
+      const at = place(s) - (wide ? 0.5 : 0);
       return horizontal
-        ? plot.y + plot.height - (place(i) * plot.height) / (count - 1)
-        : plot.x + (place(i) * plot.width) / (count - 1);
-    if (!o.edgeToEdge || count > 1) return bandStart(i) + band / 2;
-    return plot.x + plot.width / 2;
+        ? plot.y + plot.height - (at + 1) * band
+        : plot.x + at * band;
+    };
+    const slotCoord = (s: number) => {
+      if (toEdge && size > 1 && !wide)
+        return horizontal
+          ? plot.y + plot.height - (place(s) * plot.height) / (size - 1)
+          : plot.x + (place(s) * plot.width) / (size - 1);
+      if (!toEdge || size > 1) return slotStart(s) + band / 2;
+      return plot.x + plot.width / 2;
+    };
+    return {
+      wide,
+      band,
+      slot,
+      slotCoord,
+      bandStart: (i) => slotStart(slot(i)),
+      catCoord: (i) => slotCoord(slot(i)),
+    };
   };
+  const primaryCats = categoriesAt(
+    slots,
+    !!o.edgeToEdge,
+    reversed,
+    o.dates ? (i) => o.dates!.positions[i] : (i) => i
+  );
+  const secondaryCats = second
+    ? categoriesAt(
+        second.labels.length,
+        second.edgeToEdge,
+        !!secondAxis.scale.reversed,
+        (i) => i
+      )
+    : primaryCats;
   const point = (cat: number, val: number): [number, number] =>
     horizontal ? [val, cat] : [cat, val];
+
+  /** How many dates have room beside each other. */
+  const maxDates = () =>
+    horizontal
+      ? catSpan / (LABEL_SIZE + 4)
+      : catSpan /
+        (Math.max(
+          20,
+          widestText(
+            dateLabels(2).map((l) => l.text),
+            LABEL_SIZE,
+            0
+          )
+        ) +
+          8);
 
   const pre: string[] = [];
   const post: string[] = [];
@@ -449,37 +636,56 @@ export function layoutCategoryFrame(
         ? line(p, plot.y, p, plot.y + plot.height, color, 1, dash)
         : line(plot.x, p, plot.x + plot.width, p, color, 1, dash)
     );
-  const sideX = (right: boolean) =>
-    right ? plot.x + plot.width + 5 : plot.x - 5;
+  const labelX = ({ at, far }: LabelPlace) =>
+    plot.x + at * plot.width + (far ? 5 : -5);
+  const labelY = ({ at, far }: LabelPlace) =>
+    plot.y + (1 - at) * plot.height + (far ? -5 : LABEL_SIZE + 4);
+  const anchorOf = ({ far }: LabelPlace) => (far ? "start" : "end");
   pScale.ticks.forEach((t, i) => {
     if (offScale(pScale, t)) return;
     const p = vPos(t);
-    const labelY = swapY ? plot.y - 5 : plot.y + plot.height + LABEL_SIZE + 4;
     if (o.gridlines !== false) valueLine(p, gridColor, grid);
     if (o.minorGridlines) {
       minorTicks(pScale, i).forEach((v) =>
         valueLine(vPos(v), gridColor, minor)
       );
     }
-    if (o.hideValueAxis) return;
+    if (!showValues) return;
     valueText.push(
       horizontal
-        ? svgText(p, labelY, valueLabels[i], {
+        ? svgText(p, labelY(valueAt), valueLabels[i], {
             size: LABEL_SIZE,
             fill: valueFill,
             anchor: "middle",
             family,
           })
-        : svgText(sideX(swapX), p, valueLabels[i], {
+        : svgText(labelX(valueAt), p, valueLabels[i], {
             size: LABEL_SIZE,
             fill: valueFill,
-            anchor: swapX ? "start" : "end",
+            anchor: anchorOf(valueAt),
             baseline: "central",
             family,
           })
     );
   });
-  if (o.categoryGridlines || o.minorCategoryGridlines) {
+  if (o.dates && (o.categoryGridlines || o.minorCategoryGridlines)) {
+    const { dates } = o;
+    const at = (slot: number, color: string[]) => {
+      const p = primaryCats.slotCoord(edge ? slot : slot - 0.5);
+      if (slot > 0)
+        color.push(
+          horizontal
+            ? line(plot.x, p, plot.x + plot.width, p, gridColor, 1, dash)
+            : line(p, plot.y, p, plot.y + plot.height, gridColor, 1, dash)
+        );
+    };
+    const major = dates.ticks(maxDates()).map((t) => t.at);
+    if (o.categoryGridlines) major.forEach((slot) => at(slot, grid));
+    if (o.minorCategoryGridlines)
+      dates.minorTicks(100).forEach((slot) => {
+        if (!major.includes(slot)) at(slot, minor);
+      });
+  } else if (o.categoryGridlines || o.minorCategoryGridlines) {
     // the category axis' ticks: between the categories or on them
     const steps = edge && o.categoryAxis?.crossBetween ? count - 1 : count;
     const step = catSpan / Math.max(1, steps);
@@ -497,14 +703,14 @@ export function layoutCategoryFrame(
   }
   pre.push(tagged("minorGridlines", minor));
   pre.push(tagged("majorGridlines", grid));
-  if (sScale) {
+  if (sScale && showSecondValues) {
     sScale.ticks.forEach((t, i) => {
       if (offScale(sScale, t)) return;
       valueText.push(
-        svgText(sideX(!swapX), vPos(t, true), secondaryLabels[i], {
+        svgText(labelX(secondValueAt), vPos(t, true), secondaryLabels[i], {
           size: LABEL_SIZE,
           fill: valueFill,
-          anchor: swapX ? "end" : "start",
+          anchor: anchorOf(secondValueAt),
           baseline: "central",
           family,
         })
@@ -523,8 +729,9 @@ export function layoutCategoryFrame(
         : line(plot.x, base, plot.x + plot.width, base, axisColor)
     );
   }
-  if (!o.hideValueAxis && crossesInside(catAxis)) {
-    const at = axisFraction(catAxis.scale, crossingValue(catAxis));
+  const valueAxisLine = (axis: ValueAxis) => {
+    if (!crossesInside(axis)) return;
+    const at = axisFraction(axis.scale, crossingValue(axis));
     const color = o.formats?.valueAxis?.line ?? theme.axisLine;
     const x = plot.x + at * plot.width;
     const y = plot.y + plot.height - at * plot.height;
@@ -533,46 +740,101 @@ export function layoutCategoryFrame(
         ? line(plot.x, y, plot.x + plot.width, y, color)
         : line(x, plot.y, x, plot.y + plot.height, color)
     );
-  }
+  };
+  if (!o.hideValueAxis) valueAxisLine(catAxis);
+  if (sScale && !horizontal) valueAxisLine(secondAxis);
 
   // Category labels
-  const belowPlot = plot.y + plot.height + LABEL_SIZE + 4;
-  if (count > 0 && catLabelsShown) {
-    const maxLabel = horizontal ? leftLabelW : band - 2;
-    const needed = widestText(o.labels, LABEL_SIZE, 0);
-    const every = horizontal
-      ? Math.max(1, Math.ceil((LABEL_SIZE + 2) / Math.max(1, band)))
-      : Math.max(1, Math.ceil(Math.min(needed, 80) / Math.max(1, band - 2)));
-    for (let i = 0; i < count; i += every) {
+  const labelStep = (cats: CategoryScale, labels: { text: string }[]) => {
+    const needed = widestText(
+      labels.map((l) => l.text),
+      LABEL_SIZE,
+      0
+    );
+    return horizontal
+      ? Math.max(1, Math.ceil((LABEL_SIZE + 2) / Math.max(1, cats.band)))
+      : Math.max(
+          1,
+          Math.ceil(Math.min(needed, 80) / Math.max(1, cats.band - 2))
+        );
+  };
+  const categoryText = (
+    cats: CategoryScale,
+    labels: { slot: number; text: string }[],
+    at: LabelPlace,
+    into: string[]
+  ) => {
+    const maxLabel = horizontal ? leftLabelW : cats.band - 2;
+    const every = o.dates && cats === primaryCats ? 1 : labelStep(cats, labels);
+    for (let i = 0; i < labels.length; i += every) {
+      const wideEnough =
+        o.dates && cats === primaryCats ? Infinity : maxLabel * every;
       const label = truncateText(
-        o.labels[i] ?? "",
-        horizontal ? maxLabel : Math.max(maxLabel * every, 20),
+        labels[i].text,
+        horizontal ? maxLabel : Math.max(wideEnough, 20),
         LABEL_SIZE
       );
-      if (horizontal) {
-        catText.push(
-          svgText(sideX(swapX), catCoord(i), label, {
-            size: LABEL_SIZE,
-            fill: catFill,
-            anchor: swapX ? "start" : "end",
-            baseline: "central",
-            family,
-          })
-        );
-      } else {
-        catText.push(
-          svgText(catCoord(i), swapY ? plot.y - 5 : belowPlot, label, {
-            size: LABEL_SIZE,
-            fill: catFill,
-            anchor: "middle",
-            family,
-          })
-        );
-      }
+      const p = cats.slotCoord(labels[i].slot);
+      into.push(
+        horizontal
+          ? svgText(labelX(at), p, label, {
+              size: LABEL_SIZE,
+              fill: catFill,
+              anchor: anchorOf(at),
+              baseline: "central",
+              family,
+            })
+          : svgText(p, labelY(at), label, {
+              size: LABEL_SIZE,
+              fill: catFill,
+              anchor: "middle",
+              family,
+            })
+      );
     }
+  };
+  const numbered = (labels: string[], size: number) =>
+    Array.from({ length: size }, (_, i) => ({
+      slot: i,
+      text: labels[i] ?? "",
+    }));
+  if (count > 0 && catLabelsShown)
+    categoryText(
+      primaryCats,
+      o.dates ? dateLabels(maxDates()) : numbered(o.labels, count),
+      catAt,
+      catText
+    );
+  const secondText: string[] = [];
+  if (second && !horizontal) {
+    const at = vPos(baseline(true), true);
+    secondText.push(line(plot.x, at, plot.x + plot.width, at, axisColor));
+    if (showSecondCats)
+      categoryText(
+        secondaryCats,
+        numbered(second.labels, second.labels.length),
+        secondCatAt,
+        secondText
+      );
   }
   post.push(tagged("valueAxis", valueText));
   post.push(tagged("categoryAxis", catText));
+  pushAll(post, secondText);
+  if (secondCatTitle && !horizontal)
+    post.push(
+      svgText(
+        plot.x + plot.width / 2,
+        swapY ? area.y + area.height - 3 : area.y + AXIS_TITLE_SIZE,
+        truncateText(secondCatTitle, plot.width, AXIS_TITLE_SIZE),
+        {
+          size: AXIS_TITLE_SIZE,
+          fill: theme.mutedText,
+          anchor: "middle",
+          weight: "600",
+          family,
+        }
+      )
+    );
 
   pushAxisTitles(
     post,
@@ -590,10 +852,9 @@ export function layoutCategoryFrame(
   return {
     plot,
     count,
-    band,
+    ...primaryCats,
+    secondaryCategories: secondaryCats,
     horizontal,
-    bandStart,
-    catCoord,
     vPos,
     baseline,
     point,
@@ -634,16 +895,23 @@ export function layoutXYFrame(
   const family = theme.fontFamily;
   const yLabels = o.y.scale.ticks.map((t) => o.y.format(t));
   const xLabels = o.x.scale.ticks.map((t) => o.x.format(t));
-  const yLabelW = o.hideYAxis ? 0 : widestText(yLabels, LABEL_SIZE, 8);
+  const showY = !o.hideYAxis && o.y.labels !== "none";
+  const showX = !o.hideXAxis && o.x.labels !== "none";
+  const yLabelW = showY ? widestText(yLabels, LABEL_SIZE, 8) : 0;
   const leftTitle = o.yTitle?.trim() || "";
   const bottomTitle = o.xTitle?.trim() || "";
   const leftTitleW = leftTitle ? AXIS_TITLE_SIZE + 8 : 0;
   const bottomTitleH = bottomTitle ? AXIS_TITLE_SIZE + 8 : 0;
-  const swapX = crossesHigh(o.x);
-  const swapY = crossesHigh(o.y);
-  const labelW = leftTitleW + yLabelW + 6;
+  const yAt = labelPlace(o.x, o.y.labels);
+  const xAt = labelPlace(o.y, o.x.labels);
+  const swapX = yAt.far;
+  const swapY = xAt.far;
   const otherW = Math.max(yLabelW / 2, 6);
-  const labelH = bottomTitleH + (o.hideXAxis ? 6 : LABEL_SIZE + 8);
+  const labelW =
+    leftTitleW + labelRoom(yLabelW + 6, yAt, area.width - leftTitleW - otherW);
+  const labelH =
+    bottomTitleH +
+    labelRoom(showX ? LABEL_SIZE + 8 : 6, xAt, area.height - bottomTitleH - 6);
   const plot: Rect = {
     x: area.x + (swapX ? otherW : labelW),
     y: area.y + (swapY ? labelH : 6),
@@ -685,9 +953,9 @@ export function layoutXYFrame(
         minor.push(line(plot.x, m, plot.x + plot.width, m, gridColor, 1, dash));
       });
     }
-    if (o.hideYAxis) return;
+    if (!showY) return;
     yText.push(
-      svgText(swapX ? plot.x + plot.width + 5 : plot.x - 5, p, yLabels[i], {
+      svgText(plot.x + yAt.at * plot.width + (swapX ? 5 : -5), p, yLabels[i], {
         size: LABEL_SIZE,
         fill: yFill,
         anchor: swapX ? "start" : "end",
@@ -696,7 +964,8 @@ export function layoutXYFrame(
       })
     );
   });
-  const xLabelY = swapY ? plot.y - 5 : plot.y + plot.height + LABEL_SIZE + 4;
+  const xLabelY =
+    plot.y + (1 - xAt.at) * plot.height + (swapY ? -5 : LABEL_SIZE + 4);
   xs.ticks.forEach((t, i) => {
     if (offScale(xs, t)) return;
     const p = xPos(t);
@@ -710,7 +979,7 @@ export function layoutXYFrame(
         );
       });
     }
-    if (o.hideXAxis) return;
+    if (!showX) return;
     xText.push(
       svgText(p, xLabelY, xLabels[i], {
         size: LABEL_SIZE,
