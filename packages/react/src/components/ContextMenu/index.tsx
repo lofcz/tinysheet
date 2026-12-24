@@ -37,6 +37,7 @@ import {
   handlePasteSpecial,
   PasteSpecialOptions,
   spansToDelete,
+  canEditNotes,
 } from "@lofcz/tinysheet-core";
 import _ from "lodash";
 import React, {
@@ -950,7 +951,10 @@ const ContextMenu: React.FC = () => {
           key: name,
           label: custom.label(context),
           icon: custom.icon,
-          disabled: !editable || !!custom.disabled?.(context),
+          // a picture is an object: its cell's lock does not matter
+          disabled:
+            !(contextMenu.imageMenu ? canEditNotes(context) : editable) ||
+            !!custom.disabled?.(context),
           onSelect: () => runItem(custom),
         });
       }

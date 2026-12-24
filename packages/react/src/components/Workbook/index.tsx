@@ -165,21 +165,6 @@ function isOtherTextField(
   );
 }
 
-/**
- * Programs copy text together with a picture of it (Word, Excel). CellImages
- * takes the pictures copied alone; the text of the others goes into the cells.
- */
-function pastedText(e: ClipboardEvent, clipboardData: DataTransfer | null) {
-  if (!clipboardData?.files?.length || !clipboardData.getData("text/plain"))
-    return e;
-  return {
-    preventDefault: () => e.preventDefault(),
-    clipboardData: {
-      getData: (type: string) => clipboardData.getData(type),
-    },
-  } as ClipboardEvent;
-}
-
 const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
   ({ onChange, onOp, onThemeChange, data: originalData, ...props }, ref) => {
     const globalCache = useRef<GlobalCache>({ undoList: [], redoList: [] });
@@ -929,7 +914,7 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
               return;
             }
             try {
-              handlePaste(draftCtx, pastedText(e, clipboardData));
+              handlePaste(draftCtx, e);
             } catch (err: any) {
               console.error(err);
             }

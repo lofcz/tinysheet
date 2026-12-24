@@ -1244,7 +1244,7 @@ export function adjustReferences(ctx: Context, change: ReferenceChange) {
     if (hostId == null) continue;
     // the formulas of a sheet being deleted go away with it
     if (change.type === "deleteSheet" && hostId === change.sheetId) continue;
-    if (file.data) {
+    if (file.data?.length) {
       const { data } = file;
       for (let r = 0; r < data.length; r += 1) {
         const row = data[r];
@@ -1376,7 +1376,7 @@ export function rewriteWorkbookFormulas(
         count += 1;
       }
     };
-    if (file.data) {
+    if (file.data?.length) {
       const { data } = file;
       for (let r = 0; r < data.length; r += 1) {
         const row = data[r];
