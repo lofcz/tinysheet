@@ -4,8 +4,9 @@ import { execfunction, functionCopy, update } from ".";
 import { Cell, CellMatrix, Context, getFlowdata, isRealNull } from "..";
 import { locale } from "../locale";
 import { getSheetIndex, rgbToHex } from "../utils";
-import { normalizedAttr } from "./cell";
+import { normalizedCellAttr } from "./cell";
 import { checkCF, getComputeMap } from "./ConditionFormat";
+import { peekCell } from "./dependencyGraph";
 import { jfrefreshgrid } from "./refresh";
 import { reconcileSpills } from "./spill";
 import { compareTexts } from "./textOrder";
@@ -158,8 +159,10 @@ export function getCellDisplayColors(
   c: number,
   cfCompute?: any
 ): { bg: string; fc: string } {
-  let bg = normalizedAttr(data, r, c, "bg");
-  let fc = normalizedAttr(data, r, c, "fc");
+  // without a draft of the row: a filter asks for every row of a large sheet
+  const cell = peekCell(data, r, c);
+  let bg = cell && normalizedCellAttr(cell, "bg");
+  let fc = cell && normalizedCellAttr(cell, "fc");
   const cf = checkCF(r, c, cfCompute);
   if (cf?.cellColor != null) bg = cf.cellColor;
   if (cf?.textColor != null) fc = cf.textColor;

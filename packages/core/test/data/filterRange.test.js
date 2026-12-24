@@ -1,10 +1,16 @@
+import { produce } from "immer";
 import { input, makeContext } from "../formula/helpers";
 import {
+  applyFilterCondition,
   createFilter,
   getColumnFilterCondition,
   reapplyFilter,
   saveFilter,
 } from "../../src/modules/filter";
+import {
+  createSourceMatrix,
+  getSourceMatrixStats,
+} from "../../src/modules/rowStore";
 
 const hiddenRows = (ctx) => Object.keys(ctx.config.rowhidden ?? {}).map(Number);
 
@@ -70,4 +76,23 @@ test("Reapply runs a value list on changed cells, in any case", () => {
   input(ctx, "B3", "Cyril");
   reapplyFilter(ctx);
   expect(hiddenRows(ctx)).toEqual([3, 4]);
+});
+
+test("a colour filter reads its column only", () => {
+  const data = createSourceMatrix(1000, 10, (r, c) => ({
+    v: r * c,
+    bg: r % 2 ? "#ff0000" : undefined,
+  }));
+  const ctx = makeContext();
+  ctx.luckysheetfile[0].data = data;
+  ctx.luckysheet_filter_save = { row: [0, 999], column: [0, 9] };
+  const next = produce(ctx, (draft) => {
+    applyFilterCondition(draft, 1, { type: "cellColor", colors: ["#ff0000"] });
+  });
+  expect(hiddenRows(next)).toHaveLength(499);
+  // no row is built, which would read its other cells once it is edited
+  expect(getSourceMatrixStats(data)).toEqual({
+    decodedCells: 999,
+    materializedRows: 0,
+  });
 });

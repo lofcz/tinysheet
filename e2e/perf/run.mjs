@@ -336,9 +336,6 @@ try {
     const last = list.getByRole("checkbox", { name: "ID-50000", exact: true });
     await last.waitFor();
     await last.uncheck();
-    await menu.locator('input[type="text"]').fill("ID-50000");
-    assert.equal(await list.getByRole("checkbox").count(), 1);
-    assert.equal(await last.isChecked(), false);
     await confirm();
     assert.equal(await hidden(), 1);
     await page.evaluate(() => window.__largeTable.workbook.handleUndo());
@@ -362,8 +359,22 @@ try {
     );
     assert.equal(await hidden(), 1, "redo reapplies the filter");
     await open(0);
+    await list.getByRole("checkbox").first().focus();
+    await page.keyboard.press("End");
+    await last.waitFor();
+    assert.equal(await last.isChecked(), false, "the menu shows the filter");
+    // As in Excel a search ticks what it finds, also what was filtered out,
+    // and confirming it filters by the results alone.
     await menu.locator('input[type="text"]').fill("ID-50000");
-    assert.equal(await list.getByRole("checkbox").isChecked(), false);
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll("#luckysheet-filter-byvalue-select input")
+          .length === 1
+    );
+    assert.equal(await last.isChecked(), true, "a search ticks its results");
+    await confirm();
+    assert.equal(await hidden(), 49999, "a search filters by its results");
+    await open(0);
     await menu.locator(".fortune-byvalue-btn").first().click();
     await confirm();
     assert.equal(await hidden(), 0);
@@ -373,7 +384,6 @@ try {
     assert.equal(await hidden(), 25000);
     // Other-column exclusions reduce choices without losing the first filter.
     await open(0);
-    await menu.locator('input[type="text"]').fill("ID-00002");
     await list
       .getByRole("checkbox", { name: "ID-00002", exact: true })
       .uncheck();
