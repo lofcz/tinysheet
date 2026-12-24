@@ -12,6 +12,7 @@ import {
   closeFormatCells,
   describeFormat,
   getFormatCellsState,
+  isSheetProtected,
   isValidFormatCode,
   normalizeFormatCode,
 } from "@lofcz/tinysheet-core";
@@ -232,6 +233,8 @@ const FormatCells: React.FC = () => {
       </div>
     );
   } else {
+    // what is locked cannot change while the sheet is protected (Excel)
+    const fixed = isSheetProtected(context);
     body = (
       <div className="fortune-fc-protection">
         <label className="fortune-fc-check" htmlFor="fortune-fc-protect-1">
@@ -239,6 +242,7 @@ const FormatCells: React.FC = () => {
             id="fortune-fc-protect-1"
             type="checkbox"
             checked={draft.locked}
+            disabled={fixed}
             onChange={(e) => patch({ locked: e.target.checked })}
           />
           {formatCells.locked}
@@ -248,6 +252,7 @@ const FormatCells: React.FC = () => {
             id="fortune-fc-protect-2"
             type="checkbox"
             checked={draft.hidden}
+            disabled={fixed}
             onChange={(e) => patch({ hidden: e.target.checked })}
           />
           {formatCells.hidden}
