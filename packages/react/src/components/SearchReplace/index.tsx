@@ -7,6 +7,7 @@ import {
   FindMatch,
   FindOptions,
   isAllowEdit,
+  isComposingKey,
   replaceAllMatches,
   replaceHtml,
   replaceNextMatch,
@@ -246,6 +247,7 @@ const SearchReplace: React.FC<{
   const onInputKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
       e.stopPropagation();
+      if (isComposingKey(e.nativeEvent)) return;
       if (e.key === "Enter") {
         e.preventDefault();
         onFindNext(e.shiftKey);

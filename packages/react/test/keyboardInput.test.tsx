@@ -74,4 +74,42 @@ describe("text composition (IME)", () => {
       await waitFor(() => expect(editor.textContent).toBe(""));
     }
   );
+
+  const composing = (key: string) => ({ key, keyCode: 229, isComposing: true });
+
+  it("Enter and Escape in the name box belong to the composition", () => {
+    const { api, one, key } = mount();
+    const box = one(".fortune-name-box") as HTMLInputElement;
+    act(() => box.focus());
+    fireEvent.change(box, { target: { value: "C3" } });
+    expect(key(composing("Enter"), box)).toBe(true);
+    expect(key(composing("Escape"), box)).toBe(true);
+    expect(box.value).toBe("C3");
+    expect(api().getSelection()![0].row).toEqual([0, 0]);
+    key({ key: "Enter", keyCode: 13 }, box);
+    expect(api().getSelection()![0]).toMatchObject({
+      row: [2, 2],
+      column: [2, 2],
+    });
+  });
+
+  it("Enter and Escape in the search box belong to the composition", () => {
+    const { api, one, key } = mount({
+      celldata: [{ r: 2, c: 1, v: { v: "find me", m: "find me" } }],
+    });
+    key({ key: "f", code: "KeyF", keyCode: 70, ctrlKey: true });
+    const box = () => one("#fortune-search-replace input") as HTMLInputElement;
+    fireEvent.change(box(), { target: { value: "find" } });
+    expect(key(composing("Enter"), box())).toBe(true);
+    expect(api().getSelection()![0].row).toEqual([0, 0]);
+    expect(key(composing("Escape"), box())).toBe(true);
+    expect(box()).not.toBeNull();
+    key({ key: "Enter", keyCode: 13 }, box());
+    expect(api().getSelection()![0]).toMatchObject({
+      row: [2, 2],
+      column: [1, 1],
+    });
+    key({ key: "Escape", keyCode: 27 }, box());
+    expect(box()).toBeNull();
+  });
 });

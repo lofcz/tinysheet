@@ -14,6 +14,7 @@ import {
   getRangetxt,
   getTables,
   goToNameRange,
+  isComposingKey,
   locale,
   nameOfRange,
   resolveNameBoxInput,
@@ -193,6 +194,7 @@ const NameBox: React.FC = () => {
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             e.stopPropagation();
+            if (isComposingKey(e.nativeEvent)) return;
             if (e.key === "Enter") {
               e.preventDefault();
               const value = text;
