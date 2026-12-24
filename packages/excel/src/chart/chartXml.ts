@@ -1050,23 +1050,6 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
   const deleted = (axis: "category" | "value") =>
     chart.axes?.[axis] === false ? 1 : 0;
   const second = chart.secondaryCategoryAxis;
-  const catAx = (id: number, cross: number, secondary: boolean, title = "") => {
-    const value = secondary ? chart.secondaryValueAxis : chart.valueAxis;
-    const own: ChartCategoryAxisOptions = {
-      ...category,
-      ...(secondary
-        ? {
-            text: second?.text,
-            labelPosition: undefined,
-            labelInterval: undefined,
-          }
-        : {}),
-      ...(secondary && second?.visible ? { date: undefined } : {}),
-      ...(secondary
-        ? Object.fromEntries(
-            Object.entries(second ?? {}).filter(([, v]) => v !== undefined)
-          )
-        : {}),
   const [near, far] = lying(true) ? ["b", "t"] : ["l", "r"];
   const valPos2 = side(
     place({ ...second, reversed: usual.reversed }, usual.onCategories),
@@ -1088,13 +1071,30 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
       return undefined;
     return LABELS_AT[usual.onValues];
   };
+  const catAx = (id: number, cross: number, secondary: boolean, title = "") => {
+    const value = secondary ? chart.secondaryValueAxis : chart.valueAxis;
+    const own: ChartCategoryAxisOptions = {
+      ...category,
+      ...(secondary
+        ? {
+            reversed: usual.reversed,
+            text: second?.text,
+            labelPosition: undefined,
+            labelInterval: undefined,
+          }
+        : {}),
+      ...(secondary && second?.visible ? { date: undefined } : {}),
+      ...(secondary
+        ? Object.fromEntries(
+            Object.entries(second ?? {}).filter(([, v]) => v !== undefined)
+          )
+        : {}),
     };
     const name = own.date ? "dateAx" : "catAx";
     const auto = own.date ? own.date.auto !== false : !own.text;
     return `<c:${name}><c:axId val="${id}"/>${scaling(
       own.date && { min: own.date.min, max: own.date.max },
       own.reversed
-            reversed: usual.reversed,
     )}<c:delete val="${
       secondary ? Number(!second?.visible) : deleted("category")
     }"/><c:axPos val="${catPos(value, secondary)}"/>${
