@@ -47,6 +47,7 @@ import {
 import { latestRow } from "./rowWrites";
 import { invalidateSpillAnchors } from "./spillIndex";
 import { deferRecalculation, getCalcMode } from "./calculation";
+import { expandCellData } from "./sheetLoad";
 import { peekCell } from "./dependencyGraph";
 import { hasPendingRecalc, recalcEpoch } from "./recalcScheduler";
 import { execFunctionGroup, groupValuesRefresh } from "./formula";
@@ -418,6 +419,10 @@ type SheetChange = {
 /** What the deletion of a sheet changed in the others (their references). */
 const deletionChanges = new WeakMap<History, SheetChange[]>();
 
+/** The matrix of a sheet whose cells are still in `celldata`. */
+const sheetCells = (ctx: Context, sheet: Sheet) =>
+  expandCellData(sheet, ctx.defaultrowNum || 1, ctx.defaultcolumnNum || 1);
+
 function changesOfOtherSheets(before: Context, after: Context) {
   const out: SheetChange[] = [];
   after.luckysheetfile.forEach((sheet) => {
@@ -426,21 +431,26 @@ function changesOfOtherSheets(before: Context, after: Context) {
     const note = (path: SheetChange["path"], a: unknown, b: unknown) => {
       if (a !== b) out.push({ id: sheet.id!, path, before: a, after: b });
     };
-    const from = old.data;
     const to = sheet.data;
+    // opened by the step: its cells were the same in `celldata`
+    const opened = !old.data?.length && !!old.celldata && !!to?.length;
+    const from = opened ? sheetCells(before, old) : old.data;
     if (from?.length && from !== to && from.length === to?.length) {
       for (let r = 0; r < from.length; r += 1) {
         const row = from[r];
         const next = to[r];
         if (row === next) continue;
         for (let c = 0; c < next.length; c += 1) {
-          note(["data", r, c], row[c], next[c]);
+          if (!opened || !_.isEqual(row[c] ?? null, next[c] ?? null)) {
+            note(["data", r, c], row[c], next[c]);
+          }
         }
       }
     } else note(["data"], from, to);
     _.union(Object.keys(old), Object.keys(sheet)).forEach((key) => {
       // (the order of the sheets is set as they are now)
       if (["data", "order", "luckysheet_select_save"].includes(key)) return;
+      if (opened && key === "celldata") return;
       note([key], old[key as keyof Sheet], sheet[key as keyof Sheet]);
     });
   });
@@ -510,17 +520,7 @@ function loadPatchedSheets(ctx: Context, patches: Patch[]) {
   return produceInSession(ctx, (draft) => {
     indexes.forEach((index) => {
       const sheet = draft.luckysheetfile[index];
-      const cells = sheet.celldata ?? [];
-      const rows = Math.max(sheet.row ?? 0, (_.maxBy(cells, "r")?.r ?? -1) + 1);
-      const cols = Math.max(
-        sheet.column ?? 0,
-        (_.maxBy(cells, "c")?.c ?? -1) + 1
-      );
-      const data: CellMatrix = _.times(rows, () => _.times(cols, () => null));
-      cells.forEach(({ r, c, v }) => {
-        data[r][c] = v;
-      });
-      sheet.data = data;
+      sheet.data = sheetCells(ctx, sheet);
       delete sheet.celldata;
     });
   });

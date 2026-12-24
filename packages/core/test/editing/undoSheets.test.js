@@ -54,6 +54,30 @@ test("the cells of a sheet that came back are undone", () => {
   expect(val(host.ctx, "A1")).toBe("x");
 });
 
+test("a sheet that came back keeps its cells when another one does", () => {
+  const host = threeSheets();
+  type(host, "A1", "5", "id_3");
+  type(host, "B1", "=A1*2", "id_3");
+  type(host, "C1", "=Sheet2!A1+1", "id_3");
+  remove(host, "id_3");
+  host.undo();
+  const formulas = () =>
+    ["A1", "B1", "C1"].map((a1) => {
+      const { f, v } = cellAt(host.ctx, a1, "id_3");
+      return f ?? v;
+    });
+  remove(host, "id_2");
+  expect(formulas()).toEqual([5, "=A1*2", "=#REF!+1"]);
+  host.undo();
+  expect(ids(host)).toEqual(["id_1", "id_2", "id_3"]);
+  expect(formulas()).toEqual([5, "=A1*2", "=Sheet2!A1+1"]);
+  host.redo();
+  expect(formulas()).toEqual([5, "=A1*2", "=#REF!+1"]);
+  host.undo().undo();
+  expect(cellAt(host.ctx, "C1", "id_3")).toBeNull();
+  expect(val(host.ctx, "B1", "id_3")).toBe(10);
+});
+
 test("references to a sheet that comes back are restored", () => {
   const host = threeSheets();
   type(host, "A1", "5");
