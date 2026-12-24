@@ -944,9 +944,9 @@ export const CORPUS = {
     [
       'PIVOTBY({"a";"b";"a"},{"x";"y";"y"},{1;2;3},"SUM",0,0,,0)',
       [
-        [null, "x", "y"],
+        ["", "x", "y"],
         ["a", 1, 3],
-        ["b", null, 2],
+        ["b", "", 2],
       ],
     ],
     // an image value; its text form is the alt text

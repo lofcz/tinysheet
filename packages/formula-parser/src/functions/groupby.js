@@ -24,8 +24,10 @@
 //   Value columns are ordered function-major (f1:v1, f1:v2, f2:v1, ...).
 // * total_depth: omitted/1 grand total, 0 none, 2+ grand total and
 //   subtotals down to that depth, negative = totals above their rows.
-//   The total row is labelled "Total"; subtotal rows show their group's
-//   labels and leave deeper fields blank.
+//   The total row is labelled "Total", with subtotals "Grand Total";
+//   subtotal rows show their group's labels and leave deeper fields blank.
+//   A depth beyond the number of fields is #VALUE!.
+// * PIVOTBY without row_fields or col_fields has no such labels.
 // * sort_order: column numbers counted over the row fields then the value
 //   columns, negative for descending; a vector gives several keys. In
 //   hierarchy mode each level is sorted within its parent and a value column
@@ -38,7 +40,7 @@
 //   (default), 1 row total, 2 grand total, 3 parent column total, 4 parent
 //   row total. GROUPBY passes the whole (filtered) value column.
 // * An aggregation that returns an error keeps the error in its cell; empty
-//   PIVOTBY intersections are blank; no data left → #CALC!.
+//   PIVOTBY intersections are "", as are labels left out; no data left → #CALC!.
 
 import { ERROR_CALC, ERROR_DIV_ZERO, ERROR_NUM, ERROR_VALUE } from "../error";
 import {
@@ -392,6 +394,14 @@ function sortTree(tree, specs, valueCount, valueOf) {
 function flattenTree(tree, depth, table) {
   const out = [];
   const absDepth = Math.abs(depth);
+
+  if (tree.levels === 0) {
+    return [{ kind: "leaf", node: tree.root }];
+  }
+  // a total for every level needs that many fields
+  if (absDepth > tree.levels) {
+    fail(ERROR_VALUE);
+  }
   const top = depth < 0;
   const subtotalLevels = table ? 0 : Math.max(0, absDepth - 1);
   const walk = (node) => {
@@ -412,16 +422,16 @@ function flattenTree(tree, depth, table) {
   return out;
 }
 
-function labelCells(entry, levels) {
-  const cells = new Array(levels).fill(null);
+function labelCells(entry, levels, subtotals) {
+  const cells = new Array(levels).fill("");
   if (entry.kind === "total") {
-    if (levels) cells[0] = "Total";
+    if (levels) cells[0] = subtotals ? "Grand Total" : "Total";
     return cells;
   }
   const path = entry.node.path;
   for (let i = 0; i < path.length && i < levels; i++) {
     const v = path[i];
-    cells[i] = isBlank(v) ? null : v;
+    cells[i] = isBlank(v) ? "" : v;
   }
   return cells;
 }
@@ -501,6 +511,7 @@ function GROUPBY(
     cellFor(node, cols[i])
   );
   const entries = flattenTree(tree, depth, table);
+  const subtotals = Math.abs(depth) > 1 && !table;
 
   let rowNames = null;
   let valueNames = null;
@@ -517,12 +528,14 @@ function GROUPBY(
   headerRows.forEach((row, i) => {
     const last = i === headerRows.length - 1;
     const left =
-      last && rowNames ? rowNames.slice() : new Array(levels).fill(null);
+      last && rowNames ? rowNames.slice() : new Array(levels).fill("");
     out.push(left.concat(row));
   });
   entries.forEach((entry) => {
     out.push(
-      labelCells(entry, levels).concat(cols.map((c) => cellFor(entry.node, c)))
+      labelCells(entry, levels, subtotals).concat(
+        cols.map((c) => cellFor(entry.node, c))
+      )
     );
   });
   return out;
@@ -553,6 +566,11 @@ function intersect(a, b) {
   return few.indices.filter((r) => set.has(r));
 }
 
+/** The fields of PIVOTBY; without any (left out) there is one group. */
+function pivotFields(fields, rows) {
+  return fields === undefined ? rows.map(() => []) : grid(fields);
+}
+
 function PIVOTBY(
   rowFields,
   colFields,
@@ -568,14 +586,17 @@ function PIVOTBY(
 ) {
   if (fn === undefined) fail(ERROR_VALUE);
   const aggs = aggregators(fn);
+  const valueGrid = grid(values);
+  const rowGrid = pivotFields(rowFields, valueGrid);
+  const colGrid = pivotFields(colFields, valueGrid);
   const input = prepare(
-    { rows: grid(rowFields), cols: grid(colFields), values: grid(values) },
+    { rows: rowGrid, cols: colGrid, values: valueGrid },
     fieldHeaders
   );
   const dataRows = checkRows([input.rows, input.cols, input.values]);
-  const rowLevels = grid(rowFields)[0].length;
-  const colLevels = grid(colFields)[0].length;
-  const valueCount = grid(values)[0].length;
+  const rowLevels = rowGrid[0].length;
+  const colLevels = colGrid[0].length;
+  const valueCount = valueGrid[0].length;
   const relative = mode(relativeTo, 0, [0, 1, 2, 3, 4]);
   const mask = filterMask(filterArray, dataRows, input.hasHeaders);
   const records = [];
@@ -613,7 +634,7 @@ function PIVOTBY(
   };
   const cellFor = (rowNode, colNode, c) => {
     const indices = intersect(rowNode, colNode);
-    if (!indices.length) return null;
+    if (!indices.length) return "";
     return runAggregate(c.agg, column(input.values, indices, c.v), () =>
       contextColumn(rowNode, colNode, c.v)
     );
@@ -624,8 +645,10 @@ function PIVOTBY(
   sortTree(colTree, sortSpecs(colSortOrder), valueCount, (node, i) =>
     cellFor(rowTree.root, node, { agg: aggs[0], v: i })
   );
-  const rowEntries = flattenTree(rowTree, mode(rowTotalDepth, 1), false);
-  const colEntries = flattenTree(colTree, mode(colTotalDepth, 1), false);
+  const rowDepth = mode(rowTotalDepth, 1);
+  const colDepth = mode(colTotalDepth, 1);
+  const rowEntries = flattenTree(rowTree, rowDepth, false);
+  const colEntries = flattenTree(colTree, colDepth, false);
   if (rowEntries.length * colEntries.length * cols.length > MAX_CELLS) {
     fail(ERROR_NUM);
   }
@@ -652,11 +675,14 @@ function PIVOTBY(
   });
   const out = [];
   for (let level = 0; level < colLevels; level++) {
-    const left = new Array(rowLevels).fill(null);
+    const left = new Array(rowLevels).fill("");
     if (colNames && rowLevels) left[rowLevels - 1] = colNames[level];
     out.push(
       left.concat(
-        dataColumns.map(({ entry }) => labelCells(entry, colLevels)[level])
+        dataColumns.map(
+          ({ entry }) =>
+            labelCells(entry, colLevels, Math.abs(colDepth) > 1)[level]
+        )
       )
     );
   }
@@ -664,17 +690,16 @@ function PIVOTBY(
   const extraRows = extra.length
     ? extra.map((row) => dataColumns.map(({ c }) => row[cols.indexOf(c)]))
     : [];
-  if (rowNames && !extraRows.length)
-    extraRows.push(dataColumns.map(() => null));
+  if (rowNames && !extraRows.length) extraRows.push(dataColumns.map(() => ""));
   extraRows.forEach((row, i) => {
     const last = i === extraRows.length - 1;
     const left =
-      last && rowNames ? rowNames.slice() : new Array(rowLevels).fill(null);
+      last && rowNames ? rowNames.slice() : new Array(rowLevels).fill("");
     out.push(left.concat(row));
   });
   rowEntries.forEach((rowEntry) => {
     out.push(
-      labelCells(rowEntry, rowLevels).concat(
+      labelCells(rowEntry, rowLevels, Math.abs(rowDepth) > 1).concat(
         dataColumns.map(({ entry, c }) => cellFor(rowEntry.node, entry.node, c))
       )
     );

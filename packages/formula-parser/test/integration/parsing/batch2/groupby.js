@@ -63,18 +63,18 @@ describe(".parse() GROUPBY", () => {
     expect(value('GROUPBY(A2:B6,C2:C6,"SUM",0,2)')).toEqual([
       ["East", "A", 13],
       ["East", "B", 5],
-      ["East", null, 18],
+      ["East", "", 18],
       ["West", "A", 7],
       ["West", "B", 20],
-      ["West", null, 27],
-      ["Total", null, 45],
+      ["West", "", 27],
+      ["Grand Total", "", 45],
     ]);
     expect(value('GROUPBY(A2:B6,C2:C6,"SUM",0,-2)')).toEqual([
-      ["Total", null, 45],
-      ["East", null, 18],
+      ["Grand Total", "", 45],
+      ["East", "", 18],
       ["East", "A", 13],
       ["East", "B", 5],
-      ["West", null, 27],
+      ["West", "", 27],
       ["West", "A", 7],
       ["West", "B", 20],
     ]);
@@ -123,7 +123,7 @@ describe(".parse() GROUPBY", () => {
       ["West", "B", 20],
       ["East", "A", 13],
       ["West", "A", 7],
-      ["Total", null, 45],
+      ["Total", "", 45],
     ]);
   });
 
@@ -157,14 +157,14 @@ describe(".parse() GROUPBY", () => {
       ["Total", 1],
     ]);
     expect(value('GROUPBY(A2:A6,C2:C6,{"SUM","COUNT"},0,0)')).toEqual([
-      [null, "SUM", "COUNT"],
+      ["", "SUM", "COUNT"],
       ["East", 18, 3],
       ["West", 27, 2],
     ]);
     expect(
       value('GROUPBY(A2:A6,C2:C6,{"Total","Mean";"SUM","AVERAGE"},0,0)')
     ).toEqual([
-      [null, "Total", "Mean"],
+      ["", "Total", "Mean"],
       ["East", 18, 6],
       ["West", 27, 13.5],
     ]);
@@ -189,30 +189,61 @@ describe(".parse() PIVOTBY", () => {
 
   it("cross-tabulates with row and column totals", () => {
     expect(value('PIVOTBY(A2:A6,B2:B6,C2:C6,"SUM")')).toEqual([
-      [null, "A", "B", "Total"],
+      ["", "A", "B", "Total"],
       ["East", 13, 5, 18],
       ["West", 7, 20, 27],
       ["Total", 20, 25, 45],
     ]);
   });
 
+  // exceljet.net/functions/pivotby-function, screenshots of Excel
+  it("without column fields", () => {
+    expect(value("PIVOTBY(A1:A6,,C1:C6,SUM,3)")).toEqual([
+      ["Region", "Sales"],
+      ["East", 18],
+      ["West", 27],
+      ["Total", 45],
+    ]);
+    expect(value("PIVOTBY(A1:A6,,C1:C6,HSTACK(COUNT,SUM),1,,-2)")).toEqual([
+      ["", "COUNT", "SUM"],
+      ["East", 3, 18],
+      ["West", 2, 27],
+      ["Total", 5, 45],
+    ]);
+    expect(value("PIVOTBY(A2:B6,,C2:C6,SUM,0,2)")).toEqual([
+      ["East", "A", 13],
+      ["East", "B", 5],
+      ["East", "", 18],
+      ["West", "A", 7],
+      ["West", "B", 20],
+      ["West", "", 27],
+      ["Grand Total", "", 45],
+    ]);
+  });
+
+  it("refuses subtotals without a second field", () => {
+    expect(value("PIVOTBY(A2:A6,,C2:C6,SUM,0,2)")).toBe("#VALUE!");
+    expect(value("GROUPBY(A2:A6,C2:C6,SUM,0,-2)")).toBe("#VALUE!");
+    expect(value("GROUPBY(A2:B6,C2:C6,SUM,0,3)")).toBe("#VALUE!");
+  });
+
   it("totals, sorting and blank intersections", () => {
     expect(value('PIVOTBY(A2:A6,B2:B6,C2:C6,"SUM",0,0,-1,0,-1)')).toEqual([
-      [null, "B", "A"],
+      ["", "B", "A"],
       ["West", 20, 7],
       ["East", 5, 13],
     ]);
     expect(
       value('PIVOTBY(A2:A6,B2:B6,C2:C6,"SUM",0,0,,0,,B2:B6<>"B")')
     ).toEqual([
-      [null, "A"],
+      ["", "A"],
       ["East", 13],
       ["West", 7],
     ]);
     expect(value('PIVOTBY({"x";"y"},{"p";"q"},{1;2},"SUM",0,0,,0)')).toEqual([
-      [null, "p", "q"],
-      ["x", 1, null],
-      ["y", null, 2],
+      ["", "p", "q"],
+      ["x", 1, ""],
+      ["y", "", 2],
     ]);
   });
 
@@ -225,19 +256,19 @@ describe(".parse() PIVOTBY", () => {
     ]);
     // Share of each column.
     expect(value('PIVOTBY(A2:A6,B2:B6,C2:C6,"PERCENTOF",0,0,,0)')).toEqual([
-      [null, "A", "B"],
+      ["", "A", "B"],
       ["East", 13 / 20, 5 / 25],
       ["West", 7 / 20, 20 / 25],
     ]);
     // Share of each row.
     expect(value('PIVOTBY(A2:A6,B2:B6,C2:C6,"PERCENTOF",0,0,,0,,,1)')).toEqual([
-      [null, "A", "B"],
+      ["", "A", "B"],
       ["East", 13 / 18, 5 / 18],
       ["West", 7 / 27, 20 / 27],
     ]);
     // Share of the grand total.
     expect(value('PIVOTBY(A2:A6,B2:B6,C2:C6,"PERCENTOF",0,0,,0,,,2)')).toEqual([
-      [null, "A", "B"],
+      ["", "A", "B"],
       ["East", 13 / 45, 5 / 45],
       ["West", 7 / 45, 20 / 45],
     ]);
@@ -245,8 +276,8 @@ describe(".parse() PIVOTBY", () => {
 
   it("several functions add a header row", () => {
     expect(value('PIVOTBY(A2:A6,B2:B6,C2:C6,{"SUM","COUNT"},0,0,,0)')).toEqual([
-      [null, "A", "A", "B", "B"],
-      [null, "SUM", "COUNT", "SUM", "COUNT"],
+      ["", "A", "A", "B", "B"],
+      ["", "SUM", "COUNT", "SUM", "COUNT"],
       ["East", 13, 2, 5, 1],
       ["West", 7, 1, 20, 1],
     ]);
@@ -297,12 +328,12 @@ describe("eta-reduced functions", () => {
     expect(
       run('GROUPBY({"a";"b";"a"},{1;2;3},HSTACK(SUM,AVERAGE),0,0)')
     ).toEqual([
-      [null, "SUM", "AVERAGE"],
+      ["", "SUM", "AVERAGE"],
       ["a", 4, 2],
       ["b", 2, 2],
     ]);
     expect(run('PIVOTBY({"a";"b"},{"x";"x"},{1;2},SUM,0,0,,0)')).toEqual([
-      [null, "x"],
+      ["", "x"],
       ["a", 1],
       ["b", 2],
     ]);
