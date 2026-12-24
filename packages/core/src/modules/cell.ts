@@ -1096,22 +1096,14 @@ export function getRangetxt(
   }:${indexToColumnChar(column1)}${row1 + 1}`;
 }
 
+/** The cells of one or more references separated by commas (none: not valid). */
 export function getRangeByTxt(ctx: Context, txt: string) {
-  let range: (FormulaDependency | null)[] = [];
-  if (txt.indexOf(",") !== -1) {
-    const arr = txt.split(",");
-    for (let i = 0; i < arr.length; i += 1) {
-      if (iscelldata(arr[i])) {
-        range.push(getcellrange(ctx, arr[i]));
-      } else {
-        range = [];
-        break;
-      }
-    }
-  } else {
-    if (iscelldata(txt)) {
-      range.push(getcellrange(ctx, txt));
-    }
+  // the name of a sheet can have commas
+  const refs = txt.match(/(?:'(?:[^']|'')*'|[^,'])+/g) ?? [];
+  const range: (FormulaDependency | null)[] = [];
+  for (let i = 0; i < refs.length; i += 1) {
+    if (!iscelldata(refs[i])) return [];
+    range.push(getcellrange(ctx, refs[i]));
   }
   return range;
 }

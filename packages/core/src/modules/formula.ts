@@ -1494,7 +1494,7 @@ export function createRangeHightlight(
 }
 
 export function setCaretPosition(
-  ctx: Context,
+  _ctx: Context,
   textDom: HTMLElement,
   children: number,
   pos: number
@@ -1508,9 +1508,9 @@ export function setCaretPosition(
     sel?.removeAllRanges();
     sel?.addRange(range);
     el.focus();
-  } catch (err) {
-    console.error(err);
-    moveToEnd(ctx.formulaCache.rangeResizeTo[0]);
+  } catch {
+    // no such place in the text
+    if (textDom) moveToEnd(textDom as HTMLDivElement);
   }
 }
 
