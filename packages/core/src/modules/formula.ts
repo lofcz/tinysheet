@@ -70,6 +70,7 @@ import {
   runSpillPropagation,
   takeSpillChanges,
 } from "./formulaFunctions";
+import type { SpillCell } from "./formulaFunctions";
 // eslint-disable-next-line import/no-cycle
 import { settleSpillGrowth } from "./spill";
 // eslint-disable-next-line import/no-cycle
@@ -237,6 +238,11 @@ export class FormulaCache {
     sheet.set(r * COL_STRIDE + c, cell);
     this.rangeCache.written(id, r, c);
     this.noteGlobalExtent(id, r, c);
+  }
+
+  dropGlobalCell(r: number, c: number, id: string) {
+    this.getGlobalSheet(id)?.delete(r * COL_STRIDE + c);
+    this.rangeCache.written(id, r, c);
   }
 
   /** Rows/columns (counts) covered by overlay cells of a sheet. */
@@ -1344,6 +1350,18 @@ export function setFormulaCellInfoMap(
 }
 
 /**
+ * The cells of a spill read as blank from when its formula goes until they are
+ * cleared. One that was written since then reads as what it holds.
+ */
+function dropOldClearing(ctx: Context, { r, c, id }: ChangedCell) {
+  const fc = ctx.formulaCache;
+  const pending = fc.getGlobalCell(r, c, id);
+  if (!pending || !_.isEmpty(pending)) return;
+  const cell = peekCell(getSheetDataCached(ctx, id), r, c) as SpillCell | null;
+  if (cell && !cell.spillFrom) fc.dropGlobalCell(r, c, id);
+}
+
+/**
  * Recalculate the formulas that depend on the changed cell(s).
  *
  * Changed cells are either the single cell (origin_r, origin_c, id) whose new
@@ -1402,7 +1420,9 @@ export function execFunctionGroup(
   } else {
     for (let x = 0; x < fc.execFunctionExist.length; x += 1) {
       const cell = fc.execFunctionExist[x] as any;
-      changed.push({ r: cell.r, c: cell.c, id: cell.i ?? cell.id ?? id });
+      const at = { r: cell.r, c: cell.c, id: cell.i ?? cell.id ?? id };
+      dropOldClearing(ctx, at);
+      changed.push(at);
     }
   }
 
