@@ -677,9 +677,10 @@ export function cancelNormalSelected(ctx: Context) {
   // $("#luckysheet-input-box-index").hide();
   // $("#luckysheet-wa-functionbox-cancel, #luckysheet-wa-functionbox-confirm").removeClass("luckysheet-wa-calculate-active");
 
-  ctx.formulaCache.rangestart = false;
-  ctx.formulaCache.rangedrag_column_start = false;
-  ctx.formulaCache.rangedrag_row_start = false;
+  const { formulaCache } = ctx;
+  formulaCache.rangestart = false;
+  formulaCache.rangedrag_column_start = false;
+  formulaCache.rangedrag_row_start = false;
 }
 
 /** Half a second: closer dates and times are the same. */
@@ -720,8 +721,10 @@ export function dateEditText(cell: Cell): string | null {
  * The text an editor opens with for a cell without rich text: its formula, or
  * its value (with the apostrophe that makes it text).
  */
-export function getCellEditText(r: number, c: number, data: CellMatrix) {
-  const cell = data[r]?.[c];
+export function getCellEditText(r: number, c: number, matrix: CellMatrix) {
+  // read without drafting (see peek)
+  const data = peek(matrix);
+  const cell = peek(data[r]?.[c]);
   if (cell == null) return "";
   if (cell.f) return cell.f;
   const text = dateEditText(cell) ?? valueShowEs(r, c, data);
@@ -789,7 +792,7 @@ export function updateCell(
   let curv = flowdata[r][c];
 
   // ctx.old value for hook function
-  const oldValue = _.cloneDeep(curv);
+  const oldValue = ctx.hooks.afterUpdateCell ? _.cloneDeep(curv) : undefined;
 
   const isPrevInline = isInlineStringCell(curv);
   let isCurInline =
@@ -931,7 +934,7 @@ export function updateCell(
       if (!isText && isFormula(value)) {
         const v = execfunction(ctx, value, r, c, undefined, undefined, true);
         isRunExecFunction = false;
-        curv = _.cloneDeep(d?.[r]?.[c] || {});
+        curv = { ...peekCell(d, r, c) } as Cell;
         [, curv.v, curv.f] = v;
 
         if (v.length === 4 && v[3].type === "dynamicArrayItem") {
@@ -955,7 +958,7 @@ export function updateCell(
           isRunExecFunction = false;
           // get v/m/ct
 
-          curv = _.cloneDeep(d?.[r]?.[c] || {});
+          curv = { ...peekCell(d, r, c) } as Cell;
           [, curv.v, curv.f] = v;
 
           if (v.length === 4 && v[3].type === "dynamicArrayItem") {
@@ -973,7 +976,7 @@ export function updateCell(
         execFunctionGroup(ctx, r, c, value ?? "");
         isRunExecFunction = false;
 
-        curv = _.cloneDeep(d?.[r]?.[c] || {});
+        curv = { ...peekCell(d, r, c) } as Cell;
         curv.v = value;
 
         delete curv.f;

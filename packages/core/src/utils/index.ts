@@ -3,6 +3,7 @@ import { Context } from "../context";
 import { locale } from "../locale";
 import { Sheet } from "../types";
 import { canEditCells } from "../modules";
+import { peek } from "../modules/dependencyGraph";
 
 export * from "./patch";
 
@@ -116,8 +117,10 @@ export function escapeHTMLTag(str: string) {
 }
 
 export function getSheetIndex(ctx: Context, id: string) {
-  for (let i = 0; i < ctx.luckysheetfile.length; i += 1) {
-    if (ctx.luckysheetfile[i]?.id === id) {
+  // read without drafting: this is asked for every cell of a long update
+  const files = peek(peek(ctx).luckysheetfile);
+  for (let i = 0; i < files.length; i += 1) {
+    if (peek(files[i])?.id === id) {
       return i;
     }
   }

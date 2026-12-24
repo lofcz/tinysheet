@@ -33,6 +33,7 @@ import { isPercentFormat, resolveTypedInput } from "./inputParse";
 import { SimpleRange } from "./navigation";
 import { canEditCells, checkProtection } from "./protection";
 import { normalizeSelection, scrollToHighlightCell } from "./selection";
+import { keptCells } from "./writeGuard";
 
 export type FindOptions = {
   matchCase?: boolean;
@@ -552,7 +553,8 @@ function replaceInCell(
   replacement: string
 ) {
   const data = getFlowdata(ctx, match.sheetId);
-  const cell = data?.[match.r]?.[match.c];
+  // read without drafting (see peek)
+  const cell = peekCell(data, match.r, match.c) as Cell | null;
   const text = getCellSearchText(cell, "formulas");
   if (text == null || !matcher.test(text)) return false;
   // a spilled value belongs to the formula of its anchor
@@ -570,11 +572,11 @@ function replaceInCell(
     );
     if (replaced.map((run) => run?.v ?? "").join("") === next) {
       applyQueuedResults(ctx);
-      cell.ct.s = replaced;
+      data![match.r][match.c]!.ct!.s = replaced;
       recalculate(ctx, [{ r: match.r, c: match.c, id: match.sheetId }], null);
       return true;
     }
-    cell.ct = { fa: "General", t: "g" };
+    data![match.r][match.c]!.ct = { fa: "General", t: "g" };
   }
   let entry: string | null = next === "" ? null : next;
   if (typeof cell?.v === "number" && !cell.f && isPercentFormat(cell.ct?.fa)) {
@@ -587,7 +589,9 @@ function replaceInCell(
   withSheet(ctx, match.sheetId, () => {
     updateCell(ctx, match.r, match.c, null, entry, undefined, true);
   });
-  return getCellSearchText(data![match.r][match.c], "formulas") !== text;
+  return (
+    getCellSearchText(peekCell(data, match.r, match.c), "formulas") !== text
+  );
 }
 
 /** Excel's Replace only looks in formulas; notes are never replaced. */
@@ -645,9 +649,10 @@ export function replaceAllMatches(
   new Set(matches.map((m) => m.sheetId)).forEach((id) =>
     openSheet(ctx, ctx.luckysheetfile[getSheetIndex(ctx, id)!])
   );
+  const isKept = _.memoize((sheetId: string) => keptCells(ctx, sheetId));
   recalculateOnce(ctx, () =>
     matches.forEach((m) => {
-      if (!isCellEditable(ctx, m)) locked ??= m;
+      if (ctx.allowEdit === false || isKept(m.sheetId)(m.r, m.c)) locked ??= m;
       else if (replaceInCell(ctx, m, matcher, replaceText ?? "")) count += 1;
     })
   );

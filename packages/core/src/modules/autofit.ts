@@ -15,6 +15,7 @@ import _ from "lodash";
 import { Context } from "../context";
 import { Cell, CellMatrix, Sheet } from "../types";
 import { getSheetIndex } from "../utils";
+import { peek, peekCell } from "./dependencyGraph";
 import { isInlineStringCell } from "./inline-string";
 import { getCellTextInfo } from "./text";
 
@@ -260,12 +261,15 @@ export function autoGrowRowAfterEdit(
   } = {}
 ) {
   const sheet = getSheet(ctx, options.sheetId);
-  const cell = sheet?.data?.[r]?.[c];
-  if (!sheet || sheet.config?.customHeight?.[r]) return;
+  if (!sheet) return;
+  // read without drafting: most entries change no height
+  const config = peek(peek(sheet).config);
+  if (peek(config?.customHeight)?.[r]) return;
+  const cell = peekCell(peek(sheet).data, r, c) as Cell | null;
   const wraps =
     cell != null && (`${cell.tb}` === "2" || isInlineStringCell(cell));
   // only rows that hold wrapped text change on their own
-  if (!wraps && sheet.config?.rowlen?.[r] == null) return;
+  if (!wraps && peek(config?.rowlen)?.[r] == null) return;
   if (!wraps) {
     const row = sheet.data?.[r] || [];
     const anyWrap = row.some(
