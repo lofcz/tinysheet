@@ -1077,6 +1077,20 @@ function isTaken(ctx: Context, sheetId: string, span: Span, except?: string) {
   );
 }
 
+/** Whether merged cells are in `span`, which a table cannot hold (Excel). */
+function holdsMerge(ctx: Context, sheetId: string, span: Span) {
+  const merge = sheetById(ctx, sheetId)?.config?.merge ?? {};
+  return Object.values(merge).some(({ r, c, rs, cs }) =>
+    rangesOverlap(
+      {
+        row: [r, r + (rs ?? 1) - 1],
+        column: [c, c + (cs ?? 1) - 1],
+      },
+      span
+    )
+  );
+}
+
 /**
  * Validates a "Format as Table" request without changing anything. Returns
  * the table span (a lone header row gets one data row) or the error.
@@ -1114,21 +1128,7 @@ export function checkTableRange(
   }
   const span: Span = { row, column };
   if (isTaken(ctx, sheetId, span)) return { error: "overlap" };
-  const merge = sheet.config?.merge;
-  if (
-    merge &&
-    Object.values(merge).some((m) =>
-      rangesOverlap(
-        {
-          row: [m.r, m.r + (m.rs ?? 1) - 1],
-          column: [m.c, m.c + (m.cs ?? 1) - 1],
-        },
-        span
-      )
-    )
-  ) {
-    return { error: "merged" };
-  }
+  if (holdsMerge(ctx, sheetId, span)) return { error: "merged" };
   if (options.name) {
     const err = validateDefinedName(ctx, options.name.trim(), null);
     if (err === "duplicate") return { error: "duplicateName" };
@@ -1803,6 +1803,7 @@ export function checkTableResize(
     return "invalidRange";
   }
   if (isTaken(ctx, sheetId, range, table.name)) return "overlap";
+  if (holdsMerge(ctx, sheetId, range)) return "merged";
   if (table.totalRow) {
     // the total row moves to the last row, over empty cells only
     const moves = row[1] !== old.row[1];
@@ -1999,9 +2000,11 @@ export function onTableCellEdited(
   const cell = data[r]?.[c];
   // on a protected sheet a table neither grows nor fills its columns
   const fixed = isSheetProtected(ctx, sheetId);
-  /** Whether `table` can grow to `span` without reaching another table. */
+  /** Whether `table` can grow to `span`: over no other table or merge. */
   const canGrow = (table: SheetTable, span: Span) =>
-    !fixed && !isTaken(ctx, sheetId, span, table.name);
+    !fixed &&
+    !isTaken(ctx, sheetId, span, table.name) &&
+    !holdsMerge(ctx, sheetId, span);
   for (let i = 0; i < tables.length; i += 1) {
     const ref = tables[i];
     const { table } = ref;
