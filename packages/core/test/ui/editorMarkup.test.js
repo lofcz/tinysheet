@@ -117,13 +117,13 @@ describe("formatting a part of the edited text", () => {
     select(spans[0].firstChild, 2, spans[2].firstChild, 1);
     bold(editor);
     expect(editor.textContent).toBe("p&q<i>r&st<u");
-    expect(runs(editor).map(([text]) => text)).toEqual([
-      "p&",
-      "q",
-      "<i>",
-      "r",
-      "&s",
-      "t<u",
+    expect(runs(editor)).toEqual([
+      ["p&", false],
+      ["q", true],
+      ["<i>", true],
+      ["r", true],
+      ["&s", false],
+      ["t<u", false],
     ]);
     expect(window.getSelection().toString()).toBe("q<i>r");
   });

@@ -507,7 +507,8 @@ export function updateInlineStringFormat(
         if (startSpanIndex < endSpanIndex) {
           for (let i = startSpanIndex + 1; i < endSpanIndex; i += 1) {
             const span = spans[i];
-            cont += spanHtml(span.style.cssText, span.textContent ?? "");
+            const cssText = getCssText(span.style.cssText, attr, value);
+            cont += spanHtml(cssText, span.textContent ?? "");
           }
         }
 
