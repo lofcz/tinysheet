@@ -189,6 +189,16 @@ export function decodeCsvBytes(
  * dropped.
  */
 export function parseCsvText(text: string, delimiter: string): string[][] {
+  return parseRecords(text, delimiter).rows;
+}
+
+/**
+ * The records of a text and the number of quotes RFC 4180 does not allow with
+ * this delimiter: inside an unquoted field, or followed by more of the field.
+ */
+function parseRecords(text: string, delimiter: string) {
+  let strayQuotes = 0;
+  let closed = false;
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
@@ -205,6 +215,7 @@ export function parseCsvText(text: string, delimiter: string): string[][] {
           i += 1;
         } else {
           inQuotes = false;
+          closed = true;
         }
       } else {
         field += ch;
@@ -218,6 +229,7 @@ export function parseCsvText(text: string, delimiter: string): string[][] {
       row.push(field);
       field = "";
       fieldStarted = false;
+      closed = false;
       i += delimiter.length - 1;
     } else if (ch === "\r" || ch === "\n") {
       row.push(field);
@@ -225,8 +237,11 @@ export function parseCsvText(text: string, delimiter: string): string[][] {
       row = [];
       field = "";
       fieldStarted = false;
+      closed = false;
       if (ch === "\r" && s[i + 1] === "\n") i += 1;
     } else {
+      if (closed || ch === '"') strayQuotes += 1;
+      closed = false;
       field += ch;
       fieldStarted = true;
     }
@@ -235,24 +250,31 @@ export function parseCsvText(text: string, delimiter: string): string[][] {
     row.push(field);
     rows.push(row);
   }
-  return rows;
+  return { rows, strayQuotes };
 }
 
 const CANDIDATES: CsvDelimiter[] = [",", ";", "\t", "|"];
 
+/** Whether every comma of a field is a decimal comma or ends a word. */
+function commasBelongToText(field: string) {
+  return /^[^\d,]*\d[\d\s.]*,\d+[^\d,]*$/.test(field) || !/,(?!\s)/.test(field);
+}
+
 /**
  * Pick the delimiter that splits the first lines into the most consistent
- * number of fields (quote aware). Ties prefer , then ; then tab then |.
+ * number of fields. One that leaves quotes where RFC 4180 has none loses to
+ * one that does not, and commas lose to a delimiter under which they are
+ * decimal commas or punctuation. Ties prefer , then ; then tab then |.
  */
 export function sniffDelimiter(text: string): CsvDelimiter {
   const sample = text.slice(0, 64 * 1024);
-  let best: CsvDelimiter = ",";
-  let bestScore = 0;
-  CANDIDATES.forEach((d) => {
-    const rows = parseCsvText(sample, d)
+  const found = CANDIDATES.flatMap((delimiter) => {
+    const { rows: all, strayQuotes } = parseRecords(sample, delimiter);
+    // a cut sample ends inside a record
+    if (sample.length < text.length && all.length > 1) all.pop();
+    const rows = all
       .slice(0, 50)
       .filter((r) => !(r.length === 1 && r[0] === ""));
-    if (rows.length === 0) return;
     const counts = new Map<number, number>();
     rows.forEach((r) => counts.set(r.length, (counts.get(r.length) || 0) + 1));
     let mode = 1;
@@ -263,15 +285,36 @@ export function sniffDelimiter(text: string): CsvDelimiter {
         modeCount = n;
       }
     });
-    if (mode < 2) return;
+    if (mode < 2) return [];
     const consistency = modeCount / rows.length;
-    const score = consistency * consistency * Math.min(mode, 50);
-    if (score > bestScore + 1e-9) {
-      best = d;
-      bestScore = score;
-    }
+    return [
+      {
+        delimiter,
+        rows,
+        strayQuotes,
+        consistency,
+        score: consistency * consistency * Math.min(mode, 50),
+      },
+    ];
   });
-  return best;
+  const comma = found.find((x) => x.delimiter === ",");
+  const commaIsText =
+    comma != null &&
+    found.some(
+      (x) =>
+        x !== comma &&
+        x.consistency >= comma.consistency &&
+        x.rows.every((row) => row.every(commasBelongToText))
+    );
+  return (
+    found
+      .filter((x) => !(commaIsText && x === comma))
+      .reduce<(typeof found)[number] | null>((best, x) => {
+        if (!best || x.strayQuotes < best.strayQuotes) return x;
+        if (x.strayQuotes > best.strayQuotes) return best;
+        return x.score > best.score + 1e-9 ? x : best;
+      }, null)?.delimiter ?? ","
+  );
 }
 
 const DATE_RE = /^(\d{1,4})([./-])(\d{1,2})\2(\d{1,4})(.*)$/;
