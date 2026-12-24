@@ -116,3 +116,29 @@ test("an array formula replaces a formula in a cell", () => {
   type(host, "C1", "=A1");
   expect(shown()).toEqual([1, undefined, undefined, 1]);
 });
+
+test("a formula entered over an array clears what that one spilled", () => {
+  const host = makeHost();
+  type(host, "B2", "=SEQUENCE(4,2)");
+  type(host, "B2", "=SEQUENCE(2,3)");
+  const row = (r) => ["B", "C", "D"].map((c) => val(host.ctx, c + r));
+  expect([2, 3, 4].map(row)).toEqual([
+    [1, 2, 3],
+    [4, 5, 6],
+    [undefined, undefined, undefined],
+  ]);
+  expect(cellAt(host.ctx, "B2").spill).toEqual({ rs: 2, cs: 3 });
+  type(host, "B2", "=SEQUENCE(1,3,7)");
+  expect([2, 3].map(row)).toEqual([
+    [7, 8, 9],
+    [undefined, undefined, undefined],
+  ]);
+});
+
+test("a formula that blocks an array it reads sees the array gone", () => {
+  const host = makeHost();
+  type(host, "B2", "=SEQUENCE(3,2)");
+  type(host, "C2", "=COUNTA(B4:E5)");
+  expect(val(host.ctx, "B2")).toBe("#SPILL!");
+  expect(val(host.ctx, "C2")).toBe(0);
+});

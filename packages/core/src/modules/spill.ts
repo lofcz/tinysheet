@@ -48,7 +48,7 @@ import {
   peekSheet,
 } from "./dependencyGraph";
 // eslint-disable-next-line import/no-cycle
-import { insertRowCol } from "./rowcol";
+import { expandRowsAndColumns } from "./sheet";
 import {
   anchorIndexes,
   graphToken,
@@ -489,8 +489,7 @@ export function onSpillStructureChange(
   change?: SpillStructureChange,
   before?: SpillAnchor[] | null
 ) {
-  // growing a sheet for a spill only appends rows / columns at its edge
-  if (id == null || isGrowingSheet(ctx)) return;
+  if (id == null) return;
   forgetDynamicDependencies(ctx, id);
   // Every spilled cell lay in the rectangle of an anchor before the change
   // (the sheet was reconciled), so the images of those rectangles hold every
@@ -544,7 +543,10 @@ export function onSpillStructureChange(
  */
 const MAX_GROWN_CELLS = 2_000_000;
 
-/** Insert rows / columns at the bottom / right edge of a sheet. */
+/**
+ * Adds blank rows / columns at the bottom / right edge of a sheet. Nothing is
+ * inserted: references that reach past the edge stay as they are.
+ */
 function growSheet(
   ctx: Context,
   id: string,
@@ -552,68 +554,33 @@ function growSheet(
   current: number,
   needed: number
 ) {
+  const file = ctx.luckysheetfile[getSheetIndex(ctx, id)!];
   const cap = type === "row" ? SPILL_MAX_ROWS : SPILL_MAX_COLS;
   const chunk = type === "row" ? GROW_ROWS_CHUNK : GROW_COLS_CHUNK;
-  const extra = needed - current;
-  const chunked = Math.min(Math.ceil(extra / chunk) * chunk, cap - current);
-  const counts = _.uniq([chunked, extra]).filter((n) => n >= extra);
-  for (let i = 0; i < counts.length; i += 1) {
-    try {
-      insertRowCol(
-        ctx,
-        {
-          type,
-          index: Math.max(current - 1, 0),
-          count: counts[i],
-          direction: "rightbottom",
-          id,
-        },
-        false
-      );
-      return true;
-    } catch (e) {
-      // over the sheet size limit of insertRowCol: try the exact size
-    }
-  }
-  return false;
-}
-
-/**
- * Puts the value entered into a cell there and takes its old formula away. The
- * editor writes the new formula later: growing would rewrite its references.
- */
-function putEntry(
-  ctx: Context,
-  { r, c, id }: { r: number; c: number; id: string }
-) {
-  const entry = ctx.formulaCache.getGlobalCell(r, c, id);
-  const row = getFlowdata(ctx, id)?.[r];
-  if (!entry || !row) return;
-  const cell: SpillCell = row[c] ?? {};
-  // (a paste has written the new one already)
-  if (cell.f != null && cell.f === entry.f) return;
-  cell.v = entry.v;
-  delete cell.f;
-  row[c] = cell;
+  if (needed > cap) return false;
+  const count = Math.min(
+    Math.ceil((needed - current) / chunk) * chunk,
+    cap - current
+  );
+  const byRows = type === "row";
+  expandRowsAndColumns(file.data!, byRows ? count : 0, byRows ? 0 : count);
+  file.row = file.data!.length;
+  file.column = file.data![0].length;
+  return true;
 }
 
 /**
  * Called when a top-level recalculation ends: grows sheets for spills that
  * ran past their edge (up to Excel's 1,048,576 rows and 16,384 columns, in
- * chunks, through insertRowCol) and evaluates those anchors again. When a
- * sheet cannot grow, the anchor keeps showing #SPILL!. `entered` is the cell
- * whose new value is not in the sheet yet.
+ * chunks) and evaluates those anchors again. When a sheet cannot grow, the
+ * anchor keeps showing #SPILL!.
  */
-export function settleSpillGrowth(
-  ctx: Context,
-  entered?: { r: number; c: number; id: string }
-) {
+export function settleSpillGrowth(ctx: Context) {
   if (isRecalculating(ctx) || isGrowingSheet(ctx)) return;
   const requests = takeSpillGrowthRequests(ctx);
   if (!requests) return;
   // growing starts from the sheets, not from results still to be written
   groupValuesRefresh(ctx);
-  if (entered) putEntry(ctx, entered);
   withoutSpillGrowth(ctx, () => {
     _.forEach(_.groupBy(requests, "id"), (all, id) => {
       const data = getFlowdata(ctx, id);

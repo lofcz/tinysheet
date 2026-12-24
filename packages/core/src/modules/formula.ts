@@ -1179,9 +1179,16 @@ export function execfunction(
   }
 
   if (isrefresh) {
-    // the formula it replaces is not calculated any more
-    const old = peekCell(getSheetDataCached(ctx, id), r, c)?.f;
-    if (old != null && old !== txt) delete getFlowdata(ctx, id)![r][c]!.f;
+    // what its result sets off can calculate the cell again: with this formula
+    if (peekCell(getSheetDataCached(ctx, id), r, c)?.f !== txt) {
+      const row = getFlowdata(ctx, id)?.[r];
+      if (row) {
+        const cell: Cell = { ..._.omit(row[c], ["v", "m"]), f: txt };
+        // entered: a General cell takes the format the formula gives
+        if (cell.ct?.fa === "General") delete cell.ct;
+        row[c] = cell;
+      }
+    }
   }
 
   ctx.calculateSheetId = id;
@@ -1445,7 +1452,7 @@ export function execFunctionGroup(
     });
   }
   // spills that ran past the sheet edge: grow the sheet, spill again
-  settleSpillGrowth(ctx, origin);
+  settleSpillGrowth(ctx);
 }
 
 export function createFormulaRangeSelect(

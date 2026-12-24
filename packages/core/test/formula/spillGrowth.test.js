@@ -79,3 +79,12 @@ test("F9 grows the sheet and reaches what reads an array", () => {
   expect(values(ctx, "D30", "D30")).toEqual([[30]]);
   expect(values(ctx, "F1", "G1")).toEqual([[4, 465]]);
 });
+
+test("references past the edge stay as they are when the sheet grows", () => {
+  const ctx = makeContext();
+  input(ctx, "F1", "=SUM(A1:A20)");
+  input(ctx, "A10", "=SEQUENCE(5)");
+  expect(cell(ctx, "F1")).toMatchObject({ f: "=SUM(A1:A20)", v: 15 });
+  input(ctx, "C11", "=SORT(E1:E15)");
+  expect(cell(ctx, "C11").f).toBe("=SORT(E1:E15)");
+});
