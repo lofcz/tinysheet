@@ -10,11 +10,15 @@ import { delFunctionGroup, insertUpdateFunctionGroup } from "./formula";
 import { recalculate, setFormulaCellInfoList } from "./formulaHelper";
 import { isInlineStringCT } from "./inline-string";
 import { STYLE_KEYS } from "./pasteSpecial";
+import type { SpillCell } from "./formulaFunctions";
+// eslint-disable-next-line import/no-cycle
+import { reconcileSpills, spillAnchorsOf } from "./spill";
 
 type Area = { r: number; c: number; rs: number; cs: number };
 
 function hasContent(cell: Cell | null | undefined) {
-  if (!cell) return false;
+  // a spilled value is its formula's, which cannot spill into merged cells
+  if (!cell || (cell as SpillCell).spillFrom) return false;
   return (
     cell.f != null ||
     cell.img != null ||
@@ -50,6 +54,11 @@ function targetAreas(area: Area, type: string): Area[] {
   }
   return [];
 }
+
+const withoutSpilledValue = (cell: Cell | null | undefined): Cell =>
+  (cell as SpillCell)?.spillFrom
+    ? _.omit(cell, ["v", "m", "spillFrom"])
+    : { ...cell };
 
 const meets = (
   { r, c, rs, cs }: Area,
@@ -134,6 +143,7 @@ export function mergeCells(
     }
   });
 
+  const spills = spillAnchorsOf(ctx, sheetId).length > 0;
   const changed: { r: number; c: number; id: string }[] = [];
   const movedFormulas: { r: number; c: number; id: string }[] = [];
   (undo ? [] : targets).forEach(({ r, c, rs, cs }) => {
@@ -148,7 +158,10 @@ export function mergeCells(
     const kept: Cell = {
       // the note of the first cell stays when another value moves there
       ...(d[r][c]?.ps && { ps: d[r][c]!.ps }),
-      ..._.omit(_.cloneDeep(d[from?.r ?? r][from?.c ?? c]), "sourceBorder"),
+      ..._.omit(
+        _.cloneDeep(withoutSpilledValue(d[from?.r ?? r][from?.c ?? c])),
+        "sourceBorder"
+      ),
       ...ownBorder(d[r][c]),
     };
     if (kept.hl) kept.hl = { ...kept.hl, r, c };
@@ -181,13 +194,24 @@ export function mergeCells(
 
   sheet.config = cfg;
   if (sheet.id === ctx.currentSheetId) ctx.config = cfg;
-  if (changed.length === 0 || !ctx.formulaCache) return;
-  const shown = ctx.currentSheetId;
-  ctx.currentSheetId = sheetId;
-  try {
-    setFormulaCellInfoList(ctx, movedFormulas, d);
-    recalculate(ctx, changed, null);
-  } finally {
-    ctx.currentSheetId = shown;
+  if (!ctx.formulaCache) return;
+  if (changed.length > 0) {
+    const shown = ctx.currentSheetId;
+    ctx.currentSheetId = sheetId;
+    try {
+      setFormulaCellInfoList(ctx, movedFormulas, d);
+      recalculate(ctx, changed, null);
+    } finally {
+      ctx.currentSheetId = shown;
+    }
+  }
+  if (spills) {
+    // they are blocked by merged cells and spill again without them
+    reconcileSpills(ctx, sheetId, {
+      changed: [...areas, ...selected].map(({ r, c, rs, cs }) => ({
+        row: [r, r + rs - 1],
+        column: [c, c + cs - 1],
+      })),
+    });
   }
 }

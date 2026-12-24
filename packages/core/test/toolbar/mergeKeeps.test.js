@@ -1,4 +1,4 @@
-import { makeContext, input } from "../formula/helpers";
+import { makeContext, input, value } from "../formula/helpers";
 import { handleMerge } from "../../src/modules/toolbar";
 import { createTable } from "../../src/modules/tables";
 import { createDataTable } from "../../src/modules/whatIf";
@@ -58,4 +58,16 @@ test("values of a data table are not merged", () => {
   handleMerge(ctx, "merge-all");
   expect(ctx.config.merge ?? {}).toEqual({});
   expect(ctx.warnDialog).toBeTruthy();
+});
+
+// Excel: "Spill into merged cell"
+test("a spill is blocked by merged cells and comes back without them", () => {
+  const ctx = makeContext();
+  input(ctx, "A1", "=SEQUENCE(3)");
+  const values = () => ["A1", "A2", "A3"].map((a1) => value(ctx, a1));
+  select(ctx, [1, 1], [0, 1]);
+  handleMerge(ctx, "merge-all");
+  expect(values()).toEqual(["#SPILL!", undefined, undefined]);
+  handleMerge(ctx, "merge-cancel");
+  expect(values()).toEqual([1, 2, 3]);
 });
