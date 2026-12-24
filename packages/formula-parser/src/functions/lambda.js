@@ -39,15 +39,22 @@ export const LAMBDA_BRAND = Symbol.for("tinysheet.formula-parser.lambda");
  * @param {Function} invoke (argsArray) => result.
  * @param {Function} [invokeAny] The same, but the result may be a reference
  *   of the evaluator, to be passed on unread.
+ * @param {Number} [required] How many parameters are not optional ([b]).
  * @returns {Function}
  */
-export function createLambda(params, invoke, invokeAny = invoke) {
+export function createLambda(
+  params,
+  invoke,
+  invokeAny = invoke,
+  required = params.length
+) {
   const fn = function lambda(...args) {
     return invoke(args);
   };
 
   Object.defineProperty(fn, LAMBDA_BRAND, { value: true });
   Object.defineProperty(fn, "params", { value: params.slice() });
+  Object.defineProperty(fn, "required", { value: required });
   Object.defineProperty(fn, "any", {
     value: (...args) => invokeAny(args),
   });
@@ -82,7 +89,10 @@ export function callLambdaSafe(fn, args) {
 
 function requireLambda(fn, arity) {
   // a function passed by its name (REDUCE(,A1:A9,SUM)) checks the count itself
-  if (!isLambda(fn) || (!fn.functionName && fn.params.length !== arity)) {
+  if (
+    !isLambda(fn) ||
+    (!fn.functionName && (fn.required > arity || fn.params.length < arity))
+  ) {
     throw Error(ERROR_VALUE);
   }
 
@@ -125,7 +135,8 @@ function requireArray(value) {
   return to2D(value);
 }
 
-function positiveInteger(value) {
+// A size of MAKEARRAY; 1 when it is left out.
+function positiveInteger(value = 1) {
   const number = Math.trunc(toNumber(throwIfError(value)));
 
   if (!(number >= 1)) {

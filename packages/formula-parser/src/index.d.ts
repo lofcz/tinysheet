@@ -82,7 +82,9 @@ export type LambdaValue = ((...args: unknown[]) => unknown) & {
 export function isLambda(value: unknown): value is LambdaValue;
 
 /** A reference descriptor made by `createReference`. */
-export type ReferenceValue = Readonly<ReferenceInfo>;
+export type ReferenceValue = Readonly<
+  ReferenceInfo & { areas?: ReferenceInfo[] }
+>;
 
 /**
  * Make a reference a host function (`callFunction` listener, `setFunction`)
@@ -98,6 +100,7 @@ export function createReference(info: {
   startColumn: number;
   endRow?: number;
   endColumn?: number;
+  areas?: ReferenceInfo[];
 }): ReferenceValue;
 
 export function isReference(value: unknown): value is ReferenceValue;
@@ -137,7 +140,13 @@ export function isAllowedImageSource(src: unknown): boolean;
  * makes the evaluator call the function once per element and return an
  * array of the results. Without it a custom function whose name is not an
  * Excel function receives arrays unchanged; one overriding an Excel
- * function (e.g. TEXT) follows that function's traits.
+ * function (e.g. TEXT) follows that function's traits. A function that
+ * returns references and is called per element gives an array of references
+ * (`SUBTOTAL(9,OFFSET(A1,{0;1},0))`).
+ *
+ * In an array argument null is a blank cell and `undefined` a missing value,
+ * as MAP(A1:A9,LAMBDA(x,IF(x>1,x,))) gives; `undefined` as an argument is one
+ * written empty.
  */
 export type CustomFunction = ((
   params: unknown[],
@@ -161,6 +170,11 @@ export type CustomFunction = ((
    * a descriptor with `endSheetName`. Without it the call is #VALUE!.
    */
   takesSheetSpan?: boolean;
+  /**
+   * A union (`(A1:A2,C1)`) in one of `referenceParams` is passed as the
+   * descriptor of its first area with `areas`, the list of all of them.
+   */
+  takesUnions?: boolean;
 };
 
 /**

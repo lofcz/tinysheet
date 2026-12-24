@@ -75,14 +75,14 @@ function define(nameList, spec) {
 
 // Aggregates and multi-array statistics: every argument takes arrays.
 define(
-  `SUM AVERAGE AVERAGEA COUNT COUNTA COUNTBLANK MAX MAXA MIN MINA PRODUCT
+  `SUM AVERAGE AVERAGEA COUNT COUNTA MAX MAXA MIN MINA PRODUCT
    SUMSQ MEDIAN MODE MODE.SNGL MODE.MULT MODESNGL MODEMULT STDEV STDEV.S
    STDEV.P STDEVS STDEVP STDEVA STDEVPA VAR VAR.S VAR.P VARS VARP VARA VARPA
    AVEDEV DEVSQ GEOMEAN HARMEAN KURT SKEW SKEW.P SKEWP GCD LCM IMSUM
    IMPRODUCT AND OR XOR CONCAT MULTINOMIAL SUMPRODUCT SUMX2MY2 SUMX2PY2
    SUMXMY2 CORREL COVAR COVARIANCE.P COVARIANCE.S COVARIANCEP COVARIANCES
-   PEARSON RSQ SLOPE INTERCEPT STEYX MMULT MDETERM MINVERSE MUNIT TRANSPOSE
-   FREQUENCY LINEST LOGEST TREND GROWTH PERCENTOF SUBTOTAL AGGREGATE
+   PEARSON RSQ SLOPE INTERCEPT STEYX MMULT MDETERM MINVERSE TRANSPOSE
+   FREQUENCY LINEST LOGEST TREND GROWTH PERCENTOF
    GROUPBY PIVOTBY FORECAST.ETS FORECAST.ETS.CONFINT FORECAST.ETS.SEASONALITY
    FORECAST.ETS.STAT`,
   ALL
@@ -90,11 +90,17 @@ define(
 
 // Lookup, dynamic-array and self-lifting functions.
 define(
-  `XLOOKUP XMATCH MATCH VLOOKUP HLOOKUP LOOKUP INDEX FILTER SORT SORTBY
-   UNIQUE SEQUENCE RANDARRAY TAKE DROP EXPAND TOCOL TOROW WRAPROWS WRAPCOLS
-   CHOOSEROWS CHOOSECOLS HSTACK VSTACK TRIMRANGE ARRAYTOTEXT TEXTJOIN`,
+  `LOOKUP INDEX FILTER CHOOSEROWS CHOOSECOLS HSTACK VSTACK TRIMRANGE
+   ARRAYTOTEXT TEXTJOIN`,
   ALL
 );
+define("SEQUENCE RANDARRAY MUNIT", LIFT_ALL);
+define("TAKE DROP TOCOL TOROW WRAPROWS WRAPCOLS UNIQUE", list(0));
+define("EXPAND", list(0, 3));
+define("SORT", list(0, 1, 2));
+define("SORTBY", (index) => index === 0 || index % 2 === 1);
+define("MATCH XMATCH VLOOKUP HLOOKUP", list(0, 1));
+define("XLOOKUP", list(0, 1, 2, 3));
 
 // Higher-order, lazy and reference functions.
 define(
@@ -121,14 +127,15 @@ define(
 );
 define("RANK RANK.EQ RANK.AVG RANKEQ RANKAVG FVSCHEDULE", list(1));
 define("PROB CHISQ.TEST CHITEST F.TEST FTEST T.TEST TTEST XIRR", list(0, 1));
-define("COUNTIF", list(0));
+define("COUNTIF COUNTBLANK", list(0));
 define("TEXTBEFORE TEXTAFTER", list(1));
 define("TEXTSPLIT", list(1, 2, 5));
 define("FORECAST FORECAST.LINEAR XNPV", list(1, 2));
 define("SUMIF AVERAGEIF", list(0, 2));
 define("SUMIFS AVERAGEIFS MAXIFS MINIFS", SUMIFS_LIKE);
 define("COUNTIFS", COUNTIFS_LIKE);
-define("NPV", from(1));
+define("NPV SUBTOTAL", from(1));
+define("AGGREGATE", from(2));
 define("SERIESSUM", list(3));
 define("NETWORKDAYS WORKDAY", list(2));
 define("NETWORKDAYS.INTL NETWORKDAYSINTL WORKDAY.INTL WORKDAYINTL", list(3));
@@ -169,6 +176,8 @@ const TAKES_ERROR = {
   MINIFS: SUMIFS_CRITERIA,
   // if_not_found, which may not be needed
   XLOOKUP: list(3),
+  // match_type is read after the other two
+  MATCH: list(2),
   // an element or the accumulator may be an error, a wrong LAMBDA is #VALUE!
   MAP: ALL_INDEXES,
   REDUCE: ALL_INDEXES,
@@ -259,6 +268,20 @@ export function referenceOnly(key, index, params) {
   return !!REFERENCE_ONLY[name] && REFERENCE_ONLY[name](index);
 }
 
+/** Lookups take an array of the values to find, and give an array. */
+export function looksUpArrays(key) {
+  return /^(?:X?MATCH|[XVH]LOOKUP)$/.test(key);
+}
+
+/** Functions whose array gets a 0 for a blank value (not a blank cell). */
+export function holdsNoBlank(key, index) {
+  return (
+    /^[HV]STACK$/.test(key) ||
+    (index === 0 &&
+      /^(?:TAKE|DROP|TOCOL|TOROW|CHOOSECOLS|CHOOSEROWS|FILTER)$/.test(key))
+  );
+}
+
 function canonical(key) {
   return ARRAY_PARAMS[key] === void 0 && LEGACY_FUNCTION_NAMES[key]
     ? LEGACY_FUNCTION_NAMES[key]
@@ -320,6 +343,7 @@ const DYNAMIC_ARRAY_FUNCTIONS = new Set(
 export function givesElement(key) {
   return (
     DYNAMIC_ARRAY_FUNCTIONS.has(key) ||
+    key === "INDEX" ||
     (builtinArrayParams(key) !== ALL && key !== "TEXTSPLIT")
   );
 }
@@ -329,7 +353,8 @@ const SPREAD_UNION = new Set(
     `SUM AVERAGE AVERAGEA COUNT COUNTA COUNTBLANK MAX MAXA MIN MINA PRODUCT
      SUMSQ MEDIAN MODE MODE.SNGL MODE.MULT STDEV STDEV.S STDEV.P STDEVP
      STDEVA STDEVPA VAR VAR.S VAR.P VARP VARA VARPA AVEDEV DEVSQ GEOMEAN
-     HARMEAN KURT SKEW SKEW.P AND OR XOR GCD LCM CONCAT SUBTOTAL`
+     HARMEAN KURT SKEW SKEW.P AND OR XOR GCD LCM CONCAT SUBTOTAL VSTACK
+     HSTACK`
   )
 );
 
@@ -367,6 +392,7 @@ const NEEDS_ARRAY = {
   XLOOKUP: list(1, 2),
   XMATCH: list(1),
   TEXTSPLIT: list(0),
+  AGGREGATE: from(2),
 };
 
 /**
@@ -399,6 +425,87 @@ const FLATTEN_UNION = new Set(
      PERCENTRANK.INC PERCENTRANK.EXC TRIMMEAN FREQUENCY AGGREGATE`
   )
 );
+
+/** TOCOL and TOROW read a union, or a 3-D reference, area by area. */
+export function stacksAreas(key) {
+  return key === "TOCOL" || key === "TOROW";
+}
+
+const UNION_ERRORS = Object.create(null);
+
+names("CHOOSECOLS CHOOSEROWS FILTER LINEST LOGEST TREND GROWTH MATCH").forEach(
+  (name) => {
+    UNION_ERRORS[name] = "REF";
+  }
+);
+UNION_ERRORS.XLOOKUP = "N/A";
+UNION_ERRORS.XMATCH = "N/A";
+
+/** The error of a multi-area reference, where it is not #VALUE!. */
+export function unionError(key, index) {
+  const code = UNION_ERRORS[key];
+
+  return !code || (key === "MATCH" && index !== 2) ? null : toErrorValue(code);
+}
+
+// SUM reads the first cell of each reference in an array of them,
+// SUMPRODUCT and COUNT text, functions of two arrays a missing element.
+const FIRST_CELLS = new Set(
+  names(
+    `SUM AVERAGE AVERAGEA COUNTA MAX MAXA MIN MINA PRODUCT SUMSQ STDEV STDEV.S
+     STDEV.P STDEVP STDEVA STDEVPA VAR VAR.S VAR.P VARP VARA VARPA`
+  )
+);
+const PAIRS = new Set(
+  names(
+    `SUMX2MY2 SUMX2PY2 SUMXMY2 CORREL COVAR COVARIANCE.P COVARIANCE.S PEARSON
+     RSQ SLOPE INTERCEPT STEYX FORECAST FORECAST.LINEAR`
+  )
+);
+const MOVES_ELEMENTS = new Set(
+  names("SORT SORTBY UNIQUE EXPAND WRAPROWS WRAPCOLS TRANSPOSE INDEX")
+);
+const EACH_REFERENCE = new Set(names("N T ROW COLUMN"));
+
+/**
+ * What becomes of an array of references (OFFSET(A1,{0;1},0)) as an argument:
+ * "each" calls the function for every reference, "first" reads the first cell
+ * of each, "row" takes its row number, "cells" hands them to a LAMBDA, "move" passes them on; "text" and
+ * "missing" are what the elements count as. Otherwise they are #VALUE!.
+ *
+ * @param {String} key Upper-case function name.
+ * @param {Number} index
+ * @returns {String|null}
+ */
+export function referenceArrayPolicy(key, index) {
+  const name = canonical(key);
+
+  if (
+    EACH_REFERENCE.has(name) ||
+    refusesRange(name, index) ||
+    referenceOnly(name, index, [0]) ||
+    (name === "MATCH" && index === 2)
+  ) {
+    return "each";
+  }
+  if (readsCells(name, index)) {
+    return "cells";
+  }
+  if (name === "SORTBY" && index > 0) {
+    return "row";
+  }
+  if (FIRST_CELLS.has(name)) {
+    return "first";
+  }
+  if (MOVES_ELEMENTS.has(name) && index === 0) {
+    return "move";
+  }
+  if (PAIRS.has(name)) {
+    return "missing";
+  }
+
+  return name === "SUMPRODUCT" || name === "COUNT" ? "text" : null;
+}
 
 /**
  * @param {String} key Upper-case function name.
@@ -446,7 +553,6 @@ const SPAN_FLATTEN = {
   "RANK.EQ": 1,
   "RANK.AVG": 1,
 };
-const SPAN_STACK = { TOCOL: 0, TOROW: 0 };
 
 /**
  * How a 3-D reference (`Jan:Mar!A1:B2`) reaches a parameter: "spread" as one
@@ -455,7 +561,7 @@ const SPAN_STACK = { TOCOL: 0, TOROW: 0 };
  *
  * @param {String} key Upper-case function name.
  * @param {Number} index
- * @returns {"spread"|"flatten"|"stack"|null}
+ * @returns {"spread"|"flatten"|null}
  */
 export function spanPolicy(key, index) {
   const name = canonical(key);
@@ -463,11 +569,8 @@ export function spanPolicy(key, index) {
   if (SPAN_SPREAD.has(name) || index >= SPAN_SPREAD_FROM[name]) {
     return "spread";
   }
-  if (SPAN_FLATTEN[name] === index) {
-    return "flatten";
-  }
 
-  return SPAN_STACK[name] === index ? "stack" : null;
+  return SPAN_FLATTEN[name] === index ? "flatten" : null;
 }
 
 const WRAP_ALL = new Set(
@@ -490,7 +593,7 @@ names(
    QUARTILE.EXC PERCENTRANK PERCENTRANK.INC PERCENTRANK.EXC TRIMMEAN Z.TEST
    ZTEST RANK RANK.EQ RANK.AVG PROB CHISQ.TEST CHITEST F.TEST FTEST T.TEST
    TTEST IRR MIRR AVEDEV DEVSQ GEOMEAN HARMEAN KURT SKEW SKEW.P AND OR XOR
-   SUMPRODUCT LINEST LOGEST TREND GROWTH`
+   LINEST LOGEST TREND GROWTH`
 ).forEach((name) => {
   const spec = ARRAY_PARAMS[name];
 
@@ -501,6 +604,10 @@ WRAPS.BYROW = list(0);
 WRAPS.BYCOL = list(0);
 WRAPS.REDUCE = list(1);
 WRAPS.SCAN = list(1);
+WRAPS.TOCOL = list(0);
+WRAPS.TOROW = list(0);
+WRAPS.VSTACK = ALL_INDEXES;
+WRAPS.HSTACK = ALL_INDEXES;
 WRAPS.FREQUENCY = list(1);
 WRAPS.MATCH = list(1);
 WRAPS.XMATCH = list(1);

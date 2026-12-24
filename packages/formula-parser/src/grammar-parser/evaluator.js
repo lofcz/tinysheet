@@ -73,7 +73,8 @@ import {
   isReference,
   rememberCells,
 } from "../helper/reference";
-import { deriveShared, FOLD_RESULTS } from "../helper/shared-range";
+import { deriveShared, FOLD_RESULTS, shareRange } from "../helper/shared-range";
+import LruCache from "./lru-cache";
 import {
   MISSING,
   MAX_COLUMN_INDEX,
@@ -84,15 +85,20 @@ import {
 import {
   builtinArrayParams,
   givesElement,
+  holdsNoBlank,
+  looksUpArrays,
   maximumArguments,
   missingArgument,
   normalizeArrayParams,
+  referenceArrayPolicy,
   readsCells,
   referenceOnly,
   refusesRange,
   sizedByRange,
   takesError,
   spanPolicy,
+  stacksAreas,
+  unionError,
   unionPolicy,
   wrapsReference,
 } from "./function-traits";
@@ -103,6 +109,8 @@ import {
 // formula that ends in it is 0.
 const OMITTED = Symbol("omitted");
 const NOT_FOUND = Symbol("notFound");
+// For an array of references these are about the array, not about each one.
+const TAKES_ARRAY = new Set(["ROWS", "COLUMNS", "ISREF"]);
 const FALLBACK = Symbol("fallback");
 const MAX_LAMBDA_DEPTH = 256;
 // Safety nets for formulas whose cost is exponential in their length: a
@@ -110,6 +118,7 @@ const MAX_LAMBDA_DEPTH = 256;
 const MAX_LAMBDA_CALLS = 2 ** 24;
 const MAX_AREAS = 8192;
 const NA = toErrorValue("N/A");
+const VALUE_ERROR = toErrorValue("VALUE");
 
 const BUILTIN_FUNCTIONS = new Set(
   SUPPORTED_FORMULAS.map((n) => n.toUpperCase())
@@ -147,6 +156,9 @@ const REFERENCE_CALLS = new Set([
   "OFFSET",
   "INDIRECT",
   "SINGLE",
+  "TAKE",
+  "DROP",
+  "XLOOKUP",
 ]);
 
 /**
@@ -169,6 +181,29 @@ class Reference {
     this.span = span;
     this.hasValue = false;
     this.value = void 0;
+  }
+}
+
+/**
+ * An array whose elements are references, as OFFSET(A1,{0;1},0) and
+ * INDIRECT({"A1";"B2"}) give (and errors, where one could not be made).
+ *
+ * Functions that take a reference are called for each element
+ * (SUBTOTAL(9,OFFSET(A1,{0;1},0,1,3)), N(INDIRECT(...))), SUM and the like
+ * read the first cell of each, SORT, INDEX and TRANSPOSE pass the references
+ * on (see `referenceArrayPolicy`). To everything else an element is #VALUE!.
+ */
+class ReferenceArray {
+  constructor(rows) {
+    this.rows = rows;
+  }
+
+  map(fn) {
+    return this.rows.map((row) =>
+      row.map((element) =>
+        element instanceof Reference ? fn(element) : element
+      )
+    );
   }
 }
 
@@ -421,7 +456,11 @@ export default class Evaluator {
       }
       const value = this.evaluateAny(node, null, false);
 
-      const result = value === OMITTED ? 0 : this.deref(value);
+      // XLOOKUP gives a blank cell as 0
+      const result =
+        value === OMITTED
+          ? 0
+          : (this.deref(value) ?? (node.key === "XLOOKUP" ? 0 : null));
 
       return normalizeResult(
         node.type === "call" && givesElement(node.key)
@@ -635,18 +674,23 @@ export default class Evaluator {
 
         return new Reference([boundingRect(areas)]);
       }
-      default: {
-        const value = this.evaluateAny(node, scope, true);
-
-        if (value instanceof Error) {
-          throw value;
-        }
-        const ref =
-          value instanceof Reference ? value : this.hostReference(value, true);
-
-        return ref && !ref.span ? ref : fail("VALUE");
-      }
+      default:
+        return this.asReference(this.evaluateAny(node, scope, true));
     }
+  }
+
+  /** The value where a reference is needed. */
+  asReference(value) {
+    if (value instanceof Error) {
+      throw value;
+    }
+    if (value instanceof ReferenceArray) {
+      fail("VALUE");
+    }
+    const ref =
+      value instanceof Reference ? value : this.hostReference(value, true);
+
+    return ref && !ref.span ? ref : fail("VALUE");
   }
 
   /**
@@ -701,7 +745,7 @@ export default class Evaluator {
           const bound = lookup(scope, node.key);
 
           if (bound !== NOT_FOUND) {
-            return bound instanceof Reference || bound === OMITTED;
+            return isAnyReference(bound) || bound === OMITTED;
           }
         }
 
@@ -721,7 +765,7 @@ export default class Evaluator {
         const bound = scope ? lookup(scope, node.key) : NOT_FOUND;
 
         return (
-          bound === NOT_FOUND || bound === OMITTED || bound instanceof Reference
+          bound === NOT_FOUND || bound === OMITTED || isAnyReference(bound)
         );
       }
       case "call": {
@@ -746,6 +790,9 @@ export default class Evaluator {
    * through.
    */
   deref(value) {
+    if (value instanceof ReferenceArray) {
+      return value.map(() => VALUE_ERROR);
+    }
     if (!(value instanceof Reference)) {
       return value === OMITTED ? null : value;
     }
@@ -772,7 +819,7 @@ export default class Evaluator {
   readNode(node) {
     switch (node.type) {
       case "cell": {
-        const value = this.yy.cellValue(node.image);
+        const value = blankAsNull(this.yy.cellValue(node.image));
 
         return isErrorString(value) ? toErrorValue(value) : value;
       }
@@ -824,14 +871,16 @@ export default class Evaluator {
         BUILTIN_FUNCTIONS.has(node.key) ||
         this.hasCustomFunction(node.name)
       ) {
-        return etaLambda(node.key, (args) =>
-          this.derefResult(
-            this.callNamed(
-              { ...node, type: "call", args: args.map(() => MISSING) },
-              new Map(args.map((arg, i) => [i, arg === void 0 ? OMITTED : arg]))
-            )
-          )
-        );
+        const call = (args) =>
+          this.callNamed(
+            { ...node, type: "call", args: args.map(() => MISSING) },
+            new Map(args.map((arg, i) => [i, arg === void 0 ? OMITTED : arg]))
+          );
+        const fn = etaLambda(node.key, (args) => this.derefResult(call(args)));
+
+        REFERENCE_CALL.set(fn, call);
+
+        return fn;
       }
       throw ex;
     }
@@ -969,36 +1018,64 @@ export default class Evaluator {
     }
     const custom = this.hasCustomFunction(node.name);
     const byReference = this.referenceParams(node);
-    const params = [];
-    const refs = [];
-    let hasRefs = false;
-    let range = null;
+    const values = [];
 
     for (let i = 0; i < args.length; i++) {
       const arg = args[i];
-      const tolerant = this.takesError(node, params.length);
+      const tolerant = this.takesError(node, i);
 
       let value;
 
       if (preset && preset.has(i)) {
         value = preset.get(i);
       } else {
-        // Reference parameters of a host function are evaluated in reference
-        // mode, so OFFSET/INDIRECT there are references too.
-        const refMode = !!(byReference && byReference(params.length));
+        // Reference parameters are evaluated in reference mode, so
+        // OFFSET/INDIRECT there are references too.
+        const refMode = byReference
+          ? !!byReference(i)
+          : !custom && referenceOnly(key, i, values);
 
         value = tolerant
           ? this.evaluateAnySafe(arg, scope, refMode)
           : this.evaluateAny(arg, scope, refMode);
       }
-      if (!custom && value !== OMITTED) {
-        value = this.checkReferenceUse(node, i, scope, value, params);
-        if (i === 0) {
-          range = value;
-        } else if (i === 2 && sizedByRange(key)) {
-          value = sizedAs(value, range);
-        }
+      if (!tolerant && value instanceof Error) {
+        throw value;
       }
+      if (!custom && value !== OMITTED) {
+        // what is refused here loses to an error in any other argument
+        value = this.checkReferenceUse(node, i, scope, value, values);
+      }
+      values.push(value);
+    }
+
+    return values.some((value) => value instanceof ReferenceArray)
+      ? this.callWithReferenceArrays(node, values, custom, byReference)
+      : this.callValues(node, values, custom, byReference);
+  }
+
+  callValues(node, values, custom, byReference) {
+    const { key } = node;
+
+    if (
+      !custom &&
+      stacksAreas(key) &&
+      values[0] instanceof Reference &&
+      (values[0].span || values[0].areas.length > 1)
+    ) {
+      return this.stackAreas(node, values);
+    }
+    const params = [];
+    const refs = [];
+    let hasRefs = false;
+
+    for (let i = 0; i < values.length; i++) {
+      const value =
+        i === 2 && !custom && sizedByRange(key)
+          ? sizedAs(values[i], values[0])
+          : values[i];
+      const tolerant = this.takesError(node, params.length);
+
       if (value === OMITTED) {
         const missing = custom ? void 0 : missingArgument(key, params.length);
 
@@ -1014,10 +1091,12 @@ export default class Evaluator {
         } else {
           this.pushReference(params, refs, value, key, tolerant, byReference);
         }
+      } else if (value instanceof Error && !tolerant) {
+        throw value;
+      } else if (value === null && !custom && holdsNoBlank(key, i)) {
+        params.push(0);
+        refs.push(null);
       } else {
-        if (!tolerant && value instanceof Error) {
-          throw value;
-        }
         // COUNTA counts every element of an array, blank ones too
         params.push(
           key === "COUNTA" && Array.isArray(value)
@@ -1029,6 +1108,220 @@ export default class Evaluator {
     }
 
     return this.finishCall(node, params, hasRefs ? refs : []);
+  }
+
+  /**
+   * A call with arrays of references among its arguments: see
+   * `ReferenceArray`.
+   */
+  callWithReferenceArrays(node, values, custom, byReference) {
+    const { key } = node;
+    const lifted = [];
+    const args = values.map((value, i) => {
+      if (!(value instanceof ReferenceArray)) {
+        return value;
+      }
+      const policy =
+        byReference && byReference(i) && !TAKES_ARRAY.has(key)
+          ? "each"
+          : !custom && referenceArrayPolicy(key, i);
+
+      switch (policy) {
+        case "each":
+          lifted.push(i);
+
+          return value;
+        case "first":
+          return value.map((ref) => {
+            const element = this.firstCellOf(ref);
+
+            // MAXA(INDIRECT(...)) ignores logicals, MAXA(A1:A2) does not
+            return typeof element === "boolean" ? null : element;
+          });
+        case "row":
+          return value.map(firstRow);
+        case "cells":
+          return rememberCells(
+            value.map((ref) => this.firstCellOf(ref)),
+            {
+              element: (r, c) => value.rows[r][c],
+              row: (r) => new ReferenceArray([value.rows[r]]),
+              column: (c) => new ReferenceArray(value.rows.map((r) => [r[c]])),
+            }
+          );
+        case "text":
+          return value.map(() => "");
+        case "missing":
+          return value.map(() => void 0);
+        case "move":
+          return value;
+        default:
+          return this.deref(value);
+      }
+    });
+
+    if (
+      args.some(
+        (arg, i) => arg instanceof ReferenceArray && !lifted.includes(i)
+      )
+    ) {
+      return this.moveReferences(node, args);
+    }
+    if (lifted.length === 0) {
+      return this.callValues(node, args, custom, byReference);
+    }
+    const accepts = this.arrayParams(node);
+
+    args.forEach((arg, i) => {
+      if (Array.isArray(arg) && accepts && !accepts(i)) {
+        lifted.push(i);
+      }
+    });
+    let isReferences = false;
+    const result = broadcast(
+      lifted.map((i) =>
+        args[i] instanceof ReferenceArray ? args[i].rows : args[i]
+      ),
+      safeScalar((...items) => {
+        const call = args.slice();
+
+        for (let k = 0; k < items.length; k++) {
+          if (items[k] instanceof Error && !this.takesError(node, lifted[k])) {
+            return items[k];
+          }
+          call[lifted[k]] = items[k];
+        }
+        const value = this.callValues(node, call, custom, byReference);
+
+        if (value instanceof Reference) {
+          isReferences = true;
+
+          return value;
+        }
+
+        return elementResult(this.deref(value));
+      })
+    );
+
+    return isReferences ? new ReferenceArray(result) : result;
+  }
+
+  // SORT, INDEX, TRANSPOSE and the like on an array of references. SORT and
+  // UNIQUE tell references apart by their first row, as Excel does.
+  moveReferences(node, args) {
+    const [source, ...rest] = args;
+
+    if (!(source instanceof ReferenceArray)) {
+      fail("VALUE");
+    }
+    const { rows } = source;
+    const call = (name, params) =>
+      this.yy.callFunction(
+        name,
+        params.map((param) => {
+          const value = param === OMITTED ? void 0 : this.derefStrict(param);
+
+          return value;
+        }),
+        []
+      );
+
+    switch (node.key) {
+      case "SORT": {
+        const [index, order, byColumn] = rest;
+        const columns = byColumn !== void 0 && byColumn !== OMITTED;
+        const keys = to2D(
+          index === void 0 || index === OMITTED ? 1 : this.derefStrict(index)
+        ).flat();
+        const orders = to2D(
+          order === void 0 || order === OMITTED ? 1 : this.derefStrict(order)
+        ).flat();
+        const transposed = columns && toBoolean(this.derefStrict(byColumn));
+        const params = [rows];
+
+        keys.forEach((item, k) => {
+          const line = Math.trunc(toNumber(item)) - 1;
+          const vector = transposed
+            ? rows[line] && [rows[line]]
+            : rows[0].length > line && line >= 0
+              ? rows.map((row) => [row[line]])
+              : null;
+
+          if (!vector) {
+            fail("VALUE");
+          }
+          params.push(
+            new ReferenceArray(vector).map(firstRow),
+            orders[k] ?? orders[0]
+          );
+        });
+
+        return asReferences(call("SORTBY", params));
+      }
+      case "UNIQUE": {
+        const byName = new Map();
+        const names = source.map(firstRow);
+
+        names.forEach((row, i) =>
+          row.forEach((name, j) => byName.set(name, rows[i][j]))
+        );
+
+        return new ReferenceArray(
+          to2D(call("UNIQUE", [names, ...rest])).map((row) =>
+            row.map((name) => byName.get(name))
+          )
+        );
+      }
+      default:
+        return asReferences(call(node.key, [rows, ...rest]));
+    }
+  }
+
+  derefStrict(value) {
+    const result = this.deref(value);
+
+    if (result instanceof Error) {
+      throw result;
+    }
+
+    return result;
+  }
+
+  firstCellOf(ref) {
+    if (ref.span || ref.areas.length !== 1) {
+      return VALUE_ERROR;
+    }
+
+    return blankAsNull(this.readRect(firstCell(ref.areas[0])));
+  }
+
+  // TOCOL and TOROW take the areas of a union, or the sheets of a 3-D
+  // reference, one after another.
+  stackAreas(node, [first, ...rest]) {
+    const areas = first.span ? this.spanAreas(first.span) : first.areas;
+    const parts = [];
+    let empty = null;
+
+    areas.forEach((area) => {
+      try {
+        parts.push(
+          to2D(this.callValues(node, [new Reference([area]), ...rest], false))
+        );
+      } catch (ex) {
+        // nothing left of this area when blanks or errors are ignored
+        if (errorCode(ex) !== "#CALC!") {
+          throw ex;
+        }
+        empty = ex;
+      }
+    });
+    if (parts.length === 0) {
+      throw empty;
+    }
+
+    return node.key === "TOCOL"
+      ? parts.flat()
+      : [parts.flatMap(([row]) => row)];
   }
 
   /**
@@ -1062,12 +1355,13 @@ export default class Evaluator {
    */
   checkReferenceUse(node, argIndex, scope, value, params) {
     const { key, args } = node;
-    const index = params.length;
+    const index = argIndex;
 
+    if (value instanceof ReferenceArray) {
+      return value;
+    }
     if (value instanceof Reference) {
-      return !value.span && refusesRange(key, index) && !isSingleCell(value)
-        ? toErrorValue("VALUE")
-        : value;
+      return value.span ? value : this.checkReference(key, index, value);
     }
     if (value instanceof Error || !referenceOnly(key, index, params)) {
       return value;
@@ -1077,12 +1371,56 @@ export default class Evaluator {
     // A host may answer a name with the values of its range.
     if (
       arg.type === "name" &&
+      typeof value !== "boolean" &&
       (!scope || lookup(scope, arg.key) === NOT_FOUND)
     ) {
       return value;
     }
 
-    return this.hostReference(value, true) || toErrorValue("VALUE");
+    // an array is refused element by element
+    return Array.isArray(value)
+      ? new ReferenceArray(
+          map2D(value, (element) =>
+            element instanceof Error ? element : VALUE_ERROR
+          )
+        )
+      : this.hostReference(value, true) || VALUE_ERROR;
+  }
+
+  checkReference(key, index, ref) {
+    if (ref.areas.length > 1) {
+      const error = unionError(key, index);
+
+      if (error) {
+        return error;
+      }
+    }
+    if (isSingleCell(ref)) {
+      // MATCH does not read its last argument like others
+      return key === "MATCH" && index === 2 && !this.holdsNumber(ref)
+        ? toErrorValue("REF")
+        : ref;
+    }
+    if (refusesRange(key, index)) {
+      return VALUE_ERROR;
+    }
+    if (key === "MATCH" && index === 2) {
+      return toErrorValue("REF");
+    }
+
+    // N(A1:A3) and T(A1:A3) read the first cell
+    return (key === "N" || key === "T") && ref.areas.length === 1
+      ? new Reference([firstCell(ref.areas[0])])
+      : ref;
+  }
+
+  holdsNumber(ref) {
+    const value = this.derefSafe(ref);
+
+    return !(
+      value instanceof Error ||
+      (typeof value === "string" && toNumberSafe(value) === null)
+    );
   }
 
   /**
@@ -1092,6 +1430,19 @@ export default class Evaluator {
   pushReference(params, refs, ref, key, tolerant, byReference) {
     const areas = ref.areas;
 
+    if (
+      areas.length > 1 &&
+      byReference &&
+      byReference(params.length) &&
+      this.customFunction(key)?.takesUnions
+    ) {
+      const infos = areas.map(referenceInfo);
+
+      params.push(createReference({ ...infos[0], areas: infos }));
+      refs.push(infos[0]);
+
+      return;
+    }
     if (areas.length > 1) {
       const policy = unionPolicy(key);
 
@@ -1218,9 +1569,7 @@ export default class Evaluator {
 
         return;
       }
-      const rows = values.flatMap(to2D);
-
-      params.push(policy === "stack" ? padRows(rows) : [rows.flat()]);
+      params.push([values.flatMap(to2D).flat()]);
       refs.push(null);
     } catch (ex) {
       if (!tolerant) {
@@ -1257,12 +1606,25 @@ export default class Evaluator {
         }
       }
       if (positions.length > 0) {
+        // MATCH takes an array of lookup values itself, but not together
+        // with one of match types
+        if (Array.isArray(params[0]) && looksUpArrays(node.key)) {
+          positions.unshift(0);
+        }
+
         return this.callLifted(node, params, refs, positions);
       }
     }
 
     const result = this.yy.callFunction(node.name, params, refs);
 
+    if (
+      !Array.isArray(result) &&
+      !this.hasCustomFunction(node.name) &&
+      givesArray(node.key, params)
+    ) {
+      return [[result]];
+    }
     if (result === void 0) {
       return OMITTED;
     }
@@ -1317,6 +1679,7 @@ export default class Evaluator {
     });
     checkArraySize(rows, cols);
     const result = new Array(rows);
+    let hasReferences = false;
 
     for (let i = 0; i < rows; i++) {
       const line = new Array(cols);
@@ -1348,13 +1711,15 @@ export default class Evaluator {
         }
         if (element === null) {
           try {
-            element = elementResult(
-              this.yy.callFunction(
-                node.name,
-                args,
-                elementRefs(refs, positions, grids, i, j)
-              )
+            const value = this.yy.callFunction(
+              node.name,
+              args,
+              elementRefs(refs, positions, grids, i, j)
             );
+
+            element = this.hostReference(value, false);
+            hasReferences = hasReferences || element !== null;
+            element = element ?? elementResult(value);
           } catch (ex) {
             element = toErrorValue(ex);
           }
@@ -1364,10 +1729,10 @@ export default class Evaluator {
       result[i] = line;
     }
 
-    return result;
+    return hasReferences ? new ReferenceArray(result) : result;
   }
 
-  makeLambda(params, body, closure) {
+  makeLambda(params, body, closure, required) {
     const call = (args, refMode) => {
       if (args.length > params.length) {
         fail("VALUE");
@@ -1403,7 +1768,8 @@ export default class Evaluator {
         const value = call(args, false);
 
         return value === OMITTED ? void 0 : value;
-      }
+      },
+      required
     );
 
     REFERENCE_CALL.set(fn, call);
@@ -1439,6 +1805,32 @@ export default class Evaluator {
     return node === MISSING ? 0 : this.evaluateSafe(node, scope);
   }
 
+  /**
+   * What IF, CHOOSE and the like decide on. For an array of one element that
+   * element, and true: the result is an array, but only the branch it picks
+   * is evaluated, so that a LAMBDA can end its recursion with it.
+   */
+  evaluateCondition(node, scope) {
+    const value = this.evaluateStrict(node, scope);
+
+    if (Array.isArray(value) && value.length === 1 && value[0].length === 1) {
+      const element = value[0][0];
+
+      if (element instanceof Error) {
+        throw element;
+      }
+
+      return [element, true];
+    }
+
+    return [value, false];
+  }
+
+  // The branch such a condition picks, as an array.
+  branchArray(node, scope) {
+    return map2D(this.branchValue(node, scope), pickElement);
+  }
+
   // Branch of IFS or SWITCH, which give an empty one as 0.
   evaluateFilledBranch(node, scope, refMode) {
     const value = this.evaluateAny(node, scope, refMode);
@@ -1462,7 +1854,9 @@ export default class Evaluator {
       );
     }
     if (r1 === r2 && c1 === c2) {
-      const value = this.yy.cellValue(cellLabel(sheetName, r1, c1));
+      const value = blankAsNull(
+        this.yy.cellValue(cellLabel(sheetName, r1, c1))
+      );
 
       return isErrorString(value) ? toErrorValue(value) : value;
     }
@@ -1475,6 +1869,9 @@ export default class Evaluator {
   evaluateImplicit(node, scope) {
     const ref = this.evaluateAny(node.value, scope, true);
 
+    if (ref instanceof ReferenceArray) {
+      return ref.rows[0][0];
+    }
     if (!(ref instanceof Reference)) {
       const value = firstElement(ref);
 
@@ -1583,16 +1980,6 @@ function boundingRect(areas) {
   return rect;
 }
 
-function padRows(rows) {
-  const width = columnCount(rows);
-
-  return rows.map((row) =>
-    row.length < width
-      ? row.concat(new Array(width - row.length).fill(null))
-      : row
-  );
-}
-
 function isSingleCell({ areas }) {
   return (
     areas.length === 1 &&
@@ -1648,6 +2035,20 @@ function integerArg(value, fallback) {
 }
 
 /**
+ * Whether the single value a function gives is an array of one: INDEX for a
+ * row or column of an array (INDEX({1;2},1)), lookups of an array of one.
+ */
+function givesArray(key, params) {
+  const [array, row, column] = params;
+
+  if (key === "INDEX" && Array.isArray(array)) {
+    return params.length < 3 ? to2D(array).length > 1 || !row : !row || !column;
+  }
+
+  return looksUpArrays(key) && Array.isArray(array);
+}
+
+/**
  * INDEX(reference, row, [column], [area]) as a reference.
  */
 function indexReference(ref, rowArg, columnArg, areaArg, columnOmitted) {
@@ -1690,12 +2091,95 @@ function indexReference(ref, rowArg, columnArg, areaArg, columnOmitted) {
   ]);
 }
 
+function toNumberSafe(value) {
+  try {
+    return toNumber(value);
+  } catch (ex) {
+    return null;
+  }
+}
+
+function firstRow({ areas }) {
+  return areas[0].r1;
+}
+
+function firstCell({ sheetName, r1, c1 }) {
+  return { sheetName, r1, c1, r2: r1, c2: c1 };
+}
+
+// The references a function passed on.
+function asReferences(value) {
+  return new ReferenceArray(to2D(value));
+}
+
+function isAnyReference(value) {
+  return value instanceof Reference || value instanceof ReferenceArray;
+}
+
+/**
+ * `make(...values)`, a reference; for arrays among the values an array of the
+ * references for each element.
+ */
+function liftReference(values, make) {
+  return values.some(Array.isArray)
+    ? new ReferenceArray(broadcast(values, safeScalar(makeForElement(make))))
+    : make(...values);
+}
+
+function makeForElement(make) {
+  return (...values) => {
+    const error = values.find((value) => value instanceof Error);
+
+    return error ?? make(...values);
+  };
+}
+
+/**
+ * INDEX of an array of references: the reference, or with one index the row
+ * of the array, whose references SUM and the like do not read whole.
+ */
+function indexReferences({ rows }, rowArg, columnArg, columnOmitted) {
+  let row = integerArg(rowArg, 0);
+  let column = integerArg(columnArg, 0);
+
+  if (row < 0 || column < 0) {
+    fail("VALUE");
+  }
+  if (columnOmitted && rows.length === 1) {
+    column = row;
+    row = 0;
+  }
+  if (row > rows.length || column > rows[0].length) {
+    fail("REF");
+  }
+  const picked = row ? [rows[row - 1]] : rows;
+
+  if (row && column && !columnOmitted) {
+    const element = picked[0][column - 1];
+
+    if (element instanceof Error) {
+      throw element;
+    }
+
+    return element;
+  }
+
+  return new ReferenceArray(
+    column ? picked.map((line) => [line[column - 1]]) : picked
+  );
+}
+
+// The elements IF, CHOOSE and the like pick into an array: a blank cell is 0.
+function pickElement(value) {
+  return value ?? 0;
+}
+
 const pickBoolean = safeScalar((condition, whenTrue, whenFalse) => {
   if (condition instanceof Error) {
     return condition;
   }
 
-  return toBoolean(condition) ? whenTrue : whenFalse;
+  return pickElement(toBoolean(condition) ? whenTrue : whenFalse);
 });
 
 function isNA(value) {
@@ -1741,10 +2225,15 @@ function makeIfError(test) {
       }
       const alternative = this.branchValue(args[1], scope);
 
-      return broadcast([value, alternative], (v, alt) => (test(v) ? alt : v));
+      return broadcast([value, alternative], (v, alt) =>
+        test(v) ? pickElement(alt) : v
+      );
     }
     if (test(value)) {
-      return this.evaluateAny(args[1], scope, false);
+      const alternative = this.evaluateAny(args[1], scope, false);
+
+      // the values of a range, not a reference
+      return alternative === OMITTED ? OMITTED : this.deref(alternative);
     }
 
     return value;
@@ -1777,6 +2266,9 @@ function referenceForm(compute) {
     }
     const value = this.evaluateAny(args[0], scope, true);
 
+    if (value instanceof ReferenceArray && !TAKES_ARRAY.has(node.key)) {
+      return value.map(safeScalar((ref) => firstElement(compute(ref))));
+    }
     if (value instanceof Reference) {
       return compute(value);
     }
@@ -1809,6 +2301,159 @@ function numbersBetween(start, end, vertical) {
   }
 
   return vertical ? out.map((n) => [n]) : [out];
+}
+
+function offsetRect(rect, rowsArg, colsArg, heightArg, widthArg) {
+  const rows = integerArg(rowsArg, 0);
+  const cols = integerArg(colsArg, 0);
+  const height = sizeArg(heightArg, rect.r2 - rect.r1 + 1);
+  const width = sizeArg(widthArg, rect.c2 - rect.c1 + 1);
+
+  if (height === 0 || width === 0) {
+    fail("REF");
+  }
+  const top = rect.r1 + rows;
+  const left = rect.c1 + cols;
+  const area = {
+    sheetName: rect.sheetName,
+    r1: height > 0 ? top : top + height + 1,
+    r2: height > 0 ? top + height - 1 : top,
+    c1: width > 0 ? left : left + width + 1,
+    c2: width > 0 ? left + width - 1 : left,
+  };
+
+  if (
+    area.r1 < 0 ||
+    area.c1 < 0 ||
+    area.r2 > MAX_ROW_INDEX ||
+    area.c2 > MAX_COLUMN_INDEX
+  ) {
+    fail("REF");
+  }
+
+  return area;
+}
+
+// Height or width of OFFSET: only an argument left out has a default.
+function sizeArg(value, fallback) {
+  return value === void 0 ? fallback : Math.trunc(toNumber(value));
+}
+
+// First and last index of the part of `size` rows or columns that TAKE
+// keeps; a count left out keeps all.
+function takeCount(value, size) {
+  const count = value === void 0 ? size : Math.trunc(toNumber(value));
+
+  if (count === 0) {
+    fail("CALC");
+  }
+
+  return count > 0
+    ? [0, Math.min(count, size) - 1]
+    : [Math.max(size + count, 0), size - 1];
+}
+
+function dropCount(value, size) {
+  const count = value === void 0 ? 0 : Math.trunc(toNumber(value));
+
+  if (Math.abs(count) >= size) {
+    fail("CALC");
+  }
+
+  return count >= 0 ? [count, size - 1] : [0, size + count - 1];
+}
+
+function sliceForm(slice) {
+  return function form(args, scope, node) {
+    if (
+      args.length < 2 ||
+      args.length > 3 ||
+      args[0] === MISSING ||
+      !this.isReferenceCapable(args[0], scope)
+    ) {
+      return FALLBACK;
+    }
+    const source = this.evaluateAny(args[0], scope, true);
+
+    if (
+      !(source instanceof Reference) ||
+      source.span ||
+      source.areas.length !== 1
+    ) {
+      return this.callEager(node, scope, new Map([[0, source]]));
+    }
+    const counts = args.slice(1).map((arg) => {
+      const value = this.evaluateAny(arg, scope, false);
+
+      return value === OMITTED ? void 0 : blankAsNull(this.derefStrict(value));
+    });
+    const { sheetName, r1, c1, r2, c2 } = source.areas[0];
+
+    return liftReference(
+      counts.length === 1 ? [counts[0], void 0] : counts,
+      (rows, cols) => {
+        const [top, bottom] = slice(rows, r2 - r1 + 1);
+        const [left, right] = slice(cols, c2 - c1 + 1);
+
+        return new Reference([
+          {
+            sheetName,
+            r1: r1 + top,
+            c1: c1 + left,
+            r2: r1 + bottom,
+            c2: c1 + right,
+          },
+        ]);
+      }
+    );
+  };
+}
+
+const positionArrays = new LruCache(32);
+
+/**
+ * The array `0, 1, 2, ...` XLOOKUP searches in place of the range `rect`, or
+ * null when the function has to say what is wrong with its arguments.
+ */
+function positionsIn(rect, array, values) {
+  const matrix = to2D(values);
+  const height = matrix.length;
+  const width = columnCount(matrix);
+  const rows = rect.r2 - rect.r1 + 1;
+  const cols = rect.c2 - rect.c1 + 1;
+  const vertical = height > 1 || (width === 1 && rows === 1);
+
+  if (
+    (height > 1 && width > 1) ||
+    (!Array.isArray(values) && !(array instanceof Reference))
+  ) {
+    return null;
+  }
+  // The host may read less of a whole column than its rows.
+  const area = array instanceof Reference ? array.areas[0] : null;
+  const length = vertical ? height : width;
+  const expected = area
+    ? vertical
+      ? area.r2 - area.r1 + 1
+      : area.c2 - area.c1 + 1
+    : length;
+
+  if (expected !== (vertical ? rows : cols)) {
+    return null;
+  }
+  const key = `${vertical}${length}`;
+  let positions = positionArrays.get(key);
+
+  if (!positions) {
+    const numbers = Array.from({ length }, (_, i) => i);
+
+    positions = shareRange(
+      vertical ? numbers.map((number) => [number]) : [numbers]
+    );
+    positionArrays.set(key, positions);
+  }
+
+  return { array: positions, vertical };
 }
 
 const SPECIAL_FORMS = Object.assign(Object.create(null), {
@@ -1845,6 +2490,7 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
       return fail("VALUE");
     }
     const params = [];
+    let required = 0;
 
     for (let i = 0; i < count - 1; i++) {
       const key = bindingName(args[i], true);
@@ -1853,9 +2499,10 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
         fail("VALUE");
       }
       params.push(key);
+      required = args[i].type === "legacyArray" ? required : i + 1;
     }
 
-    return this.makeLambda(params, args[count - 1], scope);
+    return this.makeLambda(params, args[count - 1], scope, required);
   },
 
   ISOMITTED(args, scope) {
@@ -1870,8 +2517,8 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
     if (args.length < 2 || args.length > 3) {
       return FALLBACK;
     }
-    const condition =
-      args[0] === MISSING ? false : this.evaluateStrict(args[0], scope);
+    const [condition, single] =
+      args[0] === MISSING ? [false] : this.evaluateCondition(args[0], scope);
 
     if (Array.isArray(condition)) {
       const whenTrue = this.branchValue(args[1], scope);
@@ -1883,10 +2530,12 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
     const branch = toBoolean(condition) ? args[1] : args[2];
 
     if (branch === void 0) {
-      return false;
+      return single ? [[false]] : false;
     }
 
-    return this.evaluateAny(branch, scope, refMode);
+    return single
+      ? this.branchArray(branch, scope)
+      : this.evaluateAny(branch, scope, refMode);
   },
 
   IFS(args, scope, node, refMode) {
@@ -1896,7 +2545,7 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
       return FALLBACK;
     }
     for (let i = 0; i < count; i += 2) {
-      const condition = this.evaluateStrict(args[i], scope);
+      const [condition, single] = this.evaluateCondition(args[i], scope);
 
       if (Array.isArray(condition)) {
         const values = [condition, this.branchValue(args[i + 1], scope)];
@@ -1913,7 +2562,7 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
                 return items[k];
               }
               if (toBoolean(items[k])) {
-                return items[k + 1];
+                return pickElement(items[k + 1]);
               }
             }
 
@@ -1922,7 +2571,9 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
         );
       }
       if (toBoolean(condition)) {
-        return this.evaluateFilledBranch(args[i + 1], scope, refMode);
+        return single
+          ? this.branchArray(args[i + 1], scope)
+          : this.evaluateFilledBranch(args[i + 1], scope, refMode);
       }
     }
 
@@ -1937,7 +2588,7 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
     if (args.length < 2) {
       return FALLBACK;
     }
-    const index = this.evaluateStrict(args[0], scope);
+    const [index, single] = this.evaluateCondition(args[0], scope);
 
     if (Array.isArray(index)) {
       const values = args.slice(1).map((arg) => this.branchValue(arg, scope));
@@ -1949,16 +2600,16 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
             return i;
           }
 
-          return items[chooseIndex(i, items.length) - 1];
+          return pickElement(items[chooseIndex(i, items.length) - 1]);
         })
       );
     }
 
-    return this.evaluateAny(
-      args[chooseIndex(index, args.length - 1)],
-      scope,
-      refMode
-    );
+    const branch = args[chooseIndex(index, args.length - 1)];
+
+    return single
+      ? this.branchArray(branch, scope)
+      : this.evaluateAny(branch, scope, refMode);
   },
 
   SWITCH(args, scope, node, refMode) {
@@ -1970,7 +2621,11 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
     const rest = count - 1;
     const pairs = Math.floor(rest / 2);
     const hasDefault = rest % 2 === 1;
-    const value = this.evaluateStrict(args[0], scope);
+    const [value, single] = this.evaluateCondition(args[0], scope);
+    const branch = (node) =>
+      single
+        ? this.branchArray(node, scope)
+        : this.evaluateFilledBranch(node, scope, refMode);
 
     if (Array.isArray(value)) {
       const values = args.slice(1).map((arg) => this.branchValue(arg, scope));
@@ -1986,11 +2641,13 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
               return items[2 * p];
             }
             if (compare(v, items[2 * p]) === 0) {
-              return items[2 * p + 1];
+              return pickElement(items[2 * p + 1]);
             }
           }
 
-          return hasDefault ? items[items.length - 1] : toErrorValue("N/A");
+          return hasDefault
+            ? pickElement(items[items.length - 1])
+            : toErrorValue("N/A");
         })
       );
     }
@@ -2000,11 +2657,11 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
       );
 
       if (compare(value, candidate) === 0) {
-        return this.evaluateFilledBranch(args[2 + 2 * p], scope, refMode);
+        return branch(args[2 + 2 * p]);
       }
     }
     if (hasDefault) {
-      return this.evaluateFilledBranch(args[count - 1], scope, refMode);
+      return branch(args[count - 1]);
     }
 
     return fail("N/A");
@@ -2040,7 +2697,23 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
     if (first === OMITTED || first?.span) {
       fail("VALUE");
     }
-    if (!(first instanceof Reference) || numbers.some(Array.isArray)) {
+    if (first instanceof ReferenceArray && !numbers.some(Array.isArray)) {
+      return indexReferences(first, numbers[0], numbers[1], count < 3);
+    }
+    if (first instanceof Reference && first.areas.length > 1) {
+      if (numbers.some(Array.isArray)) {
+        return broadcast(
+          numbers,
+          safeScalar((...items) =>
+            elementResult(
+              this.deref(
+                indexReference(first, items[0], items[1], items[2], count < 3)
+              )
+            )
+          )
+        );
+      }
+    } else if (!(first instanceof Reference) || numbers.some(Array.isArray)) {
       return this.callEager(node, scope, preset);
     }
 
@@ -2063,39 +2736,18 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
     ) {
       return FALLBACK;
     }
-    const rect = singleArea(this.evaluateRef(args[0], scope));
-    const number = (k, fallback) =>
-      k < count && args[k] !== MISSING
-        ? integerArg(this.evaluateStrict(args[k], scope), fallback)
-        : fallback;
-    const rows = number(1, 0);
-    const cols = number(2, 0);
-    const height = number(3, rect.r2 - rect.r1 + 1);
-    const width = number(4, rect.c2 - rect.c1 + 1);
+    const base = this.evaluateAny(args[0], scope, true);
+    const numbers = args
+      .slice(1)
+      .map((arg) =>
+        arg === MISSING ? void 0 : blankAsNull(this.evaluateStrict(arg, scope))
+      );
 
-    if (height === 0 || width === 0) {
-      fail("REF");
-    }
-    const top = rect.r1 + rows;
-    const left = rect.c1 + cols;
-    const area = {
-      sheetName: rect.sheetName,
-      r1: height > 0 ? top : top + height + 1,
-      r2: height > 0 ? top + height - 1 : top,
-      c1: width > 0 ? left : left + width + 1,
-      c2: width > 0 ? left + width - 1 : left,
-    };
-
-    if (
-      area.r1 < 0 ||
-      area.c1 < 0 ||
-      area.r2 > MAX_ROW_INDEX ||
-      area.c2 > MAX_COLUMN_INDEX
-    ) {
-      fail("REF");
-    }
-
-    return new Reference([area]);
+    return liftReference(
+      [base instanceof ReferenceArray ? base.rows : base, ...numbers],
+      (ref, ...shift) =>
+        new Reference([offsetRect(singleArea(this.asReference(ref)), ...shift)])
+    );
   },
 
   /**
@@ -2106,31 +2758,92 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
     if (!refMode || args.length < 1 || args.length > 2 || args[0] === MISSING) {
       return FALLBACK;
     }
-    const text = firstElement(this.evaluateStrict(args[0], scope));
+    const isA1 =
+      args.length === 1 || args[1] === MISSING
+        ? true
+        : this.evaluateStrict(args[1], scope);
 
+    return liftReference(
+      [this.evaluateStrict(args[0], scope), isA1],
+      (text, a1) => {
+        // R1C1 text is resolved by the host only.
+        if (!toBoolean(a1) || typeof text !== "string") {
+          fail("REF");
+        }
+        let target;
+
+        try {
+          target = this.owner.parseToAst(text.trim());
+        } catch (ex) {
+          target = null;
+        }
+        if (!target || !isReferenceNode(target)) {
+          fail("REF");
+        }
+
+        return new Reference([target.rect]);
+      }
+    );
+  },
+
+  // Rows and columns taken from a range are a range.
+  TAKE: sliceForm(takeCount),
+
+  DROP: sliceForm(dropCount),
+
+  /**
+   * XLOOKUP into a range gives the cells found: XLOOKUP(...):XLOOKUP(...),
+   * ROW(XLOOKUP(...)). The function itself looks up the position; arrays of
+   * lookup values are left to it whole.
+   */
+  XLOOKUP(args, scope, node) {
     if (
-      args.length === 2 &&
-      args[1] !== MISSING &&
-      !toBoolean(firstElement(this.evaluateStrict(args[1], scope)))
+      args.length < 3 ||
+      args[2] === MISSING ||
+      !this.isReferenceCapable(args[2], scope)
     ) {
-      // R1C1 text is resolved by the host only.
-      fail("REF");
+      return FALLBACK;
     }
-    if (typeof text !== "string") {
-      fail("REF");
-    }
-    let target;
+    const target = this.evaluateAnySafe(args[2], scope, true);
+    const wanted = this.evaluateAnySafe(args[0], scope, false);
+    const array = this.evaluateAnySafe(args[1], scope, false);
+    const preset = new Map([
+      [0, wanted],
+      [1, array],
+      [2, target],
+    ]);
+    const positions =
+      Array.isArray(this.derefSafe(wanted)) ||
+      wanted instanceof ReferenceArray ||
+      array === OMITTED ||
+      !(target instanceof Reference) ||
+      target.span ||
+      target.areas.length !== 1
+        ? null
+        : positionsIn(target.areas[0], array, this.derefSafe(array));
 
-    try {
-      target = this.owner.parseToAst(text.trim());
-    } catch (ex) {
-      target = null;
+    if (!positions) {
+      return this.callEager(node, scope, preset);
     }
-    if (!target || !isReferenceNode(target)) {
-      fail("REF");
+    preset.set(2, positions.array);
+    if (args.length > 3 && args[3] !== MISSING) {
+      preset.set(3, NOT_FOUND);
     }
+    const found = this.callEager(node, scope, preset);
 
-    return new Reference([target.rect]);
+    if (found === NOT_FOUND) {
+      const value = this.evaluateAny(args[3], scope, true);
+
+      return value === OMITTED ? fail("N/A") : value;
+    }
+    const index = firstElement(found);
+    const { sheetName, r1, c1, r2, c2 } = target.areas[0];
+
+    return new Reference([
+      positions.vertical
+        ? { sheetName, r1: r1 + index, c1, r2: r1 + index, c2 }
+        : { sheetName, r1, c1: c1 + index, r2, c2: c1 + index },
+    ]);
   },
 
   ROW: referenceForm((ref) => {
@@ -2235,7 +2948,13 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
       return fail("VALUE");
     }
 
-    return this.evaluateRef(args[0], scope).areas.length;
+    const value = this.evaluateAny(args[0], scope, true);
+
+    if (value instanceof ReferenceArray) {
+      return value.map((ref) => ref.areas.length);
+    }
+
+    return this.asReference(value).areas.length;
   },
 });
 

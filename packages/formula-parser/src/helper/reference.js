@@ -16,8 +16,10 @@ const REFERENCE_BRAND = Symbol.for("tinysheet.formula-parser.reference");
 
 /**
  * @param {{sheetName?: string|null, endSheetName?: string, startRow: number,
- *   startColumn: number, endRow?: number, endColumn?: number}} info With
- *   `endSheetName` a 3-D reference, over the sheets between the two.
+ *   startColumn: number, endRow?: number, endColumn?: number,
+ *   areas?: Object[]}} info With
+ *   `endSheetName` a 3-D reference, over the sheets between the two; with
+ *   `areas` a union, described by its first area.
  * @returns {Object} A frozen, branded reference descriptor.
  */
 export function createReference(info) {
@@ -33,6 +35,7 @@ export function createReference(info) {
     endRow: info.endRow == null ? startRow : Math.trunc(info.endRow),
     endColumn:
       info.endColumn == null ? startColumn : Math.trunc(info.endColumn),
+    ...(info.areas ? { areas: info.areas } : null),
   });
 }
 
