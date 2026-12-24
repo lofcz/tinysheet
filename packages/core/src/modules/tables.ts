@@ -14,6 +14,7 @@
  * When a table is created, resized or removed the workbook is recalculated.
  */
 import _ from "lodash";
+import { current, isDraft, original } from "immer";
 import { checkProtection, isSheetProtected } from "./protection";
 import { holdReadOnlyCells } from "./writeGuard";
 import type { Context } from "../context";
@@ -248,6 +249,16 @@ function isTableTextColor(color: any) {
 
 export type TableRef = { sheetId: string; table: SheetTable };
 
+/**
+ * A table as the index keeps it past the update: the working copy of a draft
+ * that was only read holds drafts of its own, which end with the update.
+ */
+function lastingTable(table: SheetTable): SheetTable {
+  if (!isDraft(table)) return table;
+  const base = original(table)!;
+  return current(table) === base ? base : peek(table);
+}
+
 const tableIndexes = new WeakMap<object, Map<string, TableRef>>();
 
 /** Every table of the workbook by upper-cased name. */
@@ -261,7 +272,7 @@ export function tableIndexOf(ctx: Context): Map<string, TableRef> {
     const f = peek(files[i]);
     const list = peek(f?.tables) ?? [];
     for (let j = 0; j < list.length; j += 1) {
-      const t = peek(list[j]);
+      const t = list[j] && lastingTable(list[j]);
       if (t?.name && f.id) {
         map.set(t.name.toUpperCase(), { sheetId: f.id, table: t });
       }
