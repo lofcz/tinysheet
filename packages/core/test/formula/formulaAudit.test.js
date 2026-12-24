@@ -29,6 +29,8 @@ import {
   getCalcSettings,
   setCalcSettings,
   isCalculationPending,
+  deleteRowCol,
+  insertRowCol,
 } from "../../src";
 
 function select(ctx, r, c, r2 = r, c2 = c) {
@@ -253,5 +255,53 @@ describe("evaluate formula", () => {
       ])
     ).toBe('{1,"a";TRUE,0}');
     expect(valueToLiteral("#N/A")).toBe("#N/A");
+  });
+});
+
+describe("after the sheet changed", () => {
+  const insert = (ctx, index) =>
+    insertRowCol(ctx, {
+      type: "row",
+      index,
+      count: 2,
+      direction: "lefttop",
+      id: "s1",
+    });
+  test("watches follow their cells", () => {
+    const ctx = workbook();
+    select(ctx, 2, 0, 3, 0);
+    addWatchesForSelection(ctx);
+    insert(ctx, 1);
+    expect(getWatchRows(ctx).map((w) => [w.cell, w.value])).toEqual([
+      ["$A$5", "3"],
+      ["$A$6", "6"],
+    ]);
+    deleteRowCol(ctx, { type: "row", start: 4, end: 4, id: "s1" });
+    expect(getWatchRows(ctx).map((w) => w.cell)).toEqual(["$A$5"]);
+  });
+  test("tracer arrows are gone when cells move or a formula changes", () => {
+    const ctx = workbook();
+    select(ctx, 4, 0);
+    tracePrecedents(ctx);
+    expect(getTraceArrows(ctx)).toHaveLength(2);
+    edit(ctx, 4, 0, "=A1");
+    expect(getTraceArrows(ctx)).toEqual([]);
+    expect(tracePrecedents(ctx)).toBe("added");
+    expect(getTraceArrows(ctx).map(describeArrow)).toEqual([
+      "precedent:s1!0-0,0-0->s1!4,0",
+    ]);
+    insert(ctx, 0);
+    expect(getTraceArrows(ctx)).toEqual([]);
+  });
+  test("a formula hidden on a protected sheet is not shown", () => {
+    const ctx = workbook();
+    ctx.luckysheetfile[0].data[3][0].hi = 1;
+    ctx.config = { ...ctx.config, authority: { sheet: 1 } };
+    ctx.luckysheetfile[0].config = ctx.config;
+    select(ctx, 3, 0);
+    addWatchesForSelection(ctx);
+    expect(getWatchRows(ctx)[0]).toMatchObject({ value: "6", formula: "" });
+    expect(createFormulaEvaluation(ctx, "s1", 3, 0)).toBeNull();
+    expect(createFormulaEvaluation(ctx, "s1", 4, 0)).not.toBeNull();
   });
 });

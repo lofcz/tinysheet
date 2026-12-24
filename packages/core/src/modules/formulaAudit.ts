@@ -20,7 +20,12 @@ import { getSheetIndex } from "../utils";
 import { buildFormulaCellInfo, getDirectDependents } from "./formulaHelper";
 import { resolveCellTextColor } from "../theme";
 import { getFontSet } from "./text";
-import { indexToColumn } from "./refAdjust";
+import {
+  indexToColumn,
+  locateRangeForChange,
+  registerReferenceAdjuster,
+} from "./refAdjust";
+import { isCellContentHidden } from "./protection";
 import { nameOfRange, sheetNameById } from "./names";
 import { quoteSheetName } from "./formulaFunctions";
 import {
@@ -205,6 +210,8 @@ export type TraceArrow = {
   to: { sheetId: string; r: number; c: number };
   /** the source holds an error value (drawn red) */
   error?: boolean;
+  /** the formula at `to` when the arrow was drawn */
+  f?: string;
 };
 
 export type TraceArrowsState = {
@@ -222,8 +229,16 @@ function arrowKey(a: TraceArrow) {
   return `${a.kind}|${a.from.sheetId}|${a.from.row}|${a.from.column}|${a.to.sheetId}|${a.to.r}|${a.to.c}`;
 }
 
+/** Whether a formula with an arrow changed: Excel removes the arrows then. */
+function isOutdated(ctx: Context) {
+  return !!ctx.traceArrows?.arrows.some(
+    ({ to, f }) =>
+      f !== undefined && formulaOf(cellAt(ctx, to.sheetId, to.r, to.c)) !== f
+  );
+}
+
 function traceState(ctx: Context): TraceArrowsState {
-  if (!ctx.traceArrows) {
+  if (!ctx.traceArrows || isOutdated(ctx)) {
     ctx.traceArrows = {
       arrows: [],
       expanded: { precedent: [], dependent: [] },
@@ -240,7 +255,9 @@ function addArrows(ctx: Context, arrows: TraceArrow[]) {
     const k = arrowKey(a);
     if (!keys.has(k)) {
       keys.add(k);
-      state.arrows.push(a);
+      const { sheetId, r, c } = a.to;
+      const f = formulaOf(cellAt(ctx, sheetId, r, c)) ?? undefined;
+      state.arrows.push({ ...a, f });
       added += 1;
     }
   });
@@ -387,6 +404,7 @@ export function removeTraceArrows(ctx: Context, kind?: TraceArrowKind) {
 
 /** Arrows touching the given sheet (what the overlay draws). */
 export function getTraceArrows(ctx: Context, sheetId = ctx.currentSheetId) {
+  if (isOutdated(ctx)) return [];
   return (ctx.traceArrows?.arrows ?? []).filter(
     (a) => a.from.sheetId === sheetId || a.to.sheetId === sheetId
   );
@@ -437,11 +455,12 @@ export function addWatchesForSelection(ctx: Context) {
   const sheetId = ctx.currentSheetId;
   const watches = [...(ctx.watchWindow?.watches ?? [])];
   const have = new Set(watches.map((w) => cellKey(w.sheetId, w.r, w.c)));
+  const isFull = () => watches.length >= MAX_WATCHES;
   (ctx.luckysheet_select_save ?? []).forEach((s) => {
-    for (let r = s.row[0]; r <= s.row[1]; r += 1) {
-      for (let c = s.column[0]; c <= s.column[1]; c += 1) {
+    for (let r = s.row[0]; r <= s.row[1] && !isFull(); r += 1) {
+      for (let c = s.column[0]; c <= s.column[1] && !isFull(); c += 1) {
         const k = cellKey(sheetId, r, c);
-        if (!have.has(k) && watches.length < MAX_WATCHES) {
+        if (!have.has(k)) {
           have.add(k);
           watches.push({ sheetId, r, c });
         }
@@ -465,7 +484,7 @@ export function deleteWatches(ctx: Context, keys: string[]) {
 function displayValue(cell: Cell | null) {
   if (!cell) return "";
   const m = cell.m ?? cell.v;
-  if (m == null) return "";
+  if (m == null) return (cell.ct?.s ?? []).map((s: any) => s?.v ?? "").join("");
   if (typeof m === "boolean") return m ? "TRUE" : "FALSE";
   return String(m);
 }
@@ -489,11 +508,38 @@ export function getWatchRows(ctx: Context): WatchRow[] {
         }) ?? "",
       cell: cellAddress(w.r, w.c, true),
       value: displayValue(cell),
-      formula: formulaOf(cell) ?? "",
+      formula: isCellContentHidden(ctx, w.r, w.c, w.sheetId)
+        ? ""
+        : (formulaOf(cell) ?? ""),
     });
   });
   return out;
 }
+
+// watches follow their cells; tracer arrows go away when cells move (Excel)
+registerReferenceAdjuster("formulaAudit", (ctx, change) => {
+  if (change.type === "renameSheet") return;
+  ctx.traceArrows = undefined;
+  if (change.type === "deleteSheet" || !ctx.watchWindow?.watches.length) {
+    return;
+  }
+  const watches: WatchEntry[] = [];
+  ctx.watchWindow.watches.forEach(({ sheetId, r, c }) => {
+    const at = { row: [r, r], column: [c, c] } as Pick<
+      AuditRange,
+      "row" | "column"
+    >;
+    const to = locateRangeForChange(at, change, sheetId);
+    if (to) {
+      watches.push({
+        sheetId: to.sheetId,
+        r: to.range.row[0],
+        c: to.range.column[0],
+      });
+    }
+  });
+  ctx.watchWindow = { ...ctx.watchWindow, watches };
+});
 
 /* ------------------------------------------------------------------------ */
 /* Canvas: Show Formulas decorator, shortcuts                               */
@@ -503,16 +549,18 @@ function drawFormulaText(args: {
   ctx: Context;
   renderCtx: CanvasRenderingContext2D;
   cell: Cell | null | undefined;
+  r: number;
+  c: number;
   x: number;
   y: number;
   w: number;
   h: number;
   zoom: number;
 }) {
-  const { ctx, renderCtx, cell, x, y, w, h, zoom } = args;
+  const { ctx, renderCtx, cell, r, c, x, y, w, h, zoom } = args;
   if (!ctx.showFormulas || !isShowFormulas(ctx)) return false;
   const f = formulaOf(cell);
-  if (!f) return false;
+  if (!f || isCellContentHidden(ctx, r, c)) return false;
   renderCtx.beginPath();
   renderCtx.rect(x, y, w, h);
   renderCtx.clip();

@@ -27,6 +27,7 @@ import {
 } from "./formulaFunctions";
 import { getSheetIdByNameCached, peekSheet } from "./dependencyGraph";
 import { qualifiedCellAddress } from "./formulaAudit";
+import { isCellContentHidden } from "./protection";
 
 type Ast = any;
 
@@ -482,7 +483,7 @@ export function createFormulaEvaluation(
   c: number
 ): FormulaEvaluation | null {
   const f = cellFormula(ctx, sheetId, r, c);
-  if (!f) return null;
+  if (!f || isCellContentHidden(ctx, r, c, sheetId)) return null;
   return { levels: [makeLevel(ctx, sheetId, r, c, f)] };
 }
 
@@ -509,7 +510,9 @@ function stepInTarget(ctx: Context, level: Level) {
       : getSheetIdByNameCached(ctx, rect.sheetName);
   if (sheetId == null) return null;
   const f = cellFormula(ctx, sheetId, rect.r1, rect.c1);
-  return f ? { sheetId, r: rect.r1, c: rect.c1, f } : null;
+  return f && !isCellContentHidden(ctx, rect.r1, rect.c1, sheetId)
+    ? { sheetId, r: rect.r1, c: rect.c1, f }
+    : null;
 }
 
 function evaluateNode(ctx: Context, level: Level, node: StepNode) {
