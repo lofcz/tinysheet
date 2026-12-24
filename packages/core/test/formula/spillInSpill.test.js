@@ -6,6 +6,7 @@ import {
   type,
   val,
 } from "../editing/historyHarness";
+import { calculateNow, setCalcSettings } from "../../src/modules/calculation";
 import { fillSelectionFromEdge } from "../../src/modules/dropCell";
 
 // Microsoft, "How to correct a #SPILL! error": the formula whose spill range
@@ -83,4 +84,15 @@ test("values filled from a spill are values of their own at once", () => {
   });
   expect(val(host.ctx, "A1")).toBe("#SPILL!");
   expect(val(host.ctx, "F5")).toBe(7);
+});
+
+test("F9 writes the changed cells of a spill and leaves the others", () => {
+  const host = makeHost();
+  host.act((d) => {
+    setCalcSettings(d, { mode: "manual" });
+  });
+  type(host, "D5", "=A1:C1");
+  type(host, "B1", "5");
+  host.act((d) => calculateNow(d));
+  expect(["D5", "E5", "F5"].map((a) => val(host.ctx, a))).toEqual([0, 5, 0]);
 });

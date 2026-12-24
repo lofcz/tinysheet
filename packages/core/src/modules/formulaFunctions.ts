@@ -2152,7 +2152,7 @@ function spillResult(
       if (cur && (isImageValue(v) ? sameImageValue(cur, v) : cur.v === v)) {
         continue;
       }
-      clearBlockedSpill(ctx, state, data, id, rr, cc);
+      if (!cur) clearBlockedSpill(ctx, state, data, id, rr, cc);
       queueRefresh(ctx, {
         r: rr,
         c: cc,
@@ -2247,10 +2247,10 @@ function cleanupOrphanGhosts(
   state: EngineState,
   id: string,
   r: number,
-  c: number
+  c: number,
+  latest: CellMatrix | null | undefined
 ) {
   // (asked for every changed cell: read without making drafts of them)
-  const latest = getSheetDataCached(ctx, id);
   const read = (row: number, col: number): SpillCell | null | undefined =>
     peekCell(latest, row, col);
   if (read(r, c)?.f) return;
@@ -2292,10 +2292,16 @@ export function beforeRecalculation(
   changed: { r: number; c: number; i?: string; id?: string }[]
 ) {
   const state = getState(ctx);
+  let latestId: string | undefined;
+  let latest: CellMatrix | null | undefined;
   changed.forEach((cell) => {
     const id = cell.i ?? cell.id ?? ctx.currentSheetId;
     if (_.isNil(cell.r) || _.isNil(cell.c)) return;
-    cleanupOrphanGhosts(ctx, state, id, cell.r, cell.c);
+    if (id !== latestId) {
+      latestId = id;
+      latest = getSheetDataCached(ctx, id);
+    }
+    cleanupOrphanGhosts(ctx, state, id, cell.r, cell.c, latest);
   });
 }
 
