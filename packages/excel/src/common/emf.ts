@@ -15,6 +15,7 @@ import {
   Transfer,
   usesSource,
 } from "./emfBitmap";
+import { symbolText } from "./metafileText";
 import { SvgCanvas } from "./svgCanvas";
 
 export let UDOC: any = {};
@@ -490,6 +491,19 @@ function product(...matrices: number[][]) {
   return out;
 }
 
+/**
+ * Parts of a cell in letter sizes, as Arial and Times New Roman have them:
+ * above the line, and the whole cell.
+ */
+const ASCENT = 0.9;
+const CELL = 1.1;
+
+/** A font's height: of its letters (negative), its cells, or the usual one. */
+function letterSize(height: number, ctm: number[]) {
+  if (height) return height < 0 ? -height : height / CELL;
+  return 12 / (UDOC.M.getScale(ctm) || 1);
+}
+
 /** Dash, dot, dash-dot and dash-dot-dot in pen widths. */
 const DASHES: Record<number, number[]> = {
   1: [3, 1],
@@ -689,15 +703,23 @@ FromEMF.Parse = function (buff: any, genv: any) {
     else if (mode === 3 && clips.length < 2)
       prms.clips = [both(clips[0] ?? UDOC.G.rectToPath(EVERYWHERE))];
   };
-  /** The boxes of a region ([MS-EMF] 2.2.24) as one path. */
-  const region = (r: any, at: number, m: number[]) => {
-    const path: { cmds: string[]; crds: number[] } = { cmds: [], crds: [] };
+  /** The boxes of a region ([MS-EMF] 2.2.24). */
+  const regionBoxes = (r: any, at: number) => {
     const count = Math.min(
       rU32(r, at + 8),
       Math.floor((r.length - at - 32) / 16)
     );
-    for (let i = 0; i < count; i++) {
-      const b = FromEMF._readBox(r, at + 32 + i * 16);
+    const boxes: number[][] = [];
+    for (let i = 0; i < count; i++)
+      boxes.push(FromEMF._readBox(r, at + 32 + i * 16));
+    return boxes;
+  };
+  const region = (r: any, at: number, m: number[]) =>
+    boxPath(regionBoxes(r, at), m);
+  /** Boxes as one path. */
+  const boxPath = (boxes: number[][], m: number[]) => {
+    const path: { cmds: string[]; crds: number[] } = { cmds: [], crds: [] };
+    for (const b of boxes) {
       const one = UDOC.G.rectToPath(b);
       UDOC.M.multArray(m, one.crds);
       UDOC.G.concat(path, one);
@@ -738,6 +760,8 @@ FromEMF.Parse = function (buff: any, genv: any) {
       for (let i = 0; i < count; i++)
         str += String.fromCharCode(rU(recNow, o.start + i * 2));
     else str = windows1252.decode(recNow.subarray(o.start, o.start + count));
+    // not every system has this font, but the letters it stands for
+    if (/^symbol$/i.test(prms.fnt.nam)) str = symbolText(str);
 
     const { talg } = prms;
     const em = gst.font.Tfs;
@@ -756,10 +780,13 @@ FromEMF.Parse = function (buff: any, genv: any) {
       for (let i = 0; i < count; i++) width += rU32(recNow, o.dx + i * 4);
     const place = product(turn, [1, 0, 0, 1, at[0], at[1]]);
     const base = (talg & 24) == 24;
-    const down = base || (talg & 24) == 8 ? 0 : em;
+    // the reference point is on the line, or at the bottom or top of the cell
+    let down = em * ASCENT;
+    if (base) down = 0;
+    else if ((talg & 24) == 8) down = em * (ASCENT - CELL);
     if (prms.opaque && width && !(options & 2)) {
       const left = [0, -width, -width / 2][Tal];
-      const top = down - em * (base ? 0.8 : 1);
+      const top = down - em * ASCENT;
       const ctm = gst.ctm;
       gst.ctm = product(place, ctm);
       fillBox([left, top, width, em], prms.bkclr);
@@ -977,7 +1004,7 @@ FromEMF.Parse = function (buff: any, genv: any) {
           gst.font = {
             ...gst.font,
             Tf: obj.nam,
-            Tfs: Math.abs(obj.hgh),
+            Tfs: letterSize(obj.hgh, gst.ctm),
             Tun: obj.und,
             Tst: obj.stk,
             bold: obj.bold,
@@ -987,7 +1014,8 @@ FromEMF.Parse = function (buff: any, genv: any) {
         break;
       }
       case "DELETEOBJECT":
-        objects.delete(rU32(rec, 8));
+        // (a full map is built anew for each key that is deleted and added)
+        if (objects.has(rU32(rec, 8))) objects.set(rU32(rec, 8), null);
         break;
       case "CREATEBRUSHINDIRECT":
         objects.set(rU32(rec, 8), {
@@ -1186,6 +1214,27 @@ FromEMF.Parse = function (buff: any, genv: any) {
           : (own?.clr ?? gst.colr);
         const pth = region(rec, own ? 32 : 28, gst.ctm);
         page.Fill({ ...gst, clips: prms.clips, colr, pth }, false);
+        break;
+      }
+      case "FRAMERGN": {
+        const own = objects.get(rU32(rec, 28));
+        if (own?.t != "b" || own.none) break;
+        const [w, h] = [rI32(rec, 32), rI32(rec, 36)].map(Math.abs);
+        const boxes = regionBoxes(rec, 40);
+        // boxes around the outline, as much of them as is in the region
+        const pth = boxPath(FromEMF._outline(boxes, w, h), gst.ctm);
+        const inside = boxPath(boxes, gst.ctm);
+        page.Fill(
+          {
+            ...gst,
+            clips: [...prms.clips, { ...inside, rule: "nonzero" }].slice(
+              -MAX_CLIPS
+            ),
+            colr: own.tile ? { typ: "tile", tile: own.tile(prms) } : own.clr,
+            pth,
+          },
+          false
+        );
         break;
       }
       // these take the path: it is gone afterwards
@@ -1572,6 +1621,34 @@ FromEMF.Parse = function (buff: any, genv: any) {
   genv.ShowPage();
   genv.Done();
 };
+/**
+ * Boxes that reach `w` and `h` around the outline of a region. Its boxes do
+ * not overlap, so an edge between two of them is there twice.
+ */
+FromEMF._outline = function (boxes: number[][], w: number, h: number) {
+  const out: number[][] = [];
+  [0, 1].forEach((axis) => {
+    const other = 1 - axis;
+    const lines = new Map<number, number[]>();
+    boxes.forEach((b) =>
+      [b[axis], b[axis + 2]].forEach((at) => {
+        const ends = lines.get(at) ?? [];
+        ends.push(b[other], b[other + 2]);
+        lines.set(at, ends);
+      })
+    );
+    lines.forEach((ends, at) => {
+      ends.sort((a, b) => a - b);
+      for (let i = 0; i + 1 < ends.length; i += 2) {
+        if (ends[i] === ends[i + 1]) continue;
+        const from = axis ? [ends[i], at] : [at, ends[i]];
+        const to = axis ? [ends[i + 1], at] : [at, ends[i + 1]];
+        out.push([from[0] - w, from[1] - h, to[0] + w, to[1] + h]);
+      }
+    });
+  });
+  return out;
+};
 FromEMF._readBox = function (buff: any, off: any) {
   var b = [];
   for (var i = 0; i < 4; i++) b[i] = FromEMF.B.readInt(buff, off + i * 4);
@@ -1911,7 +1988,7 @@ FromEMF.K = [];
 const MAX_PAGE_SIDE = 8192;
 const MAX_PAGE_PIXELS = 4096 * 4096;
 /** Steps of clipping paths taken for one picture. */
-const MAX_CLIP_WORK = 5e6;
+const MAX_CLIP_WORK = 2e6;
 
 export let ToContext2D: any = function (needPage: any, scale: any) {
   this.canvas =

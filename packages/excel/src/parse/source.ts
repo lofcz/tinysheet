@@ -74,7 +74,8 @@ export function prepareSourceImport(
         `data:image/${path.split(".").pop().toLowerCase()};base64,${encodeWorkbookBytes(content)}`;
     } else if (/\.svg$/i.test(path))
       files[path] = `data:image/svg+xml;base64,${encodeWorkbookBytes(content)}`;
-    else if (/\.emf$/i.test(path)) files[path] = content.slice().buffer as any;
+    else if (/\.[ew]mf$/i.test(path))
+      files[path] = content.slice().buffer as any;
     else files[path] = normalizePart(decoder.decode(content));
   }
   resolvePackageParts(files);

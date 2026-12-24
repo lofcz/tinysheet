@@ -1,6 +1,17 @@
 import { IuploadfileList, IattributeList } from "../common/ICommon";
 import { FortuneImageBase } from "./FortuneBase";
 import { FromEMF, ToContext2D } from "../common/emf";
+import { wmfToEmf } from "../common/wmf";
+
+/** Draws a metafile as a picture that browsers show. */
+function drawMetafile(bytes: ArrayBuffer | Uint8Array): string {
+  const canvas = new ToContext2D(0, 1);
+  FromEMF.K = [];
+  for (const name in FromEMF.C)
+    FromEMF.K[FromEMF.C[name]] = name.slice("EMR_".length);
+  FromEMF.Parse(bytes, canvas);
+  return canvas.canvas.toDataURL("image/png");
+}
 
 export class ImageList {
   private images: IattributeList;
@@ -26,23 +37,14 @@ export class ImageList {
             webp: 1,
             svg: 1,
             emf: 1,
+            wmf: 1,
           }
         ) {
-          if (suffix == "emf") {
-            var pNum = 0; // number of the page, that you want to render
-            var scale = 1; // the scale of the document
-            var wrt = new ToContext2D(pNum, scale);
-            var inp, out, stt;
-            FromEMF.K = [];
-            inp = FromEMF.C;
-            out = FromEMF.K;
-            stt = 4;
-            for (var p in inp) out[inp[p]] = p.slice(stt);
-            FromEMF.Parse(files[fileKey], wrt);
-            this.images[fileKey] = wrt.canvas.toDataURL("image/png");
-          } else {
-            this.images[fileKey] = files[fileKey];
-          }
+          const file: any = files[fileKey];
+          if (suffix == "emf") this.images[fileKey] = drawMetafile(file);
+          else if (suffix == "wmf")
+            this.images[fileKey] = drawMetafile(wmfToEmf(file));
+          else this.images[fileKey] = file;
         }
       }
     }

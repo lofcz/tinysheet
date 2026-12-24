@@ -124,7 +124,7 @@ export class HandleZip {
 
   /**
    * Every part of the package: XML and other text as strings (SpreadsheetML
-   * namespace prefixes removed), images as data URLs, EMF as ArrayBuffer.
+   * namespace prefixes removed), images as data URLs, metafiles as ArrayBuffer.
    * Unreadable entries are skipped instead of failing the whole import.
    */
   async unzipFile(): Promise<IuploadfileList> {
@@ -140,7 +140,7 @@ export class HandleZip {
         let fileType: JSZip.OutputType = "string";
         if (Object.prototype.hasOwnProperty.call(IMAGE_TYPES, suffix)) {
           fileType = "base64";
-        } else if (suffix == "emf") {
+        } else if (suffix == "emf" || suffix == "wmf") {
           fileType = "arraybuffer";
         }
         let data: any;
