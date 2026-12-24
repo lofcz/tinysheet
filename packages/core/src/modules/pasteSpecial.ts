@@ -299,7 +299,7 @@ function numberLiteral(n: number) {
 function refreshDisplay(cell: Cell) {
   const { v } = cell;
   if (cell.ct?.t === "inlineStr") return;
-  if (v == null || v === "") {
+  if (v == null || (v === "" && !cell.f)) {
     delete cell.m;
     if (v === "") delete cell.v;
     return;
@@ -457,6 +457,13 @@ export function pasteSpecial(
     _.forEach(cfg.merge, (mc, key) => {
       if (mc.r >= minh && mc.r <= maxh && mc.c >= minc && mc.c <= maxc) {
         delete cfg.merge![key];
+        // (with "skip blanks" not every cell is written below)
+        for (let { r } = mc; r < mc.r + mc.rs; r += 1) {
+          for (let { c } = mc; c < mc.c + mc.cs; c += 1) {
+            const cell = _.omit(peekCell(d, r, c), "mc") as Cell;
+            d[r][c] = _.isEmpty(cell) ? null : cell;
+          }
+        }
       }
     });
   }
@@ -701,7 +708,14 @@ export function pasteSpecial(
           if (r === mc.r && c === mc.c) {
             d[r][c] = { ...(d[r][c] || {}), mc: { ...mc } };
           } else {
-            d[r][c] = { ...(d[r][c] || {}), mc: { r: mc.r, c: mc.c } };
+            // a paste leaves no content out of sight (formats alone do, Excel)
+            if (parts.content && d[r][c]?.f) {
+              delFunctionGroup(ctx, r, c, dstId);
+            }
+            d[r][c] = {
+              ..._.omit(d[r][c], parts.content ? CONTENT_KEYS : []),
+              mc: { r: mc.r, c: mc.c },
+            };
           }
         }
       }
