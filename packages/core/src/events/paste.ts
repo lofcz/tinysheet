@@ -482,6 +482,8 @@ export function openPasteSpecial(ctx: Context) {
   if (!checkProtection(ctx, "editCells")) return false;
   if (!isAllowEdit(ctx)) return false;
   if (!ctx.luckysheet_copy_save?.copyRange?.length) return false;
+  // Excel has no Paste Special for a cut
+  if (ctx.luckysheet_paste_iscut) return false;
   if ((ctx.luckysheet_select_save?.length ?? 0) !== 1) return false;
   ctx.showPasteSpecial = true;
   return true;

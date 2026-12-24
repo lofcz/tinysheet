@@ -229,7 +229,7 @@ const BORDER_CSS: Record<string, string> = {
 function borderCss(b: { style: any; color: string } | undefined | null) {
   if (!b || b.style == null || String(b.style) === "0") return null;
   const css = BORDER_CSS[String(b.style)] ?? "0.5pt solid";
-  return `${css} ${b.color || "#000000"}`;
+  return `${css} ${normalizeColor(b.color) ?? "#000000"}`;
 }
 
 function escapeHtml(s: string) {
@@ -282,14 +282,21 @@ export function cellCss(cell: Cell, fontarray?: string[]) {
   if (cell.un != null && Number(cell.un) > 0) deco.push("underline");
   if (cell.cl === 1) deco.push("line-through");
   if (deco.length) css.push(`text-decoration:${deco.join(" ")}`);
-  if (cell.fc) css.push(`color:${cell.fc}`);
-  if (cell.bg) css.push(`background:${cell.bg}`);
-  if (cell.fs) css.push(`font-size:${cell.fs}pt`);
+  // the values come from the workbook: only colours, sizes and font names
+  // may get into the style (no url(), no further declarations)
+  const color = normalizeColor(cell.fc);
+  if (color) css.push(`color:${color}`);
+  const fill = normalizeColor(cell.bg);
+  if (fill) css.push(`background:${fill}`);
+  if (Number(cell.fs) > 0) css.push(`font-size:${Number(cell.fs)}pt`);
   const ff =
     typeof cell.ff === "number" || /^\d+$/.test(String(cell.ff ?? ""))
       ? fontarray?.[Number(cell.ff)]
       : cell.ff;
-  if (ff) css.push(`font-family:${/[\s,]/.test(String(ff)) ? `"${ff}"` : ff}`);
+  if (ff) {
+    const name = String(ff).replace(/["\\\r\n]/g, "");
+    css.push(`font-family:${/^[\w-]+$/.test(name) ? name : `"${name}"`}`);
+  }
   if (cell.ht != null) {
     const ht = Number(cell.ht);
     if (ht === 0) css.push("text-align:center");
@@ -307,8 +314,8 @@ export function cellCss(cell: Cell, fontarray?: string[]) {
   if (fa && fa !== "General" && cell.ct?.t !== "inlineStr") {
     css.push(`mso-number-format:${cssString(fa)}`);
   }
-  if (cell.rt != null && Number(cell.rt) !== 0) {
-    css.push(`mso-rotate:${cell.rt}`);
+  if (Number(cell.rt)) {
+    css.push(`mso-rotate:${Number(cell.rt)}`);
   }
   return css.join(";");
 }
