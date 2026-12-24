@@ -413,6 +413,7 @@ const en = {
     seriesOverlap: "Series overlap",
     gapWidth: "Gap width",
     smoothedLine: "Smoothed line",
+    lineWidth: "Width",
     secondaryHorizontalCategoryAxis: "Secondary Horizontal (Category) Axis",
     secondaryVerticalValueAxis: "Secondary Vertical (Value) Axis",
     units: "Units",

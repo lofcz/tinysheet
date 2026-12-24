@@ -13,6 +13,7 @@ import {
   chartCategoryFormat,
   chartLegendEntries,
   chartSeriesGrouping,
+  chartSeriesIsLine,
   setChartSeriesType,
   setLegendEntry,
   chartColor,
@@ -56,6 +57,7 @@ import {
   CHART_TYPE_OPTIONS,
   chartTypeOptionFor,
   isCustomCombo,
+  setChartMarkers,
 } from "./chartTypes";
 import {
   ChartGalleries,
@@ -248,6 +250,7 @@ const ChartEditor: React.FC = () => {
     const lineValue = series
       ? s?.outline
       : (f.line as string | null | undefined);
+    const ownLine = s && chartSeriesIsLine(chart, s);
     return (
       <section
         className="fortune-chart-editor-section"
@@ -269,9 +272,13 @@ const ChartEditor: React.FC = () => {
         )}
         {caps.line && (
           <ColorField
-            label={el === "majorGridlines" ? tt.names.line : tt.names.border}
-            value={lineValue ?? undefined}
-            none={lineValue === null}
+            label={
+              el === "majorGridlines" || ownLine
+                ? tt.names.line
+                : tt.names.border
+            }
+            value={(ownLine ? s.color : lineValue) ?? undefined}
+            none={ownLine ? s.lines === false : lineValue === null}
             noneLabel={tt.format.noOutline}
             autoLabel={tt.format.automatic}
             disabled={readonly}
@@ -1019,11 +1026,14 @@ const ChartEditor: React.FC = () => {
                   chart.type === "combo") && (
                   <CheckField
                     label={t.markers}
-                    checked={chart.markers !== false}
+                    checked={
+                      chart.markers !== false ||
+                      chart.series.some((s) => s.markers)
+                    }
                     disabled={readonly}
                     onChange={(on) =>
                       update((_ctx, c) => {
-                        c.markers = on;
+                        setChartMarkers(c, on);
                       })
                     }
                   />

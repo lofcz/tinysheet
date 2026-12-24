@@ -1034,6 +1034,16 @@ export function chartSeriesGrouping(
   );
 }
 
+/** Whether a series is drawn as a line through its points. */
+export function chartSeriesIsLine(chart: Chart, s: ChartSeries) {
+  if (chart.type === "scatter") return !!(s.lines ?? chart.scatterLines);
+  return (
+    chart.type === "line" ||
+    (chart.type === "combo" && s.type === "line") ||
+    (chart.type === "radar" && chart.radarStyle !== "filled")
+  );
+}
+
 /** Whether a series is part of a stack. */
 export function chartSeriesStacked(chart: Chart, index: number) {
   return chartSeriesGrouping(chart, index) !== "clustered";
@@ -1842,6 +1852,10 @@ function clearSeriesFormat(s: ChartSeries) {
   delete s.effects;
   delete s.pointColors;
   delete s.pointOutlines;
+  delete s.lines;
+  delete s.markers;
+  delete s.lineWidth;
+  delete s.lineDash;
 }
 
 /**

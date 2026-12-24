@@ -35,6 +35,7 @@ import {
   categoryCount,
   categoryLabel,
   circle,
+  dashAttr,
   dataLabelText,
   escapeXml,
   estimateTextWidth,
@@ -75,6 +76,7 @@ import type {
   ChartGrouping,
   ChartFormatKey,
   ChartFormats,
+  ChartLineDash,
   ChartRenderModel,
   ChartRenderSeries,
   ChartSeriesType,
@@ -92,6 +94,7 @@ type LegendItem = {
   kind: LegendKind;
   /** The entry was deleted from the legend. */
   hidden?: boolean;
+  dash?: ChartLineDash;
 };
 
 const DOUGHNUT_HOLE = 0.5;
@@ -268,7 +271,28 @@ function trendLegendItems(model: ChartRenderModel): LegendItem[] {
 }
 
 function seriesItem(s: ChartRenderSeries, kind: LegendKind): LegendItem {
-  return { label: s.name, color: s.color, kind, hidden: s.legendHidden };
+  return {
+    label: s.name,
+    color: s.color,
+    kind,
+    hidden: s.legendHidden,
+    dash: s.lineDash,
+  };
+}
+
+/** What a series of a line or scatter chart is drawn with. */
+function lineParts(model: ChartRenderModel, s: ChartRenderSeries) {
+  const scatter = model.type === "scatter";
+  const lines = s.lines ?? (scatter ? !!model.scatterLines : true);
+  // points of a scatter chart without lines would not be seen at all
+  const markers = s.markers ?? (model.markers !== false || (scatter && !lines));
+  return { lines, markers };
+}
+
+function lineLegendKind(model: ChartRenderModel, s: ChartRenderSeries) {
+  const { lines, markers } = lineParts(model, s);
+  if (!lines) return "marker";
+  return markers ? "lineMarker" : "line";
 }
 
 function legendItems(model: ChartRenderModel): LegendItem[] {
@@ -333,24 +357,18 @@ function legendItems(model: ChartRenderModel): LegendItem[] {
       else if (style === "marker") kind = "lineMarker";
       return model.series.map((s) => seriesItem(s, kind));
     }
-    case "scatter": {
-      let kind: LegendKind = "marker";
-      if (model.scatterLines)
-        kind = model.markers !== false ? "lineMarker" : "line";
+    case "scatter":
       return [
-        ...model.series.map((s) => seriesItem(s, kind)),
+        ...model.series.map((s) => seriesItem(s, lineLegendKind(model, s))),
         ...trendLegendItems(model),
       ];
-    }
     default:
       break;
   }
   return [
     ...model.series.map((s) => {
       const k = seriesKind(model, s);
-      let kind: LegendKind = "box";
-      if (k === "line") kind = model.markers !== false ? "lineMarker" : "line";
-      return seriesItem(s, kind);
+      return seriesItem(s, k === "line" ? lineLegendKind(model, s) : "box");
     }),
     ...trendLegendItems(model),
   ];
@@ -361,7 +379,7 @@ function renderLegendSwatch(item: LegendItem, x: number, cy: number) {
   switch (item.kind) {
     case "line":
     case "lineMarker": {
-      let out = line(x, cy, x + 16, cy, item.color, 2);
+      let out = line(x, cy, x + 16, cy, item.color, 2, dashAttr(item.dash, 2));
       if (item.kind === "lineMarker") out += circle(x + 8, cy, 3, item.color);
       return { svg: out, width: 16 };
     }
@@ -993,11 +1011,16 @@ function renderCategory(
           path.push({ x: xAt(i), y: vPos(span[1]), gap });
           gap = false;
         }
-        if (path.length) {
+        const parts = lineParts(model, s);
+        if (path.length && parts.lines) {
+          const width = s.lineWidth ?? lineW;
+          const dash = dashAttr(s.lineDash, width);
           marks.push(
             `<path d="${linePath(path, s.smooth)}" fill="none" stroke="${escapeXml(
               s.color
-            )}" stroke-width="${lineW}" stroke-linejoin="round" stroke-linecap="round"/>`
+            )}" stroke-width="${Number(width)}" stroke-linejoin="round" stroke-linecap="${
+              dash ? "butt" : "round"
+            }"${dash}/>`
           );
         }
         if (model.dropLines && !stacked) {
@@ -1009,7 +1032,7 @@ function renderCategory(
             overlays.push(line(x1, y1, x2, y2, theme.axisLine, 0.75));
           }
         }
-        if (model.markers !== false) {
+        if (parts.markers) {
           for (let i = 0; i < points; i += 1) {
             const span = spans[i];
             if (!span || !finite(s.values[i])) continue;
@@ -1060,11 +1083,17 @@ function renderCategory(
   });
 
   // high-low lines and up / down bars join the line series per category
-  const lineSeries = model.series.filter(
-    (s) => seriesKind(model, s) === "line" && !onSecondary(model, s)
-  );
+  // (of the primary axis, or of the secondary one when only it has lines)
+  const linesOn = (secondary: boolean) =>
+    model.series.filter(
+      (s) =>
+        seriesKind(model, s) === "line" && onSecondary(model, s) === secondary
+    );
+  const onPrimary = linesOn(false);
+  const across = onPrimary.length === 0;
+  const lineSeries = across ? linesOn(true) : onPrimary;
   if ((model.hiLowLines || model.upDownBars) && lineSeries.length > 1) {
-    const vPos = (v: number) => frame.vPos(v, false);
+    const vPos = (v: number) => frame.vPos(v, across);
     for (let i = 0; i < count; i += 1) {
       const vals = lineSeries
         .map((s) => s.values[i])
@@ -1317,7 +1346,8 @@ function renderXY(
         );
       });
     } else {
-      if (model.scatterLines && pts.length > 1) {
+      const parts = lineParts(model, s);
+      if (parts.lines && pts.length > 1) {
         // an empty cell leaves a gap, unless the line passes over it
         const breaks = (from: number, to: number) => {
           for (let i = from + 1; i < to; i += 1)
@@ -1332,12 +1362,12 @@ function renderXY(
               gap: i > 0 && breaks(pts[i - 1][2], at),
             })),
             s.smooth
-          )}" fill="none" stroke="${escapeXml(
-            s.color
-          )}" stroke-width="${style.lineWidth ?? 2}"/>`
+          )}" fill="none" stroke="${escapeXml(s.color)}" stroke-width="${Number(
+            s.lineWidth ?? style.lineWidth ?? 2
+          )}"${dashAttr(s.lineDash, s.lineWidth ?? style.lineWidth ?? 2)}/>`
         );
       }
-      if (model.markers !== false || !model.scatterLines) {
+      if (parts.markers) {
         pts.forEach(([x, y]) => {
           marks.push(
             circle(x, y, style.markerSize ?? 3.5, s.color, outlineAttr(s))

@@ -415,6 +415,7 @@ const cs = {
     seriesOverlap: "Překrytí řad",
     gapWidth: "Šířka mezery",
     smoothedLine: "Vyhlazená čára",
+    lineWidth: "Šířka",
     secondaryHorizontalCategoryAxis: "Vedlejší vodorovná osa (kategorie)",
     secondaryVerticalValueAxis: "Vedlejší svislá osa (hodnoty)",
     units: "Jednotky",

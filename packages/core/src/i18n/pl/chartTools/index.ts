@@ -417,6 +417,7 @@ const pl = {
     seriesOverlap: "Nakładanie serii",
     gapWidth: "Szerokość przerwy",
     smoothedLine: "Linia wygładzona",
+    lineWidth: "Szerokość",
     secondaryHorizontalCategoryAxis: "Pomocnicza oś pozioma (kategorii)",
     secondaryVerticalValueAxis: "Pomocnicza oś pionowa (wartości)",
     units: "Jednostki",

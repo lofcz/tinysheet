@@ -317,6 +317,27 @@ export type ChartFormatKey =
 
 export type ChartFormats = Partial<Record<ChartFormatKey, ChartElementFormat>>;
 
+/** Preset dashes of a line (a:prstDash). */
+export type ChartLineDash =
+  | "solid"
+  | "dash"
+  | "dot"
+  | "dashDot"
+  | "lgDash"
+  | "sysDash"
+  | "sysDot";
+
+/** Format Data Series › Line and Marker, of line and scatter charts. */
+export type ChartSeriesLine = {
+  /** False: no line. Absent: as the chart has it. */
+  lines?: boolean;
+  /** Whether the points have markers. Absent: as the chart has it. */
+  markers?: boolean;
+  /** Width in points (default 2.25). */
+  lineWidth?: number;
+  lineDash?: ChartLineDash;
+};
+
 /** One plottable series after its references have been resolved. */
 export type ChartRenderSeries = {
   name: string;
@@ -352,6 +373,10 @@ export type ChartRenderSeries = {
   secondary?: boolean;
   /** Line and scatter charts: a smoothed line (c:smooth). */
   smooth?: boolean;
+  lines?: ChartSeriesLine["lines"];
+  markers?: ChartSeriesLine["markers"];
+  lineWidth?: ChartSeriesLine["lineWidth"];
+  lineDash?: ChartSeriesLine["lineDash"];
   /** Not listed in the legend. */
   legendHidden?: boolean;
   /** Bubble sizes. */

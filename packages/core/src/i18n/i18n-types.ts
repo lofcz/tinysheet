@@ -2424,6 +2424,10 @@ export type NamespaceChartToolsTranslation = {
 		 */
 		smoothedLine: string
 		/**
+		 * W​i​d​t​h
+		 */
+		lineWidth: string
+		/**
 		 * S​e​c​o​n​d​a​r​y​ ​H​o​r​i​z​o​n​t​a​l​ ​(​C​a​t​e​g​o​r​y​)​ ​A​x​i​s
 		 */
 		secondaryHorizontalCategoryAxis: string
@@ -21122,6 +21126,10 @@ export type TranslationFunctions = {
 			 * Smoothed line
 			 */
 			smoothedLine: () => LocalizedString
+			/**
+			 * Width
+			 */
+			lineWidth: () => LocalizedString
 			/**
 			 * Secondary Horizontal (Category) Axis
 			 */

@@ -39,6 +39,7 @@ import {
   hasEffects,
   legacyShadowEffects,
   resolveChartModel,
+  chartSeriesIsLine,
   chartSeriesStacked,
   objectsReadOnly,
 } from "@lofcz/tinysheet-core";
@@ -608,7 +609,12 @@ export function setElementFormat(
       delete s.pointColors;
     }
     if ("line" in patch) {
-      if (patch.line === undefined) delete s.outline;
+      // the outline of a line is the line (Excel)
+      if (chartSeriesIsLine(c, s) && c.type !== "radar") {
+        if (patch.line === null) s.lines = false;
+        else delete s.lines;
+        if (patch.line) s.color = patch.line;
+      } else if (patch.line === undefined) delete s.outline;
       else s.outline = patch.line;
     }
     if ("shadow" in patch) {

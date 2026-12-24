@@ -85,6 +85,16 @@ const DASH_ALIASES: Record<string, ShapeDash> = {
   lgDashDotDot: "dashDot",
 };
 
+/** The preset dash of a line (a:ln), one that shapes and charts can draw. */
+export function readDash(ln: XmlNode | undefined): ShapeDash | undefined {
+  const dash = child(ln, "prstDash")?.attrs.val;
+  if (!dash) return undefined;
+  if (DASHES.has(dash as ShapeDash)) return dash as ShapeDash;
+  return Object.prototype.hasOwnProperty.call(DASH_ALIASES, dash)
+    ? DASH_ALIASES[dash]
+    : undefined;
+}
+
 const HEADS = new Set<ShapeArrowHead>([
   "triangle",
   "arrow",
@@ -241,11 +251,7 @@ export function readShapeNode(
             ? 1
             : 1.33,
     };
-    const dash = child(ln, "prstDash")?.attrs.val;
-    const d = (dash &&
-      (DASHES.has(dash as ShapeDash) ? dash : DASH_ALIASES[dash])) as
-      | ShapeDash
-      | undefined;
+    const d = readDash(ln);
     if (d && d !== "solid") shape.line.dash = d;
     const head = child(ln, "headEnd")?.attrs.type as ShapeArrowHead;
     const tail = child(ln, "tailEnd")?.attrs.type as ShapeArrowHead;

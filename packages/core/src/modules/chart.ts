@@ -37,6 +37,7 @@ import {
   ChartRadarStyle,
   ChartRenderModel,
   ChartRenderSeries,
+  ChartSeriesLine,
   ChartSeriesType,
   ChartStockVariant,
   ChartTheme,
@@ -113,7 +114,7 @@ export function chartRangeSize(range: ChartRange | null | undefined) {
   );
 }
 
-export type ChartSeries = {
+export type ChartSeries = ChartSeriesLine & {
   /** Literal series name; wins over `nameRef`. */
   name?: string;
   /** Cell holding the series name. */
@@ -1246,6 +1247,10 @@ export function keepSeriesFormat(series: ChartSeries, old: ChartSeries) {
   keep("type");
   keep("secondary");
   keep("smooth");
+  keep("lines");
+  keep("markers");
+  keep("lineWidth");
+  keep("lineDash");
   keep("trendlines");
   keep("errorBars");
   keep("legendHidden");
@@ -1653,6 +1658,10 @@ export function resolveChartModel(
         ? { secondary: true }
         : {}),
       ...(s.smooth ? { smooth: true } : {}),
+      ...(s.lines !== undefined ? { lines: s.lines } : {}),
+      ...(s.markers !== undefined ? { markers: s.markers } : {}),
+      ...(s.lineWidth !== undefined ? { lineWidth: s.lineWidth } : {}),
+      ...(s.lineDash ? { lineDash: s.lineDash } : {}),
       ...(s.legendHidden ? { legendHidden: true } : {}),
       ...(sizes ? { sizes } : {}),
       ...(s.trendlines?.length && chartSupportsTrendlines(chart.type)

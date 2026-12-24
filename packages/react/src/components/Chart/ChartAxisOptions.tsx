@@ -4,6 +4,8 @@ import {
   chartCategoriesAreDates,
   chartCategoryDates,
   ChartDateAxisOptions,
+  ChartLineDash,
+  chartSeriesIsLine,
   ChartSecondaryCategoryAxis,
   ChartSeries,
   ChartTickLabelPosition,
@@ -12,6 +14,7 @@ import {
   ChartType,
   ChartValueAxisOptions,
   defaultTickLabelPosition,
+  locale,
 } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
 import {
@@ -513,8 +516,15 @@ export const SeriesShape: React.FC<Props & { series: ChartSeries }> = ({
   const gapOnly = ["waterfall", "histogram", "pareto", "funnel"].includes(type);
   const gap = series.secondary ? "secondaryGapWidth" : "gapWidth";
   const overlap = series.secondary ? "secondaryOverlap" : "overlap";
-  const lines = kind === "line" || (kind === "scatter" && chart.scatterLines);
+  const { context } = useContext(WorkbookContext);
+  const { shape } = locale(context);
+  const lines = chartSeriesIsLine(chart, series) && series.lines !== false;
+  const marked = kind === "line" || kind === "scatter";
   const at = chart.series.indexOf(series);
+  const set = (recipe: (s: ChartSeries) => void) =>
+    update((c) => {
+      if (c.series[at]) recipe(c.series[at]);
+    });
   const field = (
     name: typeof gap | typeof overlap,
     label: string,
@@ -539,15 +549,65 @@ export const SeriesShape: React.FC<Props & { series: ChartSeries }> = ({
     <>
       {bars && field(overlap, tt.names.seriesOverlap, -100, 100)}
       {(bars || gapOnly) && field(gap, tt.names.gapWidth, 0, 500)}
+      {marked && (
+        <CheckField
+          label={locale(context).chart.markers}
+          checked={
+            series.markers ??
+            (chart.markers !== false || (kind === "scatter" && !lines))
+          }
+          disabled={disabled}
+          onChange={(on) => set((s) => (s.markers = on))}
+        />
+      )}
       {lines && (
+        <>
+          <NumberField
+            label={`${tt.names.lineWidth} (pt)`}
+            value={series.lineWidth ?? 2.25}
+            min={0.25}
+            max={1584}
+            step={0.25}
+            disabled={disabled}
+            onCommit={(v) =>
+              set((s) => {
+                if (v == null || v === 2.25) delete s.lineWidth;
+                else s.lineWidth = v;
+              })
+            }
+          />
+          <SelectField
+            label={shape.dash}
+            value={series.lineDash ?? "solid"}
+            disabled={disabled}
+            options={[
+              { value: "solid", label: shape.dashSolid },
+              { value: "sysDot", label: shape.dashDot },
+              { value: "sysDash", label: tt.format.dashSquareDot },
+              { value: "dash", label: shape.dashDash },
+              { value: "dashDot", label: shape.dashDashDot },
+              { value: "lgDash", label: shape.dashLong },
+              // only files set it
+              ...(series.lineDash === "dot"
+                ? [{ value: "dot", label: tt.format.dashPlainDot }]
+                : []),
+            ]}
+            onChange={(v) =>
+              set((s) => {
+                if (v === "solid") delete s.lineDash;
+                else s.lineDash = v as ChartLineDash;
+              })
+            }
+          />
+        </>
+      )}
+      {lines && kind !== "radar" && (
         <CheckField
           label={tt.names.smoothedLine}
           checked={!!series.smooth}
           disabled={disabled}
           onChange={(on) =>
-            update((c) => {
-              const s = c.series[at];
-              if (!s) return;
+            set((s) => {
               if (on) s.smooth = true;
               else delete s.smooth;
             })

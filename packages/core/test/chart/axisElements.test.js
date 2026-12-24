@@ -241,3 +241,61 @@ test("legend entries are listed, deleted and put back", () => {
   applyChartElement(c, "legend", "right");
   expect(list().map((e) => e[1])).toEqual([false, false, false]);
 });
+
+test("series have lines and markers of their own", () => {
+  const values = [1, 2, 3, 4];
+  const lined = (first, extra) =>
+    draw({
+      type: "line",
+      legend: "right",
+      series: [
+        { name: "s", color: "#000001", values, ...first },
+        { name: "t", color: "#000002", values },
+      ],
+      ...extra,
+    });
+  const count = (svg, tag, color) =>
+    (svg.match(new RegExp(`<${tag} [^>]*${color}"`, "g")) ?? []).length;
+  const both = lined({});
+  expect(count(both, "path", "#000001")).toBe(1);
+  // four points and the legend's
+  expect(count(both, "circle", "#000001")).toBe(5);
+  const points = lined({ lines: false });
+  expect(count(points, "path", "#000001")).toBe(0);
+  expect(count(points, "line", "#000001")).toBe(0);
+  expect(count(points, "path", "#000002")).toBe(1);
+  const plain = lined({ markers: false });
+  expect(count(plain, "circle", "#000001")).toBe(0);
+  expect(count(plain, "circle", "#000002")).toBe(5);
+  const dashed = lined({ lineWidth: 4, lineDash: "dash" });
+  expect(dashed).toMatch(/stroke-width="4"[^>]*stroke-dasharray="16 12"/);
+  // a name that is no dash
+  expect(lined({ lineDash: "constructor" })).not.toContain("dasharray");
+  const scatter = lined(
+    { lines: true, xValues: values },
+    { type: "scatter", scatterLines: false }
+  );
+  expect(count(scatter, "path", "#000001")).toBe(1);
+  expect(count(scatter, "path", "#000002")).toBe(0);
+});
+
+test("high-low lines join the lines of the secondary axis when only it has some", () => {
+  const svg = (hiLowLines) =>
+    draw({
+      type: "combo",
+      hiLowLines,
+      series: [
+        { name: "v", color: "#000001", values: [9, 9], type: "column" },
+        ...[5, 1, 3].map((v) => ({
+          name: "p",
+          color: "#000002",
+          values: [v, v + 1],
+          type: "line",
+          secondary: true,
+        })),
+      ],
+      categories: ["a", "b"],
+    });
+  const lines = (s) => s.match(/<line /g).length;
+  expect(lines(svg(true))).toBe(lines(svg(false)) + 2);
+});

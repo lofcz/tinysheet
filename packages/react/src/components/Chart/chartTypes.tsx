@@ -187,12 +187,19 @@ export const CHART_TYPE_GROUPS: ChartTypeGroup[] = [
   "groupOther",
 ];
 
+/** Shows or hides the markers of every series. */
+export function setChartMarkers(chart: Chart, on: boolean) {
+  chart.markers = on;
+  chart.series.forEach((s) => delete s.markers);
+}
+
 /**
  * Apply the variant details of `option` (markers, scatter lines, radar and
  * stock variants, combo series types) to a chart already of its type.
  */
 export function applyChartTypeOption(chart: Chart, option: ChartTypeOption) {
-  if (option.markers != null) chart.markers = option.markers;
+  if (option.markers != null) setChartMarkers(chart, option.markers);
+  chart.series.forEach((s) => delete s.lines);
   if (option.type === "scatter") chart.scatterLines = !!option.scatterLines;
   if (option.radarStyle) chart.radarStyle = option.radarStyle;
   if (option.stockVariant) chart.stockVariant = option.stockVariant;

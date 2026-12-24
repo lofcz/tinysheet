@@ -35,6 +35,7 @@ import {
   svgText,
   truncateText,
   widestText,
+  dashAttr,
 } from "./svg";
 import type { ChartRenderModel, ChartRenderSeries, ChartTheme } from "./types";
 
@@ -204,9 +205,12 @@ export function renderRadar(
       out.push(
         `<path d="${d}" fill="none" stroke="${escapeXml(
           s.color
-        )}" stroke-width="${
-          model.style?.lineWidth ?? 2
-        }" stroke-linejoin="round"/>`
+        )}" stroke-width="${Number(
+          s.lineWidth ?? model.style?.lineWidth ?? 2
+        )}" stroke-linejoin="round"${dashAttr(
+          s.lineDash,
+          s.lineWidth ?? model.style?.lineWidth ?? 2
+        )}/>`
       );
     }
     if (style === "marker") {

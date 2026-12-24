@@ -415,6 +415,7 @@ const sk = {
     seriesOverlap: "Prekrytie radov",
     gapWidth: "Šírka medzery",
     smoothedLine: "Vyhladená čiara",
+    lineWidth: "Šírka",
     secondaryHorizontalCategoryAxis: "Vedľajšia vodorovná os (kategórie)",
     secondaryVerticalValueAxis: "Vedľajšia zvislá os (hodnoty)",
     units: "Jednotky",

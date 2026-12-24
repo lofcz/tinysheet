@@ -19,6 +19,7 @@ import {
   ChartTrendline,
   ChartCategoryAxisOptions,
   ChartDateAxisOptions,
+  ChartLineDash,
   ChartTickLabelPosition,
   chartAxisFormats,
   chartGroupKey,
@@ -438,6 +439,16 @@ function dateUnits(date: ChartDateAxisOptions) {
 const percent = (v: number, least: number, most: number) =>
   Math.min(most, Math.max(least, Math.round(v)));
 
+const LINE_DASHES: ChartLineDash[] = [
+  "solid",
+  "dash",
+  "dot",
+  "dashDot",
+  "lgDash",
+  "sysDash",
+  "sysDot",
+];
+
 type SeriesOptions = {
   kind: GroupKind;
   index: number;
@@ -464,17 +475,25 @@ function seriesXml(
     x += `<c:tx><c:v>${esc(m.name)}</c:v></c:tx>`;
   }
   const lineLike =
-    kind === "line" ||
-    (kind === "scatter" && chart.scatterLines) ||
+    (kind === "line" && s.lines !== false) ||
+    (kind === "scatter" && (s.lines ?? chart.scatterLines)) ||
     (kind === "radar" && chart.radarStyle !== "filled");
+  const effects = effectsXml(
+    s.effects ?? (s.shadow ? legacyShadowEffects() : undefined)
+  );
   if (kind === "stock") {
     x += '<c:spPr><a:ln w="19050"><a:noFill/></a:ln></c:spPr>';
   } else if (lineLike) {
-    x += `<c:spPr><a:ln w="28575" cap="rnd">${solidFill(
+    const width = Math.min(1584, Math.max(0, Number(s.lineWidth ?? 2.25)));
+    x += `<c:spPr><a:ln w="${Math.round(width * 12700)}" cap="rnd">${solidFill(
       color
-    )}<a:round/></a:ln></c:spPr>`;
-  } else if (kind === "scatter") {
-    x += `<c:spPr><a:ln w="25400"><a:noFill/></a:ln></c:spPr>`;
+    )}${
+      s.lineDash && LINE_DASHES.includes(s.lineDash)
+        ? `<a:prstDash val="${s.lineDash}"/>`
+        : ""
+    }<a:round/></a:ln>${effects}</c:spPr>`;
+  } else if (kind === "scatter" || kind === "line") {
+    x += `<c:spPr><a:ln w="25400"><a:noFill/></a:ln>${effects}</c:spPr>`;
   } else {
     let ln =
       kind === "pie" || kind === "doughnut"
@@ -485,16 +504,15 @@ function seriesXml(
     if (s.outline === null) ln = "<a:ln><a:noFill/></a:ln>";
     else if (s.outline)
       ln = `<a:ln w="9525">${solidFill(hex(s.outline, "000000"))}</a:ln>`;
-    x += `<c:spPr>${solidFill(color)}${ln}${effectsXml(
-      s.effects ?? (s.shadow ? legacyShadowEffects() : undefined)
-    )}</c:spPr>`;
+    x += `<c:spPr>${solidFill(color)}${ln}${effects}</c:spPr>`;
   }
   if (kind === "bar" || kind === "bubble") x += '<c:invertIfNegative val="0"/>';
   if (kind === "line" || kind === "scatter" || kind === "radar") {
     const markers =
       kind === "radar"
         ? chart.radarStyle === "marker"
-        : chart.markers !== false;
+        : (s.markers ??
+          (chart.markers !== false || (kind === "scatter" && !lineLike)));
     x += !markers
       ? '<c:marker><c:symbol val="none"/></c:marker>'
       : `<c:marker><c:symbol val="circle"/><c:size val="5"/><c:spPr>${solidFill(

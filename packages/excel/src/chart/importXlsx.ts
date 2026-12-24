@@ -32,6 +32,7 @@ import { child, children, find, findAll, parseXml, val, XmlNode } from "./xml";
 import { readEffects } from "./effectsXml";
 import { explicitColor, shapeFormat, textFormat } from "./elementFormats";
 import { colorIn, DEFAULT_THEME_COLORS, ThemeColors } from "../shapes/color";
+import { readDash } from "../shapes/importXlsx";
 import { BlankBudget, blankBudget, pointIndex, pointList } from "./pointList";
 
 export type ImportedChart = Omit<
@@ -246,8 +247,6 @@ function readErrorBars(
 }
 
 type ReadSeries = ChartSeries & {
-  markers?: boolean;
-  lines?: boolean;
   hiddenPoints?: number[];
   /** The only labelled point (c:dLbl), when one is. */
   lastLabel?: number;
@@ -320,6 +319,14 @@ function readSeries(
   }
   const lineLike = type === "line" || type === "scatter" || type === "radar";
   if (lineLike && spPr && child(spPr, "ln", "noFill")) series.lines = false;
+  else if (lineLike) {
+    const ln = child(spPr, "ln");
+    const width = Number(ln?.attrs.w) / 12700;
+    if (width > 0 && Math.abs(width - 2.25) > 0.005)
+      series.lineWidth = Math.min(1584, Math.round(width * 100) / 100);
+    const dash = readDash(ln);
+    if (dash && dash !== "solid") series.lineDash = dash;
+  }
   // outline of bars / slices / areas / bubbles: none (<a:ln><a:noFill/>)
   // or an explicit colour
   const outlineOf = (sp: XmlNode | undefined) => {
@@ -672,8 +679,13 @@ export function importChartXml(
     const ids = children(g, "axId").map((a) => a.attrs.val);
     return ids.length > 0 && !ids.every((id) => primaryAxisIds.includes(id));
   };
-  const kinds = new Set(groups.map((g) => COMBINABLE[g.name]).filter(Boolean));
-  const combinable = groups.every((g) => COMBINABLE[g.name]) && !horizontal;
+  // the prices of a stock chart with volume are lines over its columns
+  const kindOf = (g: XmlNode): ChartSeriesType | undefined =>
+    g.name === "stockChart" && first.name === "barChart"
+      ? "line"
+      : COMBINABLE[g.name];
+  const kinds = new Set(groups.map(kindOf).filter(Boolean));
+  const combinable = groups.every(kindOf) && !horizontal;
   const combo = combinable && kinds.size > 1;
   if (combo) type = "combo";
 
@@ -693,9 +705,9 @@ export function importChartXml(
     // the other groups of a combination stack for themselves
     const groupings: NonNullable<Chart["groupings"]> = {};
     if (combinable) {
-      const first = chartGroupKey(COMBINABLE[groups[0].name], false);
+      const first = chartGroupKey(kindOf(groups[0])!, false);
       groups.forEach((g) => {
-        const key = chartGroupKey(COMBINABLE[g.name], isSecondary(g));
+        const key = chartGroupKey(kindOf(g)!, isSecondary(g));
         if (key !== first && groupingOf(g) !== out.grouping)
           groupings[key] ??= groupingOf(g);
       });
@@ -707,7 +719,7 @@ export function importChartXml(
   const all: ReadSeries[] = [];
   const orders: number[] = [];
   used.forEach((g) => {
-    const gType = combinable ? SUPPORTED[g.name] : type;
+    const gType = combinable ? kindOf(g)! : type;
     const secondary = combinable && isSecondary(g);
     // series hidden by the Chart Filters live in a c15 extension
     const filtered = children(child(g, "extLst"), "ext").flatMap((ext) =>
@@ -722,7 +734,7 @@ export function importChartXml(
         gType === "column" && horizontal ? "bar" : gType,
         opts
       );
-      if (combo) s.type = COMBINABLE[g.name];
+      if (combo) s.type = kindOf(g);
       if (secondary) s.secondary = true;
       if (hidden) s.filtered = true;
       const order = parseInt(val(ser, "order") ?? "", 10);
@@ -768,10 +780,14 @@ export function importChartXml(
   let markersSeen = false;
   let anyMarker = false;
   let anyLines = false;
-  all.forEach((s) => {
+  // columns and areas of a combination have neither
+  const lined = all.filter((s) => !combo || s.type === "line");
+  lined.forEach((s) => {
     if (s.markers != null) markersSeen = true;
     if (s.markers !== false) anyMarker = true;
     if (s.lines !== false) anyLines = true;
+  });
+  all.forEach((s) => {
     const clean: ChartSeries & Record<string, unknown> = { ...s };
     delete clean.markers;
     delete clean.lines;
@@ -795,6 +811,21 @@ export function importChartXml(
     const lineGroup = used.find((g) => g.name.startsWith("line")) ?? first;
     out.markers = markersSeen ? anyMarker : flag(lineGroup, "marker", true);
   }
+  // what a series has unlike the others
+  if (type === "line" || type === "combo" || type === "scatter") {
+    if (type === "scatter") {
+      const style = val(first, "scatterStyle") ?? "marker";
+      out.markers = markersSeen ? anyMarker : !/^(line|smooth)$/.test(style);
+      out.scatterLines = style === "marker" ? false : anyLines;
+    }
+    const lines = type !== "scatter" || !!out.scatterLines;
+    all.forEach((s, i) => {
+      if (!lined.includes(s)) return;
+      const markers = s.markers ?? (markersSeen || !!out.markers);
+      if (markers !== out.markers) out.series[i].markers = markers;
+      if (lines && s.lines === false) out.series[i].lines = false;
+    });
+  }
   // bars: gap and overlap, where they are not what a chart has anyway
   used.forEach((g) => {
     if (!/^bar(3D)?Chart$/.test(g.name)) return;
@@ -810,11 +841,6 @@ export function importChartXml(
     if (g.name === "barChart" && overlap !== (stacked ? 100 : 0))
       out[secondary ? "secondaryOverlap" : "overlap"] = overlap;
   });
-  if (type === "scatter") {
-    const style = val(first, "scatterStyle") ?? "marker";
-    out.markers = markersSeen ? anyMarker : !/^(line|smooth)$/.test(style);
-    out.scatterLines = style === "marker" ? false : anyLines;
-  }
   if (type === "radar") {
     const style = val(first, "radarStyle") ?? "marker";
     if (style === "filled") out.radarStyle = "filled";
@@ -983,7 +1009,7 @@ function readElements(
     out.dataTable = { legendKeys: flag(dTable, "showKeys", true) };
   }
   if (out.type !== "stock") {
-    const lineGroup = used.find((g) => g.name === "lineChart");
+    const lineGroup = used.find((g) => /^(line|stock)Chart$/.test(g.name));
     if (used.some((g) => child(g, "dropLines"))) out.dropLines = true;
     if (lineGroup && child(lineGroup, "hiLowLines")) out.hiLowLines = true;
     if (lineGroup && child(lineGroup, "upDownBars")) out.upDownBars = true;

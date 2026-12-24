@@ -568,3 +568,78 @@ test("the axes of Office 2016 charts are written and read", () => {
     "Stage"
   );
 });
+
+test("the line and the markers of each series are kept", () => {
+  const own = [
+    { lineWidth: 1.5, lineDash: "sysDash" },
+    { lines: false },
+    { markers: false },
+  ];
+  ["line", "scatter"].forEach((type) => {
+    const xml = xmlOf({
+      type,
+      markers: true,
+      scatterLines: true,
+      series: own.map((o) => ({ name: "s", values: range(1), ...o })),
+    });
+    const back = read(xml);
+    assert.equal(back.markers, true, type);
+    assert.deepEqual(
+      back.series.map(({ lineWidth, lineDash, lines, markers }) =>
+        JSON.parse(JSON.stringify({ lineWidth, lineDash, lines, markers }))
+      ),
+      own,
+      type
+    );
+  });
+  // columns say nothing about the markers of the lines
+  const mixed = read(
+    xmlOf({
+      type: "combo",
+      markers: false,
+      series: combo([["column"], ["line"]]),
+    })
+  );
+  assert.equal(mixed.markers, false);
+  assert.ok(mixed.series.every((s) => s.markers === undefined));
+});
+
+test("Shape Effects of a line are kept", () => {
+  const effects = { glow: { color: "#FF0000", radius: 5 } };
+  const xml = xmlOf({
+    type: "line",
+    series: [{ name: "s", values: range(1), effects }],
+  });
+  assert.match(xml, /<\/a:ln><a:effectLst>/);
+  assert.ok(read(xml).series[0].effects.glow);
+});
+
+test("a stock chart with volume has its prices", () => {
+  const ax = (a, b) => `<c:axId val="${a}"/><c:axId val="${b}"/>`;
+  const ser = (i, extra) =>
+    `<c:ser><c:idx val="${i}"/><c:order val="${i}"/><c:tx><c:v>s${i}</c:v></c:tx>${extra}<c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>${i + 1}</c:v></c:pt></c:numLit></c:val></c:ser>`;
+  const price = (i, symbol) =>
+    ser(
+      i,
+      `<c:spPr><a:ln w="25400"><a:noFill/></a:ln></c:spPr><c:marker><c:symbol val="${symbol}"/></c:marker>`
+    );
+  const back = read(
+    `<c:chartSpace xmlns:c="c" xmlns:a="a"><c:chart><c:plotArea>` +
+      `<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>${ser(0, "")}${ax(1, 2)}</c:barChart>` +
+      `<c:stockChart>${price(1, "none")}${price(2, "none")}${price(3, "dash")}<c:hiLowLines/>${ax(3, 4)}</c:stockChart>` +
+      `<c:catAx><c:axId val="1"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:crossAx val="1"/></c:valAx>` +
+      `<c:catAx><c:axId val="3"/><c:delete val="1"/><c:crossAx val="4"/></c:catAx><c:valAx><c:axId val="4"/><c:crossAx val="3"/></c:valAx>` +
+      `</c:plotArea></c:chart></c:chartSpace>`
+  );
+  assert.equal(back.type, "combo");
+  assert.deepEqual(
+    back.series.map((s) => [s.type, !!s.secondary, s.lines, s.markers]),
+    [
+      ["column", false, undefined, undefined],
+      ["line", true, false, false],
+      ["line", true, false, false],
+      ["line", true, false, undefined],
+    ]
+  );
+  assert.equal(back.hiLowLines, true);
+});

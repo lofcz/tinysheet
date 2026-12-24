@@ -10,6 +10,7 @@ import type {
   ChartRenderModel,
   ChartRenderSeries,
   ChartStyleSpec,
+  ChartLineDash,
 } from "./types";
 
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -274,4 +275,22 @@ export function dataLabelText(
     parts.push(`${Math.round(extra.percent * 100)}%`);
   }
   return parts.filter((p) => p !== "").join(o.separator ?? ", ");
+}
+
+const DASHES: Record<ChartLineDash, number[]> = {
+  solid: [],
+  dash: [4, 3],
+  dot: [1, 1],
+  dashDot: [4, 3, 1, 3],
+  lgDash: [8, 3],
+  sysDash: [3, 1],
+  sysDot: [1, 1],
+};
+
+/** A preset dash; its lengths are multiples of the line's width. */
+export function dashAttr(dash: ChartLineDash | undefined, width: number) {
+  const pattern = dash ? DASHES[dash] : undefined;
+  return Array.isArray(pattern) && pattern.length
+    ? ` stroke-dasharray="${pattern.map((v) => n(v * width)).join(" ")}"`
+    : "";
 }
