@@ -18,9 +18,14 @@ import { deleteRowCol, insertRowCol } from "./rowcol";
 import { execfunction } from "./formula";
 import { update } from "./format";
 import { cellText, getSortRegion } from "./sort";
-import { indexToColumn, MAX_ROWS } from "./refAdjust";
+import {
+  indexToColumn,
+  MAX_ROWS,
+  recalcAfterStructuralChange,
+} from "./refAdjust";
 import { MAX_OUTLINE_LEVEL, getCollapsedIndices } from "./outline";
 import { refreshFilterFormulas } from "./filter";
+import { checkDataTables } from "./dataTableMoves";
 import { holdReadOnlyCells } from "./writeGuard";
 
 export type SubtotalFunction =
@@ -155,7 +160,11 @@ function onPlainCopy<T>(ctx: Context, fn: (work: Context) => T): T {
   if (!_.isEqual(work.luckysheet_select_save, base.luckysheet_select_save)) {
     ctx.luckysheet_select_save = work.luckysheet_select_save;
   }
+  if (work.warnDialog !== base.warnDialog) ctx.warnDialog = work.warnDialog;
   if (!_.isEqual(work.filter, base.filter)) ctx.filter = work.filter;
+  if (!_.isEqual(work.luckysheet_filter_save, base.luckysheet_filter_save)) {
+    ctx.luckysheet_filter_save = work.luckysheet_filter_save;
+  }
   return result;
 }
 
@@ -268,15 +277,26 @@ function clearRowOutline(
   storeConfig(ctx, sheetId, next);
 }
 
+/** Takes the subtotal rows out; null when a data table holds one of them. */
 function removeSubtotalRows(
   ctx: Context,
   range: SubtotalRange,
   sheetId: string
-): SubtotalRange {
+): SubtotalRange | null {
   const data = sheetData(ctx, sheetId)?.data;
   if (!data) return range;
   const selection = ctx.luckysheet_select_save;
   const rows = findSubtotalRows(data, range);
+  const removable = rows.every((r) =>
+    checkDataTables(ctx, {
+      type: "delete",
+      sheetId,
+      axis: "row",
+      start: r,
+      end: r,
+    })
+  );
+  if (!removable) return null;
   // outline first (collapsed groups show their rows), then the rows
   clearRowOutline(ctx, sheetId, range.row[0], range.row[1]);
   deleteRows(ctx, sheetId, rows);
@@ -370,7 +390,9 @@ function addSubtotals(
   const existing = findSubtotalRows(file.data, range);
   const nest = !replace && existing.length > 0;
   if (!nest && existing.length > 0) {
-    range = removeSubtotalRows(ctx, range, sheetId);
+    const without = removeSubtotalRows(ctx, range, sheetId);
+    if (!without) return { ok: false, error: "protected" };
+    range = without;
   }
 
   const header = range.row[0];
@@ -439,6 +461,18 @@ function addSubtotals(
   const dataEnd = range.row[1];
   // one new row that becomes row `index` (after row index - 1: that also
   // works past the last row)
+  const places = groups.map((g) => (below ? g.end + 1 : g.start));
+  if (addGrand) places.push(below ? dataEnd + 1 : dataStart);
+  const free = places.every((index) =>
+    checkDataTables(ctx, {
+      type: "insert",
+      sheetId,
+      axis: "row",
+      index,
+      count: 1,
+    })
+  );
+  if (!free) return { ok: false, error: "protected" };
   const insertAt = (index: number) =>
     insertRowCol(
       ctx,
@@ -535,6 +569,8 @@ function addSubtotals(
     cfg.rowPageBreaks = [...breaks].sort((a, b) => a - b);
   }
   storeConfig(ctx, sheetId, cfg);
+  // formulas elsewhere that read the new rows
+  recalcAfterStructuralChange(ctx);
 
   const result: SubtotalRange = {
     row: [header, lastRow],
@@ -581,7 +617,10 @@ export function removeSubtotals(
   sheetId: string = ctx.currentSheetId
 ): SubtotalRange {
   if (!rowsCanChange(ctx, range, sheetId)) return range;
-  return onPlainCopy(ctx, (work) => removeSubtotalRows(work, range, sheetId));
+  return onPlainCopy(
+    ctx,
+    (work) => removeSubtotalRows(work, range, sheetId) ?? range
+  );
 }
 
 /**

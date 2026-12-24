@@ -48,6 +48,8 @@ export function refreshFilterFormulas(ctx: Context) {
   if (data == null || ctx.formulaCache == null) return;
   const fc = ctx.formulaCache;
   try {
+    // (they read the results of a recalculation before this one)
+    groupValuesRefresh(ctx);
     // no changed cells: only volatile formulas (SUBTOTAL, ...) and their
     // dependents are recalculated
     fc.execFunctionExist = [];

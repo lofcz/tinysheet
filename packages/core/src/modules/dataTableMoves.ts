@@ -32,6 +32,7 @@ const line = (axis: "row" | "column", from: number, to: number): Rect =>
 
 /** The blocks of a sheet that move, go away or are written over as one. */
 function blocksOf(change: ReferenceChange, sheetId: string): Rect[] {
+  if (change.type !== "move" && change.sheetId !== sheetId) return [];
   switch (change.type) {
     case "insert":
       return [line(change.axis, change.index, Infinity)];
