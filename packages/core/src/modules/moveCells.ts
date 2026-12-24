@@ -213,10 +213,18 @@ export function stripBorders(
 export function borderEntriesForCell(bd: any, r: number, c: number) {
   const out: any[] = [];
   if (!bd) return out;
-  if (bd.l || bd.r || bd.t || bd.b) {
+  if (bd.l || bd.r || bd.t || bd.b || bd.u) {
     out.push({
       rangeType: "cell",
-      value: { row_index: r, col_index: c, l: bd.l, r: bd.r, t: bd.t, b: bd.b },
+      value: {
+        row_index: r,
+        col_index: c,
+        l: bd.l,
+        r: bd.r,
+        t: bd.t,
+        b: bd.b,
+        ...(bd.u ? { u: { color: bd.u.color, style: bd.u.style } } : {}),
+      },
     });
   }
   if (bd.s) {

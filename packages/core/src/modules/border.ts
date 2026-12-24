@@ -45,10 +45,10 @@ function bordersInRows(borderInfo: any[], start: number, end: number) {
 type BorderLine = { color: string; style: string | number };
 type Side = "l" | "r" | "t" | "b";
 type Merge = { r: number; c: number; rs: number; cs: number };
-/** The visible borders of a cell; `s` is the diagonal. */
+/** The visible borders of a cell; `s` is the diagonal down, `u` the one up. */
 type CellBorders = {
   [side in Side]?: BorderLine | null;
-} & { s?: BorderLine & { merge?: Merge } };
+} & { [diagonal in "s" | "u"]?: BorderLine & { merge?: Merge } };
 
 /** What lies across each side: row and column offset, and its facing side. */
 const ACROSS: Record<Side, [number, number, Side]> = {
@@ -253,7 +253,13 @@ export function getBorderInfoComputeRange(
       if (!inWindow(r, c) || rowHidden(r)) continue;
 
       const sides = ["l", "r", "t", "b"] as const;
-      if (sides.every((side) => _.isNil(value[side]))) {
+      const diagonals = (["s", "u"] as const).filter(
+        (side) => !_.isNil(value[side])
+      );
+      if (
+        diagonals.length === 0 &&
+        sides.every((side) => _.isNil(value[side]))
+      ) {
         delete computed[`${r}_${c}`];
         continue;
       }
@@ -262,6 +268,17 @@ export function getBorderInfoComputeRange(
         const line = value[side];
         if (_.isNil(line) || !isEdge(r, c, side)) entry[side] = null;
         else setSide(r, c, side, { color: line.color, style: line.style });
+      });
+      if (diagonals.length === 0) continue;
+      const m = mergeOf(r, c);
+      const first =
+        !m ||
+        (r === Math.max(m.r, dataset_row_st) &&
+          c === Math.max(m.c, dataset_col_st));
+      diagonals.forEach((side) => {
+        const { color, style } = value[side];
+        if (first)
+          entry[side] = m ? { color, style, merge: m } : { color, style };
       });
     }
   }

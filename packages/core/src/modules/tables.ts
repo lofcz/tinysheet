@@ -91,6 +91,8 @@ export type TableStyle = {
   fill?: string;
   /** font colour of the data and total rows (default: unchanged) */
   text?: string;
+  /** the header and total rows are not bold */
+  plain?: boolean;
 };
 
 function lightStyle(band: string, headerText = "#000000"): TableStyle {
@@ -169,6 +171,8 @@ export const TABLE_STYLES: Record<string, TableStyle> = {
     band: "#E4DFEC",
     total: "#E4DFEC",
   },
+  /** Light: None of Excel's gallery; the file names no style. */
+  None: { header: "", headerText: "", band: "", total: "", plain: true },
   TableStyleDark1: darkStyle("#737373", "#595959", "#262626"),
   TableStyleDark2: darkStyle("#4472C4", "#305496", "#203764"),
   TableStyleDark3: darkStyle("#ED7D31", "#C65911", "#833C0C"),
@@ -188,6 +192,23 @@ export const TABLE_STYLE_GROUPS: Record<TableStyleGroup, string[]> = {
 };
 
 export const DEFAULT_TABLE_STYLE = "TableStyleMedium2";
+
+/**
+ * The look of a table style by its Excel name. Excel has more styles than the
+ * gallery here: they repeat the accents of the theme every seven styles.
+ */
+export function tableStyleNamed(name: string): TableStyle {
+  const own = TABLE_STYLES[name];
+  if (own) return own;
+  const m = /^TableStyle(Light|Medium|Dark)(\d+)$/.exec(name);
+  const number = Number(m?.[2]);
+  const accent =
+    m?.[1] === "Dark" && number > 8 ? (number - 8) * 2 : ((number - 1) % 7) + 1;
+  return (
+    TABLE_STYLES[`TableStyle${m?.[1]}${accent}`] ??
+    TABLE_STYLES[DEFAULT_TABLE_STYLE]
+  );
+}
 
 const TABLE_COLORS = new Set<string>();
 const TABLE_TEXT_COLORS = new Set<string>(["#FFFFFF"]);
@@ -899,7 +920,7 @@ export function applyTableFormatting(
 export function tableCellFormatter(
   table: SheetTable
 ): (r: number, c: number, cell: Cell) => Cell {
-  const style = TABLE_STYLES[table.style] ?? TABLE_STYLES[DEFAULT_TABLE_STYLE];
+  const style = tableStyleNamed(table.style);
   const { header, total, dataStart, dataEnd } = tableAreas(table);
   const [c1, c2] = table.range.column;
   const { bandedRows, bandedColumns, firstColumn, lastColumn } = table;
@@ -907,11 +928,11 @@ export function tableCellFormatter(
     if (r === header) {
       setBg(cell, style.header || null);
       setFc(cell, style.headerText);
-      cell.bl = 1;
+      if (!style.plain) cell.bl = 1;
     } else if (r === total) {
       setBg(cell, style.total || null);
       setFc(cell, style.text);
-      cell.bl = 1;
+      if (!style.plain) cell.bl = 1;
     } else if (r >= dataStart && r <= dataEnd) {
       let banded = false;
       if (bandedRows) banded = (r - dataStart) % 2 === 0;

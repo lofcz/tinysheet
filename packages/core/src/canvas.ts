@@ -1383,22 +1383,30 @@ export class Canvas {
             colEnd
           );
 
-          const borderSlash = borderInfoCompute[x].s;
-          if (
-            borderSlash &&
-            (!cellOverflow_colInObj.colIn ||
-              cellOverflow_colInObj.stc === bdCol)
-          ) {
+          for (const diagonal of ["s", "u"] as const) {
+            const borderSlash = borderInfoCompute[x][diagonal];
+            if (
+              !borderSlash ||
+              (cellOverflow_colInObj.colIn &&
+                cellOverflow_colInObj.stc !== bdCol)
+            )
+              continue;
             // a merged area has one diagonal, also when it is partly visible
             const { merge } = borderSlash;
             const rows = this.sheetCtx.visibledatarow;
             const cols = this.sheetCtx.visibledatacolumn;
+            const top = merge
+              ? (rows[merge.r - 1] ?? 0) - scrollHeight - 1
+              : startY;
+            const bottom = merge
+              ? rows[merge.r + merge.rs - 1] - scrollHeight
+              : endY;
             borderSlashRender(
               borderSlash.style,
               borderSlash.color,
-              merge ? (rows[merge.r - 1] ?? 0) - scrollHeight - 1 : startY,
+              diagonal === "s" ? top : bottom,
               merge ? (cols[merge.c - 1] ?? 0) - scrollWidth : startX,
-              merge ? rows[merge.r + merge.rs - 1] - scrollHeight : endY,
+              diagonal === "s" ? bottom : top,
               merge ? cols[merge.c + merge.cs - 1] - scrollWidth : endX,
               offsetLeft!,
               offsetTop!,
