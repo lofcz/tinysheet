@@ -1272,3 +1272,94 @@ test("a table over the whole grid is exported", async () => {
     /ref="A1:XFD1048576"/
   );
 });
+
+test("a preserved workbook keeps what was done to a note", async () => {
+  const note = (r, box) => ({
+    r,
+    c: 1,
+    v: {
+      v: r,
+      m: String(r),
+      ct: { fa: "General", t: "n" },
+      ps: {
+        left: null,
+        top: null,
+        width: null,
+        height: null,
+        value: "n",
+        isShow: false,
+        ...box,
+      },
+    },
+  });
+  const read = await importXlsx(
+    await exportToXlsx([
+      {
+        name: "S",
+        defaultRowHeight: 20,
+        celldata: [note(2, {}), note(5, { isShow: true }), note(9, {})],
+      },
+    ])
+  );
+  const cells = cellMap(read.sheets[0]);
+  const box = { left: 400, top: 300, width: 300, height: 200 };
+  Object.assign(cells.get("2_1").ps, box, { isShow: true });
+  cells.get("5_1").ps.isShow = false;
+  const again = cellMap(
+    (
+      await importXlsx(
+        await exportToXlsx(read.sheets, { preservation: read.preservation })
+      )
+    ).sheets[0]
+  );
+  const look = (key) => {
+    const { value, ...rest } = again.get(key).ps;
+    return rest;
+  };
+  const none = { left: null, top: null, width: null, height: null };
+  assert.deepEqual(look("2_1"), { ...box, isShow: true });
+  assert.deepEqual(look("5_1"), { ...none, isShow: false });
+  assert.deepEqual(look("9_1"), { ...none, isShow: false });
+});
+
+test("a preserved workbook keeps its default sizes", async () => {
+  const read = await importXlsx(
+    await exportToXlsx([
+      {
+        name: "S",
+        defaultRowHeight: 26,
+        defaultColWidth: 100,
+        celldata: [
+          { r: 0, c: 0, v: { v: 1, m: "1", ct: { fa: "General", t: "n" } } },
+        ],
+      },
+    ])
+  );
+  // Excel writes the attribute of an extension there
+  const zip = await JSZip.loadAsync(
+    Buffer.from(read.preservation.source, "base64")
+  );
+  const path = "xl/worksheets/sheet1.xml";
+  const xml = await zip.file(path).async("string");
+  zip.file(
+    path,
+    xml
+      .replace(
+        "<worksheet ",
+        '<worksheet xmlns:x14ac="http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x14ac" '
+      )
+      .replace("<sheetFormatPr ", '<sheetFormatPr x14ac:dyDescent="0.25" ')
+  );
+  const { sheets, preservation } = await importXlsx(
+    await zip.generateAsync({ type: "nodebuffer" })
+  );
+  const saved = async () => {
+    const bytes = await exportToXlsx(sheets, { preservation });
+    const [sheet] = (await importXlsx(bytes)).sheets;
+    return [sheet.defaultColWidth, sheet.defaultRowHeight];
+  };
+  assert.deepEqual(await saved(), [100, 26]);
+  cellMap(sheets[0]).get("0_0").v = 2;
+  sheets[0].defaultColWidth = 120;
+  assert.deepEqual(await saved(), [120, 26]);
+});

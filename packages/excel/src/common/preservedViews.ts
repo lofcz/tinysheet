@@ -14,6 +14,7 @@ import {
   tagAttr,
 } from "../ToExcel/xlsxParts";
 import { decodeXmlEntities, xmlTags } from "../ToFortuneSheet/xmlScan";
+import { mergeNoteShapes } from "./noteBoxes";
 import { internalRelationships, relsPathFor } from "./relationships";
 
 export type SheetMapping = {
@@ -32,6 +33,18 @@ type Package = {
 
 const text = async (zip: JSZip, path: string | undefined) =>
   (path && (await zip.file(path)?.async("string"))) || null;
+
+/** The legacy drawing of a worksheet part. */
+async function notesDrawing(zip: JSZip, part: string | undefined) {
+  if (!part) return null;
+  const rels = relsPathFor(part);
+  const path = internalRelationships(
+    { [rels]: (await text(zip, rels)) ?? "" },
+    part
+  ).find(({ type }) => type.endsWith("/vmlDrawing"))?.target;
+  const xml = await text(zip, path);
+  return path && xml ? { path, xml } : null;
+}
 
 async function openPackage(bytes: Uint8Array): Promise<Package> {
   const zip = await JSZip.loadAsync(bytes);
@@ -76,7 +89,10 @@ function mergedElement(
   const next = find(edited);
   if (source == null || baseline == null || find(baseline) !== next)
     return next;
-  const original = find(source);
+  // an attribute of an extension, as Excel's x14ac:dyDescent, can go
+  const original = find(source).replace(/^<sheetFormatPr\b[^>]*>/, (open) =>
+    open.replace(/\s[\w.-]+:[\w.-]+\s*=\s*(?:"[^"]*"|'[^']*')/g, "")
+  );
   // names of other parts and namespaces of the source mean nothing here
   return /[<\s][\w.-]+:/.test(original) ? null : original;
 }
@@ -152,14 +168,29 @@ export async function mergeViewsAndFilters(
     // a source with prefixed elements cannot be compared as text
     const original = old && /<worksheet\b/.test(old) ? old : null;
     let out = xml;
-    ["sheetViews", "autoFilter", "ignoredErrors"].forEach((element) => {
-      const chosen = mergedElement(element, original, base, next);
-      if (chosen != null)
-        out = replaceElement(out, element, chosen, (part) =>
-          insertWorksheetElement(part, element, chosen)
-        );
-    });
+    ["sheetViews", "sheetFormatPr", "autoFilter", "ignoredErrors"].forEach(
+      (element) => {
+        const chosen = mergedElement(element, original, base, next);
+        if (chosen != null)
+          out = replaceElement(out, element, chosen, (part) =>
+            insertWorksheetElement(part, element, chosen)
+          );
+      }
+    );
     save(path, xml, mergeFilterMode(out, original, base, next));
+
+    // the places of notes are in the legacy drawings
+    const [drawn, drawnBefore, drawnAfter] = await Promise.all([
+      notesDrawing(result.zip, path),
+      notesDrawing(before.zip, before.sheets.get(baselineName?.toLowerCase())),
+      notesDrawing(after.zip, after.sheets.get(name.toLowerCase())),
+    ]);
+    if (drawn && drawnBefore && drawnAfter)
+      save(
+        drawn.path,
+        drawn.xml,
+        mergeNoteShapes(drawn.xml, drawnBefore.xml, drawnAfter.xml)
+      );
   }
 
   for (const [name, path] of result.tables) {

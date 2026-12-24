@@ -125,6 +125,62 @@ export function writeNoteBoxes(ctx: SheetExportContext) {
   (features[FEATURE] ||= {})[ctx.worksheet.id] = anchors;
 }
 
+const NOTE_SHAPE = /<v:shape\b[\s\S]*?<\/v:shape>/g;
+
+const cellOfShape = (shape: string) => {
+  const row = /<x:Row>\s*(\d+)\s*</.exec(shape)?.[1];
+  const column = /<x:Column>\s*(\d+)\s*</.exec(shape)?.[1];
+  return row != null && column != null ? `${row}_${column}` : null;
+};
+
+const ANCHOR = /<x:Anchor>[\s\S]*?<\/x:Anchor>/;
+const VISIBLE = /<x:Visible\s*(?:\/>|>\s*<\/x:Visible>)/;
+
+/**
+ * The legacy drawing of a preserved workbook with the places of the notes
+ * that were moved, resized, shown or hidden since: what `edited` has other
+ * than `baseline`, both written by the export.
+ */
+export function mergeNoteShapes(
+  merged: string,
+  baseline: string,
+  edited: string
+) {
+  const shapesOf = (vml: string) => {
+    const shapes = new Map<string, { anchor?: string; visible: boolean }>();
+    for (const [shape] of vml.matchAll(NOTE_SHAPE)) {
+      const key = cellOfShape(shape);
+      if (key)
+        shapes.set(key, {
+          anchor: ANCHOR.exec(shape)?.[0],
+          visible: VISIBLE.test(shape),
+        });
+    }
+    return shapes;
+  };
+  const before = shapesOf(baseline);
+  const after = shapesOf(edited);
+  return merged.replace(NOTE_SHAPE, (shape) => {
+    const key = cellOfShape(shape);
+    const from = key && before.get(key);
+    const to = key && after.get(key);
+    if (!from || !to) return shape;
+    let out = shape;
+    if (to.anchor && to.anchor !== from.anchor)
+      out = out.replace(ANCHOR, to.anchor);
+    if (to.visible === from.visible) return out;
+    out = out
+      .replace(VISIBLE, "")
+      .replace(
+        /visibility:\s*\w+/,
+        `visibility:${to.visible ? "visible" : "hidden"}`
+      );
+    return to.visible
+      ? out.replace("</x:ClientData>", "<x:Visible/></x:ClientData>")
+      : out;
+  });
+}
+
 /** Zip post-processor: the anchors in the legacy drawings. */
 export async function placeNotes(ctx: XlsxPostProcessContext) {
   const sheets: Record<string, Record<string, string>> = ctx.post.features?.[
@@ -142,15 +198,10 @@ export async function placeNotes(ctx: XlsxPostProcessContext) {
       if (!vml) return;
       ctx.writeText(
         path,
-        vml.replace(/<v:shape\b[\s\S]*?<\/v:shape>/g, (shape) => {
-          const row = /<x:Row>\s*(\d+)\s*</.exec(shape)?.[1];
-          const column = /<x:Column>\s*(\d+)\s*</.exec(shape)?.[1];
-          const anchor = anchors[`${row}_${column}`];
+        vml.replace(NOTE_SHAPE, (shape) => {
+          const anchor = anchors[cellOfShape(shape) ?? ""];
           return anchor
-            ? shape.replace(
-                /<x:Anchor>[\s\S]*?<\/x:Anchor>/,
-                `<x:Anchor>${anchor}</x:Anchor>`
-              )
+            ? shape.replace(ANCHOR, `<x:Anchor>${anchor}</x:Anchor>`)
             : shape;
         })
       );
