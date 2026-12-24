@@ -17,6 +17,7 @@ import { getSheetIndex, isAllowEdit } from "../utils";
 import { Cell, GlobalCache, Sheet } from "../types";
 import { checkEditGuards } from "./extensions";
 import { reconcileSpillsAfterMove } from "./spill";
+import { checkDataTables, checkDataTablesInRange } from "./dataTableMoves";
 import { cfRangesIntersect } from "./cfRules";
 import { moveCFRuleTo, subtractCFRules } from "./cfManage";
 import {
@@ -534,6 +535,16 @@ export function moveCellRange(
     return false;
   }
 
+  const change: ReferenceChange & { type: "move" } = {
+    type: "move",
+    sheetId: source.sheetId,
+    range,
+    toSheetId: target.sheetId,
+    toRow: target.row,
+    toColumn: target.column,
+  };
+  if (!checkDataTables(ctx, change)) return false;
+
   const srcCfg = liveSheetConfig(ctx, source.sheetId);
   const dstCfg = sameSheet ? srcCfg : liveSheetConfig(ctx, target.sheetId);
   if (
@@ -551,14 +562,6 @@ export function moveCellRange(
   }
 
   // 1. references everywhere (moved formulas are rewritten in place)
-  const change: ReferenceChange & { type: "move" } = {
-    type: "move",
-    sheetId: source.sheetId,
-    range,
-    toSheetId: target.sheetId,
-    toRow: target.row,
-    toColumn: target.column,
-  };
   const cfRules = takeCFRules(ctx, srcFile, dstFile, dest, change, dr, dc);
   adjustReferences(ctx, change);
 
@@ -1025,7 +1028,15 @@ function insertCellRange(
     !isWritable(ctx, id, shifted) ||
     (!copy &&
       (!isWritable(ctx, id, source) ||
-        !checkProtection(ctx, "editCells", [source], id, own)))
+        !checkProtection(ctx, "editCells", [source], id, own) ||
+        !checkDataTablesInRange(ctx, id, source) ||
+        (sameBand &&
+          !checkDataTables(ctx, {
+            type: "deleteCells",
+            sheetId: id,
+            range: source,
+            shift: down ? "up" : "left",
+          }))))
   ) {
     return null;
   }

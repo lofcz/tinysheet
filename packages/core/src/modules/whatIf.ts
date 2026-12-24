@@ -26,13 +26,15 @@
  * changes; a calculation mode that skips data tables can call it on F9).
  */
 import { Context, getFlowdata } from "../context";
+import { locale } from "../locale";
 import type { Cell, CellMatrix, DataTableSpec, Sheet } from "../types";
-import { getSheetIndex } from "../utils";
+import { getSheetIndex, isAllowEdit } from "../utils";
 import { calculatePendingFormulas, getCalcMode } from "./calculation";
+import { dataTableBody as bodyOf } from "./dataTableMoves";
 import { checkEditGuards, registerEditGuard } from "./extensions";
 import { update } from "./format";
 import { groupValuesRefresh } from "./formula";
-import { canEditCells, checkProtection } from "./protection";
+import { checkProtection } from "./protection";
 import { withoutRecalcSlicing } from "./recalcScheduler";
 import { jfrefreshgrid } from "./refresh";
 import { cellToolsLocale } from "../locale/cellTools";
@@ -61,8 +63,7 @@ const inSheet = (data: CellMatrix, { r, c }: CellPos) =>
 export function canGoalSeek(ctx: Context, { r, c }: CellPos) {
   const range = { row: [r, r], column: [c, c] };
   return (
-    ctx.allowEdit !== false &&
-    canEditCells(ctx, [range]) &&
+    isAllowEdit(ctx, [range]) &&
     !checkEditGuards(ctx, [range], "edit") &&
     !sheetById(ctx)?.pivotTables?.some(
       ({ output }) => output && inRange(output, r, c)
@@ -75,7 +76,9 @@ function mayWrite(ctx: Context, range: { row: number[]; column: number[] }) {
   if (ctx.allowEdit === false || !checkProtection(ctx, "editCells", [range])) {
     return false;
   }
-  const refused = checkEditGuards(ctx, [range], "edit");
+  const refused = isAllowEdit(ctx, [range])
+    ? checkEditGuards(ctx, [range], "edit")
+    : locale(ctx).generalDialog.readOnlyError;
   if (refused) ctx.warnDialog = refused;
   return !refused;
 }
@@ -360,13 +363,6 @@ function inRange(
     c >= range.column[0] &&
     c <= range.column[1]
   );
-}
-
-function bodyOf(t: { range: { row: number[]; column: number[] } }) {
-  return {
-    row: [t.range.row[0] + 1, t.range.row[1]],
-    column: [t.range.column[0] + 1, t.range.column[1]],
-  };
 }
 
 /** Why a data table can't be created, or null. */

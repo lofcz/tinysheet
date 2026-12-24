@@ -13,6 +13,7 @@ import {
   MAX_ROWS,
   recalcAfterStructuralChange,
 } from "./refAdjust";
+import { checkDataTables } from "./dataTableMoves";
 import { adjustFrozenForDelete, adjustFrozenForInsert } from "./freeze";
 // eslint-disable-next-line import/no-cycle
 import { onSpillStructureChange, spillAnchorsOf } from "./spill";
@@ -230,6 +231,14 @@ export function insertRowCol(
   // the first new row or column; it and the others take the formats of the
   // one before them (Excel), unless they only extend the sheet
   const first = direction === "lefttop" ? index : index + 1;
+  const change = {
+    type: "insert",
+    sheetId: id,
+    axis: type,
+    index: first,
+    count,
+  } as const;
+  if (!checkDataTables(ctx, change)) return;
   const insertion = { sheetId: id, axis: type, index: first };
   const inherits = insertionInherits(ctx, insertion);
   const newSize = inheritedSize(ctx, insertion);
@@ -312,13 +321,7 @@ export function insertRowCol(
   cfg.merge = merge_new;
 
   // then move the calcChain entries of this sheet
-  adjustReferences(ctx, {
-    type: "insert",
-    sheetId: id,
-    axis: type,
-    index: direction === "lefttop" ? index : index + 1,
-    count,
-  });
+  adjustReferences(ctx, change);
   const newCalcChain = [];
   const { calcChain } = file;
   if (calcChain != null) {
@@ -1112,7 +1115,11 @@ export function canDeleteSpans(
   if (spans.some(([a, b]) => holdsReadOnly(cfg, type, a, b))) {
     throw new Error("readOnly");
   }
-  return spans.every(([a, b]) => checkDeleteRowCol(ctx, type, a, b, sheetId));
+  return spans.every(
+    ([start, end]) =>
+      checkDeleteRowCol(ctx, type, start, end, sheetId) &&
+      checkDataTables(ctx, { type: "delete", sheetId, axis: type, start, end })
+  );
 }
 
 export function deleteRowCol(
@@ -1172,6 +1179,14 @@ export function deleteRowCol(
   if (start > end) {
     return;
   }
+  const change = {
+    type: "delete",
+    sheetId: id,
+    axis: type,
+    start,
+    end,
+  } as const;
+  if (!checkDataTables(ctx, change)) return;
 
   const slen = end - start + 1;
 
@@ -1254,13 +1269,7 @@ export function deleteRowCol(
 
   // ranges shrink, references to deleted cells become #REF!), then drop or
   // move the calcChain entries of this sheet
-  adjustReferences(ctx, {
-    type: "delete",
-    sheetId: id,
-    axis: type,
-    start,
-    end,
-  });
+  adjustReferences(ctx, change);
   const newCalcChain = [];
   const { calcChain } = file;
   if (calcChain != null) {

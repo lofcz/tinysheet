@@ -25,6 +25,9 @@ import {
   ReferenceChange,
 } from "./refAdjust";
 import { expandRowsAndColumns } from "./sheet";
+import { checkDataTables } from "./dataTableMoves";
+// eslint-disable-next-line import/no-cycle
+import { onSpillStructureChange } from "./spill";
 import { filterOwnedRows, shiftCellsBreaksTable } from "./tables";
 import "./modelSync";
 
@@ -208,6 +211,21 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
     throw new Error("tableShift");
   }
 
+  const change: ReferenceChange = insert
+    ? {
+        type: "insertCells",
+        sheetId,
+        range,
+        shift: vertical ? "down" : "right",
+      }
+    : {
+        type: "deleteCells",
+        sheetId,
+        range,
+        shift: vertical ? "up" : "left",
+      };
+  if (!checkDataTables(ctx, change)) return false;
+
   const [b1, b2] = vertical ? range.column : range.row;
   const [s1, s2] = vertical ? range.row : range.column;
   const n = s2 - s1 + 1;
@@ -233,19 +251,6 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
     }
   }
 
-  const change: ReferenceChange = insert
-    ? {
-        type: "insertCells",
-        sheetId,
-        range,
-        shift: vertical ? "down" : "right",
-      }
-    : {
-        type: "deleteCells",
-        sheetId,
-        range,
-        shift: vertical ? "up" : "left",
-      };
   adjustReferences(ctx, change);
 
   // formulas of deleted cells go away
@@ -402,6 +407,7 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
   file.config = cfg;
   if (sheetId === ctx.currentSheetId) ctx.config = cfg;
   recalcAfterStructuralChange(ctx);
+  onSpillStructureChange(ctx, sheetId);
   return true;
 }
 
