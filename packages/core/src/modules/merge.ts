@@ -18,6 +18,7 @@ import { STYLE_KEYS } from "./pasteSpecial";
 import type { SpillCell } from "./formulaFunctions";
 // eslint-disable-next-line import/no-cycle
 import { reconcileSpills, spillAnchorsOf } from "./spill";
+import { holdReadOnlyCells } from "./writeGuard";
 
 type Area = { r: number; c: number; rs: number; cs: number };
 
@@ -93,8 +94,6 @@ export function mergeCells(
   const d = sheet.data;
   if (!d) return;
   const cfg = sheet.config || {};
-  if (cfg.merge == null) cfg.merge = {};
-  const { merge } = cfg;
 
   const merged = new Map<string, Area>();
   const selected: Area[] = [];
@@ -107,7 +106,7 @@ export function mergeCells(
         if (!mc) continue;
         const key = `${mc.r}_${mc.c}`;
         if (merged.has(key)) continue;
-        const { rs, cs } = d[mc.r]?.[mc.c]?.mc ?? merge[key] ?? {};
+        const { rs, cs } = d[mc.r]?.[mc.c]?.mc ?? cfg.merge?.[key] ?? {};
         merged.set(key, { r: mc.r, c: mc.c, rs: rs ?? 1, cs: cs ?? 1 });
       }
     }
@@ -131,9 +130,20 @@ export function mergeCells(
     return;
   }
   const areas = Array.from(merged.values());
+  const written = [...areas, ...targets].map(({ r, c, rs, cs }) => ({
+    row: [r, r + rs - 1],
+    column: [c, c + cs - 1],
+  }));
+  if (holdReadOnlyCells(ctx, written, sheetId)) {
+    ctx.warnDialog = locale(ctx).generalDialog.readOnlyError;
+    return;
+  }
   const undo =
     targets.length > 0 &&
     targets.every((target) => areas.some((area) => sameArea(area, target)));
+
+  if (cfg.merge == null) cfg.merge = {};
+  const { merge } = cfg;
 
   areas.forEach(({ r, c, rs, cs }) => {
     delete merge[`${r}_${c}`];
