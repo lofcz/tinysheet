@@ -25,6 +25,7 @@ import {
   shiftFormula,
   toExcelFormula,
 } from "../common/formulaText";
+import { validationListFormula } from "../common/validationLists";
 import type { XlsxPostProcessInfo } from "./postProcess";
 import type { XlsxPostProcessContext } from "./postProcessors";
 import { setTagAttr, tagAttr } from "./xlsxParts";
@@ -54,8 +55,6 @@ function quoteText(s: string) {
   return `"${String(s).replace(/"/g, '""')}"`;
 }
 
-/** Longest list Excel accepts inside a rule (Validation.Add, Formula1). */
-const MAX_LIST_TEXT = 255;
 /** Office's limits for the messages of a rule ([MS-OI29500] 18.3.1.32). */
 const MAX_TITLE = 32;
 const MAX_PROMPT = 255;
@@ -65,12 +64,6 @@ function clip(text: any, max: number) {
   const s = String(text);
   // never keep half of a surrogate pair
   return s.length > max ? s.slice(0, max).replace(/[\uD800-\uDBFF]$/, "") : s;
-}
-
-/** A list written into the rule, or null when Excel would reject the file. */
-function inlineList(items: string) {
-  const quoted = quoteText(items);
-  return quoted.length - 2 > MAX_LIST_TEXT ? null : quoted;
 }
 
 function needsTwo(operator: string) {
@@ -94,12 +87,14 @@ function bound(v: any): number | string | null {
 /**
  * The Excel rule for a TinySheet rule written at (r, c). `shift` moves the
  * rule's relative references by (dr, dc) first (from its anchor to r, c).
+ * `post` takes the lists that are too long for a rule.
  */
 export function getExcelValidation(
   item: any,
   r: number,
   c: number,
-  shift: [number, number] = [0, 0]
+  shift: [number, number] = [0, 0],
+  post?: XlsxPostProcessInfo
 ): Xlsx.DataValidation | null {
   if (!item?.type) return null;
   const moved = (text: string) =>
@@ -131,7 +126,7 @@ export function getExcelValidation(
       let formula: string | null;
       if (v.startsWith("=") && v.length > 1) formula = moved(v.slice(1));
       else if (RANGE_RE.test(v)) formula = moved(v);
-      else formula = inlineList(String(item.value1 ?? ""));
+      else formula = validationListFormula(String(item.value1 ?? ""), post);
       if (formula == null) return null;
       const dv: any = { ...base, type: "list", formulae: [formula] };
       // Keep rules with and without the arrow
@@ -140,7 +135,10 @@ export function getExcelValidation(
       return dv;
     }
     case "checkbox": {
-      const list = inlineList(`${item.value1 ?? ""},${item.value2 ?? ""}`);
+      const list = validationListFormula(
+        `${item.value1 ?? ""},${item.value2 ?? ""}`,
+        post
+      );
       return list == null ? null : { ...base, type: "list", formulae: [list] };
     }
     case "number":
@@ -241,7 +239,7 @@ export function setDataValidations(
         anchor && Number.isInteger(anchor.r) && Number.isInteger(anchor.c)
           ? [rect.r1 - anchor.r, rect.c1 - anchor.c]
           : [0, 0];
-      const dv = getExcelValidation(item, rect.r1, rect.c1, shift);
+      const dv = getExcelValidation(item, rect.r1, rect.c1, shift, post);
       if (!dv) return;
       if ((dv as any).showDropDown && post) {
         const features = (post.features ||= {});

@@ -49,7 +49,9 @@ async function restoreWorkbookSheets(snapshot: string): Promise<Sheet[]> {
 export async function preserveWorkbookEdits(
   source: XlsxPreservation,
   sheets: Sheet[],
-  edited: Uint8Array
+  edited: Uint8Array,
+  /** Name of the generated sheet with long validation lists, when there is one. */
+  listSheet?: string
 ) {
   if (
     (source.version !== 1 && source.version !== 2 && source.version !== 3) ||
@@ -78,14 +80,21 @@ export async function preserveWorkbookEdits(
             timestamp: new Date("2000-01-01T00:00:00.000Z"),
           }
         );
+  const mapping = sheets.map((sheet) => {
+    const name = original.get(String(sheet.id));
+    return {
+      name: sheet.name,
+      ...(name ? { originalName: name, baselineName: name } : {}),
+    };
+  });
+  if (listSheet)
+    mapping.push({
+      name: listSheet,
+      originalName: listSheet,
+      baselineName: listSheet,
+    });
   return mergeXlsxEdits(decodeWorkbookBytes(source.source), baseline, edited, {
-    sheets: sheets.map((sheet) => {
-      const name = original.get(String(sheet.id));
-      return {
-        name: sheet.name,
-        ...(name ? { originalName: name, baselineName: name } : {}),
-      };
-    }),
+    sheets: mapping,
   });
 }
 

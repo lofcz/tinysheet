@@ -165,7 +165,6 @@ test("date and time rules are written as serials", async () => {
 
 test("rules Excel would reject are not written", async () => {
   const { rules } = await validations({
-    "0_0": { type: "dropdown", value1: "item,".repeat(60) },
     "1_0": { type: "number", type2: "between", value1: "1", value2: "" },
     "2_0": { type: "number", type2: "between", value1: "", value2: "5" },
     "3_0": { type: "dropdown", value1: "x".repeat(255) },

@@ -42,6 +42,11 @@ import {
 } from "./ExcelProtection";
 import { setDefinedNames } from "../common/definedNames";
 import { exportCalcProperties } from "../common/calcProperties";
+import {
+  isListSheetName,
+  prepareValidationLists,
+  writeValidationLists,
+} from "../common/validationLists";
 import { writePageSetup, writePrintNames } from "../common/pageSetup";
 import { writeOutline } from "../common/outline";
 import { setConditionalFormatting } from "./ExcelConditionFormat";
@@ -186,6 +191,8 @@ export const workbookExportFeatures: WorkbookExportFeature[] = [
   { name: "print-names", write: writePrintNames },
   { name: "calc-properties", write: exportCalcProperties },
   { name: "workbook-protection", write: writeWorkbookProtection },
+  // the sheet of the lists too long for their validation rule
+  { name: "validation-lists", write: writeValidationLists },
 ];
 
 export function registerSheetExportFeature(
@@ -312,6 +319,12 @@ export function buildExcelWorkbookWithInfo(
   const parts: XlsxWorksheetPart[] = [];
   const ordered = sortedSheets(sheets || []);
   const used = new Set<string>();
+  used.add(
+    prepareValidationLists(
+      post,
+      ordered.map((sheet) => sheet?.name)
+    ).toLowerCase()
+  );
   const worksheets: (Xlsx.Worksheet | null)[] = [];
 
   ordered.forEach((sheet) => {
@@ -389,10 +402,14 @@ export async function exportToXlsx(
   const result = await preserveWorkbookEdits(
     options.preservation,
     built.worksheets.map((part) => ({ ...part.sheet, name: part.name })),
-    bytes
+    bytes,
+    built.workbook.worksheets
+      .slice(built.worksheets.length)
+      .find((ws) => isListSheetName(ws.name))?.name
   );
-  result.diagnostics.forEach((diagnostic) =>
-    options.onDiagnostic?.(diagnostic)
-  );
+  result.diagnostics.forEach((diagnostic) => {
+    // the lists' sheet comes and goes with the rules
+    if (!isListSheetName(diagnostic.sheet)) options.onDiagnostic?.(diagnostic);
+  });
   return result.data;
 }
