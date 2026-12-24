@@ -124,6 +124,8 @@ export const MenuList: React.FC<MenuListProps> = ({
   const [submenuFocus, setSubmenuFocus] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const itemRefs = useRef(new Map<string, HTMLElement>());
+  /** The item the pointer moved over last. */
+  const hovered = useRef<string | null>(null);
 
   useEffect(() => {
     if (!autoFocus) return;
@@ -293,13 +295,20 @@ export const MenuList: React.FC<MenuListProps> = ({
             aria-disabled={item.disabled || undefined}
             aria-haspopup={hasChildren ? "menu" : undefined}
             aria-expanded={hasChildren ? open : undefined}
-            onMouseEnter={(e) => {
+            // not onMouseEnter: a menu that opens or scrolls under a resting
+            // pointer keeps the item the keyboard is on
+            onMouseMove={(e) => {
+              if (hovered.current === item.id) return;
+              hovered.current = item.id;
               if (!item.disabled) {
                 (e.currentTarget as HTMLElement).focus({
                   preventScroll: true,
                 });
               }
               openSubmenuLater(hasChildren && !item.disabled ? item.id : null);
+            }}
+            onMouseLeave={() => {
+              hovered.current = null;
             }}
             onClick={() => select(item)}
             onKeyDown={(e) => {

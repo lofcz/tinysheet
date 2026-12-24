@@ -54,10 +54,12 @@ test.describe("sparklines", () => {
         name: "Select a range on the sheet: Location Range",
       })
       .click();
-    const picker = page.locator(".fortune-sparkline-picker");
+    const picker = page.locator(".fortune-cell-tools-pick");
     await expect(picker).toBeVisible();
     await sheet.select(0, 3, 1, 3);
-    await expect(picker.locator("input")).toHaveValue("D1:D2");
+    await expect(picker.locator(".fortune-cell-tools-pick-ref")).toHaveText(
+      "D1:D2"
+    );
     await picker.getByRole("button", { name: "OK" }).click();
     await expect(
       dialog.getByLabel("Location Range", { exact: true })

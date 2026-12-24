@@ -126,7 +126,8 @@ test.describe("page layout", () => {
     await expect(page.locator("#fortune-print-style")).toHaveCount(1);
     await page.keyboard.press("Escape");
     await expect(preview).toBeHidden();
-    // Excel shows the automatic page breaks after a preview
+    // Excel shows the automatic page breaks after a preview (those in view)
+    await page.evaluate(() => window.__tinysheet.scroll({ targetRow: 40 }));
     await expect(page.locator(".fortune-page-break").first()).toBeAttached();
   });
 });

@@ -347,7 +347,7 @@ export const FunctionMenu: React.FC<FunctionMenuProps> = ({
         const id = (e.target as HTMLElement).dataset?.menuId;
         setHover(id ? (byId.get(id) ?? null) : null);
       }}
-      onMouseOver={(e) => {
+      onMouseMove={(e) => {
         // the pointer (submenu items are not focused on hover)
         const el = (e.target as HTMLElement).closest<HTMLElement>(
           "[data-menu-id]"

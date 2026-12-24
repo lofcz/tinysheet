@@ -391,6 +391,8 @@ test.describe("ribbon", () => {
       page.locator('[data-ribbon-group="formulaAuditing"]')
     ).toBeVisible();
     await expect(page.locator('[data-ribbon-group="font"]')).toHaveCount(0);
+    // a click leaves the keyboard with the sheet (Excel)
+    await page.getByRole("tab", { name: "Formulas" }).focus();
     await page.keyboard.press("ArrowRight");
     const data = page.getByRole("tab", { name: "Data" });
     await expect(data).toBeFocused();
