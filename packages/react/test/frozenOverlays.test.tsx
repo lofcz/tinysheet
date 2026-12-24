@@ -481,3 +481,52 @@ describe("notes and pictures of a scrolled sheet with frozen panes", () => {
     expect(moving()).toBe("comment-box-20_4");
   });
 });
+
+describe("pressing the border of a header", () => {
+  const sides = [
+    ["column", ".fortune-col-header", ".fortune-cols-change-size", "clientX"],
+    ["row", ".fortune-row-header", ".fortune-rows-change-size", "clientY"],
+  ] as const;
+
+  const state = (view: any) => {
+    let out: any;
+    view.change((ctx: any) => {
+      out = {
+        column: !!ctx.luckysheet_cols_change_size,
+        row: !!ctx.luckysheet_rows_change_size,
+        // on the screen, of borders in sight
+        edge: {
+          column: ctx.visibledatacolumn[5] - ctx.scrollLeft,
+          row: ctx.visibledatarow[20] - ctx.scrollTop,
+        },
+        selected: ctx.luckysheet_select_save.map(({ row, column }: any) => [
+          row[0],
+          column[0],
+        ]),
+      };
+    });
+    return out;
+  };
+
+  it.each(sides)(
+    "resizes the %s before the handle is drawn",
+    async (side, header, _handle, axis) => {
+      const view = await mount({ frozen: undefined });
+      const { edge, selected } = state(view);
+      fireEvent.mouseDown(view.one(header), { button: 0, [axis]: edge[side] });
+      expect(state(view)[side]).toBe(true);
+      expect(state(view).selected).toEqual(selected);
+    }
+  );
+
+  it.each(sides)(
+    "resizes no %s with the right button",
+    async (side, header, handle, axis) => {
+      const view = await mount({ frozen: undefined });
+      const at = { [axis]: state(view).edge[side] };
+      fireEvent.mouseMove(view.one(header), at);
+      fireEvent.mouseDown(view.one(handle), { button: 2, ...at });
+      expect(state(view)[side]).toBe(false);
+    }
+  );
+});

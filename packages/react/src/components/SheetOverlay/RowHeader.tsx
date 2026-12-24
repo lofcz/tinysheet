@@ -80,9 +80,38 @@ const RowHeader: React.FC = () => {
     ]
   );
 
+  const startResize = useCallback(
+    (nativeEvent: MouseEvent, index: number) =>
+      setContext((draftCtx) => {
+        handleRowSizeHandleMouseDown(
+          draftCtx,
+          refs.globalCache,
+          nativeEvent,
+          containerRef.current!,
+          refs.workbookContainer.current!,
+          refs.cellArea.current!,
+          index
+        );
+      }),
+    [refs.cellArea, refs.globalCache, refs.workbookContainer, setContext]
+  );
+
   const onMouseDown = useCallback(
     (e: React.MouseEvent<HTMLDivElement, MouseEvent>) => {
       const { nativeEvent } = e;
+      // the pointer may press a border before its handle is drawn
+      const { y, inHorizontalFreeze } = getGridPoint(
+        context,
+        refs.globalCache.freezen?.[context.currentSheetId],
+        e,
+        refs.cellArea.current!
+      );
+      const index = borderIndexAt(context.visibledatarow, y);
+      if (e.button === 0 && index >= 0) {
+        setBorder({ index, inFreeze: inHorizontalFreeze });
+        startResize(nativeEvent, index);
+        return;
+      }
       setContext((draftCtx) => {
         handleRowHeaderMouseDown(
           draftCtx,
@@ -95,7 +124,15 @@ const RowHeader: React.FC = () => {
         );
       });
     },
-    [refs.globalCache, refs.cellArea, refs.cellInput, refs.fxInput, setContext]
+    [
+      context,
+      refs.globalCache,
+      refs.cellArea,
+      refs.cellInput,
+      refs.fxInput,
+      setContext,
+      startResize,
+    ]
   );
 
   const onMouseLeave = useCallback(() => {
@@ -108,28 +145,12 @@ const RowHeader: React.FC = () => {
 
   const onRowSizeHandleMouseDown = useCallback(
     (e: React.MouseEvent<HTMLDivElement, MouseEvent>) => {
-      const { nativeEvent } = e;
-      const { index } = border;
-      setContext((draftCtx) => {
-        handleRowSizeHandleMouseDown(
-          draftCtx,
-          refs.globalCache,
-          nativeEvent,
-          containerRef.current!,
-          refs.workbookContainer.current!,
-          refs.cellArea.current!,
-          index
-        );
-      });
+      // the other buttons are for the header below
+      if (e.button !== 0) return;
+      startResize(e.nativeEvent, border.index);
       e.stopPropagation();
     },
-    [
-      border,
-      refs.cellArea,
-      refs.globalCache,
-      refs.workbookContainer,
-      setContext,
-    ]
+    [border.index, startResize]
   );
 
   // double-click a row border: autofit (every selected row when the
