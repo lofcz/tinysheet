@@ -457,3 +457,21 @@ test("many objects, states and regions take little time", async () => {
   // what a file may ask for is limited by its size
   assert.ok(calls.length < 1000, String(calls.length));
 });
+
+test("a wrong suffix does no harm", async () => {
+  const old = Buffer.concat([
+    placeable(),
+    HEADER,
+    rectangle(0, 0, 150, 150),
+    EOF,
+  ]);
+  const emf = Buffer.concat([
+    i32(1, 88, 0, 0, 40, 20, 0, 0, 0, 0, 0x464d4520, ...new Array(11).fill(0)),
+    i32(43, 24, 5, 5, 20, 10),
+    i32(14, 20, 0, 0, 20),
+  ]);
+  const { canvas } = await drawFile(old, "emf");
+  assert.deepEqual([canvas.width, canvas.height], [100, 50]);
+  const { calls } = await drawFile(emf, "wmf");
+  assert.deepEqual(calls[0].points[0], [5, 5]);
+});

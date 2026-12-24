@@ -99,6 +99,20 @@ class ObjectTable {
   }
 }
 
+const EMF_SIGNATURE = 0x464d4520;
+
+/**
+ * Whether a metafile is of the old kind. Applications mix up the suffixes;
+ * where the file does not tell, `named` does.
+ */
+export function isWmf(buffer: ArrayBuffer | Uint8Array, named: boolean) {
+  const file = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  if (file.length < 44) return named;
+  const view = new DataView(file.buffer, file.byteOffset, file.length);
+  if (view.getUint32(0, true) === PLACEABLE_KEY) return true;
+  return named && view.getUint32(40, true) !== EMF_SIGNATURE;
+}
+
 /** The enhanced metafile that applications store with an old one. */
 function embeddedEmf(chunks: Uint8Array[], size: number) {
   const length = chunks.reduce((sum, c) => sum + c.length, 0);
@@ -108,7 +122,7 @@ function embeddedEmf(chunks: Uint8Array[], size: number) {
   // a header and its signature, " EMF"
   return size >= 88 &&
     view.getUint32(0, true) === 1 &&
-    view.getUint32(40, true) === 0x464d4520
+    view.getUint32(40, true) === EMF_SIGNATURE
     ? out
     : null;
 }

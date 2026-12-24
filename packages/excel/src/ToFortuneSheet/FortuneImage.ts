@@ -1,10 +1,11 @@
 import { IuploadfileList, IattributeList } from "../common/ICommon";
 import { FortuneImageBase } from "./FortuneBase";
 import { FromEMF, ToContext2D } from "../common/emf";
-import { wmfToEmf } from "../common/wmf";
+import { isWmf, wmfToEmf } from "../common/wmf";
 
 /** Draws a metafile as a picture that browsers show. */
-function drawMetafile(bytes: ArrayBuffer | Uint8Array): string {
+function drawMetafile(file: ArrayBuffer | Uint8Array, suffix: string): string {
+  const bytes = isWmf(file, suffix === "wmf") ? wmfToEmf(file) : file;
   const canvas = new ToContext2D(0, 1);
   FromEMF.K = [];
   for (const name in FromEMF.C)
@@ -41,9 +42,8 @@ export class ImageList {
           }
         ) {
           const file: any = files[fileKey];
-          if (suffix == "emf") this.images[fileKey] = drawMetafile(file);
-          else if (suffix == "wmf")
-            this.images[fileKey] = drawMetafile(wmfToEmf(file));
+          if (suffix == "emf" || suffix == "wmf")
+            this.images[fileKey] = drawMetafile(file, suffix);
           else this.images[fileKey] = file;
         }
       }
