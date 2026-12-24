@@ -20,11 +20,12 @@
 //   this value-only fallback, reached only through a host override that
 //   declines, counts any argument as one area.
 
-import { ERROR_NUM, ERROR_VALUE } from "../error";
+import { ERROR_NOT_AVAILABLE, ERROR_NUM, ERROR_VALUE } from "../error";
 import {
   fail,
   isErrorValue,
   optNumber,
+  strictNumber,
   toBoolean,
   toError,
   toNumber,
@@ -56,6 +57,29 @@ function delegate(name, required = 0) {
     }
     return functionByName(name)(...args);
   };
+}
+
+/**
+ * Decimal digits of a non-negative number, its 15 significant ones rounded
+ * half up at `decimals` places (to tens, hundreds, ... when negative).
+ */
+function decimalText(number, decimals) {
+  const [mantissa, exponent] = number.toExponential(14).split("e");
+  const digits = mantissa.replace(".", "");
+  const kept = Number(exponent) + 1 + decimals;
+  let scaled = "0";
+  if (kept >= digits.length) {
+    scaled = digits + "0".repeat(kept - digits.length);
+  } else if (kept >= 0) {
+    const up = digits[kept] >= "5" ? 1 : 0;
+    scaled = String(Number(digits.slice(0, kept) || 0) + up);
+  }
+  if (/^0*$/.test(scaled)) scaled = "0";
+  if (decimals <= 0) {
+    return scaled === "0" ? scaled : scaled + "0".repeat(-decimals);
+  }
+  const padded = scaled.padStart(decimals + 1, "0");
+  return `${padded.slice(0, -decimals)}.${padded.slice(-decimals)}`;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -98,13 +122,11 @@ function thaiGroup(n, higher) {
   return out;
 }
 
-function thaiNumber(n) {
-  if (n === 0) return THAI_DIGITS[0];
+function thaiNumber(digits) {
+  if (digits === "0") return THAI_DIGITS[0];
   const groups = [];
-  let rest = n;
-  while (rest > 0) {
-    groups.unshift(rest % 1000000);
-    rest = Math.floor(rest / 1000000);
+  for (let end = digits.length; end > 0; end -= 6) {
+    groups.unshift(Number(digits.slice(Math.max(0, end - 6), end)));
   }
   let out = "";
   groups.forEach((g, i) => {
@@ -117,14 +139,11 @@ function thaiNumber(n) {
 function BAHTTEXT(value) {
   if (value === undefined) fail(ERROR_VALUE);
   const number = toNumber(value);
-  const negative = number < 0;
-  const cents = Math.round(Math.abs(number) * 100);
-  const baht = Math.floor(cents / 100);
-  const satang = cents % 100;
+  const [baht, satang] = decimalText(Math.abs(number), 2).split(".");
   let out = "";
-  if (baht > 0 || satang === 0) out += `${thaiNumber(baht)}บาท`;
-  out += satang === 0 ? "ถ้วน" : `${thaiNumber(satang)}สตางค์`;
-  return (negative ? "ลบ" : "") + out;
+  if (baht !== "0" || satang === "00") out += `${thaiNumber(baht)}บาท`;
+  out += satang === "00" ? "ถ้วน" : `${thaiNumber(String(Number(satang)))}สตางค์`;
+  return (number < 0 ? "ลบ" : "") + out;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -197,7 +216,15 @@ function toFullWidth(str) {
 
 function ENCODEURL(value) {
   if (value === undefined) fail(ERROR_VALUE);
-  return encodeURIComponent(text(value)).replace(
+  const str = text(value);
+  if (
+    /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(
+      str
+    )
+  ) {
+    fail(ERROR_VALUE); // half a surrogate pair has no UTF-8 form
+  }
+  return encodeURIComponent(str).replace(
     /[!'()*]/g,
     (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`
   );
@@ -220,7 +247,7 @@ const INFO_VALUES = {
 function INFO(type) {
   if (type === undefined) fail(ERROR_VALUE);
   const key = text(type).toLowerCase();
-  if (!(key in INFO_VALUES)) fail(ERROR_VALUE);
+  if (!Object.hasOwn(INFO_VALUES, key)) fail(ERROR_VALUE);
   return INFO_VALUES[key];
 }
 
@@ -343,18 +370,19 @@ function ARABIC(textArg) {
 
 function FACT(number) {
   if (number === undefined) fail(ERROR_VALUE);
-  const n = Math.trunc(toNumber(number));
-  if (n < 0 || n > 170) fail(ERROR_NUM);
+  const x = toNumber(number);
+  const n = Math.trunc(x);
+  if (x < 0 || n > 170) fail(ERROR_NUM);
   let result = 1;
   for (let i = 2; i <= n; i++) result *= i;
   return result;
 }
 
-function SERIESSUM(x, n, m, coefficients) {
-  if (coefficients === undefined) fail(ERROR_VALUE);
-  const base = toNumber(x);
-  const start = toNumber(n);
-  const step = toNumber(m);
+function SERIESSUM(...args) {
+  if (args.length < 4) fail(ERROR_VALUE);
+  const [base, start, step] = args.slice(0, 3).map(strictNumber);
+  const coefficients = args[3];
+  if (coefficients === undefined) fail(ERROR_NOT_AVAILABLE);
   const list = Array.isArray(coefficients)
     ? coefficients.flat(Infinity)
     : [coefficients];
@@ -367,24 +395,17 @@ function SERIESSUM(x, n, m, coefficients) {
   return sum;
 }
 
-function roundHalfAway(x, digits) {
-  const f = 10 ** Math.abs(digits);
-  const scaled = digits >= 0 ? Math.abs(x) * f : Math.abs(x) / f;
-  const r = Math.round(Number(scaled.toPrecision(15)));
-  return Math.sign(x) * (digits >= 0 ? r / f : r * f);
-}
-
 // DOLLAR in the en-US currency format: $#,##0.00 with (negatives).
 function DOLLAR(number, decimals) {
   if (number === undefined) fail(ERROR_VALUE);
   const value = toNumber(number);
   const d = Math.trunc(optNumber(decimals, 2));
   if (d > 127) fail(ERROR_VALUE);
-  const rounded = roundHalfAway(value, d);
-  const body = Math.abs(rounded)
-    .toFixed(Math.max(0, d))
-    .replace(/^(\d+)/, (int) => int.replace(/\B(?=(\d{3})+(?!\d))/g, ","));
-  return rounded < 0 ? `($${body})` : `$${body}`;
+  const digits = decimalText(Math.abs(value), d);
+  const body = digits.replace(/^\d+/, (int) =>
+    int.replace(/\B(?=(\d{3})+(?!\d))/g, ",")
+  );
+  return value < 0 && /[1-9]/.test(digits) ? `($${body})` : `$${body}`;
 }
 
 /* -------------------------------------------------------------------------- */

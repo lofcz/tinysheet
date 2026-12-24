@@ -8,11 +8,12 @@
  * text position either failed there before or is being explored already, so it
  * is never entered twice: matching is linear in pattern length x text length.
  * Back-references make the outcome depend on what was captured, which rules
- * the shortcut out; those patterns are held by MAX_STEPS alone, the way
- * PCRE2 has a match limit.
+ * the shortcut out; those patterns are held by the limit on steps alone, the
+ * way PCRE2 has a match limit.
  */
 
 const MAX_STEPS = 1e7;
+const MAX_STEPS_WITH_REFERENCES = 1e6;
 const MAX_PROGRAM = 70000;
 const MAX_NESTING = 250;
 const MAX_REPEAT = 65535;
@@ -996,6 +997,7 @@ class Matcher {
     this.program = program;
     this.text = text;
     this.steps = 0;
+    this.limit = program.memoize ? MAX_STEPS : MAX_STEPS_WITH_REFERENCES;
     this.slots = new Array(program.slots).fill(-1);
     // Alternatives left to try, as (address, position, journal length), and
     // slots to restore, as (-1 - slot, value, 0).
@@ -1108,7 +1110,7 @@ class Matcher {
     let pos = startPos;
 
     for (;;) {
-      if (++this.steps > MAX_STEPS) {
+      if (++this.steps > this.limit) {
         throw new RegexError("match limit exceeded");
       }
       const { op, a, b, backward } = code[pc];

@@ -21,12 +21,14 @@ import errorText, {
   ERROR_VALUE,
 } from "../error";
 import { compilePattern, RegexError } from "../helper/regex";
+import { formatGeneral } from "../helper/value";
 import { createWildcardMatcher } from "../helper/wildcard";
 
 // Excel's cell text limit; longer results are #VALUE!.
 const MAX_TEXT_LENGTH = 32767;
 // Larger arrays are #NUM!, as in ./lookup-array.js.
 const MAX_CELLS = 10000000;
+const MAX_INTEGER = 2147483647;
 
 function fail(code) {
   return new Error(code);
@@ -159,37 +161,6 @@ function lift(fn, indices) {
 // ---------------------------------------------------------------------------
 
 /**
- * Convert a number to text the way Excel does when a number is used as text
- * ("General" format without a column-width limit): at most 15 significant
- * digits, scientific notation for very large or very small magnitudes.
- */
-function numberToText(n) {
-  if (!Number.isFinite(n)) {
-    throw fail(ERROR_NUM);
-  }
-  if (n === 0) {
-    return "0";
-  }
-  const sign = n < 0 ? "-" : "";
-  const [mantissa, expPart] = Math.abs(n).toExponential(14).split("e");
-  const exp = parseInt(expPart, 10);
-  const digits = mantissa.replace(".", "").replace(/0+$/, "") || "0";
-
-  if (exp >= 15 || exp < -9) {
-    const m = digits.length > 1 ? `${digits[0]}.${digits.slice(1)}` : digits;
-    const e = String(Math.abs(exp)).padStart(2, "0");
-    return `${sign}${m}E${exp < 0 ? "-" : "+"}${e}`;
-  }
-  if (exp < 0) {
-    return `${sign}0.${"0".repeat(-exp - 1)}${digits}`;
-  }
-  if (digits.length <= exp + 1) {
-    return sign + digits + "0".repeat(exp + 1 - digits.length);
-  }
-  return `${sign}${digits.slice(0, exp + 1)}.${digits.slice(exp + 1)}`;
-}
-
-/**
  * Parse a plain numeric string: sign, "$", thousands separators (groups of
  * three), decimals, exponent, trailing "%" (each divides by 100),
  * accounting-style parentheses and mixed fractions ("1 1/2").
@@ -249,10 +220,7 @@ function parseNumericText(input) {
     return null;
   }
 
-  let value = Number(m[3].replace(/,/g, ""));
-  if (m[4] !== undefined) {
-    value *= 10 ** Number(m[4]);
-  }
+  let value = Number(`${m[3].replace(/,/g, "")}e${m[4] || 0}`);
   if (sign === "-" || negative) {
     value = -value;
   }
@@ -383,7 +351,7 @@ function parseDateText(s) {
 
 function parseTimeText(s) {
   const m =
-    /^(\d{1,2})(?::(\d{1,2}))?(?::(\d{1,2}(?:\.\d+)?))?\s*(am|pm|a|p)?$/i.exec(
+    /^(\d{1,4})(?::(\d{1,2}))?(?::(\d{1,2}(?:\.\d+)?))?(?:\s+(am|pm|a|p))?$/i.exec(
       s
     );
   if (!m || (m[2] === undefined && m[4] === undefined)) {
@@ -464,7 +432,7 @@ function toText(value) {
     return v ? "TRUE" : "FALSE";
   }
   if (typeof v === "number") {
-    return numberToText(v);
+    return formatGeneral(v);
   }
   return String(v);
 }
@@ -535,6 +503,29 @@ function toOption(value, fallback, allowed) {
     throw fail(ERROR_VALUE);
   }
   return n;
+}
+
+// Excel counts a character outside the basic plane, an emoji for instance, as
+// one: LEN(UNICHAR(128512)) is 1.
+const HAS_PAIR = /[\ud800-\udbff][\udc00-\udfff]/;
+
+function charCount(text) {
+  return HAS_PAIR.test(text) ? Array.from(text).length : text.length;
+}
+
+/** Index in the text of the character after the first `count` ones. */
+function charIndex(text, count) {
+  if (count <= 0) {
+    return 0;
+  }
+  if (count >= text.length || !HAS_PAIR.test(text)) {
+    return Math.min(count, text.length);
+  }
+  let index = 0;
+  for (let i = 0; i < count && index < text.length; i++) {
+    index += text.codePointAt(index) > 0xffff ? 2 : 1;
+  }
+  return index;
 }
 
 function checkLength(text) {
@@ -766,12 +757,13 @@ function expandReplacement(replacement, match) {
 // Wildcards (SEARCH)
 // ---------------------------------------------------------------------------
 
-function findStart(args, withinLength) {
+/** Index in the text of start_num, which counts characters from 1. */
+function findStart(args, within) {
   const start = args.length > 2 && args[2] !== undefined ? toInt(args[2]) : 1;
-  if (start < 1 || start > withinLength + 1) {
+  if (start < 1 || start > charCount(within) + 1) {
     throw fail(ERROR_VALUE);
   }
-  return start;
+  return charIndex(within, start - 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -806,11 +798,7 @@ export default {
       }
       const text = toText(args[0]);
       const delimiterList = (value) =>
-        isOmitted(value)
-          ? []
-          : flatten(value)
-              .map(toText)
-              .filter((d) => d !== "");
+        value === undefined ? [] : flatten(value).map(toText);
       const colDelimiters = delimiterList(args[1]);
       const rowDelimiters = delimiterList(args[2]);
       const ignoreEmpty = isOmitted(args[3]) ? false : toBool(args[3]);
@@ -820,7 +808,14 @@ export default {
           ? args[5]
           : fail(ERROR_NOT_AVAILABLE);
 
-      if (colDelimiters.length === 0 && rowDelimiters.length === 0) {
+      const noDelimiter =
+        colDelimiters.length === 0 && rowDelimiters.length === 0;
+      if (
+        noDelimiter ||
+        colDelimiters.includes("") ||
+        rowDelimiters.includes("") ||
+        Array.isArray(padWith)
+      ) {
         throw fail(ERROR_VALUE);
       }
 
@@ -1083,7 +1078,7 @@ export default {
       throw fail(ERROR_VALUE);
     }
     const delimiters = flatten(args[0]).map(toText);
-    const ignoreEmpty = toBool(args[1]);
+    const ignoreEmpty = args[1] === undefined || toBool(args[1]);
     const values = [];
     args.slice(2).forEach((arg) => {
       flatten(arg).forEach((v) => {
@@ -1114,12 +1109,12 @@ export default {
       }
       const findText = toText(args[0]);
       const within = toText(args[1]);
-      const start = findStart(args, within.length);
-      const at = within.indexOf(findText, start - 1);
+      const start = findStart(args, within);
+      const at = within.indexOf(findText, start);
       if (at === -1) {
         throw fail(ERROR_VALUE);
       }
-      return at + 1;
+      return charCount(within.slice(0, at)) + 1;
     },
     [0, 1, 2]
   ),
@@ -1131,12 +1126,12 @@ export default {
       }
       const findText = toText(args[0]);
       const within = toText(args[1]);
-      const start = findStart(args, within.length);
-      const at = createWildcardMatcher(findText).search(within, start - 1);
+      const start = findStart(args, within);
+      const at = createWildcardMatcher(findText).search(within, start);
       if (at === -1) {
         throw fail(ERROR_VALUE);
       }
-      return at + 1;
+      return charCount(within.slice(0, at)) + 1;
     },
     [0, 1, 2]
   ),
@@ -1226,7 +1221,7 @@ export default {
       if (count < 0) {
         throw fail(ERROR_VALUE);
       }
-      return text.slice(0, count);
+      return text.slice(0, charIndex(text, count));
     },
     [0, 1]
   ),
@@ -1238,7 +1233,7 @@ export default {
       if (count < 0) {
         throw fail(ERROR_VALUE);
       }
-      return count === 0 ? "" : text.slice(-count);
+      return text.slice(charIndex(text, charCount(text) - count));
     },
     [0, 1]
   ),
@@ -1251,10 +1246,13 @@ export default {
       const text = toText(args[0]);
       const start = toInt(args[1]);
       const count = toInt(args[2]);
-      if (start < 1 || count < 0) {
+      if (start < 1 || count < 0 || Math.max(start, count) > MAX_INTEGER) {
         throw fail(ERROR_VALUE);
       }
-      return text.substr(start - 1, count);
+      return text.slice(
+        charIndex(text, start - 1),
+        charIndex(text, start - 1 + count)
+      );
     },
     [0, 1, 2]
   ),
@@ -1286,7 +1284,7 @@ export default {
       if (args.length < 1) {
         throw fail(ERROR);
       }
-      return toText(args[0]).length;
+      return charCount(toText(args[0]));
     },
     [0]
   ),

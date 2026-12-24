@@ -463,7 +463,8 @@ describe("text functions", () => {
       expect(run("SEARCH", "~*", "ab*c")).toBe(3);
       expect(run("SEARCH", "~?", "ab?c")).toBe(3);
       expect(run("SEARCH", "~~", "a~b")).toBe(2);
-      expect(run("SEARCH", "~a", "b~a")).toBe(2);
+      // Recorded from Excel 16: ~ is dropped before an ordinary character.
+      expect(run("SEARCH", "~a", "b~a")).toBe(3);
       expect(run("SEARCH", "(.)", "x(.)")).toBe(2);
     });
 
@@ -611,11 +612,15 @@ describe("text functions", () => {
     it("stringifies numbers like Excel", () => {
       expect(run("CONCAT", 1 / 3)).toBe("0.333333333333333");
       expect(run("CONCAT", 0.1 + 0.2)).toBe("0.3");
-      expect(run("CONCAT", 1e15)).toBe("1E+15");
+      // Excel 16 keeps the plain form up to 20 characters: LEN of
+      // 123456789012345678 is 18.
+      expect(run("CONCAT", 1e15)).toBe("1000000000000000");
+      expect(run("CONCAT", 1e20)).toBe("1E+20");
       expect(run("CONCAT", 123456789012345)).toBe("123456789012345");
-      expect(run("CONCAT", 123456789012345680)).toBe("1.23456789012346E+17");
+      expect(run("CONCAT", 123456789012345680)).toBe("123456789012346000");
       expect(run("CONCAT", 0.000001)).toBe("0.000001");
-      expect(run("CONCAT", 1.5e-10)).toBe("1.5E-10");
+      expect(run("CONCAT", 1.5e-10)).toBe("0.00000000015");
+      expect(run("CONCAT", 1.5e-20)).toBe("1.5E-20");
       expect(run("CONCAT", -42)).toBe("-42");
       expect(run("CONCAT", NaN)).toBe(NUM);
     });
