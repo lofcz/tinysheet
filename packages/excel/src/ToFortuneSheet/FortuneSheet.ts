@@ -41,6 +41,7 @@ import {
   COMMON_TYPE2,
   DATA_VERIFICATION_MAP,
   DATA_VERIFICATION_TYPE2_MAP,
+  theme1File,
 } from "../common/constant";
 import { ReadXml, IStyleCollections, Element, getColor } from "./ReadXml";
 import {
@@ -72,6 +73,7 @@ import {
 import { importChartXml, ImportedChart } from "../chart/importXlsx";
 import { hasCustomGeometry } from "../shapes/importXlsx";
 import { importChartExXml } from "../chart/chartEx";
+import { readThemeColors, ThemeColors } from "../shapes/color";
 import { parseChartRange } from "@lofcz/tinysheet-core";
 
 interface DrawingAnchorRect {
@@ -539,6 +541,7 @@ export class FortuneSheet extends FortuneSheetBase {
       let chart = importChartExXml(spaces[0].elementString, {
         resolveRange: (ref) =>
           parseChartRange({ luckysheetfile: sheets as any }, ref, this.id),
+        theme: this.getThemeColors(),
       });
       if (chart != null) {
         this.addChartObject(anchor, chart);
@@ -698,6 +701,14 @@ export class FortuneSheet extends FortuneSheetBase {
     return { chart, width: emu("cx", 864), height: emu("cy", 624) };
   }
 
+  private themeColors?: ThemeColors;
+
+  /** The workbook theme's colours, for the scheme colours of charts. */
+  private getThemeColors() {
+    this.themeColors ??= readThemeColors(this.readXml.getFileText(theme1File));
+    return this.themeColors;
+  }
+
   /** Supported chart types become live chart objects (see chart/importXlsx). */
   private buildLiveChart(chartFile: string): ImportedChart | null {
     let spaces = this.readXml.getElementsByTagName("c:chartSpace", chartFile);
@@ -712,6 +723,7 @@ export class FortuneSheet extends FortuneSheetBase {
       const chart = importChartXml(spaces[0].elementString, {
         resolveRange: (ref) =>
           parseChartRange({ luckysheetfile: sheets as any }, ref, this.id),
+        theme: this.getThemeColors(),
       });
       if (chart) {
         // shapes drawn in the chart (its c:userShapes drawing part)
@@ -745,7 +757,7 @@ export class FortuneSheet extends FortuneSheetBase {
     });
     const path = target.startsWith("/") ? target.slice(1) : parts.join("/");
     const xml = this.readXml.getFileText(path);
-    return xml ? readChartUserShapes(xml) : [];
+    return xml ? readChartUserShapes(xml, this.getThemeColors()) : [];
   }
 
   private addChartObject(anchor: Element, chart: ImportedChart) {
