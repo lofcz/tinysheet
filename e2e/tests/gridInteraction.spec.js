@@ -163,8 +163,10 @@ test.describe("drag auto-scroll", () => {
     await page.mouse.up();
     // released below the grid: filled to the last visible row
     const { y } = await sheet.scrollPosition();
-    // the row at the grid's bottom edge (a row ends at its bottom edge)
-    const last = Math.min(99, Math.ceil((y + box.height - 1) / 20) - 1);
+    // the row at the grid's bottom edge (a row ends at its bottom edge); the
+    // drag counts from the cell's corner, not from where the handle was held
+    const held = handle.y + 4 - box.y - 6 * 20 + 1;
+    const last = Math.min(99, Math.ceil((y + box.height - 1 - held) / 20) - 1);
     await expect
       .poll(async () => (await sheet.selection()).row)
       .toEqual([5, last]);
