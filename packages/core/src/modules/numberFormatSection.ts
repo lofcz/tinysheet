@@ -67,8 +67,13 @@ export type SectionEnv = {
 
 const CONDITION_RE =
   /^\[(<=|>=|<>|<|>|=)\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*\]$/;
-const LITERAL_RE =
-  /[$\-+/():!^&'~{}<>=;,¤°％＄￥￡A-Za-z\p{L}\p{M}\p{Sc}\u200e\u200f\u00a0\u202f ]/u;
+/**
+ * Characters shown as they are without quotes or a backslash: punctuation and
+ * the letters and signs of common currencies. Any other one is not valid.
+ */
+const LITERALS = new Set(
+  "Ω¤฿Bsr₵₡₫ƒFtR.₭k£₤Lm₥₦₱PQSp৲৳$/〒₮₩¥NT￥zł₴₪៛руб€₹＄,-+():!^&'~{}<>=acfijloquvwxednAh?￡KMOGDCVEHWUbZXгн "
+);
 
 /** The value a condition can be read from the brackets of a section. */
 function lex(source: string) {
@@ -160,7 +165,7 @@ function lex(source: string) {
       i += 1;
     } else {
       const char = String.fromCodePoint(source.codePointAt(i)!);
-      const ok = c !== "G" && LITERAL_RE.test(char);
+      const ok = c !== "G" && LITERALS.has(char);
       tokens.push(ok ? { t: "lit", v: char } : { t: "bad", v: char });
       i += char.length;
     }

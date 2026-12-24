@@ -38,7 +38,7 @@ describe("digit placeholders", () => {
     ["###\\###\\##0.00", 101, "#1#01.00"],
     ['"This is a ".00"test"000', -3.14159, "-This is a 3.14test159"],
     ["0.00", 1e22, "10000000000000000000000.00"],
-    ["0 Kč", 5, "5 Kč"],
+    ['0 "Kč"', 5, "5 Kč"],
     ["0*x", 3, "3"],
     ["*-0", 5, "5"],
   ]);
@@ -158,6 +158,8 @@ test("which codes are dates and which are valid", () => {
   expect(is_date("[$-405]d. mmmm yyyy")).toBe(true);
   expect(isValidFormatCode("d. mmmm yyyy")).toBe(true);
   expect(isValidFormatCode("0.00.")).toBe(true);
+  expect(isValidFormatCode("0 Kč")).toBe(false); // needs quotes
+  expect(isValidFormatCode("0 zł")).toBe(true);
   expect(isValidFormatCode("[h")).toBe(false);
   expect(isValidFormatCode("hhh:mm")).toBe(false);
 });
