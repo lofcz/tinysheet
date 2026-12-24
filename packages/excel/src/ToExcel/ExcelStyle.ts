@@ -2,17 +2,19 @@
  * Cell writers: values, formulas, number formats, fonts, fills, alignment,
  * rich text, hyperlinks and notes.
  */
-import { notePlainText } from "@lofcz/tinysheet-core";
+import { genarate, notePlainText } from "@lofcz/tinysheet-core";
 import type * as Xlsx from "@lofcz/ts-xlsx/core";
 import {
   alignmentConvert,
   fillConvert,
   fontConvert,
+  numberFormatConvert,
   protectionConvert,
 } from "./ExcelConvert";
 import { cellAddress, toExcelFormula } from "../common/formulaText";
 import type { SheetExportContext } from "./buildWorkbook";
 import type { XlsxPostProcessContext } from "./postProcessors";
+import { isSyntaxError, isWritableFormula } from "./writableFormula";
 import {
   REL_NS,
   ensureNamespace,
@@ -42,9 +44,6 @@ const ERROR_VALUES = new Set([
 
 const MAX_ROW = 1048576;
 const MAX_COLUMN = 16384;
-
-/** Excel's limit for the contents of a formula. */
-const MAX_FORMULA_TEXT = 8192;
 
 /** Excel's limit for the text of one cell. */
 export const MAX_CELL_TEXT = 32767;
@@ -184,10 +183,31 @@ function excelLink(link: any, sheetName: string) {
 const hasFormula = (cell: any) =>
   cell.f != null && String(cell.f).trim() !== "";
 
-/** Excel repairs a file with an empty formula or one over 8,192 characters. */
-function isWritableFormula(f: string) {
-  const text = f.trim().replace(/^=/, "");
-  return text !== "" && text.length <= MAX_FORMULA_TEXT;
+/** What the editor shows for a formula it cannot parse. */
+const SYNTAX_ERROR = "#ERROR!";
+
+const isUnparsed = (cell: any) =>
+  cell.v === SYNTAX_ERROR && isSyntaxError(String(cell.f));
+
+/** Whether the cell is written as a formula, not as the value it shows. */
+function writesFormula(ctx: SheetExportContext, cell: any) {
+  return (
+    hasFormula(cell) &&
+    isWritableFormula(String(cell.f), ctx.post) &&
+    !isUnparsed(cell)
+  );
+}
+
+/** Excel's limit of hyperlinks in a worksheet. */
+const MAX_LINKS = 65530;
+
+/** Counts a link of the sheet; false when Excel would not take it. */
+function takeLink(ctx: SheetExportContext) {
+  const features = (ctx.post.features ||= {});
+  const counts: Record<number, number> = (features["link-count"] ||= {});
+  const { id } = ctx.worksheet;
+  counts[id] = (counts[id] ?? 0) + 1;
+  return counts[id] <= MAX_LINKS;
 }
 
 function spillRef(cell: any, r: number, c: number) {
@@ -221,6 +241,18 @@ function formulaValue(
   return value;
 }
 
+/** Whether a text would become a number, date, boolean or formula if typed. */
+function readsAsOther(text: string) {
+  if (/^[='+@-]/.test(text)) return true;
+  if (
+    text.length > 64 ||
+    !(/\d/.test(text) || /^(?:true|false|#.*)$/i.test(text))
+  )
+    return false;
+  const type = genarate(text)?.[1].t;
+  return type !== "g" && type !== "s";
+}
+
 function writeCell(ctx: SheetExportContext, cell: any, r: number, c: number) {
   const { worksheet, sheet } = ctx;
   const target = worksheet.getCell(cellAddress(r, c));
@@ -232,7 +264,8 @@ function writeCell(ctx: SheetExportContext, cell: any, r: number, c: number) {
   const alignment = alignmentConvert(cell);
   if (alignment) target.alignment = alignment as Xlsx.Alignment;
   const fa = cell.ct?.fa;
-  if (!isGeneral(fa)) target.numFmt = xmlText(String(fa));
+  const format = isGeneral(fa) ? null : numberFormatConvert(String(fa));
+  if (format) target.numFmt = format;
   const protection = protectionConvert(cell);
   if (protection) target.protection = protection;
 
@@ -240,19 +273,20 @@ function writeCell(ctx: SheetExportContext, cell: any, r: number, c: number) {
   const { mc } = cell;
   if (mc && (mc.r !== r || mc.c !== c)) return;
 
-  if (hasFormula(cell) && isWritableFormula(String(cell.f))) {
+  if (writesFormula(ctx, cell)) {
     target.value = formulaValue(ctx, cell, r, c);
     return;
   }
 
   const link = sheet.hyperlink?.[`${r}_${c}`];
   const written = link ? excelLink(link, worksheet.name) : null;
-  if (written) {
-    const text = plainCellValue(cell);
-    target.value = clampText(
-      text == null ? String(link.linkAddress) : String(text)
-    );
+  if (written && takeLink(ctx))
     worksheet.addHyperlink({ ref: target.address, ...written });
+
+  if (hasFormula(cell) && isUnparsed(cell)) {
+    // what was typed, as the text it is for Excel
+    target.value = clampText(String(cell.f));
+    target.quotePrefix = true;
     return;
   }
 
@@ -264,8 +298,14 @@ function writeCell(ctx: SheetExportContext, cell: any, r: number, c: number) {
     return;
   }
 
+  let value = plainCellValue(cell);
+  if (cell.qp === 1 && value != null && typeof value !== "object") {
+    value = String(cell.v ?? value);
+    if (cell.ct?.fa !== "@" && readsAsOther(value)) target.quotePrefix = true;
+  }
+  if (value == null && hasFormula(cell)) value = { error: "#REF!" };
+  if (value == null && written) value = String(link.linkAddress);
   // longer text makes Excel "repair" the file
-  const value = plainCellValue(cell);
   if (value != null)
     target.value = typeof value === "string" ? clampText(value) : value;
 }
@@ -311,11 +351,12 @@ function collectLinksWithoutValue(ctx: SheetExportContext) {
       const { mc } = cell;
       if (mc && (mc.r !== r || mc.c !== c)) return;
       // links of other cells are written with their value
-      if (!hasFormula(cell) || !isWritableFormula(String(cell.f))) return;
+      if (!writesFormula(ctx, cell)) return;
     }
     if (r >= MAX_ROW || c >= MAX_COLUMN) return;
     const link = excelLink(links[key], worksheet.name);
-    if (link) pending.push({ ref: cellAddress(r, c), ...link });
+    if (link && takeLink(ctx))
+      pending.push({ ref: cellAddress(r, c), ...link });
   });
   if (pending.length === 0) return;
   const features = (post.features ||= {});

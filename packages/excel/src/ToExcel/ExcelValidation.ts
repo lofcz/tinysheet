@@ -23,11 +23,13 @@ import { genarate } from "@lofcz/tinysheet-core";
 import {
   cellAddress,
   shiftFormula,
+  textLiteral,
   toExcelFormula,
 } from "../common/formulaText";
 import { validationListFormula } from "../common/validationLists";
 import type { XlsxPostProcessInfo } from "./postProcess";
 import type { XlsxPostProcessContext } from "./postProcessors";
+import { isWritableFormula } from "./writableFormula";
 import { setTagAttr, tagAttr } from "./xlsxParts";
 
 const FEATURE = "data-validation";
@@ -50,10 +52,6 @@ export const DV_OPERATOR_TO_EXCEL: Record<string, string> = {
 
 const RANGE_RE =
   /^=?(?:(?:'[^']+'|[^!'"]+)!)?\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?$/;
-
-function quoteText(s: string) {
-  return `"${String(s).replace(/"/g, '""')}"`;
-}
 
 /** Office's limits for the messages of a rule ([MS-OI29500] 18.3.1.32). */
 const MAX_TITLE = 32;
@@ -169,12 +167,13 @@ export function getExcelValidation(
       return { ...base, type, operator, formulae };
     }
     case "text_content": {
-      const text = quoteText(String(item.value1 ?? ""));
+      // the editor's rules tell capitals from small letters, as FIND and
+      // EXACT do; SEARCH and = do not
+      const text = textLiteral(String(item.value1 ?? ""));
       let formula: string;
-      if (item.type2 === "exclude")
-        formula = `ISERROR(SEARCH(${text},${self}))`;
-      else if (item.type2 === "equal") formula = `${self}=${text}`;
-      else formula = `ISNUMBER(SEARCH(${text},${self}))`;
+      if (item.type2 === "exclude") formula = `ISERROR(FIND(${text},${self}))`;
+      else if (item.type2 === "equal") formula = `EXACT(${self},${text})`;
+      else formula = `ISNUMBER(FIND(${text},${self}))`;
       return { ...base, type: "custom", formulae: [formula] };
     }
     case "custom": {
@@ -243,6 +242,13 @@ export function setDataValidations(
           : [0, 0];
       const dv = getExcelValidation(item, rect.r1, rect.c1, shift, post);
       if (!dv) return;
+      const formulas = (dv as { formulae?: unknown[] }).formulae ?? [];
+      if (
+        formulas.some(
+          (f) => typeof f === "string" && !isWritableFormula(f, post)
+        )
+      )
+        return;
       if ((dv as any).showDropDown && post) {
         const features = (post.features ||= {});
         const hidden = (features[FEATURE] ||= { hiddenDropdowns: {} })

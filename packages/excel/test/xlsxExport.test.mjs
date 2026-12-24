@@ -206,7 +206,7 @@ test("data validation", async () => {
 
   const custom = ws.dataValidationAt("D8");
   assert.equal(custom.type, "custom");
-  assert.deepEqual(custom.formulae, ['ISNUMBER(SEARCH("x",D8))']);
+  assert.deepEqual(custom.formulae, ['ISNUMBER(FIND("x",D8))']);
 
   const length = ws.dataValidationAt("E8");
   assert.equal(length.type, "textLength");

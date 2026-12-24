@@ -24,6 +24,7 @@ import type { XlsxWorksheetPart } from "./postProcessors";
 import { runXlsxPostProcessors } from "./postProcessors";
 import { writeCells, writeNotes } from "./ExcelStyle";
 import { setBorder } from "./ExcelBorder";
+import { withExcelSheetNames } from "./sheetNames";
 import { setImages } from "./ExcelImage";
 import { writeCellImages } from "./ExcelCellImage";
 import { setDataValidations } from "./ExcelValidation";
@@ -33,7 +34,7 @@ import { writeThreadedComments } from "./ExcelThreadedComments";
 import { writeColumnsAndRows, writeMerges } from "./ExcelConfig";
 import { writeSheetFilter } from "../common/sheetFilter";
 import { writeSheetViews } from "../common/sheetViews";
-import { xmlText, xmlTextDeep } from "./xlsxParts";
+import { xmlTextDeep } from "./xlsxParts";
 import { colorToArgb } from "../common/units";
 import {
   writeSheetProtection,
@@ -70,6 +71,11 @@ export type XlsxExportOptions = {
   creator?: string;
   /** Fixed document and ZIP timestamp for reproducible exports. */
   timestamp?: Date;
+  /**
+   * Keep formulas that read other workbooks: the file is merged into a
+   * package with these links. Else their last values are written.
+   */
+  keepExternalReferences?: boolean;
 };
 
 export type ExportCell = Record<string, any>;
@@ -159,7 +165,7 @@ export const sheetExportFeatures: SheetExportFeature[] = [
 export const workbookExportFeatures: WorkbookExportFeature[] = [
   {
     name: "defined-names",
-    write: (ctx) => setDefinedNames(ctx.workbook, ctx.sheets),
+    write: setDefinedNames,
   },
   { name: "print-names", write: writePrintNames },
   { name: "calc-properties", write: exportCalcProperties },
@@ -225,30 +231,6 @@ function sortedSheets(sheets: any[]) {
     .map((x) => representableSheet(x.sheet));
 }
 
-/**
- * Excel sheet names: max 31 chars, none of : \ / ? * [ ], no apostrophe at
- * either end, not the reserved "History", unique.
- */
-function excelSheetName(name: string, used: Set<string>) {
-  let base = xmlText(
-    xmlText(String(name ?? "Sheet"))
-      .replace(/[:\\/?*[\]]/g, "_")
-      .replace(/^'+/, "")
-      .slice(0, 31)
-  ).replace(/'+$/, "");
-  if (!base.trim()) base = "Sheet";
-  if (base.toLowerCase() === "history") base += "_";
-  let candidate = base;
-  let n = 2;
-  while (used.has(candidate.toLowerCase())) {
-    const suffix = ` (${n})`;
-    candidate = xmlText(base.slice(0, 31 - suffix.length)) + suffix;
-    n += 1;
-  }
-  used.add(candidate.toLowerCase());
-  return candidate;
-}
-
 /** The tab the workbook opens on: the current sheet, else the first visible. */
 function activeTabIndex(
   workbook: Xlsx.Workbook,
@@ -290,7 +272,7 @@ export function buildExcelWorkbookWithInfo(
     features: {},
   };
   const parts: XlsxWorksheetPart[] = [];
-  const ordered = sortedSheets(sheets || []);
+  let ordered = sortedSheets(sheets || []);
   const used = new Set<string>();
   used.add(
     prepareValidationLists(
@@ -298,15 +280,24 @@ export function buildExcelWorkbookWithInfo(
       ordered.map((sheet) => sheet?.name)
     ).toLowerCase()
   );
+  const isSkipped = (sheet: any) =>
+    !!options.skipHiddenSheets && sheet?.hide === 1;
+  ordered = withExcelSheetNames(ordered, used);
+  post.sheetNames = new Set(used);
+  ordered.forEach((sheet) => {
+    if (isSkipped(sheet)) post.sheetNames!.delete(sheet.name.toLowerCase());
+  });
+  post.externalReferences =
+    options.preservation != null || options.keepExternalReferences;
   const worksheets: (Xlsx.Worksheet | null)[] = [];
 
   ordered.forEach((sheet) => {
-    if (options.skipHiddenSheets && sheet?.hide === 1) {
+    if (isSkipped(sheet)) {
       worksheets.push(null);
       return;
     }
     const tab = colorToArgb(sheet?.color);
-    const worksheet = workbook.addWorksheet(excelSheetName(sheet?.name, used), {
+    const worksheet = workbook.addWorksheet(sheet.name, {
       state: sheet?.hide === 1 ? "hidden" : "visible",
     });
     if (tab) worksheet.tabColor = { argb: tab };

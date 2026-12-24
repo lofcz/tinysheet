@@ -1,4 +1,4 @@
-﻿import { readChartUserShapes } from "../chart/userShapes";
+import { readChartUserShapes } from "../chart/userShapes";
 import {
   IfortuneImageBorder,
   IfortuneImageCrop,
@@ -24,7 +24,9 @@ import {
 import { FortuneSheetCelldata, FortuneCellWorkbookInfo } from "./FortuneCell";
 import { baseColWidthToWidth } from "../common/units";
 import {
+  cellAddress,
   formulaShifter,
+  literalText,
   MAX_COL,
   MAX_ROW,
   withoutPrefixes,
@@ -2455,23 +2457,25 @@ export class FortuneSheet extends FortuneSheetBase {
         }
       } else if (_type === "text_content") {
         // Custom formulas generated for "contains / excludes / equals" rules.
-        const text = String(_value1);
-        const include =
-          /^ISNUMBER\(SEARCH\("((?:[^"]|"")*)",\$?[A-Z]+\$?\d+\)\)$/i.exec(
-            text
-          );
-        const exclude =
-          /^ISERROR\(SEARCH\("((?:[^"]|"")*)",\$?[A-Z]+\$?\d+\)\)$/i.exec(text);
-        const equal = /^\$?[A-Z]+\$?\d+="((?:[^"]|"")*)"$/i.exec(text);
-        if (include) {
+        const text = String(_value1).replace(/^=/, "");
+        const literal = `("(?:[^"]|"")*"(?:&"(?:[^"]|"")*")*)`;
+        const own = _anchor ? cellAddress(_anchor.r, _anchor.c) : "";
+        const rule = (pattern: string) => {
+          const match = new RegExp(`^${pattern}$`, "i").exec(text);
+          return match && literalText(match[1]);
+        };
+        const include = rule(`ISNUMBER\\(FIND\\(${literal},${own}\\)\\)`);
+        const exclude = rule(`ISERROR\\(FIND\\(${literal},${own}\\)\\)`);
+        const equal = rule(`EXACT\\(${own},${literal}\\)`);
+        if (include != null) {
           _type2 = "include";
-          _value1 = include[1].replace(/""/g, '"');
-        } else if (exclude) {
+          _value1 = include;
+        } else if (exclude != null) {
           _type2 = "exclude";
-          _value1 = exclude[1].replace(/""/g, '"');
-        } else if (equal) {
+          _value1 = exclude;
+        } else if (equal != null) {
           _type2 = "equal";
-          _value1 = equal[1].replace(/""/g, '"');
+          _value1 = equal;
         } else {
           // Any other custom formula.
           _type = "custom";

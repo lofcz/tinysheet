@@ -3,6 +3,10 @@ import { escapeXmlAttr } from "./xlsxParts";
 
 export type XlsxPostProcessInfo = {
   worksheetIds: number[];
+  /** Lower-case names of the sheets the file will have. */
+  sheetNames?: Set<string>;
+  /** The file will keep the links to other workbooks of its source. */
+  externalReferences?: boolean;
   /** Worksheet id -> cells (0-based) whose note is always shown. */
   visibleNotes?: Record<number, { r: number; c: number }[]>;
   /**

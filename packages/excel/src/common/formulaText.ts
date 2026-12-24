@@ -129,6 +129,54 @@ export function tokenizeFormula(formula: string): FormulaToken[] {
   return tokens;
 }
 
+/** Longest text constant Excel takes in a formula. */
+const MAX_TEXT_CONSTANT = 255;
+
+/** A text as a formula writes it; a longer one as constants joined by &. */
+export function textLiteral(text: string) {
+  const parts: string[] = [];
+  let rest = text;
+  while (rest.length > MAX_TEXT_CONSTANT) {
+    // never cut a surrogate pair in two
+    const end = /[\uD800-\uDBFF]/.test(rest[MAX_TEXT_CONSTANT - 1])
+      ? MAX_TEXT_CONSTANT - 1
+      : MAX_TEXT_CONSTANT;
+    parts.push(rest.slice(0, end));
+    rest = rest.slice(end);
+  }
+  parts.push(rest);
+  return parts.map((part) => `"${part.replace(/"/g, '""')}"`).join("&");
+}
+
+/** The text of what `textLiteral` writes. */
+export function literalText(literal: string) {
+  return literal
+    .replace(/^"|"$/g, "")
+    .replace(/""|"&"/g, (match) => (match === '""' ? '"' : ""));
+}
+
+/** The sheets a formula names, and whether it reads other workbooks. */
+export function referencedSheets(formula: string) {
+  const names: string[] = [];
+  let external = false;
+  const tokens = tokenizeFormula(formula);
+  tokens.forEach((token, i) => {
+    if (token.type !== "op" || token.text !== "!") return;
+    const sheet = tokens[i - 1];
+    if (sheet?.type === "sheet") {
+      const name = sheet.text.slice(1, -1).replace(/''/g, "'");
+      // [book.xlsx]Sheet, or the ends of a 3-D reference
+      if (name.includes("[")) external = true;
+      else names.push(...name.split(":"));
+    } else if (tokens[i - 2]?.type === "bracket" || sheet?.type === "bracket") {
+      external = true;
+    } else if (sheet) {
+      names.push(sheet.text);
+    }
+  });
+  return { names, external };
+}
+
 export function joinTokens(tokens: FormulaToken[]) {
   return tokens.map((t) => t.text).join("");
 }
@@ -457,6 +505,14 @@ export function toExcelFormula(formula: string): ExcelFormulaInfo {
 
   for (let i = 0; i < tokens.length; i += 1) {
     const t = tokens[i];
+    if (t.type === "str" && t.text.length > MAX_TEXT_CONSTANT + 2) {
+      const literal = textLiteral(t.text.slice(1, -1).replace(/""/g, '"'));
+      out.push({
+        type: "str",
+        text: literal.includes('"&"') ? `(${literal})` : t.text,
+      });
+      continue;
+    }
     if (t.type === "ident") {
       const bare = t.text.replace(PREFIX_RE, "");
       const upper = bare.toUpperCase();
@@ -482,6 +538,7 @@ export function toExcelFormula(formula: string): ExcelFormulaInfo {
     }
     if (t.type === "spill") {
       // A1# / Sheet1!A1# / 'My sheet'!A1# -> _xlfn.ANCHORARRAY(...)
+      // and of an expression: OFFSET(A1,1,0)#, (name)#
       let start = out.length - 1;
       if (out[start]?.type === "rparen") {
         let depth = 0;
@@ -511,6 +568,11 @@ export function toExcelFormula(formula: string): ExcelFormulaInfo {
           }
         }
         const ref = out.splice(start);
+        // the parentheses of (A1)# become those of the call
+        if (ref[0].type === "lparen") {
+          ref.pop();
+          ref.shift();
+        }
         out.push(
           { type: "ident", text: "_xlfn.ANCHORARRAY" },
           { type: "lparen", text: "(" },
@@ -561,6 +623,11 @@ export function toExcelFormula(formula: string): ExcelFormulaInfo {
         out.push(t);
         continue;
       }
+      if (tokens[j + 1]?.type === "spill") {
+        // @A1# is a cell of the spill
+        operand.push(tokens[j + 1]);
+        j += 1;
+      }
       const inner = toExcelFormula(joinTokens(operand)).formula;
       out.push(
         { type: "ident", text: "_xlfn.SINGLE" },
@@ -568,11 +635,6 @@ export function toExcelFormula(formula: string): ExcelFormulaInfo {
         { type: "ident", text: inner },
         { type: "rparen", text: ")" }
       );
-        // the parentheses of (A1)# become those of the call
-        if (ref[0].type === "lparen") {
-          ref.pop();
-          ref.shift();
-        }
       dynamic = true;
       i = j;
       continue;
@@ -623,11 +685,6 @@ export function fromExcelFormula(formula: string): string {
     const upper = bare.toUpperCase();
     const open = nextNonWs(tokens, i);
     const close = closes[open];
-      if (tokens[j + 1]?.type === "spill") {
-        // @A1# is a cell of the spill
-        operand.push(tokens[j + 1]);
-        j += 1;
-      }
     if (close !== undefined && single.has(open)) {
       const simple = others[close] === others[open + 1];
       const first = nextNonWs(tokens, open);

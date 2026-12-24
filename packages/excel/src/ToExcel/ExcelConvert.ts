@@ -1,4 +1,5 @@
 import type * as Xlsx from "@lofcz/ts-xlsx/core";
+import { isValidFormatCode } from "@lofcz/tinysheet-core";
 import { colorToArgb } from "../common/units";
 import { xmlText } from "./xlsxParts";
 
@@ -46,6 +47,39 @@ export function fontConvert(style: any): Partial<Xlsx.Font> | undefined {
   if (style.va === 1 || style.va === "1") font.vertAlign = "subscript";
   if (style.va === 2 || style.va === "2") font.vertAlign = "superscript";
   return Object.keys(font).length ? font : undefined;
+}
+
+/** Longest number format ([MS-XLSB] 2.4.681 BrtFmt, stFmtCode). */
+const MAX_FORMAT_CODE = 255;
+
+const FORMAT_TOKEN =
+  /"[^"]*"|\\.|_.|\*.|\[[^\]]*\]|General|AM\/PM|A\/P|上午\/下午|[\s\S]/gi;
+
+const writableFormats = new Map<string, string | null>();
+
+/**
+ * The number format as Excel accepts it, null for one it cannot read:
+ * letters without a meaning are quoted, as Excel does with a typed format.
+ */
+export function numberFormatConvert(code: string): string | null {
+  let format = writableFormats.get(code);
+  if (format !== undefined) return format;
+  const text = xmlText(code);
+  const quoted = (keep: RegExp) =>
+    (text.match(FORMAT_TOKEN) ?? [])
+      .map((token) =>
+        token === '"' || (/^\p{L}$/u.test(token) && !keep.test(token))
+          ? `\\${token}`
+          : token
+      )
+      .join("");
+  // first the letters no date has, then ("0 kg") all of them
+  format =
+    [text, quoted(/[ymdhsbeg]/i), quoted(/^$/)].find(isValidFormatCode) ?? null;
+  if (format && format.length > MAX_FORMAT_CODE) format = null;
+  if (writableFormats.size > 10000) writableFormats.clear();
+  writableFormats.set(code, format);
+  return format;
 }
 
 export function fillConvert(bg: string | undefined): Xlsx.Fill | undefined {

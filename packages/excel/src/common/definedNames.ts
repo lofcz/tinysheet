@@ -10,6 +10,11 @@
  * skipped.
  */
 
+import { looksLikeCellReference } from "@lofcz/tinysheet-core";
+import type { WorkbookExportContext } from "../ToExcel/buildWorkbook";
+import { formulaParser, isWritableFormula } from "../ToExcel/writableFormula";
+import { escapeXmlAttr, xmlText } from "../ToExcel/xlsxParts";
+import { toExcelFormula } from "./formulaText";
 import {
   decodeXmlEntities,
   decodeXstring,
@@ -47,58 +52,6 @@ function mapOutsideStrings(text: string, fn: (part: string) => string) {
 export function stripFutureFunctionPrefixes(text: string) {
   return mapOutsideStrings(text, (part) =>
     part.replace(/_xlfn\.(_xlws\.)?/gi, "").replace(/_xlpm\./gi, "")
-  );
-}
-
-const FUTURE_FUNCTIONS = ["LAMBDA", "LET"];
-
-/** `LAMBDA(x, x*2)` -> `_xlfn.LAMBDA(_xlpm.x, _xlpm.x*2)` (Excel's file form) */
-export function addFutureFunctionPrefixes(text: string) {
-  if (!/\b(LAMBDA|LET)\s*\(/i.test(text)) return text;
-  // parameter / variable names: LAMBDA(a, b, body), LET(a, 1, b, 2, body)
-  const params = new Set<string>();
-  /** Open brackets; `arg` counts the arguments of LAMBDA / LET calls. */
-  const open: { call?: string; arg: number; start: number }[] = [];
-  const token = /"[^"]*"?|\b(?:(LAMBDA|LET)\s*)?\(|[({})]|,/gi;
-  for (let m = token.exec(text); m; m = token.exec(text)) {
-    const mark = m[0][m[0].length - 1];
-    if (m[0][0] === '"') continue;
-    if (mark === "(" || mark === "{") {
-      open.push({
-        call: m[1]?.toUpperCase(),
-        arg: 0,
-        start: token.lastIndex,
-      });
-    } else if (mark !== ",") {
-      open.pop();
-    } else {
-      const top = open[open.length - 1];
-      if (!top?.call) continue;
-      // a longer argument is no name (names have up to 255 characters)
-      const name =
-        m.index - top.start < 1024 ? text.slice(top.start, m.index).trim() : "";
-      if (
-        (top.call === "LAMBDA" || top.arg % 2 === 0) &&
-        /^[A-Za-z_][A-Za-z0-9_.]*$/.test(name)
-      ) {
-        params.add(name.toUpperCase());
-      }
-      top.arg += 1;
-      top.start = token.lastIndex;
-    }
-  }
-  return mapOutsideStrings(text, (part) =>
-    part.replace(
-      /(^|[^A-Za-z0-9_.!$'])([A-Za-z_][A-Za-z0-9_.]*)(?=\s*(\()?)/g,
-      (all, lead: string, ident: string, paren?: string) => {
-        const upper = ident.toUpperCase();
-        if (paren && FUTURE_FUNCTIONS.includes(upper)) {
-          return `${lead}_xlfn.${ident}`;
-        }
-        if (!paren && params.has(upper)) return `${lead}_xlpm.${ident}`;
-        return all;
-      }
-    )
   );
 }
 
@@ -146,57 +99,102 @@ export function readDefinedNamesXml(workbookXml: string): XlsxDefinedName[] {
     }));
 }
 
-/**
- * The definedName models ts-xlsx writes for the names of `sheets`
- * (TinySheet sheets); `worksheetNames` lists the exported worksheets in
- * order (for localSheetId).
- */
-export function exportDefinedNames(
-  sheets: { name: string; definedNames?: DefinedNameModel[] }[],
-  worksheetNames: string[]
-): { name: string; localSheetId?: number; ranges: string[] }[] {
-  const out: { name: string; localSheetId?: number; ranges: string[] }[] = [];
+/** Excel's rules for a name (see core's validateDefinedName). */
+function isWritableName(name: string) {
+  return (
+    name.length <= 255 &&
+    /^[A-Za-z_\\\u00C0-\uFFFF][A-Za-z0-9_.\\?\u00C0-\uFFFF]*$/.test(name) &&
+    !/^(?:true|false|_xlnm\..*)$/i.test(name) &&
+    !looksLikeCellReference(name)
+  );
+}
+
+type WrittenName = {
+  name: string;
+  refersTo: string;
+  /** Index of the worksheet the name is limited to. */
+  scope?: number;
+  comment?: string;
+  hidden?: boolean;
+};
+
+/** The names of the workbook Excel accepts, each once in its scope. */
+function writableNames(ctx: WorkbookExportContext): WrittenName[] {
+  const out: WrittenName[] = [];
   const seen = new Set<string>();
-  sheets.forEach((sheet) => {
-    (sheet.definedNames ?? []).forEach((d) => {
-      if (!d?.name || !d.refersTo) return;
-      let text = d.refersTo.trim();
-      if (text.startsWith("=")) text = text.slice(1);
-      text = addFutureFunctionPrefixes(text);
-      const localSheetId = d.local
-        ? worksheetNames.indexOf(sheet.name)
+  // tables share the names of the workbook
+  ctx.sheets.forEach((sheet) =>
+    (sheet?.tables ?? []).forEach((table: any) =>
+      seen.add(`${String(table?.name).toUpperCase()}|`)
+    )
+  );
+  ctx.sheets.forEach((sheet, i) => {
+    const worksheet = ctx.worksheets[i];
+    const names: DefinedNameModel[] = sheet?.definedNames ?? [];
+    names.forEach((d) => {
+      if (!d?.name || !d.refersTo || !isWritableName(d.name)) return;
+      if (d.local && !worksheet) return;
+      if (!isWritableFormula(d.refersTo, ctx.post)) return;
+      const scope = d.local
+        ? ctx.workbook.worksheets.indexOf(worksheet!)
         : undefined;
-      if (d.local && localSheetId! < 0) return;
-      const key = `${d.name.toUpperCase()}|${localSheetId ?? ""}`;
+      const key = `${d.name.toUpperCase()}|${scope ?? ""}`;
       if (seen.has(key)) return;
       seen.add(key);
-      out.push(
-        localSheetId != null
-          ? { name: d.name, localSheetId, ranges: [text] }
-          : { name: d.name, ranges: [text] }
-      );
+      out.push({
+        name: d.name,
+        refersTo: toExcelFormula(d.refersTo).formula,
+        scope,
+        comment: d.comment ? xmlText(d.comment).slice(0, 255) : undefined,
+        hidden: d.hidden || undefined,
+      });
     });
   });
   return out;
 }
 
-/** Add ranges, formulas and constants through the workbook's public name API. */
-export function setDefinedNames(
-  workbook: any,
-  sheets: { name: string; definedNames?: DefinedNameModel[] }[]
-) {
-  const names = exportDefinedNames(
-    sheets,
-    (workbook.worksheets ?? []).map((ws: any) => ws.name)
-  );
-  if (names.length === 0) return;
-  names.forEach((entry) =>
+/** Names ts-xlsx may write itself: it compares each of them with all. */
+const MAX_WRITER_NAMES = 1000;
+
+/** Constants and references, which ts-xlsx has nothing to rewrite in. */
+const PLAIN_DEFINITION =
+  /^(?:#[A-Z/0-9]+[!?]?|-?\d+(?:\.\d+)?|"(?:[^"]|"")*"|\{[^()]*\}|(?:(?:'(?:[^']|'')+'|[A-Za-z_][\w.]*)!)?\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?)$/i;
+
+/** Workbook writer: ranges, formulas and constants of the name manager. */
+export function setDefinedNames(ctx: WorkbookExportContext) {
+  const { workbook } = ctx;
+  const names = writableNames(ctx);
+  const plain: WrittenName[] = [];
+  names.forEach((entry, i) => {
+    if (
+      names.length > MAX_WRITER_NAMES &&
+      i > 0 &&
+      PLAIN_DEFINITION.test(entry.refersTo) &&
+      // a name hiding a function changes how formulas using it are written
+      !formulaParser().getFunction(entry.name)
+    ) {
+      plain.push(entry);
+      return;
+    }
+    const { scope, ...definition } = entry;
     workbook.defineName({
-      name: entry.name,
-      refersTo: entry.ranges.join(","),
-      ...(entry.localSheetId != null
-        ? { scope: workbook.worksheets[entry.localSheetId].name }
-        : {}),
-    })
-  );
+      ...definition,
+      ...(scope != null ? { scope: workbook.worksheets[scope].name } : {}),
+    });
+  });
+  if (plain.length === 0) return;
+  (ctx.post.fixups ||= []).push(async (zip) => {
+    const path = "xl/workbook.xml";
+    const xml = await zip.file(path)!.async("string");
+    const elements = plain.map(
+      ({ name, refersTo, scope, comment, hidden }) =>
+        `<definedName name="${escapeXmlAttr(name)}"` +
+        (scope != null ? ` localSheetId="${scope}"` : "") +
+        (comment ? ` comment="${escapeXmlAttr(comment)}"` : "") +
+        (hidden ? ' hidden="1"' : "") +
+        `>${escapeXmlAttr(refersTo)}</definedName>`
+    );
+    const end = xml.indexOf("</definedNames>");
+    zip.file(path, xml.slice(0, end) + elements.join("") + xml.slice(end));
+  });
 }
