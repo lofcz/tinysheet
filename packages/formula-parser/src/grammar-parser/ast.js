@@ -12,6 +12,7 @@
  *   call {name, key, args}    invoke {callee, args}
  *   intersect {left, right}   implicit {value}
  *   union {items}             rangeRef {left, right}
+ *   spill {value}
  *   sheetSpan {sheetName, endSheetName, target}
  *
  * `key` is the upper-case name used for LET/LAMBDA scope lookups. A plain
@@ -49,7 +50,6 @@ function syntaxError(message) {
 // The smallest number that can be typed: 2^-1022 in 15 digits.
 const MIN_TYPED = 2.2250738585072e-308;
 
-function parseNumber(image) {
 // Excel keeps 15 digits of a number written in a formula and cuts the rest.
 const LONG_NUMBER = /^([0.]*)([1-9]\.?(?:\d\.?){14})([\d.]+)/;
 
@@ -60,6 +60,7 @@ function cutDigits(image) {
   );
 }
 
+function parseNumber(image) {
   const value = Number(image.length > 15 ? cutDigits(image) : image);
 
   return value < MIN_TYPED ? 0 : value;
@@ -117,6 +118,16 @@ export function union(items) {
 
 export function rangeRef(left, right) {
   return { type: "rangeRef", left, right };
+}
+
+/**
+ * `A1#`. The operator binds tighter than the range operator, so `A1:B1#`
+ * goes from A1 to the end of the spill of B1.
+ */
+export function spill(value) {
+  return value.type === "range"
+    ? rangeRef(cell(value.start), spill(cell(value.end)))
+    : { type: "spill", value };
 }
 
 export function invoke(callee, args) {

@@ -35,6 +35,7 @@ import {
   NumberLiteral,
   OpConcat,
   OpPercent,
+  SpillOperator,
   OpPow,
   RCurly,
   RParen,
@@ -178,11 +179,23 @@ class FormulaParser extends EmbeddedActionsParser {
       let value = $.SUBRULE($.primary);
 
       $.MANY(() => {
-        $.CONSUME(LParen);
-        const args = $.SUBRULE($.args);
+        $.OR([
+          {
+            ALT: () => {
+              $.CONSUME(LParen);
+              const args = $.SUBRULE($.args);
 
-        $.CONSUME(RParen);
-        value = $.ACTION(() => ast.invoke(value, args));
+              $.CONSUME(RParen);
+              value = $.ACTION(() => ast.invoke(value, args));
+            },
+          },
+          {
+            ALT: () => {
+              $.CONSUME(SpillOperator);
+              value = $.ACTION(() => ast.spill(value));
+            },
+          },
+        ]);
       });
 
       return value;

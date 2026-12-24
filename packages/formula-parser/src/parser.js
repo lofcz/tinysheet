@@ -57,6 +57,7 @@ class Parser extends Emitter {
       foldRange: (reference) => this._foldRange(reference),
       sameSheet: (a, b) => this._isSameSheet(a, b),
       sheetSpan: (first, last) => this._resolveSheetSpan(first, last),
+      spillSize: (reference) => this._resolveSpill(reference),
       getLambdaVariable: (name) => this._getLambdaVariable(name),
       getOptions: () => this.options,
     };
@@ -349,6 +350,26 @@ class Parser extends Emitter {
     });
 
     return sheets;
+  }
+
+  /**
+   * The size of the spill of the formula in a cell (`A1#`), through the
+   * `resolveSpill` event: `(reference, options, done({rows, columns}))`. With
+   * null, or not at all, when the cell holds no formula (#REF!); the host
+   * throws an error the formula gives instead (#SPILL!).
+   *
+   * @param {Object} reference The cell, see `createReference`.
+   * @returns {Object|null} {rows, columns}
+   * @private
+   */
+  _resolveSpill(reference) {
+    let size = null;
+
+    this.emit("resolveSpill", reference, this.options, (value) => {
+      size = value;
+    });
+
+    return size;
   }
 
   /**

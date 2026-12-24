@@ -502,6 +502,7 @@ export default class Evaluator {
       case "union":
       case "rangeRef":
       case "sheetSpan":
+      case "spill":
         return this.deref(this.evaluateAny(node, scope, false));
       case "negate":
         return negate(this.evaluate(node.value, scope));
@@ -581,6 +582,7 @@ export default class Evaluator {
       case "intersect":
       case "union":
       case "rangeRef":
+      case "spill":
         return this.evaluateRef(node, scope);
       case "call":
         return this.evaluateCall(node, scope, refMode);
@@ -674,9 +676,34 @@ export default class Evaluator {
 
         return new Reference([boundingRect(areas)]);
       }
+      case "spill":
+        return this.spillOf(this.evaluateRef(node.value, scope));
       default:
         return this.asReference(this.evaluateAny(node, scope, true));
     }
+  }
+
+  /** The cells a formula spills into, for a reference to its cell. */
+  spillOf({ areas }) {
+    const [{ sheetName, r1, c1, r2, c2 }] = areas;
+    const size =
+      areas.length === 1 && r1 === r2 && c1 === c2
+        ? this.yy.spillSize(referenceInfo(areas[0]))
+        : null;
+
+    if (!size) {
+      fail("REF");
+    }
+
+    return new Reference([
+      {
+        sheetName,
+        r1,
+        c1,
+        r2: r1 + size.rows - 1,
+        c2: c1 + size.columns - 1,
+      },
+    ]);
   }
 
   /** The value where a reference is needed. */
@@ -756,6 +783,7 @@ export default class Evaluator {
       case "union":
       case "rangeRef":
       case "sheetSpan":
+      case "spill":
       case "invoke":
         return true;
       case "implicit":
@@ -1042,6 +1070,10 @@ export default class Evaluator {
       if (!tolerant && value instanceof Error) {
         throw value;
       }
+      if (key === "OFFSET" && i === 0) {
+        // a value there is refused before the other arguments are read
+        value = this.offsetBase(value);
+      }
       if (!custom && value !== OMITTED) {
         // what is refused here loses to an error in any other argument
         value = this.checkReferenceUse(node, i, scope, value, values);
@@ -1070,10 +1102,6 @@ export default class Evaluator {
     let hasRefs = false;
 
     for (let i = 0; i < values.length; i++) {
-      if (key === "OFFSET" && i === 0) {
-        // a value there is refused before the other arguments are read
-        value = this.offsetBase(value);
-      }
       const value =
         i === 2 && !custom && sizedByRange(key)
           ? sizedAs(values[i], values[0])
@@ -1393,6 +1421,12 @@ export default class Evaluator {
       : this.hostReference(value, true) || VALUE_ERROR;
   }
 
+  offsetBase(value) {
+    return isAnyReference(value) || value === OMITTED || Array.isArray(value)
+      ? value
+      : this.asReference(value);
+  }
+
   checkReference(key, index, ref) {
     if (ref.areas.length > 1) {
       const error = unionError(key, index);
@@ -1421,12 +1455,6 @@ export default class Evaluator {
   }
 
   holdsNumber(ref) {
-  offsetBase(value) {
-    return isAnyReference(value) || value === OMITTED || Array.isArray(value)
-      ? value
-      : this.asReference(value);
-  }
-
     const value = this.derefSafe(ref);
 
     return !(
@@ -1791,6 +1819,10 @@ export default class Evaluator {
 
   invokeLambda(fn, argNodes, scope, refMode) {
     const call = REFERENCE_CALL.get(fn);
+
+    if (argNodes.length < fn.required) {
+      fail("VALUE");
+    }
     const values = argNodes.map((arg) =>
       this.evaluateAnySafe(arg, scope, false)
     );
@@ -1819,10 +1851,6 @@ export default class Evaluator {
 
   /**
    * What IF, CHOOSE and the like decide on. For an array of one element that
-
-    if (argNodes.length < fn.required) {
-      fail("VALUE");
-    }
    * element, and true: the result is an array, but only the branch it picks
    * is evaluated, so that a LAMBDA can end its recursion with it.
    */

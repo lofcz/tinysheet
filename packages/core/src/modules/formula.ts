@@ -63,6 +63,7 @@ import {
   onFormulaRemoved,
   prepareFormulaEvaluation,
   runSpillPropagation,
+  resolveSpill,
   takeSpillChanges,
 } from "./formulaFunctions";
 // eslint-disable-next-line import/no-cycle
@@ -310,6 +311,14 @@ export class FormulaCache {
       }
     );
     this.parser.on(
+    // the size of the spill A1# stands for
+    this.parser.on(
+      "resolveSpill",
+      (reference: any, options: any, done: any) => {
+        const context = that.parser.context as Context;
+        done(resolveSpill(context, reference, options.sheetId));
+      }
+    );
       "callCellValue",
       (cellCoord: any, options: any, done: any) => {
         const context = that.parser.context as Context;

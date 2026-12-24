@@ -172,6 +172,7 @@ function build(ast: Ast, parent: Ast | null): StepNode {
     case "intersect":
     case "union":
     case "rangeRef":
+    case "spill":
       node.steppable = true;
       break;
     default:
@@ -280,7 +281,7 @@ function emit(out: Emitter, text: string, evaluated?: boolean) {
   if (text) out.parts.push(evaluated ? { text, evaluated } : { text });
 }
 
-const COMPLEX_TYPES = ["invoke", "intersect", "union", "rangeRef"];
+const COMPLEX_TYPES = ["invoke", "intersect", "union", "rangeRef", "spill"];
 
 /**
  * Write the node as formula text: evaluated nodes as their value, the
@@ -334,6 +335,8 @@ function complexText(ast: Ast): string {
       return `(${ast.items.map(astText).join(",")})`;
     case "rangeRef":
       return `${astText(ast.left)}:${astText(ast.right)}`;
+    case "spill":
+      return `${astText(ast.value)}#`;
     default:
       return leafText(ast);
   }

@@ -511,6 +511,23 @@ function scan(s: string, env: ScanEnv): string {
         out += s.slice(i);
         break;
       }
+      const call = frames[frames.length - 1];
+      const parameter = s.slice(i + 1, end - 1).trim();
+      if (
+        call?.name === "LAMBDA" &&
+        nextNonSpace(s, end) === "," &&
+        matchSticky(IDENT_AT, parameter, 0) === parameter
+      ) {
+        // an optional parameter, LAMBDA(a,[b],...)
+        const upper = parameter.toUpperCase();
+        if (!shadowed.has(upper)) {
+          shadowed.add(upper);
+          (call.variables ??= []).push(upper);
+        }
+        out += s.slice(i, end);
+        i = end;
+        continue;
+      }
       out += resolveStructuredReference(
         env as StructuredRefEnv,
         null,
@@ -618,7 +635,9 @@ function scan(s: string, env: ScanEnv): string {
       if (!shadowed.has(upper)) {
         const entry = findEntry(env, upper);
         if (entry) {
-          out += expandEntry(entry, env);
+          const text = expandEntry(entry, env);
+          // see `qualified`
+          out += s[end] === "#" && !text.endsWith(")") ? `(${text})` : text;
           i = end;
           continue;
         }
@@ -669,7 +688,10 @@ function qualified(
   const entry =
     env.index.local.get(sheetId)?.get(upper) ?? env.index.workbook.get(upper);
   if (!entry) return null;
-  return { text: expandEntry(entry, { ...env, sheetId }), end };
+  const text = expandEntry(entry, { ...env, sheetId });
+  // # takes the whole range of a name (corner#), not its last cell
+  const spilled = s[end] === "#" && !text.endsWith(")");
+  return { text: spilled ? `(${text})` : text, end };
 }
 
 /**

@@ -468,7 +468,8 @@ export function tokenizeFormula(s: string): Tok[] {
       i += 1;
       continue;
     }
-    if (ch === "#") {
+    // right after a reference it is the spill operator (A1#/2)
+    if (ch === "#" && !/^(?:ref|rp)$/.test(toks[toks.length - 1]?.t ?? "")) {
       const err = matchAt(ERROR_RE, s, i);
       if (err) {
         toks.push({ t: "other", s: err });
@@ -857,6 +858,26 @@ function resolveIndirect(args: any[], frame: EvalFrame): RefRange | Error {
   if (!_.isString(text)) return errorValue(ERR_REF);
   const a1 = toBoolArg(a1Arg, true);
   if (a1 instanceof Error) return a1;
+  if (text.trimEnd().endsWith("#")) {
+    // INDIRECT("A1#"): the spill of the formula in the cell
+    const anchor = resolveIndirect([text.trimEnd().slice(0, -1), a1Arg], frame);
+    if (anchor instanceof Error) return anchor;
+    const { sheetId, r1, r2, c1, c2 } = anchor;
+    const size =
+      // eslint-disable-next-line no-use-before-define
+      r1 === r2 && c1 === c2 ? spillSize(frame.ctx, sheetId, r1, c1) : null;
+    if (size instanceof Error) return size;
+    if (!size) return errorValue(ERR_REF);
+    const spilled = {
+      sheetId,
+      r1,
+      r2: r1 + size.rows - 1,
+      c1,
+      c2: c1 + size.columns - 1,
+    };
+    recordDependency(frame, spilled);
+    return spilled;
+  }
   let ref = parseReference(
     frame.ctx,
     text,
@@ -1530,10 +1551,7 @@ export function prepareFormulaEvaluation(
     formula: txt,
   };
   // defined names and table references become plain references (names.ts)
-  let expr = expandFormulaNames(ctx, txt.substring(1), id, r, c);
-  // eslint-disable-next-line no-use-before-define
-  if (SPILL_REF_HINT.test(expr)) expr = rewriteSpillReferences(ctx, expr, id);
-  return expr;
+  return expandFormulaNames(ctx, txt.substring(1), id, r, c);
 }
 
 /**
@@ -1727,81 +1745,60 @@ export function forgetDynamicDependencies(ctx: Context, id: string) {
 // Spill references (A1#)
 // ---------------------------------------------------------------------------
 
-// A spill reference is a cell reference (ending with its row number)
-// followed by "#".
-const SPILL_REF_HINT = /\d#/;
-
 /**
- * The range a spill reference (`A1#`, `Sheet2!$B$3#`) stands for, as
- * reference text: the anchor's current spill rectangle. `#REF!` when the cell
- * holds no formula (Excel: the reference is not to a dynamic array), and
- * `#SPILL!` while the anchor itself is blocked. A formula cell with a single
- * value is a 1x1 spill, like Excel's `=SEQUENCE(1)` referenced as `A1#`.
+ * Size of the spill `A1#` stands for: null when the cell holds no formula
+ * (#REF!), `#SPILL!` while the anchor itself is blocked. A formula with a
+ * single value is a 1x1 spill, like Excel's `=SEQUENCE(1)` referenced as
+ * `A1#`.
  */
-export function resolveSpillReference(
+function spillSize(
   ctx: Context,
-  text: string,
-  sheetId: string
-): string {
-  const ref = parseReference(ctx, text, sheetId);
-  if (!ref || ref.r1 !== ref.r2 || ref.c1 !== ref.c2) return ERR_REF;
+  sheetId: string,
+  r: number,
+  c: number
+): { rows: number; columns: number } | Error | null {
   const cell = peekCell(
-    getSheetDataCached(ctx, ref.sheetId),
-    ref.r1,
-    ref.c1
+    getSheetDataCached(ctx, sheetId),
+    r,
+    c
   ) as SpillCell | null;
   // A formula being entered is in the recalculation overlay (and carries its
   // spill tag) before the cell editor stores it.
   if (
     !cell?.f &&
     !cell?.spill &&
-    !ctx.formulaCache.getGlobalCell(ref.r1, ref.c1, ref.sheetId)?.f
+    !ctx.formulaCache.getGlobalCell(r, c, sheetId)?.f
   ) {
-    return ERR_REF;
+    return null;
   }
   const sp = cell?.spill;
-  if (sp?.blocked) return ERRORS.sp;
-  const trimmed = text.trim();
-  const bang = trimmed.lastIndexOf("!");
-  const sheetPart = bang > -1 ? trimmed.slice(0, bang + 1) : "";
-  const start = a1Address(ref.r1, ref.c1, false, false);
-  if (!sp || (sp.rs <= 1 && sp.cs <= 1)) return `${sheetPart}${start}`;
-  const end = a1Address(ref.r1 + sp.rs - 1, ref.c1 + sp.cs - 1, false, false);
-  return `${sheetPart}${start}:${end}`;
+  if (sp?.blocked) return errorValue(ERRORS.sp);
+  return { rows: Math.max(sp?.rs ?? 1, 1), columns: Math.max(sp?.cs ?? 1, 1) };
 }
 
 /**
- * Replace spill references (`A1#`) in a formula expression (without "=") by
- * the range they currently stand for. Only the text handed to the parser
- * changes; the stored formula keeps `A1#`. The formula depends on the anchor
- * cell (formulaHelper strips the "#"), so it is recalculated whenever the
- * anchor is, including when the spill changes size.
+ * Answers the parser's `resolveSpill`. The formula depends on the anchor, so
+ * it is recalculated whenever the anchor is, including when the spill changes
+ * size.
  */
-export function rewriteSpillReferences(
+export function resolveSpill(
   ctx: Context,
-  expr: string,
-  sheetId: string
-): string {
-  const toks = tokenizeFormula(expr);
-  let changed = false;
-  const out: string[] = [];
-  for (let i = 0; i < toks.length; i += 1) {
-    const tok = toks[i];
-    const next = toks[i + 1];
-    if (
-      tok.t === "ref" &&
-      next?.t === "other" &&
-      next.s === "#" &&
-      tok.s.indexOf(":") === -1
-    ) {
-      out.push(resolveSpillReference(ctx, tok.s, sheetId));
-      changed = true;
-      i += 1;
-    } else {
-      out.push(tok.s);
-    }
-  }
-  return changed ? out.join("") : expr;
+  reference: {
+    sheetName: string | null;
+    startRow: number;
+    startColumn: number;
+  },
+  defaultSheetId: string
+): { rows: number; columns: number } | null {
+  const { sheetName, startRow: r, startColumn: c } = reference;
+  const sheetId =
+    sheetName == null ? defaultSheetId : findSheetIdByName(ctx, sheetName);
+  if (sheetId == null) return null;
+  const frame = getState(ctx).current;
+  if (frame) recordDependency(frame, { sheetId, r1: r, r2: r, c1: c, c2: c });
+  const size = spillSize(ctx, sheetId, r, c);
+  if (size instanceof Error) throw size;
+  return size;
 }
 
 // ---------------------------------------------------------------------------

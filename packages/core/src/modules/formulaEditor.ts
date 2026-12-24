@@ -199,6 +199,12 @@ export function tokenizeFormula(text: string): FormulaToken[] {
         j += 1;
       }
       push("array", Math.min(j, text.length) - i);
+    } else if (
+      ch === "#" &&
+      /^(?:reference|name|rparen)$/.test(tokens[tokens.length - 1]?.type)
+    ) {
+      // the spill operator (A1#/B1), not an error
+      push("unknown", 1);
     } else if (ch === "(") {
       push("lparen", 1);
     } else if (ch === ")") {

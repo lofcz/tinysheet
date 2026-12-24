@@ -196,12 +196,16 @@ export declare class RangeFold {
 
 /**
  * Parser events: `callCellValue`, `callRangeValue`, `callVariable`,
- * `callFunction`, `resolveReference` and `resolveSheetSpan`, called as
+ * `callFunction`, `resolveReference`, `resolveSpill` and `resolveSheetSpan`,
+ * called as
  * `(firstSheetName, lastSheetName, options, done)` for a 3-D reference:
  * answer `done(names)` with every sheet from one to the other in tab order,
  * hidden ones included, whichever is written first, or `done(null)` when one
  * does not exist (#REF!). Each sheet is then read through `callCellValue` or
- * `callRangeValue`. `foldRange`, called as `(reference, options, done)`,
+ * `callRangeValue`. `resolveSpill`, called as `(reference, options, done)`
+ * for `A1#`: answer `done({ rows, columns })` with the size of the spill of
+ * the formula in that cell, or `done(null)` when it holds none (#REF!).
+ * `foldRange`, called as `(reference, options, done)`,
  * may answer a `RangeFold` of the range instead of having it read.
  */
 export declare class Parser {

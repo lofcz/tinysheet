@@ -124,6 +124,7 @@ function walk(node, bound, out) {
     case "plus":
     case "percent":
     case "implicit":
+    case "spill":
       walk(node.value, bound, out);
       break;
     case "invoke":

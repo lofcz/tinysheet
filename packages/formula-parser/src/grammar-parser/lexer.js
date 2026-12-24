@@ -112,6 +112,24 @@ export const ErrorLiteral = createToken({
     /#(?:DIV\/0!|N\/A(?![A-Z0-9_!?])|NAME\?|(?:NULL|NUM|REF|VALUE|SPILL|CALC)!)|#[A-Z0-9/_]+[!?]?/,
 });
 
+// `A1#`, the whole spill of the formula in A1. It follows its reference
+// directly; anywhere else a # starts an error.
+export const SpillOperator = createToken({
+  name: "SpillOperator",
+  pattern: (text, offset, matched) => {
+    const last = matched[matched.length - 1];
+
+    return text[offset] === "#" &&
+      last !== void 0 &&
+      last.startOffset + last.image.length === offset &&
+      REFERENCE_END.has(last.tokenType)
+      ? ["#"]
+      : null;
+  },
+  line_breaks: false,
+  start_chars_hint: ["#"],
+});
+
 // Legacy `SUM([1,2,3])` argument list.
 export const ArrayLiteral = createToken({
   name: "ArrayLiteral",
@@ -222,6 +240,7 @@ export const allTokens = [
   RelativeCell,
   SheetName,
   StringLiteral,
+  SpillOperator,
   ErrorLiteral,
   ArrayLiteral,
   NumberLiteral,
@@ -271,6 +290,7 @@ const REFERENCE_END = new Set([
   Variable,
   SheetName,
   RParen,
+  SpillOperator,
 ]);
 const REFERENCE_START = new Set([
   AbsoluteCell,

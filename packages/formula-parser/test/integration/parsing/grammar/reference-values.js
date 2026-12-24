@@ -162,6 +162,42 @@ describe(".parse() reference values", () => {
     });
   });
 
+  it("asks the host for the size of a spill (A1#)", () => {
+    const asked = [];
+
+    parser.on("resolveSpill", (cell, _options, done) => {
+      asked.push([cell.sheetName, cell.startRow, cell.startColumn]);
+      done(
+        cell.startRow === 0 && cell.startColumn === 0
+          ? { rows: 3, columns: 2 }
+          : null
+      );
+    });
+    check({
+      "SUM(A1#)": 66,
+      "SUM($A$1#)": 66,
+      "SUM(A1#/2)": 33,
+      "SUM(A1#/A1)": 66,
+      "SUM(A1#%)": 0.66,
+      "SUM(A1# A1:A9)": 6,
+      "SUM(A1#:C1)": 61,
+      "SUM(A1:A1#)": 66,
+      "SUM(INDEX(A1:B1,1)#)": 66,
+      "SUM((A1)#)": 66,
+      "ROWS(A1#)": 3,
+      "ISREF(A1#)": true,
+      "LET(r,A1,SUM(r#))": 66,
+      "A2#": "#REF!",
+      "(A1:A2)#": "#REF!",
+      "SUM(A1 #)": "#ERROR!",
+      "1#": "#ERROR!",
+    });
+    expect(asked[0]).toEqual([null, 0, 0]);
+    expect(parser.getReferences("SUM(Sheet2!A1#)")).toMatchObject([
+      { sheetName: "Sheet2", startRow: 0, startColumn: 0, endRow: 0 },
+    ]);
+  });
+
   it("decides on an array of one element without reading both branches", () => {
     check({
       "LET(f,LAMBDA(n,s,IF(TAKE(n,1)>3,TAKE(n,1),s(TAKE(n,1)+1,s))),f({1},f))":
