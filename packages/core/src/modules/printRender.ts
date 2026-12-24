@@ -27,6 +27,7 @@ import {
   SheetPageLayout,
   computeSheetPageLayout,
   printCellMatrix,
+  printLayoutContext,
 } from "./pageSetup";
 import {
   HeaderFooterFields,
@@ -34,6 +35,8 @@ import {
   parseHeaderFooterSection,
 } from "./headerFooter";
 import { renderChartToSvg } from "./chart";
+import { getChartBox } from "./chartAnchor";
+import { getImageBox } from "./imageAnchor";
 import { notePlainText } from "./comment";
 
 export type PrintJobOptions = {
@@ -512,24 +515,26 @@ function objectsLayer(
     });
     layer.appendChild(el);
   };
+  const laidOut = printLayoutContext(ctx, sheet, g);
   (sheet.images ?? []).forEach((img) => {
     if (!img?.src) return;
     const el = doc.createElement("img");
     el.src = img.src;
     el.alt = "";
-    place(el, img);
+    place(el, getImageBox(laidOut, sheet.id!, img));
   });
   (sheet.charts ?? []).forEach((chart) => {
+    const box = getChartBox(laidOut, sheet.id!, chart);
     let svg = "";
     try {
-      svg = renderChartToSvg({ ...ctx, theme: "light" }, chart, "light");
+      svg = renderChartToSvg({ ...ctx, theme: "light" }, chart, "light", box);
     } catch {
       return;
     }
     const el = doc.createElement("img");
     el.src = svgDataUrl(svg);
     el.alt = chart.title ?? "";
-    place(el, chart);
+    place(el, box);
   });
   if (layout.setup.comments === "asDisplayed") {
     const data = printCellMatrix(sheet);

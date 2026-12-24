@@ -4,6 +4,10 @@ import { GlobalCache } from "../types";
 import { mergeBorder } from ".";
 import { Context, getFlowdata } from "../context";
 import { getSheetIndex } from "../utils";
+import { getImageBox, setImageBox } from "./imageAnchor";
+import type { ChartBox } from "./chartAnchor";
+
+export * from "./imageAnchor";
 
 type ImageProps = {
   defaultWidth: number;
@@ -117,6 +121,7 @@ export function insertImage(ctx: Context, image: HTMLImageElement) {
       originWidth: width,
       originHeight: height,
     };
+    setImageBox(ctx, ctx.currentSheetId, img, img);
     ctx.insertedImgs = (ctx.insertedImgs || []).concat(img);
     saveImage(ctx);
   } catch (err) {
@@ -130,8 +135,28 @@ export function nudgeActiveImage(ctx: Context, dx: number, dy: number) {
   const img = _.find(ctx.insertedImgs, (v) => v.id === ctx.activeImg);
   if (!img || ctx.allowEdit === false) return;
   if (!checkProtection(ctx, "editObjects")) return;
-  img.left = Math.max(0, img.left + dx);
-  img.top = Math.max(0, img.top + dy);
+  const box = getImageBox(ctx, ctx.currentSheetId, img);
+  setImageBox(ctx, ctx.currentSheetId, img, {
+    ...box,
+    left: Math.max(0, box.left + dx),
+    top: Math.max(0, box.top + dy),
+  });
+  saveImage(ctx);
+}
+
+const scaledBox = (box: ChartBox, scale: number): ChartBox => ({
+  left: box.left * scale,
+  top: box.top * scale,
+  width: box.width * scale,
+  height: box.height * scale,
+});
+
+/** Leave the active picture where its box (screen px) was dragged. */
+function placeActiveImage(ctx: Context, box: ChartBox) {
+  const img = _.find(ctx.insertedImgs, (v) => v.id === ctx.activeImg);
+  if (!img) return;
+  const zoom = ctx.zoomRatio || 1;
+  setImageBox(ctx, ctx.currentSheetId, img, scaledBox(box, 1 / zoom));
   saveImage(ctx);
 }
 
@@ -139,13 +164,10 @@ export function nudgeActiveImage(ctx: Context, dx: number, dy: number) {
 function activeImageRect(ctx: Context, id = ctx.activeImg) {
   const img = _.find(ctx.insertedImgs, (v) => v.id === id);
   if (!img) return undefined;
-  const zoom = ctx.zoomRatio || 1;
-  return {
-    left: img.left * zoom,
-    top: img.top * zoom,
-    width: img.width * zoom,
-    height: img.height * zoom,
-  };
+  return scaledBox(
+    getImageBox(ctx, ctx.currentSheetId, img),
+    ctx.zoomRatio || 1
+  );
 }
 
 /** Show `rect` (screen px) on the active picture while it is dragged. */
@@ -262,12 +284,7 @@ export function onImageMoveEnd(ctx: Context, globalCache: GlobalCache) {
   const image = globalCache.image;
   if (!image || image.resizingSide) return;
   globalCache.image = undefined;
-  const img = _.find(ctx.insertedImgs, (v) => v.id === ctx.activeImg);
-  if (!img || !image.current) return;
-  const zoom = ctx.zoomRatio || 1;
-  img.left = image.current.left / zoom;
-  img.top = image.current.top / zoom;
-  saveImage(ctx);
+  if (image.current) placeActiveImage(ctx, image.current);
 }
 
 export function onImageResizeStart(
@@ -385,14 +402,7 @@ export function onImageResizeEnd(ctx: Context, globalCache: GlobalCache) {
   const image = globalCache.image;
   if (!image?.resizingSide) return;
   globalCache.image = undefined;
-  const img = _.find(ctx.insertedImgs, (v) => v.id === ctx.activeImg);
-  if (!img || !image.current) return;
-  const zoom = ctx.zoomRatio || 1;
-  img.left = image.current.left / zoom;
-  img.top = image.current.top / zoom;
-  img.width = image.current.width / zoom;
-  img.height = image.current.height / zoom;
-  saveImage(ctx);
+  if (image.current) placeActiveImage(ctx, image.current);
 }
 
 /** Esc while a picture is moved or resized: it goes back (Excel). */

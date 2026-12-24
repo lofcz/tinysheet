@@ -1,6 +1,9 @@
 import _ from "lodash";
 import {
+  ensureImageAnchors,
+  getImageBox,
   isComposingKey,
+  isImageAnchored,
   nudgeActiveImage,
   onImageMoveStart,
   onImageResizeStart,
@@ -126,12 +129,25 @@ const ImgBoxs: React.FC = () => {
   }, [takesKeys, refs.cellInput, refs.workbookContainer, setContext]);
 
   const zoom = context.zoomRatio;
-  const boxOf = (img: Image) => ({
-    left: img.left * zoom,
-    top: img.top * zoom,
-    width: img.width * zoom,
-    height: img.height * zoom,
-  });
+  const boxOf = (img: Image) => {
+    const box = getImageBox(context, context.currentSheetId, img);
+    return {
+      left: box.left * zoom,
+      top: box.top * zoom,
+      width: box.width * zoom,
+      height: box.height * zoom,
+    };
+  };
+
+  // Pictures of older files have no cell anchor yet: they get one where they
+  // are (not an undo step), as charts do.
+  const { currentSheetId, insertedImgs } = context;
+  useEffect(() => {
+    if ((insertedImgs ?? []).every(isImageAnchored)) return;
+    setContext((ctx) => ensureImageAnchors(ctx, currentSheetId), {
+      noHistory: true,
+    });
+  }, [currentSheetId, insertedImgs, setContext]);
 
   const renderActive = (img: Image) => {
     const box = boxOf(img);

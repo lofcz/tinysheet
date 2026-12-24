@@ -19,6 +19,7 @@ import { mergeBorder } from "./cell";
 import { delFunctionGroup, execFunctionGroup } from "./formula";
 import { setFormulaCellInfo } from "./formulaHelper";
 import { generateRandomId, saveImage } from "./image";
+import { getImageBox, setImageBox } from "./imageAnchor";
 import { colLocation, rowLocation } from "./location";
 import { checkEditGuards } from "./extensions";
 import { checkProtection } from "./protection";
@@ -161,6 +162,7 @@ export function convertCellImageToFloating(
     originHeight: loaded?.height ?? height,
   };
   if (img.alt) floating.alt = img.alt;
+  setImageBox(ctx, ctx.currentSheetId, floating, floating);
   ctx.insertedImgs = (ctx.insertedImgs || []).concat(floating);
   saveImage(ctx);
   if (cell.f) delFunctionGroup(ctx, r, c);
@@ -186,8 +188,9 @@ export function convertFloatingImageToCell(
   if (!checkProtection(ctx, "editObjects")) return null;
   const zoom = ctx.zoomRatio || 1;
   // the centre of the picture's top-left corner area picks the cell
-  let r = rowLocation(image.top * zoom + 1, ctx.visibledatarow)[2];
-  let c = colLocation(image.left * zoom + 1, ctx.visibledatacolumn)[2];
+  const { left, top } = getImageBox(ctx, ctx.currentSheetId, image);
+  let r = rowLocation(top * zoom + 1, ctx.visibledatarow)[2];
+  let c = colLocation(left * zoom + 1, ctx.visibledatacolumn)[2];
   const d = getFlowdata(ctx);
   if (!d) return null;
   r = Math.max(0, Math.min(r, d.length - 1));

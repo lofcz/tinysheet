@@ -16,6 +16,7 @@
  * - note boxes with an explicit position (`adjustNotesForChange` below),
  * - shapes and text boxes: their cell anchors (shapes.ts
  *   `adjustShapesForChange`),
+ * - floating pictures (imageAnchor.ts),
  * - PivotTable sources and report positions (pivot.ts),
  * - What-If data tables and their input cells (dataTableMoves.ts).
  *
@@ -35,6 +36,7 @@ import type { Context } from "../context";
 import type { Sheet } from "../types";
 import { remapDuplicatedCharts, adjustChartsForChange } from "./chart";
 import { adjustDataTablesForChange } from "./dataTableMoves";
+import { adjustImagesForChange } from "./imageAnchor";
 import { adjustNamesForChange } from "./names";
 import { adjustPivotTablesForChange } from "./pivot";
 import {
@@ -151,6 +153,8 @@ const shapesAdjuster: ReferenceAdjuster = (ctx, change) =>
   adjustShapesForChange(ctx, change);
 const dataTablesAdjuster: ReferenceAdjuster = (ctx, change) =>
   adjustDataTablesForChange(ctx, change);
+const imagesAdjuster: ReferenceAdjuster = (ctx, change) =>
+  adjustImagesForChange(ctx, change);
 const pivotsAdjuster: ReferenceAdjuster = (ctx, change, api) => {
   if (change.type === "renameSheet") return;
   adjustPivotTablesForChange(
@@ -171,6 +175,7 @@ export const MODEL_ADJUSTER_KEYS = [
   "model.notes",
   "model.sparklines",
   "model.shapes",
+  "model.images",
   "model.pivots",
   "model.dataTables",
 ] as const;
@@ -188,6 +193,7 @@ export function installModelAdjusters() {
   registerReferenceAdjuster("model.sparklines", sparklinesAdjuster);
   installSparklineRenderer();
   registerReferenceAdjuster("model.shapes", shapesAdjuster);
+  registerReferenceAdjuster("model.images", imagesAdjuster);
   registerReferenceAdjuster("model.pivots", pivotsAdjuster);
   registerReferenceAdjuster("model.dataTables", dataTablesAdjuster);
 }

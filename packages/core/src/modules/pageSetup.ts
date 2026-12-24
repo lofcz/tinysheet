@@ -25,7 +25,9 @@ import type {
 } from "../types";
 import { columnCharToIndex, getSheetIndex, indexToColumnChar } from "../utils";
 import { getBorderInfoCompute } from "./border";
+import { getChartBox } from "./chartAnchor";
 import { computeAxisPositions } from "./geometry";
+import { getImageBox } from "./imageAnchor";
 import {
   ReferenceChange,
   ReferenceAdjusterApi,
@@ -706,6 +708,25 @@ function hasContent(cell: Cell | null | undefined, ownBorders: boolean) {
   return false;
 }
 
+/**
+ * The context with a sheet laid out as it prints (100% zoom), for the boxes
+ * of its charts and pictures.
+ */
+export function printLayoutContext(
+  ctx: Context,
+  sheet: Sheet,
+  geometry: PrintGeometry
+): Context {
+  return {
+    ...ctx,
+    currentSheetId: sheet.id!,
+    config: sheet.config ?? {},
+    visibledatarow: geometry.rowEnds,
+    visibledatacolumn: geometry.colEnds,
+    zoomRatio: 1,
+  };
+}
+
 function indexAt(ends: number[], px: number) {
   const i = _.sortedIndex(ends, px);
   return Math.min(i, Math.max(0, ends.length - 1));
@@ -777,9 +798,13 @@ export function getPrintUsedRange(
       });
     }
   });
-  const objects = [...(sheet.images ?? []), ...(sheet.charts ?? [])];
-  if (objects.length > 0) {
+  if (sheet.images?.length || sheet.charts?.length) {
     const g = geometry ?? sheetPrintGeometry(ctx, sheet);
+    const laidOut = printLayoutContext(ctx, sheet, g);
+    const objects = [
+      ...(sheet.images ?? []).map((o) => getImageBox(laidOut, sheet.id!, o)),
+      ...(sheet.charts ?? []).map((o) => getChartBox(laidOut, sheet.id!, o)),
+    ];
     objects.forEach((o: any) => {
       const left = Number(o.left) || 0;
       const top = Number(o.top) || 0;
