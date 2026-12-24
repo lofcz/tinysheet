@@ -302,6 +302,39 @@ function refreshDisplay(cell: Cell) {
   else cell.m = update(fa, v);
 }
 
+type PasteSize = Pick<PasteSpecialOptions, "transpose" | "fillSelection">;
+
+/** The size of the copy and the cells it fills at the selection `sel`. */
+function pasteArea(
+  items: unknown[][],
+  sel: { row: number[]; column: number[] },
+  options: PasteSize
+) {
+  let [bh, bw] = [items.length, items[0].length];
+  if (options.transpose) [bh, bw] = [bw, bh];
+  const [minh] = sel.row;
+  const [minc] = sel.column;
+  const selH = sel.row[1] - minh + 1;
+  const selW = sel.column[1] - minc + 1;
+  // an exact multiple of the copied size is filled by repeating it (Excel)
+  const fill = !!options.fillSelection && (selH > 1 || selW > 1);
+  const tile = fill || (selH % bh === 0 && selW % bw === 0);
+  const timesH = tile ? Math.ceil(selH / bh) : 1;
+  const timesW = tile ? Math.ceil(selW / bw) : 1;
+  const maxh = fill ? sel.row[1] : minh + bh * timesH - 1;
+  const maxc = fill ? sel.column[1] : minc + bw * timesW - 1;
+  return { bh, bw, timesH, timesW, minh, minc, maxh, maxc };
+}
+
+/** The cells {@link pasteSpecial} would fill, or null when it can not paste. */
+export function getPasteTarget(ctx: Context, options: PasteSize = {}) {
+  const block = getCopyBlock(ctx);
+  const last = _.last(ctx.luckysheet_select_save);
+  if (!block || !last) return null;
+  const { minh, minc, maxh, maxc } = pasteArea(block.items, last, options);
+  return { row: [minh, maxh], column: [minc, maxc] };
+}
+
 /**
  * Paste the current copy (`ctx.luckysheet_copy_save`) at the selection.
  * Returns false (and changes nothing) when there is nothing to paste or the
@@ -328,19 +361,11 @@ export function pasteSpecial(
   const cfg = liveSheetConfig(ctx, dstId);
 
   const items = options.transpose ? transposeItems(block.items) : block.items;
-  const bh = items.length;
-  const bw = items[0].length;
-  const minh = last.row[0];
-  const minc = last.column[0];
-  const selH = last.row[1] - last.row[0] + 1;
-  const selW = last.column[1] - last.column[0] + 1;
-  // an exact multiple of the copied size is filled by repeating it (Excel)
-  const fill = !!options.fillSelection && (selH > 1 || selW > 1);
-  const tile = fill || (selH % bh === 0 && selW % bw === 0);
-  const timesH = tile ? Math.ceil(selH / bh) : 1;
-  const timesW = tile ? Math.ceil(selW / bw) : 1;
-  const maxh = fill ? last.row[1] : minh + bh * timesH - 1;
-  const maxc = fill ? last.column[1] : minc + bw * timesW - 1;
+  const { bh, bw, timesH, timesW, minh, minc, maxh, maxc } = pasteArea(
+    block.items,
+    last,
+    options
+  );
   const target = { row: [minh, maxh], column: [minc, maxc] } as {
     row: [number, number];
     column: [number, number];
@@ -421,6 +446,10 @@ export function pasteSpecial(
           if (options.skipBlanks && isBlank(s) && !options.pasteLink) continue;
 
           const t = d[R]?.[C] ?? null;
+          // a merged cell that stays merged takes only its own content
+          if (!parts.merges && t?.mc && (t.mc.r !== R || t.mc.c !== C)) {
+            continue;
+          }
           const n: Cell = t ? _.cloneDeep(t) : {};
           const paintsBlank = !t && !!parts.styles && !parts.content;
           if (needBorders) delete n.sourceBorder;
@@ -703,6 +732,8 @@ export function pasteSpecial(
           if (srcCustomWidth[sc] != null) {
             if (!cfg.customWidth) cfg.customWidth = {};
             cfg.customWidth[C] = srcCustomWidth[sc];
+          } else if (cfg.customWidth) {
+            delete cfg.customWidth[C];
           }
         });
       }

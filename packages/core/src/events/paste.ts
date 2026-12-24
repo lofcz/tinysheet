@@ -8,6 +8,7 @@ import { resolveTypedInput } from "../modules/inputParse";
 import { selectionCache } from "../modules/selection";
 import { Cell } from "../types";
 import { getSheetIndex, isAllowEdit } from "../utils";
+import { checkEditGuards } from "../modules/extensions";
 import { expandRowsAndColumns } from "../modules/sheet";
 import { jfrefreshgrid } from "../modules/refresh";
 import { reconcileSpills } from "../modules/spill";
@@ -24,7 +25,11 @@ import {
   rangeCutsMerge,
   stripBorders,
 } from "../modules/moveCells";
-import { pasteSpecial, PasteSpecialOptions } from "../modules/pasteSpecial";
+import {
+  getPasteTarget,
+  pasteSpecial,
+  PasteSpecialOptions,
+} from "../modules/pasteSpecial";
 
 type Rect = { row: [number, number]; column: [number, number] };
 
@@ -33,6 +38,42 @@ function pasteAnchor(ctx: Context) {
   const sel = ctx.luckysheet_select_save;
   if (!sel || sel.length !== 1) return null;
   return { r: sel[0].row[0], c: sel[0].column[0] };
+}
+
+/** Whether every cell a paste reaches can be edited; tells when not. */
+function canPasteInto(
+  ctx: Context,
+  target: { row: number[]; column: number[] }
+) {
+  if (!checkProtection(ctx, "editCells", [target])) return false;
+  if (!isAllowEdit(ctx, [target])) return false;
+  // a paste replaces what it covers, like clearing does
+  const refused = checkEditGuards(ctx, [target], "clear");
+  if (refused) ctx.warnDialog = refused;
+  return !refused;
+}
+
+/**
+ * The cells a foreign block of `h` x `w` cells fills. A single cell goes
+ * into a selected merged cell as a whole, which stays merged (Excel).
+ */
+function foreignTarget(ctx: Context, h: number, w: number) {
+  const anchor = pasteAnchor(ctx);
+  if (!anchor) return null;
+  const { r, c } = anchor;
+  const target: Rect = { row: [r, r + h - 1], column: [c, c + w - 1] };
+  const { merge } = liveSheetConfig(ctx, ctx.currentSheetId);
+  const merged = h === 1 && w === 1 ? merge?.[`${r}_${c}`] : undefined;
+  if (merged) {
+    const { rs, cs } = merged;
+    return {
+      target,
+      merged,
+      selection: { row: [r, r + rs - 1], column: [c, c + cs - 1] } as Rect,
+    };
+  }
+  if (rangeCutsMerge(merge || {}, target)) return null;
+  return { target, merged, selection: target };
 }
 
 function selectPasted(ctx: Context, rect: Rect) {
@@ -45,15 +86,16 @@ function selectPasted(ctx: Context, rect: Rect) {
 /**
  * Cut + paste: move the cut cells to the selection (Excel semantics: the
  * moved formulas keep their text and every reference to the moved cells, on
- * any sheet, follows them). See moveCellRange.
+ * any sheet, follows them). See moveCellRange. Returns false when the move
+ * was refused.
  */
 function pasteHandlerOfCutPaste(
   ctx: Context,
   copyRange: Context["luckysheet_copy_save"]
 ) {
-  if (!isAllowEdit(ctx) || !copyRange) return;
+  if (!isAllowEdit(ctx) || !copyRange) return false;
   const anchor = pasteAnchor(ctx);
-  if (!anchor || copyRange.copyRange.length !== 1) return;
+  if (!anchor || copyRange.copyRange.length !== 1) return false;
   const [src] = copyRange.copyRange;
   const range: Rect = {
     row: [src.row[0], src.row[1]],
@@ -63,27 +105,28 @@ function pasteHandlerOfCutPaste(
     row: [anchor.r, anchor.r + range.row[1] - range.row[0]],
     column: [anchor.c, anchor.c + range.column[1] - range.column[0]],
   };
-  // a cut clears its source: both ends must be editable
-  if (!isAllowEdit(ctx, [dest])) return;
-  if (
-    copyRange.dataSheetId === ctx.currentSheetId &&
-    !isAllowEdit(ctx, [range])
-  )
-    return;
-  try {
-    moveCellRange(
-      ctx,
-      { sheetId: copyRange.dataSheetId, range },
-      { sheetId: ctx.currentSheetId, row: anchor.r, column: anchor.c }
-    );
-  } catch (e) {
-    // the source or the target would cut a merged area
-    return;
+  const sameSheet = copyRange.dataSheetId === ctx.currentSheetId;
+  // back in its place: nothing moves
+  if (!sameSheet || !_.isEqual(range, dest)) {
+    const refused = checkEditGuards(ctx, [dest], "edit");
+    if (refused) {
+      ctx.warnDialog = refused;
+      return false;
+    }
+    try {
+      const moved = moveCellRange(
+        ctx,
+        { sheetId: copyRange.dataSheetId, range },
+        { sheetId: ctx.currentSheetId, row: anchor.r, column: anchor.c }
+      );
+      if (moved === false) return false;
+    } catch (e) {
+      // the source or the target would cut a merged area
+      return false;
+    }
   }
-  selectPasted(ctx, {
-    row: [anchor.r, anchor.r + range.row[1] - range.row[0]],
-    column: [anchor.c, anchor.c + range.column[1] - range.column[0]],
-  });
+  selectPasted(ctx, dest);
+  return true;
 }
 
 /** Paste our own copy (formulas with adjusted references). */
@@ -92,21 +135,10 @@ function pasteHandlerOfCopyPaste(
   copyRange: Context["luckysheet_copy_save"],
   options: PasteSpecialOptions = {}
 ) {
-  if (!isAllowEdit(ctx) || !copyRange) return;
-  const anchor = pasteAnchor(ctx);
-  const [src] = copyRange.copyRange ?? [];
-  if (
-    anchor &&
-    src &&
-    !isAllowEdit(ctx, [
-      {
-        row: [anchor.r, anchor.r + src.row[1] - src.row[0]],
-        column: [anchor.c, anchor.c + src.column[1] - src.column[0]],
-      },
-    ])
-  )
-    return;
-  pasteSpecial(ctx, options);
+  if (!isAllowEdit(ctx) || !copyRange) return false;
+  const target = getPasteTarget(ctx, options);
+  if (!target || !canPasteInto(ctx, target)) return false;
+  return pasteSpecial(ctx, options);
 }
 
 /**
@@ -115,23 +147,19 @@ function pasteHandlerOfCopyPaste(
  */
 function pasteHandler(ctx: Context, parsed: ParsedClipboard) {
   if (!isAllowEdit(ctx)) return;
-  const anchor = pasteAnchor(ctx);
-  if (!anchor) return;
   const { cells, borders } = parsed;
   const h = cells.length;
   const w = cells[0]?.length ?? 0;
   if (h === 0 || w === 0) return;
   const d = getFlowdata(ctx);
   if (!d) return;
+  const place = foreignTarget(ctx, h, w);
+  if (!place) return;
+  const { target, merged, selection } = place;
+  // the pasted block may reach cells beyond the selection
+  if (!canPasteInto(ctx, target)) return;
   const cfg = liveSheetConfig(ctx, ctx.currentSheetId);
-  const target: Rect = {
-    row: [anchor.r, anchor.r + h - 1],
-    column: [anchor.c, anchor.c + w - 1],
-  };
-  if (rangeCutsMerge(cfg.merge || {}, target)) return;
-  if (!checkProtection(ctx, "editCells", [target])) return;
-  // the pasted block may reach read-only rows, columns or cells beyond the selection
-  if (!isAllowEdit(ctx, [target])) return;
+  const anchor = { r: target.row[0], c: target.column[0] };
 
   const addr = target.row[1] - d.length + 1;
   const addc = target.column[1] - (d[0]?.length ?? 0) + 1;
@@ -141,6 +169,7 @@ function pasteHandler(ctx: Context, parsed: ParsedClipboard) {
 
   _.forEach(cfg.merge, (mc, key) => {
     if (
+      !merged &&
       mc.r >= target.row[0] &&
       mc.r <= target.row[1] &&
       mc.c >= target.column[0] &&
@@ -157,8 +186,9 @@ function pasteHandler(ctx: Context, parsed: ParsedClipboard) {
       const C = anchor.c + j;
       if (d[R][C]?.f) delFunctionGroup(ctx, R, C, ctx.currentSheetId);
       const src = cells[i][j];
-      const cell: Cell | null = src ? _.cloneDeep(src) : null;
-      if (cell?.mc) {
+      let cell: Cell | null = src ? _.cloneDeep(src) : null;
+      if (merged) cell = { ...cell, mc: { ...merged } };
+      else if (cell?.mc) {
         cell.mc = {
           ...cell.mc,
           r: cell.mc.r + anchor.r,
@@ -196,7 +226,7 @@ function pasteHandler(ctx: Context, parsed: ParsedClipboard) {
   const file = ctx.luckysheetfile[getSheetIndex(ctx, ctx.currentSheetId)!];
   file.config = cfg;
   ctx.config = cfg;
-  selectPasted(ctx, target);
+  selectPasted(ctx, selection);
   jfrefreshgrid(ctx, null, [target]);
   reconcileSpills(ctx, ctx.currentSheetId, { pasted: [target] });
 }
@@ -209,21 +239,17 @@ function pasteHandler(ctx: Context, parsed: ParsedClipboard) {
  */
 function pasteTextHandler(ctx: Context, rows: string[][]) {
   if (!isAllowEdit(ctx)) return;
-  const anchor = pasteAnchor(ctx);
-  if (!anchor || rows.length === 0 || rows[0].length === 0) return;
+  if (rows.length === 0 || rows[0].length === 0) return;
   const d = getFlowdata(ctx);
   if (!d) return;
-  const cfg = liveSheetConfig(ctx, ctx.currentSheetId);
   const h = rows.length;
   const w = rows[0].length;
-  const target: Rect = {
-    row: [anchor.r, anchor.r + h - 1],
-    column: [anchor.c, anchor.c + w - 1],
-  };
-  if (rangeCutsMerge(cfg.merge || {}, target)) return;
-  if (!checkProtection(ctx, "editCells", [target])) return;
-  // the pasted block may reach read-only rows, columns or cells beyond the selection
-  if (!isAllowEdit(ctx, [target])) return;
+  const place = foreignTarget(ctx, h, w);
+  if (!place) return;
+  const { target, selection } = place;
+  // the pasted block may reach cells beyond the selection
+  if (!canPasteInto(ctx, target)) return;
+  const anchor = { r: target.row[0], c: target.column[0] };
 
   const addr = target.row[1] - d.length + 1;
   const addc = target.column[1] - (d[0]?.length ?? 0) + 1;
@@ -287,7 +313,7 @@ function pasteTextHandler(ctx: Context, rows: string[][]) {
     cell.m = cell.v == null ? "" : update(cfa, cell.v);
   });
 
-  selectPasted(ctx, target);
+  selectPasted(ctx, selection);
   jfrefreshgrid(ctx, null, [target]);
   reconcileSpills(ctx, ctx.currentSheetId, { pasted: [target] });
 }
@@ -313,16 +339,16 @@ function hasPendingOwnCopy(ctx: Context) {
 }
 
 function pasteOwnCopy(ctx: Context) {
-  if (ctx.luckysheet_paste_iscut) {
-    ctx.luckysheet_paste_iscut = false;
-    pasteHandlerOfCutPaste(ctx, ctx.luckysheet_copy_save);
-    // a cut is pasted only once (Excel)
-    clipboardState.consumedCutToken = clipboardState.token;
-    ctx.luckysheet_copy_save = undefined;
-    ctx.luckysheet_selection_range = [];
-  } else {
-    pasteHandlerOfCopyPaste(ctx, ctx.luckysheet_copy_save);
+  if (!ctx.luckysheet_paste_iscut) {
+    return pasteHandlerOfCopyPaste(ctx, ctx.luckysheet_copy_save);
   }
+  if (!pasteHandlerOfCutPaste(ctx, ctx.luckysheet_copy_save)) return false;
+  ctx.luckysheet_paste_iscut = false;
+  // a cut is pasted only once (Excel)
+  clipboardState.consumedCutToken = clipboardState.token;
+  ctx.luckysheet_copy_save = undefined;
+  ctx.luckysheet_selection_range = [];
+  return true;
 }
 
 /**
@@ -442,12 +468,9 @@ export function handlePasteSpecial(ctx: Context, options: PasteSpecialOptions) {
   if (!checkProtection(ctx, "editCells")) return false;
   if (!isAllowEdit(ctx)) return false;
   if (!ctx.luckysheet_copy_save?.copyRange?.length) return false;
-  if (ctx.luckysheet_paste_iscut) {
-    // Excel offers only a plain paste for a cut
-    pasteOwnCopy(ctx);
-    return true;
-  }
-  return pasteSpecial(ctx, options);
+  // Excel offers only a plain paste for a cut
+  if (ctx.luckysheet_paste_iscut) return pasteOwnCopy(ctx);
+  return pasteHandlerOfCopyPaste(ctx, ctx.luckysheet_copy_save, options);
 }
 
 /**
