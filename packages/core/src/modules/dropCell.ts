@@ -9,6 +9,7 @@ import { getBorderInfoCompute } from "./border";
 import { setCellValue } from "./cell";
 import { moveCFRuleTo, subtractCFRange } from "./cfManage";
 import { cleanCFRanges } from "./cfRules";
+import { checkEditGuards } from "./extensions";
 import type { CFRule } from "./cfTypes";
 import { rowsHiddenByFilter, skippedRanges } from "./filteredRows";
 import * as formula from "./formula";
@@ -360,6 +361,11 @@ export function updateDropCell(ctx: Context): boolean {
     return false;
   }
   if (!isAllowEdit(ctx, [dropCellCache.applyRange])) return false;
+  const refused = checkEditGuards(ctx, [dropCellCache.applyRange], "clear");
+  if (refused) {
+    ctx.warnDialog = refused;
+    return false;
+  }
 
   const index = getSheetIndex(ctx, ctx.currentSheetId);
   if (index == null) return false;

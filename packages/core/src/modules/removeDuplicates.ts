@@ -4,6 +4,7 @@ import { Context, getFlowdata } from "../context";
 import { locale } from "../locale";
 import { Cell, CellMatrix } from "../types";
 import { getSheetIndex, isAllowEdit } from "../utils";
+import { checkEditGuards } from "./extensions";
 import { delFunctionGroup, execfunction } from "./formula";
 import { update } from "./format";
 import { getLastUsedCell } from "./navigation";
@@ -131,6 +132,8 @@ export function removeDuplicates(
   }
   const { start, keep, removed } = analyzeDuplicates(data, options);
   if (start > r2 || removed === 0) return { removed: 0, unique: keep.length };
+  const refused = checkEditGuards(ctx, [range], "edit");
+  if (refused) return { removed: 0, unique: 0, error: refused };
 
   // snapshot, then compact the kept rows to the top of the range
   const rows = keep.map((r) => {
