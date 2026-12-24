@@ -84,6 +84,30 @@ describe("column formats", () => {
     expect(serial("2024-01-15")).toBe(45306);
   });
 
+  // the date and advanced settings of Excel's Text to Columns
+  test.each([
+    ["20240315", "YMD", 45366],
+    ["150324", "DMY", 45366],
+    ["15 March 2024", "DMY", 45366],
+    ["15.3.2024 12:00", "DMY", 45366.5],
+    ["03/15/2024 12:00", "MDY", 45366.5],
+    ["12:00", "DMY", null],
+    ["2024", "YMD", null],
+  ])("%s as %s", (text, order, serial) => {
+    expect(parseDateByOrder(text, order)).toBe(serial);
+  });
+
+  test("dates get the short date, a trailing minus is a sign", () => {
+    expect(convertTextToColumnsField("20240315", "YMD")).toMatchObject({
+      m: "3/15/2024",
+      ct: { fa: "m/d/yyyy", t: "d" },
+    });
+    expect(convertTextToColumnsField("1,234.5-").v).toBe(-1234.5);
+    expect(convertTextToColumnsField("5-").v).toBe(-5);
+    expect(convertTextToColumnsField("a5-").v).toBe("a5-");
+    expect(convertTextToColumnsField("5-", "text").v).toBe("5-");
+  });
+
   test("general parses, text keeps, date converts", () => {
     expect(convertTextToColumnsField("007", "general")).toMatchObject({
       v: 7,
@@ -126,6 +150,19 @@ describe("applyTextToColumns", () => {
     // destination style is kept
     expect(cell(ctx, "D1").bg).toBe("#ff0000");
     expect(cell(ctx, "E1")).toBeNull();
+  });
+
+  test("locked cells beside the text are not written over", () => {
+    const ctx = makeContext({ rows: 6, cols: 8 });
+    input(ctx, "A1", "1 2 3");
+    ctx.luckysheetfile[0].data[0][0].lo = 0;
+    ctx.config.authority = { sheet: 1 };
+    applyTextToColumns(
+      ctx,
+      { row: [0, 0], column: [0, 0] },
+      { mode: "delimited", delimiters: { space: true } }
+    );
+    expect(values(ctx, "A1", "C1")).toEqual([["1 2 3", undefined, undefined]]);
   });
 
   test("in place by default", () => {

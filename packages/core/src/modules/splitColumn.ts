@@ -3,7 +3,7 @@ import { checkProtection } from "./protection";
 import { Context, getFlowdata } from "../context";
 import { Cell } from "../types";
 import { getCellValue, setCellValue } from "./cell";
-import { genarate, update } from "./format";
+import { formatHasDate, genarate, parseInput, update } from "./format";
 import { jfrefreshgrid } from "./refresh";
 import { reconcileSpills } from "./spill";
 
@@ -267,13 +267,31 @@ export function suggestFixedWidthBreaks(lines: string[]): number[] {
   return breaks;
 }
 
+/** The parts of "20240315" or "150324" in a given order. */
+function splitDigits(digits: string, order: string): string[] {
+  const yearLength = digits.length - 4;
+  let at = 0;
+  return Array.from(order, (part) => {
+    const from = at;
+    at += part === "Y" ? yearLength : 2;
+    return digits.slice(from, at);
+  });
+}
+
 /** Parse a date written in a given part order ("DMY", ...). */
 export function parseDateByOrder(text: string, order: string): number | null {
-  const parts = `${text}`
-    .trim()
-    .split(/[^0-9]+/)
-    .filter((p) => p !== "");
-  if (parts.length !== 3) return null;
+  const str = `${text}`.trim();
+  const parts = /^(\d{6}|\d{8})$/.test(str)
+    ? splitDigits(str, order)
+    : str.split(/[^0-9]+/).filter((p) => p !== "");
+  if (parts.length !== 3 || /[\p{L}:]/u.test(str)) {
+    // with the name of the month or a time
+    const parsed = parseInput(str, {
+      dayFirst: order.indexOf("D") < order.indexOf("M"),
+      datePoints: /\d\.\s?\d+\.\s?\d/.test(str),
+    });
+    return parsed.type === "date" && formatHasDate(parsed.fa) ? parsed.v : null;
+  }
   const at = (ch: string) => parts[order.indexOf(ch)];
   let y = parseInt(at("Y"), 10);
   const m = parseInt(at("M"), 10);
@@ -300,12 +318,19 @@ export function convertTextToColumnsField(
   if (format !== "general") {
     const serial = parseDateByOrder(text, format);
     if (serial != null) {
-      const fa = "yyyy-mm-dd";
+      // the short date of the workbook's language
+      const fa = Number.isInteger(serial) ? "m/d/yyyy" : "m/d/yyyy h:mm";
       return { v: serial, m: update(fa, serial), ct: { fa, t: "d" } };
     }
     return { v: text, m: text, ct: { fa: "General", t: "g" } };
   }
-  const parsed = genarate(text);
+  // "Trailing minus for negative numbers" is on in Excel
+  const negative = /^\s*(\d.*\S)\s*-\s*$|^\s*(\d)\s*-\s*$/.exec(text);
+  const number = negative && genarate(`-${negative[1] ?? negative[2]}`);
+  const parsed =
+    typeof number?.[2] === "number" && number[1].t === "n"
+      ? number
+      : genarate(text);
   if (!parsed) return null;
   const [m, ct, v] = parsed;
   return { v, m: `${m}`, ct };
@@ -350,6 +375,13 @@ export function applyTextToColumns(
   const rows = parseTextToColumns(getTextToColumnsSource(ctx, range), options);
   const formats = options.columnFormats || [];
   const dest = options.destination ?? { r: range.row[0], c: range.column[0] };
+  const width =
+    (rows[0]?.length ?? 0) - formats.filter((f) => f === "skip").length;
+  const target = {
+    row: [dest.r, dest.r + Math.max(rows.length, 1) - 1],
+    column: [dest.c, dest.c + Math.max(width, 1) - 1],
+  };
+  if (!checkProtection(ctx, "editCells", [target])) return;
   let maxC = dest.c;
   rows.forEach((fields, i) => {
     const r = dest.r + i;
