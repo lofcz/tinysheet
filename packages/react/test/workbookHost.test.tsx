@@ -1,4 +1,5 @@
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { selectionCache } from "@lofcz/tinysheet-core";
 import { original } from "immer";
 import React, { useState } from "react";
 import Workbook, { WorkbookInstance } from "../src/components/Workbook";
@@ -227,6 +228,11 @@ describe("a call that cannot be carried out", () => {
       (api) =>
         api.setCellValuesByRange([[1, 2]], { row: [0, 0], column: [0, 0] }),
     ],
+    ["calculating a deleted sheet", (api) => api.calculateFormula("gone")],
+    [
+      "calculating past the sheet",
+      (api) => api.calculateFormula("s1", { row: [0, 500], column: [0, 500] }),
+    ],
     [
       "a wrong type",
       (api) => api.insertRowOrColumn("diagonal" as any, 0, 1, "lefttop"),
@@ -356,4 +362,28 @@ it("a new onChange gets the changes from then on", async () => {
   first.mockClear();
   act(() => api().setCellValue(0, 0, "b"));
   expect(first).not.toHaveBeenCalled();
+});
+
+it("a table that may not be pasted adds no rows", () => {
+  const { api, one } = mount([{ config: { colReadOnly: { 1: 1 } } }]);
+  act(() => api().setSelection([{ row: [9, 9], column: [0, 0] }]));
+  const paste = (html: string) => {
+    act(() => one("#luckysheet-rich-text-editor").focus());
+    selectionCache.isPasteAction = true;
+    const event: any = new Event("paste", { bubbles: true, cancelable: true });
+    event.clipboardData = {
+      files: [],
+      items: [],
+      getData: (type: string) => (type === "text/html" ? html : ""),
+    };
+    act(() => {
+      document.dispatchEvent(event);
+    });
+    selectionCache.isPasteAction = false;
+    return api().getSheet().data!.length;
+  };
+  const row = "<tr><td>1</td><td>2</td></tr>";
+  expect(paste(`<table>${row}${row}</table>`)).toBe(10);
+  const narrow = "<tr><td>1</td></tr>";
+  expect(paste(`<table>${narrow}${narrow}</table>`)).toBe(11);
 });

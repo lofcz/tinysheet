@@ -84,13 +84,13 @@ export function copySheet(ctx: Context, sheetId: string) {
 }
 
 function calculateSheetFromula(ctx: Context, id: string, range?: SingleRange) {
-  const index = getSheetIndex(ctx, id) as number;
-  if (!ctx.luckysheetfile[index].data) return;
+  const { data } = getSheet(ctx, { id });
+  if (!data) return;
 
   if (!range) {
     range = {
-      row: [0, ctx.luckysheetfile[index].data!.length - 1],
-      column: [0, ctx.luckysheetfile[index].data![0].length - 1],
+      row: [0, data.length - 1],
+      column: [0, data[0].length - 1],
     };
   }
   const rowCount = range.row[1] - range.row[0] + 1;
@@ -101,17 +101,10 @@ function calculateSheetFromula(ctx: Context, id: string, range?: SingleRange) {
       const r = range.row[0] + _r;
       const c = range.column[0] + _c;
 
-      if (!ctx.luckysheetfile[index].data![r][c]?.f) {
-        continue;
-      }
-      const result = execfunction(
-        ctx,
-        ctx.luckysheetfile[index].data![r][c]?.f!,
-        r,
-        c,
-        id
-      );
-      storeComputedValue(ctx, r, c, ctx.luckysheetfile[index].data, result[1]);
+      const f = data[r]?.[c]?.f;
+      if (!f) continue;
+      const result = execfunction(ctx, f, r, c, id);
+      storeComputedValue(ctx, r, c, data, result[1]);
       insertUpdateFunctionGroup(ctx, r, c, id);
     }
   }

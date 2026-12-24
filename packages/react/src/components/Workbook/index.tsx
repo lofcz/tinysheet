@@ -803,27 +803,39 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
           const html = clipboardData!.getData("text/html");
           const range = context.luckysheet_select_save;
           // a table pasted into the text of a cell stays text
-          const pastedRows =
+          const table =
             range?.length === 1 &&
             selectionCache.isPasteAction &&
             isAllowEdit(context) &&
             context.luckysheetCellUpdate.length === 0 &&
             html.toLowerCase().includes("<table")
-              ? (new DOMParser()
+              ? new DOMParser()
                   .parseFromString(html, "text/html")
-                  .querySelector("table")?.rows.length ?? 0)
-              : 0;
-          const rowToBeAdded =
-            pastedRows === 0
-              ? 0
-              : pastedRows +
-                range![0].row[0] -
-                context.luckysheetfile[
-                  getSheetIndex(
-                    context,
-                    context!.currentSheetId! as string
-                  ) as number
-                ].data!.length;
+                  .querySelector("table")
+              : null;
+          let rowToBeAdded = 0;
+          if (table) {
+            const rows =
+              context.luckysheetfile[
+                getSheetIndex(
+                  context,
+                  context!.currentSheetId! as string
+                ) as number
+              ].data!.length;
+            const [top] = range![0].row;
+            const [left] = range![0].column;
+            const width =
+              _.max(
+                _.map(table.rows, (row) => _.sumBy(row.cells, "colSpan"))
+              ) || 1;
+            // no rows for a table that may not be pasted
+            if (
+              isAllowEdit(context, [
+                { row: [top, rows - 1], column: [left, left + width - 1] },
+              ])
+            )
+              rowToBeAdded = table.rows.length + top - rows;
+          }
           // growing the sheet and pasting are one undo step
           const endUndoGroup = beginUndoGroup(globalCache.current);
           let fits = true;
