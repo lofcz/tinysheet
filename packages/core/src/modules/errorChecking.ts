@@ -30,6 +30,7 @@ import { isRealNum } from "./validation";
 import { isErrorValue } from "./formulaAudit";
 import { sheetIdByName, sheetNameById } from "./names";
 import { updateCell } from "./cell";
+import { checkProtection } from "./protection";
 import { jfrefreshgrid } from "./refresh";
 import { registerCellDecorator } from "./extensions";
 
@@ -408,8 +409,13 @@ function currentCell(ctx: Context, r: number, c: number) {
   return data?.[r]?.[c] ?? null;
 }
 
+function canEdit(ctx: Context, r: number, c: number) {
+  return checkProtection(ctx, "editCells", [{ row: [r, r], column: [c, c] }]);
+}
+
 /** Convert to Number: the text becomes a number (current sheet). */
 export function convertToNumber(ctx: Context, r: number, c: number) {
+  if (!canEdit(ctx, r, c)) return false;
   const data = sheetDataOf(ctx, ctx.currentSheetId);
   const cell = data?.[r]?.[c];
   if (!cell || typeof cell.v !== "string" || !isRealNum(cell.v)) return false;
@@ -428,7 +434,7 @@ export function copyFormulaFromSource(ctx: Context, r: number, c: number) {
   const src = info?.source;
   if (!src) return false;
   const f = currentCell(ctx, src.r, src.c)?.f;
-  if (!f) return false;
+  if (!f || !canEdit(ctx, r, c)) return false;
   updateCell(ctx, r, c, null, offsetFormula(f, r - src.r, c - src.c));
   return true;
 }
@@ -440,13 +446,15 @@ export function updateFormulaToIncludeCells(
   c: number
 ) {
   const info = getCellError(ctx, r, c);
-  if (!info?.fixedFormula) return false;
+  if (!info?.fixedFormula || !canEdit(ctx, r, c)) return false;
   updateCell(ctx, r, c, null, info.fixedFormula);
   return true;
 }
 
 /** Lock Cell (Unprotected Formula): the cell becomes locked again. */
 export function lockCell(ctx: Context, r: number, c: number) {
+  // the lock of a cell is not a format one may change (Format Cells)
+  if (!checkProtection(ctx, "protected")) return;
   const cell = currentCell(ctx, r, c);
   if (cell && cell.lo != null) delete cell.lo;
 }

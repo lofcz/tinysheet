@@ -11,6 +11,7 @@ import {
   absoluteRangeText,
   checkHeaderRow,
   checkTableRange,
+  checkTableResize,
   checkTotalRow,
   convertTableToRange,
   createTable,
@@ -40,6 +41,7 @@ import { useDialog } from "../../hooks/useDialog";
 import { Gallery, GalleryItem, MenuItem } from "../ui";
 import { Button as UiButton, DialogShell } from "../ui";
 import { registerSheetOverlay } from "../../extensions";
+import { errorText } from "./errorText";
 import TableOverlay from "./TableOverlay";
 import { InsertSlicerDialog, SlicerLayer, useInsertSlicer } from "./Slicers";
 import "./index.css";
@@ -71,17 +73,6 @@ const STYLE_LABELS: Record<string, string> = {
   TableStyleMedium8: "stylePurple",
 };
 
-const ERROR_KEYS: Record<TableError, string> = {
-  overlap: "errorOverlap",
-  merged: "errorMerged",
-  invalidRange: "errorInvalidRange",
-  notFound: "errorNotFound",
-  invalidName: "errorInvalidName",
-  duplicateName: "errorDuplicateName",
-  noRoom: "errorNoRoom",
-  noRoomAbove: "errorNoRoomAbove",
-};
-
 const TOTAL_FUNCTIONS: [TableTotalFunction, string][] = [
   ["none", "fnNone"],
   ["sum", "fnSum"],
@@ -110,13 +101,6 @@ function styleLabel(ctx: Context, key: string) {
   return tt.styleLabel
     .replace("{group}", tt.styleGroups[m[1].toLowerCase()] ?? m[1])
     .replace("{n}", m[2]);
-}
-
-/** Error text of a table error code. */
-function errorText(ctx: Context, err: TableError) {
-  const tt = tableToolsLocale(ctx) as unknown as Record<string, string>;
-  const key = ERROR_KEYS[err];
-  return tt[key] ?? tr(locale(ctx).tables, key);
 }
 
 /** The table containing the active cell, if any. */
@@ -492,11 +476,7 @@ export const TableDesignDialog: React.FC<{ tableName: string }> = ({
       showError("invalidRange");
       return;
     }
-    if (range.row[0] !== table.range.row[0]) {
-      showError("invalidRange");
-      return;
-    }
-    setError(null);
+    if (!showError(checkTableResize(context, table.name, range))) return;
     setContext((ctx) => {
       resizeTable(ctx, table.name, range);
     });

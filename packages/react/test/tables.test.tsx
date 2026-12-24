@@ -53,10 +53,11 @@ function makeContext(): Context {
 
 let current: Context;
 
-const Harness: React.FC<{ initial: Context; children: React.ReactNode }> = ({
-  initial,
-  children,
-}) => {
+const Harness: React.FC<{
+  initial: Context;
+  freeze?: object;
+  children: React.ReactNode;
+}> = ({ initial, freeze, children }) => {
   const [context, setState] = useState(initial);
   current = context;
   const value = useMemo(
@@ -67,7 +68,7 @@ const Harness: React.FC<{ initial: Context; children: React.ReactNode }> = ({
       }) as any,
       refs: {
         workbookContainer: { current: null },
-        globalCache: {},
+        globalCache: { freezen: { s1: freeze } },
         cellInput: { current: null },
         cellArea: { current: null },
         scrollbarX: { current: { scrollLeft: 0 } },
@@ -75,7 +76,7 @@ const Harness: React.FC<{ initial: Context; children: React.ReactNode }> = ({
       } as any,
       settings: {} as any,
     }),
-    [context]
+    [context, freeze]
   );
   return (
     <WorkbookContext.Provider value={value}>
@@ -115,6 +116,28 @@ describe("tables UI", () => {
     const keys = getSheetOverlays().map((o) => o.key);
     expect(keys).toEqual(expect.arrayContaining(["tables", "slicers"]));
     expect(getRibbonCommand("slicer")).toBeTruthy();
+  });
+
+  it("keeps its buttons on their cells in frozen panes, none on hidden rows", () => {
+    // the first row is frozen, the last one of the table scrolled away
+    const freeze = { horizontal: { freezenhorizontaldata: [20, 1, 0] } };
+    const draw = (patch: Partial<Context>) =>
+      render(
+        <Harness initial={{ ...makeContext(), ...patch }} freeze={freeze}>
+          <TableOverlay />
+        </Harness>
+      ).container;
+    const handle = (el: HTMLElement) =>
+      el.querySelector<HTMLElement>(".fortune-table-resize-handle")!;
+    const buttons = (el: HTMLElement) =>
+      el.querySelectorAll<HTMLElement>(".fortune-table-filter-button");
+    const top = draw({ scrollTop: 0 });
+    expect(handle(top).style.display).toBe("");
+    const scrolled = draw({ scrollTop: 80 });
+    expect(handle(scrolled).style.display).toBe("none");
+    expect(buttons(scrolled)[0].style.top).toBe("80px");
+    const hidden = draw({ config: { rowhidden: { 0: 0 } } });
+    expect(buttons(hidden)).toHaveLength(0);
   });
 
   it("draws header filter buttons that open the table-scoped menu", () => {

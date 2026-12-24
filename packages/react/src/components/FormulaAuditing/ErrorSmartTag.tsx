@@ -134,7 +134,7 @@ const ErrorSmartTag: React.FC = () => {
   const tagLeft =
     (pos.left ?? left) >= TAG_SIZE + 2
       ? (pos.left ?? left) - TAG_SIZE - 2
-      : cols[c] + 2;
+      : (pos.left ?? left) + cols[c] - left + 2;
   const editable = isAllowEdit(context);
   const run = (action: Action) => {
     setOpen(false);

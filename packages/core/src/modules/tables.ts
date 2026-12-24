@@ -14,7 +14,7 @@
  * When a table is created, resized or removed the workbook is recalculated.
  */
 import _ from "lodash";
-import { checkProtection } from "./protection";
+import { checkProtection, isSheetProtected } from "./protection";
 import type { Context } from "../context";
 import type {
   Cell,
@@ -985,7 +985,9 @@ export type TableError =
   | "invalidName"
   | "duplicateName"
   | "noRoom"
-  | "noRoomAbove";
+  | "noRoomAbove"
+  /** the sheet is protected (the user was told) */
+  | "protected";
 
 type Span = { row: [number, number]; column: [number, number] };
 
@@ -1039,11 +1041,18 @@ export type CreateTableOptions = {
   recalculate?: boolean;
 };
 
-/**
- * "Format as Table" on `range` of sheet `sheetId`. With `hasHeaders` false
- * the table has no header row and columns are named Column1, Column2, ...
- * Returns the table or an error code.
- */
+/** Whether another table or a PivotTable report is in `span`. */
+function isTaken(ctx: Context, sheetId: string, span: Span, except?: string) {
+  return (
+    getTables(ctx, sheetId).some(
+      (t) => t.table.name !== except && rangesOverlap(t.table.range, span)
+    ) ||
+    !!sheetById(ctx, sheetId)?.pivotTables?.some(
+      ({ output }) => output && rangesOverlap(output, span)
+    )
+  );
+}
+
 /**
  * Validates a "Format as Table" request without changing anything. Returns
  * the table span (a lone header row gets one data row) or the error.
@@ -1080,9 +1089,7 @@ export function checkTableRange(
     row[1] += 1;
   }
   const span: Span = { row, column };
-  if (getTables(ctx, sheetId).some((t) => rangesOverlap(t.table.range, span))) {
-    return { error: "overlap" };
-  }
+  if (isTaken(ctx, sheetId, span)) return { error: "overlap" };
   const merge = sheet.config?.merge;
   if (
     merge &&
@@ -1106,6 +1113,11 @@ export function checkTableRange(
   return { span };
 }
 
+/**
+ * "Format as Table" on `range` of sheet `sheetId`. With `hasHeaders` false
+ * the table has no header row and columns are named Column1, Column2, ...
+ * Returns the table or an error code.
+ */
 export function createTable(
   ctx: Context,
   sheetId: string,
@@ -1317,6 +1329,7 @@ export function setTableOptions(
   const { sheetId } = ref;
   const data = sheetById(ctx, sheetId)?.data;
   if (!data) return "notFound";
+  if (!checkProtection(ctx, "protected", null, sheetId)) return "protected";
   const next: Partial<SheetTable> = { ...patch };
   if (patch.name != null && patch.name !== ref.table.name) {
     const err = validateDefinedName(ctx, patch.name, null, {
@@ -1411,6 +1424,7 @@ export function setTableTotalFunction(
 ): TableError | null {
   const ref = findTable(ctx, tableName);
   if (!ref) return "notFound";
+  if (!checkProtection(ctx, "protected", null, ref.sheetId)) return "protected";
   const columns = ref.table.columns.map((col, i) => {
     if (i !== index) return col;
     const next: SheetTableColumn = { ...col, totalFunction: fn };
@@ -1499,6 +1513,7 @@ export function fillCalculatedColumn(
   const ref = findTable(ctx, tableName);
   if (!ref) return false;
   const { table, sheetId } = ref;
+  if (!checkProtection(ctx, "protected", null, sheetId)) return false;
   const data = sheetById(ctx, sheetId)?.data;
   const c = table.range.column[0] + index;
   const source = data?.[fromRow]?.[c];
@@ -1543,6 +1558,7 @@ export function undoCalculatedColumn(
   const ref = findTable(ctx, tableName);
   if (!ref) return false;
   const { table, sheetId } = ref;
+  if (!checkProtection(ctx, "protected", null, sheetId)) return false;
   const col = table.columns[index];
   const data = sheetById(ctx, sheetId)?.data;
   if (!data || !col) return false;
@@ -1676,9 +1692,48 @@ export function syncFilterHiddenRows(
   if (current) ctx.config = cfg;
 }
 
+/** Why table `tableName` cannot be resized to `range` (null: it can). */
+export function checkTableResize(
+  ctx: Context,
+  tableName: string,
+  range: Span
+): TableError | null {
+  const ref = findTable(ctx, tableName);
+  if (!ref) return "notFound";
+  const { sheetId, table } = ref;
+  const data = sheetById(ctx, sheetId)?.data;
+  if (!data) return "notFound";
+  const { row, column } = range;
+  const old = table.range;
+  const minRows = (table.headerRow ? 1 : 0) + (table.totalRow ? 1 : 0);
+  if (
+    row[0] !== old.row[0] ||
+    row[1] < row[0] + minRows ||
+    row[1] >= data.length ||
+    column[0] < 0 ||
+    column[1] < column[0] ||
+    column[1] >= (data[0]?.length ?? 0) ||
+    // the new range has to overlap the table's
+    column[0] > old.column[1] ||
+    column[1] < old.column[0]
+  ) {
+    return "invalidRange";
+  }
+  if (isTaken(ctx, sheetId, range, table.name)) return "overlap";
+  if (table.totalRow) {
+    // the total row moves to the last row, over empty cells only
+    const moves = row[1] !== old.row[1];
+    for (let c = column[0]; c <= column[1]; c += 1) {
+      const own = !moves && c >= old.column[0] && c <= old.column[1];
+      if (!own && !isEmptyCell(data[row[1]]?.[c])) return "noRoom";
+    }
+  }
+  return null;
+}
+
 /**
  * Resizes a table to `range` (same first row). New columns get their names
- * from their header cells.
+ * from their header cells; the total row stays the last one.
  */
 export function resizeTable(
   ctx: Context,
@@ -1689,29 +1744,13 @@ export function resizeTable(
   const ref = findTable(ctx, tableName);
   if (!ref) return "notFound";
   const { sheetId, table } = ref;
-  const data = sheetById(ctx, sheetId)?.data;
-  if (!data) return "notFound";
+  if (!checkProtection(ctx, "protected", null, sheetId)) return "protected";
+  const error = checkTableResize(ctx, tableName, range);
+  if (error) return error;
+  const data = sheetById(ctx, sheetId)!.data!;
   const row: [number, number] = [range.row[0], range.row[1]];
   const column: [number, number] = [range.column[0], range.column[1]];
-  const minRows = (table.headerRow ? 1 : 0) + (table.totalRow ? 1 : 0);
-  if (
-    row[0] !== table.range.row[0] ||
-    row[1] < row[0] + minRows ||
-    column[1] < column[0] ||
-    column[0] < 0 ||
-    row[1] >= data.length ||
-    column[1] >= (data[0]?.length ?? 0)
-  ) {
-    return "invalidRange";
-  }
   const span: Span = { row, column };
-  if (
-    getTables(ctx, sheetId).some(
-      (t) => t.table.name !== table.name && rangesOverlap(t.table.range, span)
-    )
-  ) {
-    return "overlap";
-  }
   const oldRange = table.range;
   const oldColumn = (c: number) =>
     c >= oldRange.column[0] && c <= oldRange.column[1]
@@ -1764,6 +1803,18 @@ export function resizeTable(
     patch.slicers = slicers.length > 0 ? slicers : undefined;
   }
   const next = updateTableObject(ctx, ref, patch);
+  if (table.totalRow) {
+    clearTableFormatting(
+      ctx,
+      sheetId,
+      [oldRange.row[1], oldRange.row[1]],
+      oldRange.column
+    );
+    for (let c = oldRange.column[0]; c <= oldRange.column[1]; c += 1) {
+      clearCell(data, oldRange.row[1], c);
+    }
+    writeTotalRow(ctx, sheetId, next);
+  }
   // new rows inherit the calculated columns
   const oldEnd = tableAreas(table).dataEnd;
   const { dataEnd } = tableAreas(next);
@@ -1860,11 +1911,11 @@ export function onTableCellEdited(
   const data = sheetById(ctx, sheetId)?.data;
   if (!data) return false;
   const cell = data[r]?.[c];
+  // on a protected sheet a table neither grows nor fills its columns
+  const fixed = isSheetProtected(ctx, sheetId);
   /** Whether `table` can grow to `span` without reaching another table. */
   const canGrow = (table: SheetTable, span: Span) =>
-    !tables.some(
-      (t) => t.table.name !== table.name && rangesOverlap(t.table.range, span)
-    );
+    !fixed && !isTaken(ctx, sheetId, span, table.name);
   for (let i = 0; i < tables.length; i += 1) {
     const ref = tables[i];
     const { table } = ref;
@@ -1908,7 +1959,7 @@ export function onTableCellEdited(
     }
     const { dataStart, dataEnd, total } = tableAreas(table);
     if (r >= dataStart && r <= dataEnd && c >= c1 && c <= c2) {
-      return onTableFormulaEdited(ctx, ref, r, c);
+      return !fixed && onTableFormulaEdited(ctx, ref, r, c);
     }
     if (r === total && c >= c1 && c <= c2) {
       // a formula typed into the total row is a custom total, text a label

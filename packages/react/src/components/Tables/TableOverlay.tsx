@@ -16,6 +16,7 @@ import React, {
 } from "react";
 import _ from "lodash";
 import {
+  checkTableResize,
   colLocation,
   fillCalculatedColumn,
   fixColumnStyleOverflowInFreeze,
@@ -39,6 +40,7 @@ import WorkbookContext from "../../context";
 import { useDialog } from "../../hooks/useDialog";
 import { trackPointerDrag } from "../../hooks/pointerDrag";
 import SVGIcon from "../SVGIcon";
+import { errorText } from "./errorText";
 import { InsertFunctionDialog } from "../Ribbon/commands/functions";
 
 const TOTAL_FUNCTIONS: [TableTotalFunction, string][] = [
@@ -59,6 +61,26 @@ const rowTop = (g: Geometry, r: number) =>
   r <= 0 ? 0 : (g.visibledatarow[r - 1] ?? 0);
 const colLeft = (g: Geometry, c: number) =>
   c <= 0 ? 0 : (g.visibledatacolumn[c - 1] ?? 0);
+
+/**
+ * How far cell (r, c) is drawn from its place in the sheet: cells of frozen
+ * panes move along with the scroll. Null when the cell is under them.
+ */
+function useFrozenShift(r: number, c: number) {
+  const { context, refs } = useContext(WorkbookContext);
+  const freeze = refs.globalCache.freezen?.[context.currentSheetId];
+  const row = fixRowStyleOverflowInFreeze(context, r, r, freeze);
+  const column = fixColumnStyleOverflowInFreeze(context, c, c, freeze);
+  if (row.display === "none" || column.display === "none") return null;
+  // a height or width: the cell is partly under a pane, its end in place
+  return {
+    x:
+      column.left != null && column.width == null
+        ? column.left - colLeft(context, c)
+        : 0,
+    y: row.top != null && row.height == null ? row.top - rowTop(context, r) : 0,
+  };
+}
 
 /** Closes a popup when the mouse goes down outside `ref`. */
 function useOutsideClose(
@@ -85,6 +107,7 @@ const TableFilterButtons: React.FC<{ table: SheetTable }> = ({ table }) => {
   const { dataEnd } = tableAreas(table);
   const freeze = refs.globalCache.freezen?.[context.currentSheetId];
   const top = rowTop(context, header);
+  const rowHidden = context.config?.rowhidden?.[header] != null;
   const rowStyle = fixRowStyleOverflowInFreeze(context, header, header, freeze);
 
   const open = (c: number, left: number, buttonTop: number) => {
@@ -119,6 +142,7 @@ const TableFilterButtons: React.FC<{ table: SheetTable }> = ({ table }) => {
     });
   };
 
+  if (rowHidden) return null;
   return (
     <>
       {table.columns.map((col, k) => {
@@ -193,6 +217,7 @@ const TotalRowDropdown: React.FC<{
   useEffect(() => setOpen(false), [r, c]);
   const k = c - table.range.column[0];
   const current = table.columns[k]?.totalFunction ?? "none";
+  const shift = useFrozenShift(r, c);
   const left = context.visibledatacolumn[c] + 1;
   const top = rowTop(context, r);
   const height = context.visibledatarow[r] - top - 1;
@@ -202,11 +227,12 @@ const TotalRowDropdown: React.FC<{
       setTableTotalFunction(ctx, table.name, k, fn);
     });
   };
+  if (!shift) return null;
   return (
     <div
       ref={ref}
       className="fortune-table-total-dropdown"
-      style={{ left, top }}
+      style={{ left: left + shift.x, top: top + shift.y }}
       onMouseDown={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
     >
@@ -283,7 +309,9 @@ type ResizeDrag = {
 /** The resize handle at a table's bottom-right corner. */
 const TableResizeHandle: React.FC<{ table: SheetTable }> = ({ table }) => {
   const { context, setContext, refs } = useContext(WorkbookContext);
+  const { showDialog } = useDialog();
   const tt = tableToolsLocale(context);
+  const shift = useFrozenShift(table.range.row[1], table.range.column[1]);
   const drag = useRef<ResizeDrag | null>(null);
   const [preview, setPreview] = useState<{ r2: number; c2: number } | null>(
     null
@@ -323,11 +351,30 @@ const TableResizeHandle: React.FC<{ table: SheetTable }> = ({ table }) => {
       if (!d) return;
       const { r2, c2 } = target(e, d);
       if (r2 === table.range.row[1] && c2 === table.range.column[1]) return;
+      const range: Parameters<typeof resizeTable>[2] = {
+        row: [r1, r2],
+        column: [c1, c2],
+      };
+      const error = checkTableResize(context, d.table, range);
+      if (error) {
+        const text = errorText(context, error);
+        if (text) showDialog(text, "ok");
+        return;
+      }
       setContext((ctx) => {
-        resizeTable(ctx, d.table, { row: [r1, r2], column: [c1, c2] });
+        resizeTable(ctx, d.table, range);
       });
     },
-    [c1, r1, setContext, table.range.column, table.range.row, target]
+    [
+      c1,
+      context,
+      r1,
+      setContext,
+      showDialog,
+      table.range.column,
+      table.range.row,
+      target,
+    ]
   );
   const handlers = useRef({ onMove, onUp });
   handlers.current = { onMove, onUp };
@@ -342,7 +389,11 @@ const TableResizeHandle: React.FC<{ table: SheetTable }> = ({ table }) => {
         className="fortune-table-resize-handle"
         role="presentation"
         title={tt.resizeHandle}
-        style={{ left: right - 7, top: bottom - 7 }}
+        style={{
+          left: right - 7 + (shift?.x ?? 0),
+          top: bottom - 7 + (shift?.y ?? 0),
+          display: shift ? undefined : "none",
+        }}
         onDoubleClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => {
           if (e.button !== 0) return;
@@ -402,6 +453,8 @@ const CalculatedColumnTag: React.FC = () => {
   const close = useCallback(() => setOpen(false), []);
   useOutsideClose(ref, open, close);
   const info = context.tableAutoCorrect;
+  const shift = useFrozenShift(info?.r ?? 0, info?.c ?? 0);
+  if (!shift) return null;
   if (!info || info.sheetId !== context.currentSheetId) return null;
   if (context.luckysheetCellUpdate.length > 0) return null;
   // shown while the active cell stays in the edited column
@@ -428,7 +481,7 @@ const CalculatedColumnTag: React.FC = () => {
     <div
       ref={ref}
       className="fortune-table-autocorrect"
-      style={{ left: left + 2, top: top + 2 }}
+      style={{ left: left + 2 + shift.x, top: top + 2 + shift.y }}
       onMouseDown={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
     >

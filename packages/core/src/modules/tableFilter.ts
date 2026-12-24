@@ -26,6 +26,7 @@ import type {
 import type { FilterCondition } from "./filter";
 import { computeFilterConditionRows, refreshFilterFormulas } from "./filter";
 import { peekCell } from "./dependencyGraph";
+import { checkProtection } from "./protection";
 import {
   findTable,
   syncFilterHiddenRows,
@@ -273,6 +274,7 @@ export function setTableFilterButton(
 ) {
   const ref = findTable(ctx, tableName);
   if (!ref) return false;
+  if (!checkProtection(ctx, "protected", null, ref.sheetId)) return false;
   if (!on) clearTableFilters(ctx, tableName);
   const fresh = findTable(ctx, tableName)!;
   updateTableObject(ctx, fresh, { filterButton: on });
@@ -433,6 +435,7 @@ export function selectSlicerItem(
   const found = findSlicer(ctx, slicerName);
   if (!found || found.index < 0) return false;
   const { ref, slicer, index } = found;
+  if (!checkProtection(ctx, "filter", null, ref.sheetId)) return false;
   const items = getSlicerItems(ctx, ref.sheetId, ref.table, {
     ...slicer,
     hideNoData: false,
@@ -467,6 +470,7 @@ export function setSlicerSelection(
   const found = findSlicer(ctx, slicerName);
   if (!found || found.index < 0) return false;
   const { ref, slicer, index } = found;
+  if (!checkProtection(ctx, "filter", null, ref.sheetId)) return false;
   const all = getSlicerItems(ctx, ref.sheetId, ref.table, {
     ...slicer,
     hideNoData: false,
@@ -486,6 +490,7 @@ export function setSlicerSelection(
 export function clearSlicerFilter(ctx: Context, slicerName: string) {
   const found = findSlicer(ctx, slicerName);
   if (!found || found.index < 0) return false;
+  if (!checkProtection(ctx, "filter", null, found.ref.sheetId)) return false;
   return setTableColumnFilter(ctx, found.ref.table.name, found.index, null);
 }
 
@@ -514,6 +519,7 @@ export function addTableSlicers(
 ): TableSlicer[] {
   const ref = findTable(ctx, tableName);
   if (!ref) return [];
+  if (!checkProtection(ctx, "editObjects", null, ref.sheetId)) return [];
   const { table } = ref;
   const taken = new Set<string>();
   const place = at ?? {
@@ -564,6 +570,8 @@ export function updateSlicer(
 ): boolean {
   const found = findSlicer(ctx, slicerName);
   if (!found) return false;
+  if (!checkProtection(ctx, "editObjects", null, found.ref.sheetId))
+    return false;
   const next: TableSlicer = { ...found.slicer, ...patch };
   if (patch.name != null && patch.name !== found.slicer.name) {
     const clash = findSlicer(ctx, patch.name);
@@ -597,6 +605,8 @@ export function updateSlicer(
 export function removeSlicer(ctx: Context, slicerName: string) {
   const found = findSlicer(ctx, slicerName);
   if (!found) return false;
+  if (!checkProtection(ctx, "editObjects", null, found.ref.sheetId))
+    return false;
   const { ref, slicer, index } = found;
   const rest = ref.table.slicers!.filter((x) => x !== slicer);
   updateTableObject(ctx, ref, {
