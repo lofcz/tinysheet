@@ -4,6 +4,7 @@ import {
   locale,
   findAllMatches,
   findNextMatch,
+  getFlowdata,
   getNextMatch,
   FindMatch,
   FindOptions,
@@ -214,6 +215,23 @@ const SearchReplace: React.FC<{
     searchText,
     run,
   ]);
+
+  /** Selects a result; those whose cell was deleted since leave the list. */
+  const onSelectResult = useCallback(
+    (match: FindMatch) => {
+      const exists = ({ sheetId, r, c }: FindMatch) =>
+        getFlowdata(context, sheetId)?.[r]?.[c] !== undefined;
+      if (!exists(match)) {
+        setResults((list) => list.filter(exists));
+        return;
+      }
+      run((ctx) => {
+        selectMatch(ctx, match);
+      });
+      setSelected(matchKey(match));
+    },
+    [context, run]
+  );
 
   const onReplace = useCallback(() => {
     if (context.allowEdit === false) {
@@ -506,10 +524,7 @@ const SearchReplace: React.FC<{
             <SearchResults
               results={results}
               selected={selected}
-              onSelect={(match) => {
-                run((ctx) => selectMatch(ctx, match));
-                setSelected(matchKey(match));
-              }}
+              onSelect={onSelectResult}
             />
           </div>
         )}
