@@ -142,3 +142,14 @@ test("a formula that blocks an array it reads sees the array gone", () => {
   expect(val(host.ctx, "B2")).toBe("#SPILL!");
   expect(val(host.ctx, "C2")).toBe(0);
 });
+
+test("formulas filled over an array clear what it spilled", () => {
+  const host = makeHost();
+  type(host, "B2", "=E1:F2");
+  type(host, "B4", "=SEQUENCE(2,4)");
+  host.select("B2", "B5");
+  host.act((d) => fillSelectionFromEdge(d, "down"));
+  ["D4", "E4", "D5", "E5"].forEach((a1) =>
+    expect(cellAt(host.ctx, a1)).toBeNull()
+  );
+});

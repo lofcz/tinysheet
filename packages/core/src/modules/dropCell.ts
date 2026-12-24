@@ -487,6 +487,7 @@ export function updateDropCell(ctx: Context): boolean {
         }
       }
       if (note) cell = { ...cell, ps: note };
+      if (peekCell(d, r, c)?.f) formula.delFunctionGroup(ctx, r, c);
       if (cell?.f != null) {
         writeFilledFormula(
           ctx,
