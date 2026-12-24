@@ -2,15 +2,21 @@ import _ from "lodash";
 import { checkProtection } from "./protection";
 
 import { Context, getFlowdata } from "../context";
-import { Cell, CellMatrix, Freezen, Rect } from "../types";
+import { Cell, CellMatrix, Freezen, Rect, Sheet, SingleRange } from "../types";
 import { colLocation, getGridPoint, rowLocation } from "./location";
 import { getSheetIndex, isAllowEdit } from "../utils";
 import { getBorderInfoCompute } from "./border";
-import { genarate, update } from "./format";
+import { setCellValue } from "./cell";
+import { moveCFRuleTo, subtractCFRange } from "./cfManage";
+import { cleanCFRanges } from "./cfRules";
+import type { CFRule } from "./cfTypes";
+import { rowsHiddenByFilter, skippedRanges } from "./filteredRows";
 import * as formula from "./formula";
-import { isRealNum } from "./validation";
-import { CFSplitRange } from "./ConditionFormat";
-import { normalizeSelection } from "./selection";
+import {
+  fixColumnStyleOverflowInFreeze,
+  fixRowStyleOverflowInFreeze,
+  normalizeSelection,
+} from "./selection";
 import { jfrefreshgrid } from "./refresh";
 import { reconcileSpills } from "./spill";
 import { classifyFillValue, FillSource, generateFillSeries } from "./autofill";
@@ -35,6 +41,9 @@ export const dropCellCache: Record<string, any> = {
   applyType: null,
   direction: null, // down / right / up / left
   ctrlKey: false, // Ctrl (Option on Mac) held on release: toggles copy/series
+  // where the drag of the fill handle began: the pointer, and how far past the
+  // corner of the selection it was
+  start: null,
 };
 
 export function showDropCellSelection(
@@ -62,111 +71,153 @@ export function hideDropCellSelection(container: HTMLDivElement) {
   }
 }
 
+/** The pointer is on the fill handle until it moved this far (px). */
+const FILL_DRAG_THRESHOLD = 4;
+/** The fill handle reaches at most this far (px) past the corner. */
+const FILL_HANDLE_REACH = 5;
+
+type FillDrop = SingleRange & {
+  direction: "up" | "down" | "left" | "right";
+  applyRange: SingleRange;
+};
+
+/**
+ * The cells a drag of the fill handle fills: rows or columns next to the
+ * selection, whichever the pointer is further into. The drag moves the corner
+ * of the selection, so it does not matter where the handle was grabbed. Null
+ * while the pointer is on the handle or inside the selection.
+ */
+function fillDropAt(
+  ctx: Context,
+  e: MouseEvent,
+  container: HTMLDivElement,
+  freeze?: Freezen
+): FillDrop | null {
+  const last = _.last(ctx.luckysheet_select_save);
+  const { start } = dropCellCache;
+  if (
+    !last ||
+    !start ||
+    Math.max(Math.abs(e.clientX - start.x), Math.abs(e.clientY - start.y)) <
+      FILL_DRAG_THRESHOLD
+  ) {
+    return null;
+  }
+  const [r1, r2] = last.row;
+  const [c1, c2] = last.column;
+  // past the grid's edge (auto-scrolling): the last visible row / column
+  const { x, y } = getGridPoint(ctx, freeze, e, container, {
+    clamp: true,
+    anchorRow: r1,
+    anchorCol: c1,
+  });
+  const row = rowLocation(Math.max(0, y - start.dy), ctx.visibledatarow)[2];
+  const column = colLocation(
+    Math.max(0, x - start.dx),
+    ctx.visibledatacolumn
+  )[2];
+  const rows = Math.max(r1 - row, row - r2, 0);
+  const columns = Math.max(c1 - column, column - c2, 0);
+  if (rows === 0 && columns === 0) return null;
+  if (rows > columns) {
+    return row < r1
+      ? {
+          direction: "up",
+          applyRange: { row: [row, r1 - 1], column: [c1, c2] },
+          row: [row, r2],
+          column: [c1, c2],
+        }
+      : {
+          direction: "down",
+          applyRange: { row: [r2 + 1, row], column: [c1, c2] },
+          row: [r1, row],
+          column: [c1, c2],
+        };
+  }
+  return column < c1
+    ? {
+        direction: "left",
+        applyRange: { row: [r1, r2], column: [column, c1 - 1] },
+        row: [r1, r2],
+        column: [column, c2],
+      }
+    : {
+        direction: "right",
+        applyRange: { row: [r1, r2], column: [c2 + 1, column] },
+        row: [r1, r2],
+        column: [c1, column],
+      };
+}
+
+/** Outlines the selection with the cells a release would fill. */
+function outlineFill(
+  ctx: Context,
+  range: SingleRange,
+  container: HTMLDivElement,
+  freeze?: Freezen
+) {
+  const [r1, r2] = range.row;
+  const [c1, c2] = range.column;
+  const top = r1 === 0 ? 0 : ctx.visibledatarow[r1 - 1];
+  const left = c1 === 0 ? 0 : ctx.visibledatacolumn[c1 - 1];
+  showDropCellSelection(
+    {
+      top,
+      left,
+      height: ctx.visibledatarow[r2] - top - 1,
+      width: ctx.visibledatacolumn[c2] - left - 1,
+      ..._.omit(fixRowStyleOverflowInFreeze(ctx, r1, r2, freeze), "display"),
+      ..._.omit(fixColumnStyleOverflowInFreeze(ctx, c1, c2, freeze), "display"),
+    },
+    container
+  );
+}
+
 export function createDropCellRange(
   ctx: Context,
   e: MouseEvent,
   container: HTMLDivElement,
   freeze?: Freezen
 ) {
+  if (e.button !== 0) return;
+  const last = _.last(ctx.luckysheet_select_save);
+  if (!last) return;
+  if (!isAllowEdit(ctx)) {
+    checkProtection(ctx, "editCells");
+    return;
+  }
   ctx.luckysheet_cell_selected_extend = true;
   ctx.luckysheet_scroll_status = true;
+  ctx.luckysheet_cell_selected_extend_index = [last.row[1], last.column[1]];
 
   const { x, y } = getGridPoint(ctx, freeze, e, container);
-
-  const row_location = rowLocation(y, ctx.visibledatarow);
-  const row_pre = row_location[0];
-  const row = row_location[1];
-  const row_index = row_location[2];
-  const col_location = colLocation(x, ctx.visibledatacolumn);
-  const col_pre = col_location[0];
-  const col = col_location[1];
-  const col_index = col_location[2];
-
-  ctx.luckysheet_cell_selected_extend_index = [row_index, col_index];
-
-  showDropCellSelection(
-    {
-      left: col_pre,
-      width: col - col_pre - 1,
-      top: row_pre,
-      height: row - row_pre - 1,
-    },
-    container
-  );
+  const past = (at: number, corner: number) =>
+    _.clamp(at - corner + 1, -FILL_HANDLE_REACH, FILL_HANDLE_REACH);
+  dropCellCache.start = {
+    x: e.clientX,
+    y: e.clientY,
+    dx: past(x, ctx.visibledatacolumn[last.column[1]]),
+    dy: past(y, ctx.visibledatarow[last.row[1]]),
+  };
+  outlineFill(ctx, last, container, freeze);
 }
 
 export function onDropCellSelect(
   ctx: Context,
   e: MouseEvent,
-  scrollX: HTMLDivElement,
-  scrollY: HTMLDivElement,
+  _scrollX: HTMLDivElement,
+  _scrollY: HTMLDivElement,
   container: HTMLDivElement,
   freeze?: Freezen
 ) {
-  // past the grid's edge (auto-scrolling): the last visible row / column
-  const anchor = ctx.luckysheet_select_save?.[0];
-  const { x, y } = getGridPoint(ctx, freeze, e, container, {
-    clamp: true,
-    anchorRow: anchor?.row[0],
-    anchorCol: anchor?.column[0],
-  });
-
-  const row_location = rowLocation(y, ctx.visibledatarow);
-  const row = row_location[1];
-  const row_pre = row_location[0];
-  const row_index = row_location[2];
-  const col_location = colLocation(x, ctx.visibledatacolumn);
-  const col = col_location[1];
-  const col_pre = col_location[0];
-  const col_index = col_location[2];
-
-  const row_index_original = ctx.luckysheet_cell_selected_extend_index[0];
-  const col_index_original = ctx.luckysheet_cell_selected_extend_index[1];
-
-  if (!ctx.luckysheet_select_save) return;
-  let row_s = ctx.luckysheet_select_save[0].row[0];
-  let row_e = ctx.luckysheet_select_save[0].row[1];
-  let col_s = ctx.luckysheet_select_save[0].column[0];
-  let col_e = ctx.luckysheet_select_save[0].column[1];
-
-  let top = ctx.luckysheet_select_save[0].top_move;
-  let height = ctx.luckysheet_select_save[0].height_move;
-  let left = ctx.luckysheet_select_save[0].left_move;
-  let width = ctx.luckysheet_select_save[0].width_move;
-
-  if (top == null || height == null || left == null || width == null) return;
-  if (
-    Math.abs(row_index_original - row_index) >
-    Math.abs(col_index_original - col_index)
-  ) {
-    if (!(row_index >= row_s && row_index <= row_e)) {
-      if (top >= row_pre) {
-        height += top - row_pre;
-        top = row_pre;
-      } else {
-        height = row - top - 1;
-      }
-    }
-  } else {
-    if (!(col_index >= col_s && col_index <= col_e)) {
-      if (left >= col_pre) {
-        width += left - col_pre;
-        left = col_pre;
-      } else {
-        width = col - left - 1;
-      }
-    }
-  }
-  if (y < 0) {
-    row_s = 0;
-    [row_e] = ctx.luckysheet_select_save[0].row;
-  }
-  if (x < 0) {
-    col_s = 0;
-    [col_e] = ctx.luckysheet_select_save[0].column;
-  }
-
-  showDropCellSelection({ left, width, top, height }, container);
+  const last = _.last(ctx.luckysheet_select_save);
+  if (!last) return;
+  outlineFill(
+    ctx,
+    fillDropAt(ctx, e, container, freeze) ?? last,
+    container,
+    freeze
+  );
 }
 
 /**
@@ -199,8 +250,8 @@ export function getTypeItemHide(ctx: Context) {
   return [hasNumber, hasExtendNumber, hasDate, hasChn, hasList, false, false];
 }
 
-/** Shifts a filled formula by `shift` rows/columns and recalculates it. */
-function applyFilledFormula(
+/** Writes a filled formula, shifted by `shift` rows/columns, with its result. */
+function writeFilledFormula(
   ctx: Context,
   cell: Cell,
   r: number,
@@ -210,70 +261,112 @@ function applyFilledFormula(
   shift: number
 ) {
   const f = `=${formula.functionCopy(ctx, cell.f!, direction, shift)}`;
-  const v = formula.execfunction(ctx, f, r, c);
+  const [, v, text] = formula.execfunction(ctx, f, r, c);
+  d[r][c] = cell;
+  setCellValue(ctx, r, c, d, { v, f: text });
+}
 
-  formula.execFunctionGroup(ctx, r, c, v[1], undefined, d);
+/**
+ * The conditional formats of the copied cells repeat over the filled `cells`
+ * and replace the ones those had.
+ */
+function fillConditionalFormats(
+  file: Sheet,
+  copyRange: SingleRange,
+  applyRange: SingleRange,
+  direction: string,
+  cells: SingleRange[]
+) {
+  const rules = file.luckysheet_conditionformat_save as CFRule[] | undefined;
+  if (!rules?.length) return;
+  const axis = direction === "down" || direction === "up" ? "row" : "column";
+  const across = axis === "row" ? "column" : "row";
+  const reverse = direction === "up" || direction === "left";
+  const [from, to] = copyRange[axis];
+  const [first, last] = applyRange[axis];
+  const size = to - from + 1;
+  const cut = (ranges: SingleRange[], holes: SingleRange[]) =>
+    holes.reduce(
+      (rest, hole) => rest.flatMap((range) => subtractCFRange(range, hole)),
+      ranges
+    );
+  const common = (a: SingleRange, b: SingleRange): SingleRange[] => {
+    const row = [Math.max(a.row[0], b.row[0]), Math.min(a.row[1], b.row[1])];
+    const column = [
+      Math.max(a.column[0], b.column[0]),
+      Math.min(a.column[1], b.column[1]),
+    ];
+    return row[0] > row[1] || column[0] > column[1] ? [] : [{ row, column }];
+  };
 
-  [, cell.v, cell.f] = v;
-
-  if (cell.v != null) {
-    if (
-      isRealNum(cell.v) &&
-      !/^\d{6}(18|19|20)?\d{2}(0[1-9]|1[12])(0[1-9]|[12]\d|3[01])\d{3}(\d|X)$/i.test(
-        `${cell.v}`
-      )
-    ) {
-      if (cell.v === Infinity || cell.v === -Infinity) {
-        cell.m = cell.v.toString();
-      } else if (cell.v.toString().indexOf("e") > -1) {
-        let len = (cell.v.toString().split(".")[1] || "").split("e")[0].length;
-        if (len > 5) len = 5;
-        cell.m = Number(cell.v).toExponential(len).toString();
-      } else if (
-        cell.ct?.t === "n" &&
-        cell.ct.fa != null &&
-        cell.ct.fa !== "General"
-      ) {
-        // keep the source cell's number format
-        cell.m = update(cell.ct.fa, cell.v);
-      } else {
-        const mask = genarate(
-          Math.round(Number(cell.v) * 1000000000) / 1000000000
-        );
-        cell.m = mask![0].toString();
-      }
-      cell.ct = cell.ct || { fa: "General", t: "n" };
-    } else {
-      const mask = genarate(cell.v);
-      cell.m = mask![0].toString();
-      [, cell.ct] = mask!;
+  const next: CFRule[] = [];
+  rules.forEach((rule) => {
+    const own = cleanCFRanges(rule.cellrange);
+    const repeated: SingleRange[] = [];
+    own.forEach((range) =>
+      common(range, copyRange).forEach((part) => {
+        const [a, b] = part[axis];
+        if (a === from && b === to) {
+          repeated.push({ ...part, [axis]: [first, last] });
+          return;
+        }
+        const count = Math.ceil((last - first + 1) / size);
+        for (let i = 1; i <= count; i += 1) {
+          const by = reverse ? -i * size : i * size;
+          repeated.push({ ...part, [axis]: [a + by, b + by] });
+        }
+      })
+    );
+    const wanted = repeated.flatMap((range) =>
+      cells.flatMap((area) => common(range, area))
+    );
+    const had = own.flatMap((range) =>
+      cells.flatMap((area) => common(range, area))
+    );
+    if (cut(wanted, had).length === 0 && cut(had, wanted).length === 0) {
+      next.push(rule);
+      return;
     }
-  }
+    // a part the fill continues grows instead of getting a neighbour
+    const ranges = cut(own, cells);
+    wanted.forEach((range) => {
+      const beside = ranges.find(
+        (other) =>
+          _.isEqual(other[across], range[across]) &&
+          (other[axis][1] + 1 === range[axis][0] ||
+            range[axis][1] + 1 === other[axis][0])
+      );
+      if (beside) {
+        beside[axis] = [
+          Math.min(beside[axis][0], range[axis][0]),
+          Math.max(beside[axis][1], range[axis][1]),
+        ];
+      } else ranges.push({ ...range });
+    });
+    if (ranges.length > 0) next.push(moveCFRuleTo(rule, ranges));
+  });
+  file.luckysheet_conditionformat_save = next as any[];
 }
 
 /**
  * Writes the fill described by `dropCellCache` (copyRange, applyRange,
- * direction, applyType, ctrlKey) into the current sheet.
+ * direction, applyType, ctrlKey) into the current sheet. Returns whether the
+ * cells could be filled.
  */
-export function updateDropCell(ctx: Context) {
+export function updateDropCell(ctx: Context): boolean {
   const d = getFlowdata(ctx);
-  const allowEdit = isAllowEdit(ctx);
-  if (allowEdit === false || d == null) {
-    return;
+  if (d == null) return false;
+  if (!checkProtection(ctx, "editCells", [dropCellCache.applyRange])) {
+    return false;
   }
-  if (!checkProtection(ctx, "editCells", [dropCellCache.applyRange])) return;
-  if (!isAllowEdit(ctx, [dropCellCache.applyRange])) return;
+  if (!isAllowEdit(ctx, [dropCellCache.applyRange])) return false;
 
   const index = getSheetIndex(ctx, ctx.currentSheetId);
-  if (index == null) return;
+  if (index == null) return false;
   const file = ctx.luckysheetfile[index];
   // Excel does not overwrite rows hidden by a filter, but does fill rows
   // hidden manually.
-  const filterHidden = _.reduce(
-    ctx.filter,
-    (pre, curr) => _.assign(pre, curr?.rowhidden || {}),
-    {} as Record<string, number>
-  );
+  const filterHidden = rowsHiddenByFilter(ctx);
 
   const cfg = _.cloneDeep(ctx.config);
   if (cfg.borderInfo == null) {
@@ -285,6 +378,8 @@ export function updateDropCell(ctx: Context) {
     ? _.cloneDeep(file.dataVerification)
     : null;
   let verificationChanged = false;
+  const hyperlink = file.hyperlink ? { ...file.hyperlink } : null;
+  let hyperlinkChanged = false;
 
   const { direction, copyRange, applyRange } = dropCellCache;
   const vertical = direction === "down" || direction === "up";
@@ -321,11 +416,19 @@ export function updateDropCell(ctx: Context) {
       const along = reverse ? applyEnd - i : applyStart + i;
       const r = vertical ? along : line;
       const c = vertical ? line : along;
-      if (filterHidden[r] != null) continue;
+      if (filterHidden(r)) continue;
 
-      const cell = applyData[i] as Cell | null | undefined;
+      let cell = applyData[i] as Cell | null | undefined;
+      if (!d[r]) d[r] = [];
+      // a note belongs to its cell: it is neither copied nor removed
+      const note = d[r][c]?.ps;
+      if (cell) {
+        delete cell.ps;
+        delete cell.hl;
+      }
+      if (note) cell = { ...cell, ps: note };
       if (cell?.f != null) {
-        applyFilledFormula(
+        writeFilledFormula(
           ctx,
           cell,
           r,
@@ -334,10 +437,9 @@ export function updateDropCell(ctx: Context) {
           direction,
           csLen * (Math.floor(i / csLen) + 1)
         );
+      } else {
+        d[r][c] = _.isEmpty(cell) ? null : cell!;
       }
-
-      if (!d[r]) d[r] = [];
-      d[r][c] = cell || null;
 
       // borders and data validation follow the source cell
       const srcAlong = reverse
@@ -383,6 +485,19 @@ export function updateDropCell(ctx: Context) {
           verificationChanged = true;
         }
       }
+
+      if (hyperlink != null) {
+        const link = hyperlink[`${bd_r}_${bd_c}`];
+        if (link) {
+          hyperlink[`${r}_${c}`] = { ...link };
+          const filled = d[r][c];
+          if (filled) filled.hl = { r, c, id: ctx.currentSheetId };
+          hyperlinkChanged = true;
+        } else if (hyperlink[`${r}_${c}`]) {
+          delete hyperlink[`${r}_${c}`];
+          hyperlinkChanged = true;
+        }
+      }
     }
   }
 
@@ -394,33 +509,23 @@ export function updateDropCell(ctx: Context) {
     file.dataVerification = dataVerification!;
   }
 
-  const cdformat = file.luckysheet_conditionformat_save;
-  if (cdformat != null && cdformat.length > 0) {
-    for (let i = 0; i < cdformat.length; i += 1) {
-      const cdformat_cellrange = cdformat[i].cellrange;
+  if (hyperlinkChanged) file.hyperlink = hyperlink!;
 
-      let emptyRange: any = [];
+  const skipped = skippedRanges(applyRange, filterHidden);
+  fillConditionalFormats(
+    file,
+    copyRange,
+    applyRange,
+    direction,
+    skipped.reduce(
+      (cells, hidden) => cells.flatMap((area) => subtractCFRange(area, hidden)),
+      [_.pick(applyRange, ["row", "column"])] as SingleRange[]
+    )
+  );
 
-      for (let j = 0; j < cdformat_cellrange.length; j += 1) {
-        const range = CFSplitRange(
-          cdformat_cellrange[j],
-          { row: copyRange.row, column: copyRange.column },
-          { row: applyRange.row, column: applyRange.column },
-          "operatePart"
-        );
-        if (range.length > 0) {
-          emptyRange = emptyRange.concat(range);
-        }
-      }
-
-      if (emptyRange.length > 0) {
-        cdformat[i].cellrange.push(applyRange);
-      }
-    }
-  }
-
-  jfrefreshgrid(ctx, d, ctx.luckysheet_select_save);
+  jfrefreshgrid(ctx, d, [applyRange]);
   reconcileSpills(ctx, ctx.currentSheetId, { pasted: [applyRange] });
+  return true;
 }
 
 function rangeHasMerge(d: CellMatrix, rows: number[], cols: number[]): boolean {
@@ -441,141 +546,30 @@ export function onDropCellSelectEnd(
   ctx.luckysheet_cell_selected_extend = false;
   hideDropCellSelection(container);
 
-  // released past the grid's edge: the last visible row / column
-  const anchor = ctx.luckysheet_select_save?.[0];
-  const { x, y } = getGridPoint(ctx, freeze, e, container, {
-    clamp: true,
-    anchorRow: anchor?.row[0],
-    anchorCol: anchor?.column[0],
-  });
+  const last = _.last(ctx.luckysheet_select_save);
+  const drop = fillDropAt(ctx, e, container, freeze);
+  dropCellCache.start = null;
+  const flowdata = getFlowdata(ctx);
+  if (!last || !drop || flowdata == null) return;
+  if (rangeHasMerge(flowdata, drop.row, drop.column)) return;
 
-  const row_location = rowLocation(y, ctx.visibledatarow);
-  const row_pre = row_location[0];
-  const row_index = row_location[2];
-  const col_location = colLocation(x, ctx.visibledatacolumn);
-  const col_pre = col_location[0];
-  const col_index = col_location[2];
+  dropCellCache.copyRange = _.cloneDeep(_.pick(last, ["row", "column"]));
+  dropCellCache.applyRange = drop.applyRange;
+  dropCellCache.direction = drop.direction;
+  // Series detection happens per cell in generateFillSeries; plain text
+  // is copied. Ctrl (Option on Mac) toggles between copy and series.
+  dropCellCache.applyType = "1";
+  dropCellCache.ctrlKey = !!(e.ctrlKey || e.altKey);
+  if (!updateDropCell(ctx)) return;
 
-  const row_index_original = ctx.luckysheet_cell_selected_extend_index[0];
-  const col_index_original = ctx.luckysheet_cell_selected_extend_index[1];
-
-  const last =
-    ctx.luckysheet_select_save?.[ctx.luckysheet_select_save.length - 1];
-  if (
-    last &&
-    last.top != null &&
-    last.left != null &&
-    last.height != null &&
-    last.width != null &&
-    last.row_focus != null &&
-    last.column_focus != null
-  ) {
-    let row_s = last.row[0];
-    let row_e = last.row[1];
-    let col_s = last.column[0];
-    let col_e = last.column[1];
-
-    dropCellCache.copyRange = _.cloneDeep(_.pick(last, ["row", "column"]));
-    // Series detection happens per cell in generateFillSeries; plain text
-    // is copied. Ctrl (Option on Mac) toggles between copy and series.
-    dropCellCache.applyType = "1";
-    dropCellCache.ctrlKey = !!(e.ctrlKey || e.altKey);
-
-    if (ctx.luckysheet_select_save == null) return;
-    const { top_move, left_move } = ctx.luckysheet_select_save[0];
-    if (
-      Math.abs(row_index_original - row_index) >
-      Math.abs(col_index_original - col_index)
-    ) {
-      if (!(row_index >= row_s && row_index <= row_e)) {
-        if (top_move != null && top_move >= row_pre) {
-          dropCellCache.applyRange = {
-            row: [row_index, last.row[0] - 1],
-            column: last.column,
-          };
-          dropCellCache.direction = "up";
-
-          row_s -= last.row[0] - row_index;
-        } else {
-          dropCellCache.applyRange = {
-            row: [last.row[1] + 1, row_index],
-            column: last.column,
-          };
-          dropCellCache.direction = "down";
-
-          row_e += row_index - last.row[1];
-        }
-      } else {
-        return;
-      }
-    } else {
-      if (!(col_index >= col_s && col_index <= col_e)) {
-        if (left_move != null && left_move >= col_pre) {
-          dropCellCache.applyRange = {
-            row: last.row,
-            column: [col_index, last.column[0] - 1],
-          };
-          dropCellCache.direction = "left";
-
-          col_s -= last.column[0] - col_index;
-        } else {
-          dropCellCache.applyRange = {
-            row: last.row,
-            column: [last.column[1] + 1, col_index],
-          };
-          dropCellCache.direction = "right";
-
-          col_e += col_index - last.column[1];
-        }
-      } else {
-        return;
-      }
-    }
-
-    if (y < 0) {
-      row_s = 0;
-      [row_e] = last.row;
-    }
-
-    if (x < 0) {
-      col_s = 0;
-      [col_e] = last.column;
-    }
-
-    const flowdata = getFlowdata(ctx);
-    if (flowdata == null) return;
-
-    if (
-      ctx.config.merge != null &&
-      (rangeHasMerge(flowdata, last.row, last.column) ||
-        rangeHasMerge(flowdata, [row_s, row_e], [col_s, col_e]))
-    ) {
-      return;
-    }
-
-    last.row = [row_s, row_e];
-    last.column = [col_s, col_e];
-
-    ctx.luckysheet_select_save = normalizeSelection(ctx, [
-      {
-        row: [row_s, row_e],
-        column: [col_s, col_e],
-      },
-    ]);
-
-    try {
-      updateDropCell(ctx);
-    } catch (err) {
-      console.error(err);
-    }
-
-    const selectedMoveEle = container.querySelector(
-      ".fortune-cell-selected-move"
-    );
-    if (selectedMoveEle) {
-      (selectedMoveEle as HTMLDivElement).style.display = "none";
-    }
-  }
+  ctx.luckysheet_select_save = normalizeSelection(ctx, [
+    {
+      row: drop.row,
+      column: drop.column,
+      row_focus: last.row_focus,
+      column_focus: last.column_focus,
+    },
+  ]);
 }
 
 /**
@@ -608,7 +602,9 @@ export function autoFillToDataEnd(ctx: Context): boolean {
   if (end < 0) end = scan(c2 + 1);
   if (end <= r2) return false;
 
+  const filterHidden = rowsHiddenByFilter(ctx);
   for (let r = r2 + 1; r <= end; r += 1) {
+    if (filterHidden(r)) continue;
     let hit = false;
     for (let c = c1; c <= c2; c += 1) {
       if (filled(r, c)) {
@@ -629,6 +625,7 @@ export function autoFillToDataEnd(ctx: Context): boolean {
   dropCellCache.direction = "down";
   dropCellCache.applyType = "1";
   dropCellCache.ctrlKey = false;
+  if (!updateDropCell(ctx)) return false;
 
   ctx.luckysheet_select_save = normalizeSelection(ctx, [
     {
@@ -638,7 +635,6 @@ export function autoFillToDataEnd(ctx: Context): boolean {
       column_focus: sel.column_focus ?? c1,
     },
   ]);
-  updateDropCell(ctx);
   return true;
 }
 
@@ -692,8 +688,7 @@ export function fillSelectionFromEdge(
     dropCellCache.direction = direction;
     dropCellCache.applyType = "0";
     dropCellCache.ctrlKey = false;
-    updateDropCell(ctx);
-    done = true;
+    if (updateDropCell(ctx)) done = true;
   });
 
   ctx.luckysheet_select_save = normalizeSelection(ctx, ranges);
