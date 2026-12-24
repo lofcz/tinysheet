@@ -25,7 +25,8 @@ import { getViewportFrozenCells } from "./freeze";
 import { rowsHiddenByFilter, skippedRanges } from "./filteredRows";
 // @ts-ignore
 import SSF from "./ssf";
-import { pasteSpecial } from "./pasteSpecial";
+import { getPasteTarget, pasteSpecial } from "./pasteSpecial";
+import type { PasteSpecialOptions } from "./pasteSpecial";
 
 export const selectionCache = {
   isPasteAction: false,
@@ -277,7 +278,13 @@ export function pasteHandlerOfPaintModel(
   if (!copyRange) return;
   const copied = ctx.luckysheet_copy_save;
   ctx.luckysheet_copy_save = copyRange;
-  pasteSpecial(ctx, { paste: "formats", fillSelection: true });
+  const options: PasteSpecialOptions = {
+    paste: "formats",
+    fillSelection: true,
+  };
+  // the painted block may reach cells beyond the selection
+  const target = getPasteTarget(ctx, options);
+  if (target && isAllowEdit(ctx, [target], true)) pasteSpecial(ctx, options);
   ctx.luckysheet_copy_save = copied;
 }
 

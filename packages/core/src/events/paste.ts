@@ -5,10 +5,13 @@ import { locale } from "../locale";
 import { delFunctionGroup, execfunction } from "../modules/formula";
 import { update } from "../modules/format";
 import { resolveTypedInput } from "../modules/inputParse";
+import { activeCellRange } from "../modules/navigation";
 import { selectionCache } from "../modules/selection";
 import { Cell } from "../types";
 import { getSheetIndex, isAllowEdit } from "../utils";
+import { endCopiedRange } from "../modules/copiedRange";
 import { checkEditGuards } from "../modules/extensions";
+import { MAX_COLUMNS, MAX_ROWS } from "../modules/refAdjust";
 import { expandRowsAndColumns } from "../modules/sheet";
 import { jfrefreshgrid } from "../modules/refresh";
 import { reconcileSpills } from "../modules/spill";
@@ -16,7 +19,7 @@ import {
   clipboardState,
   getClipboardToken,
   parseClipboardHtml,
-  parseTsv,
+  parseTsvFields,
   ParsedClipboard,
 } from "../modules/clipboard";
 import {
@@ -40,11 +43,14 @@ function pasteAnchor(ctx: Context) {
   return { r: sel[0].row[0], c: sel[0].column[0] };
 }
 
-/** Whether every cell a paste reaches can be edited; tells when not. */
+/** Whether every cell a paste reaches exists and can be edited. */
 function canPasteInto(
   ctx: Context,
   target: { row: number[]; column: number[] }
 ) {
+  if (target.row[1] >= MAX_ROWS || target.column[1] >= MAX_COLUMNS) {
+    return false;
+  }
   if (!checkProtection(ctx, "editCells", [target])) return false;
   if (!isAllowEdit(ctx, [target])) return false;
   // a paste replaces what it covers, like clearing does
@@ -184,9 +190,12 @@ function pasteHandler(ctx: Context, parsed: ParsedClipboard) {
     for (let j = 0; j < w; j += 1) {
       const R = anchor.r + i;
       const C = anchor.c + j;
-      if (d[R][C]?.f) delFunctionGroup(ctx, R, C, ctx.currentSheetId);
+      const old = d[R][C];
+      if (old?.f) delFunctionGroup(ctx, R, C, ctx.currentSheetId);
       const src = cells[i][j];
       let cell: Cell | null = src ? _.cloneDeep(src) : null;
+      // a note belongs to its cell
+      if (old?.ps) cell = { ...cell, ps: old.ps };
       if (merged) cell = { ...cell, mc: { ...merged } };
       else if (cell?.mc) {
         cell.mc = {
@@ -235,15 +244,29 @@ function pasteHandler(ctx: Context, parsed: ParsedClipboard) {
  * Paste plain text (TSV): every field is typed into its cell like Excel
  * does: numbers, dates, percentages and booleans are recognised, a leading
  * `=` makes a formula, and the target cells keep their formatting (a Text
- * formatted cell keeps the text as is).
+ * formatted cell keeps the text as is). `rows` need not be equally long: the
+ * block is as wide as the longest one, and cells without a field are emptied.
  */
 function pasteTextHandler(ctx: Context, rows: string[][]) {
   if (!isAllowEdit(ctx)) return;
-  if (rows.length === 0 || rows[0].length === 0) return;
   const d = getFlowdata(ctx);
-  if (!d) return;
-  const h = rows.length;
-  const w = rows[0].length;
+  const at = pasteAnchor(ctx);
+  if (rows.length === 0 || !d || !at) return;
+  // empty fields at the end add no rows and columns to the sheet
+  const gridRows = d.length;
+  const gridColumns = d[0]?.length ?? 0;
+  const lastRow = _.findLastIndex(rows, (row) => row.some((v) => v !== ""));
+  const widest = (width: (row: string[]) => number) =>
+    rows.reduce((w, row) => Math.max(w, width(row)), 0);
+  const h = Math.max(lastRow + 1, Math.min(rows.length, gridRows - at.r));
+  const w = Math.max(
+    widest((row) => _.findLastIndex(row, (v) => v !== "") + 1),
+    Math.min(
+      widest((row) => row.length),
+      gridColumns - at.c
+    )
+  );
+  if (h < 1 || w < 1) return;
   const place = foreignTarget(ctx, h, w);
   if (!place) return;
   const { target, selection } = place;
@@ -259,17 +282,25 @@ function pasteTextHandler(ctx: Context, rows: string[][]) {
 
   const formulas: { r: number; c: number }[] = [];
   for (let i = 0; i < h; i += 1) {
-    for (let j = 0; j < w; j += 1) {
-      const R = anchor.r + i;
+    const R = anchor.r + i;
+    const line = d[R];
+    const fields = Math.min(rows[i].length, w);
+    // in new rows and columns there is nothing to empty
+    const end = R < gridRows ? Math.min(w, gridColumns - anchor.c) : 0;
+    for (let j = 0; j < Math.max(fields, end); j += 1) {
       const C = anchor.c + j;
       const raw = rows[i][j] ?? "";
-      const old = d[R][C];
+      const old = line[C];
+      if (raw === "" && !old) continue;
       if (old?.f) delFunctionGroup(ctx, R, C, ctx.currentSheetId);
       const cell: Cell = old ? _.cloneDeep(old) : {};
       delete cell.v;
       delete cell.m;
       delete cell.f;
       delete cell.qp;
+      delete cell.img;
+      delete (cell as any).spill;
+      delete (cell as any).spillFrom;
       if (cell.ct?.t === "inlineStr") cell.ct = { fa: "General", t: "g" };
 
       const fa = cell.ct?.fa;
@@ -301,7 +332,7 @@ function pasteTextHandler(ctx: Context, rows: string[][]) {
           }
         }
       }
-      d[R][C] = _.isEmpty(cell) ? null : cell;
+      line[C] = _.isEmpty(cell) ? null : cell;
     }
   }
 
@@ -343,11 +374,8 @@ function pasteOwnCopy(ctx: Context) {
     return pasteHandlerOfCopyPaste(ctx, ctx.luckysheet_copy_save);
   }
   if (!pasteHandlerOfCutPaste(ctx, ctx.luckysheet_copy_save)) return false;
-  ctx.luckysheet_paste_iscut = false;
   // a cut is pasted only once (Excel)
-  clipboardState.consumedCutToken = clipboardState.token;
-  ctx.luckysheet_copy_save = undefined;
-  ctx.luckysheet_selection_range = [];
+  endCopiedRange(ctx);
   return true;
 }
 
@@ -383,13 +411,19 @@ export function pasteClipboardContent(
     // images are not pasted into cells
     return;
   }
-  if (text) pasteTextHandler(ctx, parseTsv(text));
+  if (text) pasteTextHandler(ctx, parseTsvFields(text));
 }
 
 export function handlePaste(ctx: Context, e: ClipboardEvent) {
-  if (!checkProtection(ctx, "editCells")) return;
-  const allowEdit = isAllowEdit(ctx);
-  if (!allowEdit) return;
+  // text pasted into an entry needs its own cell only
+  const range =
+    ctx.luckysheetCellUpdate.length > 0 && !selectionCache.isPasteAction
+      ? activeCellRange(ctx)
+      : undefined;
+  if (!checkProtection(ctx, "editCells", range) || !isAllowEdit(ctx, range)) {
+    selectionCache.isPasteAction = false;
+    return;
+  }
 
   if (selectionCache.isPasteAction) {
     ctx.luckysheetCellUpdate = [];
@@ -456,7 +490,7 @@ export function handlePasteByClick(
     // paste this page's last copy, like the old in-page clipboard did
     pasteOwnCopy(ctx);
   } else if (triggerType !== "btn" && clipboardData) {
-    pasteTextHandler(ctx, parseTsv(clipboardData));
+    pasteTextHandler(ctx, parseTsvFields(clipboardData));
   }
 }
 

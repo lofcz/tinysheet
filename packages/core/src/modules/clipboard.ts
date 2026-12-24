@@ -21,6 +21,7 @@ import { locale } from "../locale";
 import { getSheetIndex } from "../utils";
 import { getBorderInfoCompute } from "./border";
 import { genarate, update } from "./format";
+import { rowsHiddenByFilter } from "./filteredRows";
 import { formatHasDate, formatHasTime } from "./inputParse";
 
 /* -------------------------------------------------------------------------- */
@@ -133,9 +134,20 @@ export function toTsv(rows: string[][]) {
 /**
  * Parse tab-separated text as Excel does: rows end at CR, LF or CRLF, a
  * field starting with `"` is quoted (may contain tabs and line breaks, `""`
- * is a quote). A single trailing line break is ignored.
+ * is a quote). A single trailing line break is ignored. Every row is as long
+ * as the widest one.
  */
 export function parseTsv(text: string): string[][] {
+  const rows = parseTsvFields(text);
+  const width = rows.reduce((w, r) => Math.max(w, r.length), 0);
+  rows.forEach((r) => {
+    while (r.length < width) r.push("");
+  });
+  return rows;
+}
+
+/** {@link parseTsv} with only the fields the text has in each row. */
+export function parseTsvFields(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let i = 0;
@@ -198,11 +210,6 @@ export function parseTsv(text: string): string[][] {
     }
   }
   if (field !== "" || row.length > 0) endRow();
-  // pad ragged rows to the widest one
-  const width = rows.reduce((w, r) => Math.max(w, r.length), 0);
-  rows.forEach((r) => {
-    while (r.length < width) r.push("");
-  });
   return rows;
 }
 
@@ -325,7 +332,7 @@ export type ClipboardRange = { row: number[]; column: number[] };
 /**
  * HTML and TSV for `ranges` of a sheet, as written to the clipboard by copy.
  * Multiple ranges must share their rows or their columns (Excel's rule);
- * hidden rows and columns are skipped.
+ * rows that a filter hides are skipped.
  */
 export function rangeToClipboard(
   ctx: Context,
@@ -343,13 +350,12 @@ export function rangeToClipboard(
 
   const rowSet = new Set<number>();
   const colSet = new Set<number>();
+  const isFiltered = rowsHiddenByFilter(ctx, sheetId);
   ranges.forEach((range) => {
     for (let r = range.row[0]; r <= range.row[1]; r += 1) {
-      if (cfg.rowhidden?.[r] == null) rowSet.add(r);
+      if (!isFiltered(r)) rowSet.add(r);
     }
-    for (let c = range.column[0]; c <= range.column[1]; c += 1) {
-      if (cfg.colhidden?.[c] == null) colSet.add(c);
-    }
+    for (let c = range.column[0]; c <= range.column[1]; c += 1) colSet.add(c);
   });
   const rows = [...rowSet].sort((a, b) => a - b);
   const cols = [...colSet].sort((a, b) => a - b);

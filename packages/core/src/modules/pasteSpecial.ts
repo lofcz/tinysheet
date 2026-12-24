@@ -24,6 +24,7 @@ import { jfrefreshgrid } from "./refresh";
 // eslint-disable-next-line import/no-cycle
 import { reconcileSpills } from "./spill";
 import { applyCellImage } from "./cellImage";
+import { rowsHiddenByFilter } from "./filteredRows";
 import { expandRowsAndColumns } from "./sheet";
 import {
   borderEntriesForCell,
@@ -37,6 +38,7 @@ import {
   sheetPrefix,
   transposeFormula,
 } from "./refAdjust";
+import { isSheetProtected } from "./protection";
 import { pasteThreadedComments } from "./threadedComments";
 
 export type PasteSpecialMode =
@@ -67,8 +69,9 @@ export type PasteSpecialOptions = {
   /** paste formulas linking to the source cells instead */
   pasteLink?: boolean;
   /**
-   * fill exactly the selection, also when it is no multiple of the copied
-   * size (Format Painter); a single cell still takes the whole block
+   * Format Painter: fill exactly the selection, also when it is no multiple
+   * of the copied size (a single cell still takes the whole block), and only
+   * between visible cells
    */
   fillSelection?: boolean;
 };
@@ -166,8 +169,11 @@ function isBlank(cell: Cell | null | undefined) {
   return cell.v == null || cell.v === "";
 }
 
-/** Build the source block of the current copy (hidden rows/columns skipped). */
-export function getCopyBlock(ctx: Context): Block | null {
+/**
+ * Build the source block of the current copy, without the rows a filter hides
+ * (Excel) or, with `visibleOnly`, any hidden rows and columns.
+ */
+export function getCopyBlock(ctx: Context, visibleOnly = false): Block | null {
   const save = ctx.luckysheet_copy_save;
   if (!save || !save.copyRange || save.copyRange.length === 0) return null;
   const sheetId = save.dataSheetId;
@@ -178,20 +184,15 @@ export function getCopyBlock(ctx: Context): Block | null {
   if (!d) return null;
   const cfg = (sheetId === ctx.currentSheetId ? ctx.config : file.config) || {};
 
-  const visibleRows = (r1: number, r2: number) => {
-    const out: number[] = [];
-    for (let r = r1; r <= r2; r += 1) {
-      if (cfg.rowhidden?.[r] == null) out.push(r);
-    }
-    return out;
-  };
-  const visibleCols = (c1: number, c2: number) => {
-    const out: number[] = [];
-    for (let c = c1; c <= c2; c += 1) {
-      if (cfg.colhidden?.[c] == null) out.push(c);
-    }
-    return out;
-  };
+  const isFiltered = rowsHiddenByFilter(ctx, sheetId);
+  const copiedRows = (r1: number, r2: number) =>
+    _.range(r1, r2 + 1).filter((r) =>
+      visibleOnly ? cfg.rowhidden?.[r] == null : !isFiltered(r)
+    );
+  const copiedCols = (c1: number, c2: number) =>
+    _.range(c1, c2 + 1).filter(
+      (c) => !visibleOnly || cfg.colhidden?.[c] == null
+    );
   const grab = (rows: number[], cols: number[]) =>
     rows.map((r) => cols.map((c) => ({ cell: d[r]?.[c] ?? null, r, c })));
 
@@ -199,8 +200,8 @@ export function getCopyBlock(ctx: Context): Block | null {
   if (ranges.length === 1) {
     const [range] = ranges;
     const items = grab(
-      visibleRows(range.row[0], range.row[1]),
-      visibleCols(range.column[0], range.column[1])
+      copiedRows(range.row[0], range.row[1]),
+      copiedCols(range.column[0], range.column[1])
     );
     if (items.length === 0 || items[0].length === 0) return null;
     return {
@@ -224,18 +225,18 @@ export function getCopyBlock(ctx: Context): Block | null {
   );
   if (sameRows) {
     const sorted = _.sortBy(ranges, (rg) => rg.column[0]);
-    const rows = visibleRows(ranges[0].row[0], ranges[0].row[1]);
+    const rows = copiedRows(ranges[0].row[0], ranges[0].row[1]);
     const cols = _.flatten(
-      sorted.map((rg) => visibleCols(rg.column[0], rg.column[1]))
+      sorted.map((rg) => copiedCols(rg.column[0], rg.column[1]))
     );
     return { sheetId, items: grab(rows, cols), range: null };
   }
   if (sameCols) {
     const sorted = _.sortBy(ranges, (rg) => rg.row[0]);
     const rows = _.flatten(
-      sorted.map((rg) => visibleRows(rg.row[0], rg.row[1]))
+      sorted.map((rg) => copiedRows(rg.row[0], rg.row[1]))
     );
-    const cols = visibleCols(ranges[0].column[0], ranges[0].column[1]);
+    const cols = copiedCols(ranges[0].column[0], ranges[0].column[1]);
     return { sheetId, items: grab(rows, cols), range: null };
   }
   return null;
@@ -328,7 +329,7 @@ function pasteArea(
 
 /** The cells {@link pasteSpecial} would fill, or null when it can not paste. */
 export function getPasteTarget(ctx: Context, options: PasteSize = {}) {
-  const block = getCopyBlock(ctx);
+  const block = getCopyBlock(ctx, options.fillSelection);
   const last = _.last(ctx.luckysheet_select_save);
   if (!block || !last) return null;
   const { minh, minc, maxh, maxc } = pasteArea(block.items, last, options);
@@ -346,8 +347,13 @@ export function pasteSpecial(
 ): boolean {
   const mode = options.paste ?? "all";
   const operation = options.operation ?? "none";
-  const parts = partsOf(mode);
-  const block = getCopyBlock(ctx);
+  const painter = !!options.fillSelection;
+  // locking and merging are no formats a protected sheet lets change
+  const keepsLocks = painter && isSheetProtected(ctx);
+  const parts = keepsLocks
+    ? { ...partsOf(mode), merges: false }
+    : partsOf(mode);
+  const block = getCopyBlock(ctx, painter);
   const last =
     ctx.luckysheet_select_save?.[ctx.luckysheet_select_save.length - 1];
   if (!block || !last) return false;
@@ -400,8 +406,20 @@ export function pasteSpecial(
   const srcCustomWidth = { ...(srcCfg.customWidth || {}) };
   const srcCF = _.cloneDeep(srcFile.luckysheet_conditionformat_save || []);
 
-  const hiddenRows = cfg.rowhidden || {};
-  const hiddenCols = cfg.colhidden || {};
+  const hiddenRows = (painter && cfg.rowhidden) || {};
+  const hiddenCols = (painter && cfg.colhidden) || {};
+  const srcRows = block.items.map(([first]) => first.r);
+  const srcCols = block.items[0].map(({ c }) => c);
+  /** Where the copied ones of the rows (columns) `from..to` are in the block. */
+  const inBlock = (lines: number[], from: number, to: number) => [
+    _.sortedIndex(lines, from),
+    _.sortedLastIndex(lines, to) - 1,
+  ];
+  const copiedCount = (lines: number[], from: number, count: number) => {
+    const [first, last] = inBlock(lines, from, from + count - 1);
+    return last - first + 1;
+  };
+  const pastedBorders: any[] = [];
   const singleSource = block.items.length === 1 && block.items[0].length === 1;
   const srcPrefix = block.sheetId !== dstId ? sheetPrefix(srcFile.name) : "";
 
@@ -483,6 +501,7 @@ export function pasteSpecial(
           // formatting
           if (parts.styles === "all") {
             STYLE_KEYS.forEach((k) => {
+              if (keepsLocks && (k === "lo" || k === "hi")) return;
               delete (n as any)[k];
               const format = (s as any)?.[k];
               if (format != null) (n as any)[k] = _.cloneDeep(format);
@@ -589,15 +608,20 @@ export function pasteSpecial(
           // merges are rebuilt below
           if (parts.merges) delete n.mc;
           if (parts.merges && s?.mc?.rs != null) {
-            const rs = options.transpose ? (s.mc.cs ?? 1) : s.mc.rs;
-            const cs = options.transpose ? s.mc.rs : (s.mc.cs ?? 1);
-            if (!cfg.merge) cfg.merge = {};
-            cfg.merge[`${R}_${C}`] = {
-              r: R,
-              c: C,
-              rs: Math.min(rs, maxh - R + 1),
-              cs: Math.min(cs, maxc - C + 1),
-            };
+            const height = copiedCount(srcRows, item.r, s.mc.rs);
+            const width = copiedCount(srcCols, item.c, s.mc.cs ?? 1);
+            const rs = Math.min(
+              options.transpose ? width : height,
+              maxh - R + 1
+            );
+            const cs = Math.min(
+              options.transpose ? height : width,
+              maxc - C + 1
+            );
+            if (rs > 1 || cs > 1) {
+              if (!cfg.merge) cfg.merge = {};
+              cfg.merge[`${R}_${C}`] = { r: R, c: C, rs, cs };
+            }
           }
 
           if (needBorders) {
@@ -605,10 +629,9 @@ export function pasteSpecial(
             if (bd && options.transpose) {
               bd = { ...bd, l: bd.t, t: bd.l, r: bd.b, b: bd.r };
             }
-            const entries = borderEntriesForCell(bd, R, C);
-            if (entries.length > 0) {
-              cfg.borderInfo = [...(cfg.borderInfo || []), ...entries];
-            }
+            borderEntriesForCell(bd, R, C).forEach((entry) =>
+              pastedBorders.push(entry)
+            );
           }
 
           if (parts.validation) {
@@ -647,6 +670,10 @@ export function pasteSpecial(
     }
   }
 
+  if (pastedBorders.length > 0) {
+    cfg.borderInfo = [...(cfg.borderInfo || []), ...pastedBorders];
+  }
+
   if (commentCells.length > 0) {
     pasteThreadedComments(ctx, block.sheetId, dstId, commentCells);
   }
@@ -676,24 +703,22 @@ export function pasteSpecial(
       dstFile.luckysheet_conditionformat_save = subtractCFRules(own, [target]);
     }
   }
-  if (parts.cf && block.range && srcCF.length > 0) {
-    const src = block.range;
+  if (parts.cf && srcCF.length > 0) {
+    const copied = ctx.luckysheet_copy_save!.copyRange;
     const added: any[] = [];
     srcCF.forEach((rule: any) => {
       const ranges: any[] = [];
-      (rule.cellrange || []).forEach((cr: any) => {
+      _.flatMap(rule.cellrange || [], (cr: any) =>
+        copied.map((src) => [cr, src])
+      ).forEach(([cr, src]: any[]) => {
         const r1 = Math.max(cr.row[0], src.row[0]);
         const r2 = Math.min(cr.row[1], src.row[1]);
         const c1 = Math.max(cr.column[0], src.column[0]);
         const c2 = Math.min(cr.column[1], src.column[1]);
         if (r1 > r2 || c1 > c2) return;
-        // position inside the copied block (hidden rows/cols ignored)
-        let [i1, i2, j1, j2] = [
-          r1 - src.row[0],
-          r2 - src.row[0],
-          c1 - src.column[0],
-          c2 - src.column[0],
-        ];
+        let [i1, i2] = inBlock(srcRows, r1, r2);
+        let [j1, j2] = inBlock(srcCols, c1, c2);
+        if (i1 > i2 || j1 > j2) return;
         if (options.transpose) [i1, i2, j1, j2] = [j1, j2, i1, i2];
         for (let th = 0; th < timesH; th += 1) {
           for (let tw = 0; tw < timesW; tw += 1) {
