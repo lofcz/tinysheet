@@ -21,11 +21,12 @@
 import { databaseCriterion } from "@lofcz/tinysheet-formula-parser";
 import type { Context } from "../context";
 import { getFlowdata } from "../context";
+import { locale } from "../locale";
 import type { Cell, CellMatrix, Sheet } from "../types";
-import { getSheetIndex } from "../utils";
+import { getSheetIndex, isAllowEdit } from "../utils";
 import { checkEditGuards } from "./extensions";
-import { execfunction } from "./formula";
-import { checkProtection } from "./protection";
+import { delFunctionGroup, execfunction } from "./formula";
+import { checkPivotReports, checkProtection } from "./protection";
 import { jfrefreshgrid } from "./refresh";
 import { shiftFormula } from "./sort";
 
@@ -332,11 +333,13 @@ export function advancedFilter(
     const below = { row: [neededRows, clearedTo], column: extract.column };
     if (source && overlaps(below, source)) clearedTo = source.row[0] - 1;
   });
-  const refused = checkEditGuards(
-    ctx,
-    [{ row: [startRow, clearedTo], column: extract.column }],
-    "edit"
-  );
+  const written = [{ row: [startRow, clearedTo], column: extract.column }];
+  if (!checkPivotReports(ctx, written)) {
+    return { matched: 0, total, error: "readOnly" };
+  }
+  const refused = isAllowEdit(ctx, written)
+    ? checkEditGuards(ctx, written, "edit")
+    : locale(ctx).generalDialog.readOnlyError;
   if (refused) {
     ctx.warnDialog = refused;
     return { matched: 0, total, error: "readOnly" };
@@ -345,15 +348,17 @@ export function advancedFilter(
     if (cell == null) return null;
     const out: any = { ...cell };
     delete out.f;
-    delete out.spl;
+    delete out.spill;
+    delete out.spillFrom;
     delete out.mc;
     return out;
   };
   for (let r = d.r + 1; r <= clearedTo; r += 1) {
     for (let i = 0; i < width; i += 1) {
       const prev = data[r][d.c + i];
+      if (prev?.f) delFunctionGroup(ctx, r, d.c + i);
       if (prev && (prev.v != null || prev.f)) {
-        data[r][d.c + i] = null;
+        data[r][d.c + i] = prev.mc ? { mc: prev.mc } : null;
       }
     }
   }

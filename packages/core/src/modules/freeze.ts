@@ -5,7 +5,6 @@ import {
   Freezen,
   getSheetIndex,
   GlobalCache,
-  isAllowEdit,
   rowLocationByIndex,
   Sheet,
 } from "..";
@@ -493,7 +492,7 @@ export function freezePanes(
   mode: FreezeMode,
   options: { dryRun?: boolean } = {}
 ): "ok" | "tooLarge" | "noop" {
-  if (!isAllowEdit(ctx)) return "noop";
+  if (ctx.allowEdit === false) return "noop";
   const sheet = currentSheetFile(ctx);
   if (!sheet) return "noop";
   if (mode === "unfreeze") {
@@ -620,7 +619,7 @@ export function getPaneState(ctx: Context): "none" | "frozen" | "split" {
  * toggles the split off when there is one. Replaces frozen panes.
  */
 export function toggleSplitPanes(ctx: Context): boolean {
-  if (!isAllowEdit(ctx)) return false;
+  if (ctx.allowEdit === false) return false;
   const sheet = currentSheetFile(ctx);
   if (!sheet) return false;
   if (sheet.frozen?.split) {
