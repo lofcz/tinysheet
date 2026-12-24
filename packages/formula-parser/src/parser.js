@@ -52,6 +52,8 @@ class Parser extends Emitter {
       foldRange: (reference) => this._foldRange(reference),
       sameSheet: (a, b) => this._isSameSheet(a, b),
       sheetSpan: (first, last) => this._resolveSheetSpan(first, last),
+      criterionResults: (reference, count) =>
+        this._resolveCriterion(reference, count),
       spillSize: (reference) => this._resolveSpill(reference),
       getLambdaVariable: (name) => this._getLambdaVariable(name),
       getOptions: () => this.options,
@@ -354,6 +356,28 @@ class Parser extends Emitter {
     });
 
     return sheets;
+  }
+
+  /**
+   * The results of a formula in the criteria of a database function for every
+   * record, through the `resolveCriterion` event: `(reference, count, options,
+   * done(results))`. The host calculates the formula in the cell as if it were
+   * filled down `count` rows; with null, or not at all, when the cell holds no
+   * formula: its value then applies to every record.
+   *
+   * @param {Object} reference The cell, see `createReference`.
+   * @param {Number} count
+   * @returns {Array|null}
+   * @private
+   */
+  _resolveCriterion(reference, count) {
+    let results = null;
+
+    this.emit("resolveCriterion", reference, count, this.options, (value) => {
+      results = value ?? null;
+    });
+
+    return results;
   }
 
   /**

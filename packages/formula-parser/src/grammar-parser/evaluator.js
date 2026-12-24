@@ -86,6 +86,7 @@ import {
   builtinArrayParams,
   givesElement,
   holdsNoBlank,
+  isDatabase,
   looksUpArrays,
   maximumArguments,
   missingArgument,
@@ -1142,9 +1143,70 @@ export default class Evaluator {
     return this.finishCall(node, params, hasRefs ? refs : []);
   }
 
+    if (
+      !custom &&
+      hasRefs &&
+      isDatabase(key) &&
+      values[2] instanceof Reference
+    ) {
+      this.computeCriteria(params, values[2].areas[0]);
+    }
+
   /**
    * A call with arrays of references among its arguments: see
    * `ReferenceArray`.
+  /**
+   * Criteria that are formulas, under a label that is no field of the
+   * database (`=C7>AVERAGE($C$7:$C$20)`, written for the first record), are
+   * calculated for every record: the results become a field of their own.
+   */
+  computeCriteria(params, { sheetName, r1, c1 }) {
+    const database = to2D(params[0]);
+    const criteria = to2D(params[2]);
+    const records = database.length - 1;
+    const label = (value) =>
+      String(value ?? "")
+        .trim()
+        .toLowerCase();
+    const fields = new Set(database[0].map(label));
+    const added = [];
+
+    criteria[0].forEach((title, c) => {
+      if (label(title) !== "" && fields.has(label(title))) {
+        return;
+      }
+      for (let r = 1; r < criteria.length; r++) {
+        const rect = { sheetName, r1: r1 + r, c1: c1 + c };
+        const results =
+          records > 0
+            ? this.yy.criterionResults(
+                referenceInfo({ ...rect, r2: rect.r1, c2: rect.c1 }),
+                records
+              )
+            : null;
+
+        if (results) {
+          added.push({ r, c, results: results.map(isTrue) });
+        }
+      }
+    });
+    if (added.length === 0) {
+      return;
+    }
+    const names = added.map((_, i) => `\u0000${i}`);
+
+    params[0] = database.map((row, i) =>
+      row.concat(i === 0 ? names : added.map(({ results }) => results[i - 1]))
+    );
+    params[2] = criteria.map((row, i) =>
+      row
+        .map((value, c) =>
+          added.some((item) => item.r === i && item.c === c) ? null : value
+        )
+        .concat(i === 0 ? names : added.map(({ r }) => (r === i ? true : null)))
+    );
+  }
+
    */
   callWithReferenceArrays(node, values, custom, byReference) {
     const { key } = node;
@@ -2082,6 +2144,37 @@ function integerArg(value, fallback) {
  * Whether the single value a function gives is an array of one: INDEX for a
  * row or column of an array (INDEX({1;2},1)), lookups of an array of one.
  */
+function isTrue(value) {
+  const element = firstElement(value);
+
+  return element === true || (typeof element === "number" && element !== 0);
+}
+
+/**
+ * Of an array made for one element of a lifted call only the first element is
+ * used, and it does not depend on the size: SEQUENCE(A:A) must not build a
+ * sequence for every row of the sheet.
+ */
+function givesFirstElement(key, args) {
+  const first = SIZE_ARGUMENTS[key];
+
+  if (first === void 0) {
+    return;
+  }
+  // EXPAND may not be smaller than its array
+  const array = first > 0 ? to2D(args[0]) : null;
+  const least = array ? [array.length, columnCount(array)] : [1, 1];
+  const limits = key === "MUNIT" ? [MAX_COLUMN_INDEX] : MAX_INDEXES;
+
+  limits.forEach((limit, i) => {
+    const size = args[first + i];
+
+    if (typeof size === "number" && size > least[i] && size <= limit) {
+      args[first + i] = least[i];
+    }
+  });
+}
+
 function givesArray(key, params) {
   const [array, row, column] = params;
 

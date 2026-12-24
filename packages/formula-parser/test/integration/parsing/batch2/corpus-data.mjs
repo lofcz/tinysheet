@@ -1288,6 +1288,7 @@ export const CORPUS = {
     ['INFO("recalc")', "Automatic"],
     ['INFO("numfile")', 1],
     ['INFO("nonsense")', "#VALUE!"],
+    ['INFO("memavail")', "#N/A"],
     ["ISBLANK(G1)", true],
     ["ISBLANK(A1)", false],
     ["ISERR(#N/A)", false],

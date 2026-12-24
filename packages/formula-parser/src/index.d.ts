@@ -205,6 +205,10 @@ export declare class RangeFold {
  * `callRangeValue`. `resolveSpill`, called as `(reference, options, done)`
  * for `A1#`: answer `done({ rows, columns })` with the size of the spill of
  * the formula in that cell, or `done(null)` when it holds none (#REF!).
+ * `resolveCriterion`, called as `(reference, count, options, done)` for a
+ * cell in the criteria of DSUM and the like whose label is no field: answer
+ * `done(results)` with what its formula gives when filled down `count` rows,
+ * one result per record, or `done(null)` when it holds none.
  * `foldRange`, called as `(reference, options, done)`,
  * may answer a `RangeFold` of the range instead of having it read.
  */

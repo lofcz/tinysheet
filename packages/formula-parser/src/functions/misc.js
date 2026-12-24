@@ -9,7 +9,7 @@
 //   this value-only fallback, reached only through a host override that
 //   declines, counts any argument as one area.
 
-import { ERROR_VALUE } from "../error";
+import { ERROR_NOT_AVAILABLE, ERROR_VALUE } from "../error";
 import { broadcast } from "../helper/array";
 import { createImageValue, isAllowedImageSource } from "../helper/image";
 import { fail, isBlank, toErrorValue, toNumber, toText } from "../helper/value";
@@ -39,9 +39,13 @@ const INFO_VALUES = {
   system: "pcdos",
 };
 
+// Microsoft, INFO function: these now return #N/A.
+const NO_LONGER_ANSWERED = new Set(["memavail", "memused", "totmem"]);
+
 function INFO(type) {
   if (type === undefined) fail(ERROR_VALUE);
   const key = toText(scalarOf(type)).toLowerCase();
+  if (NO_LONGER_ANSWERED.has(key)) fail(ERROR_NOT_AVAILABLE);
   if (!Object.hasOwn(INFO_VALUES, key)) fail(ERROR_VALUE);
   return INFO_VALUES[key];
 }

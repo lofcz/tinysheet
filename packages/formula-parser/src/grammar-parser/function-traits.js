@@ -247,10 +247,14 @@ const REFERENCE_ONLY = Object.assign(Object.create(null), {
   SUBTOTAL: from(1),
 });
 
-names(
-  `DAVERAGE DCOUNT DCOUNTA DGET DMAX DMIN DPRODUCT DSTDEV DSTDEVP DSUM DVAR
-   DVARP`
-).forEach((name) => {
+const DATABASE = new Set(
+  names(
+    `DAVERAGE DCOUNT DCOUNTA DGET DMAX DMIN DPRODUCT DSTDEV DSTDEVP DSUM DVAR
+     DVARP`
+  )
+);
+
+DATABASE.forEach((name) => {
   REFERENCE_ONLY[name] = list(0);
 });
 
@@ -272,6 +276,11 @@ export function referenceOnly(key, index, params) {
   }
 
   return !!REFERENCE_ONLY[name] && REFERENCE_ONLY[name](index);
+}
+
+/** DSUM and the like: database, field, criteria. */
+export function isDatabase(key) {
+  return DATABASE.has(key);
 }
 
 /** Lookups take an array of the values to find, and give an array. */

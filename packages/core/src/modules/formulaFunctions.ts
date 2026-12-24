@@ -51,7 +51,11 @@ import {
 } from "./dependencyGraph";
 import { spanNames } from "./refAdjust";
 import { noteSpillAnchor } from "./spillIndex";
-import { expandFormulaNames, getNameDependencies } from "./names";
+import {
+  expandFormulaNames,
+  getNameDependencies,
+  offsetRelativeReferences,
+} from "./names";
 import { cellImageFromValue, isImageValue, sameImageValue } from "./cellImage";
 import { getPivotData, pivotAt } from "./pivot";
 
@@ -1144,6 +1148,12 @@ const allFunctions: Record<string, Fn> = {
     }
     return errorValue(ERR_NA);
   },
+  INFO(args, frame) {
+    // the other answers come from the parser
+    return String(args[0]).toLowerCase() === "numfile"
+      ? frame.ctx.luckysheetfile.length
+      : undefined;
+  },
   SHEETS(args, frame) {
     if (args.length === 0 || args[0] == null) {
       return frame.ctx.luckysheetfile.length;
@@ -1774,6 +1784,51 @@ function spillSize(
   const sp = cell?.spill;
   if (sp?.blocked) return errorValue(ERRORS.sp);
   return { rows: Math.max(sp?.rs ?? 1, 1), columns: Math.max(sp?.cs ?? 1, 1) };
+}
+
+/**
+ * Answers the parser's `resolveCriterion`: the results of the formula in a
+ * criteria cell of DSUM and the like, written for the first record, for each
+ * of `count` records.
+ */
+export function resolveCriterion(
+  ctx: Context,
+  reference: {
+    sheetName: string | null;
+    startRow: number;
+    startColumn: number;
+  },
+  count: number,
+  defaultSheetId: string
+): any[] | null {
+  const { sheetName, startRow: r, startColumn: c } = reference;
+  const sheetId =
+    sheetName == null ? defaultSheetId : findSheetIdByName(ctx, sheetName);
+  if (sheetId == null) return null;
+  const formula = formulaOfCell(ctx, sheetId, r, c);
+  if (!formula) return null;
+  const { parser } = ctx.formulaCache;
+  const expr = expandFormulaNames(ctx, formula.slice(1), sheetId, r, c);
+  const forRecord = (k: number) => offsetRelativeReferences(expr, k, 0);
+  const frame = getState(ctx).current;
+  if (frame) {
+    // everything read from the first record to the last
+    const last = extractStaticReferences(ctx, forRecord(count - 1), sheetId);
+    extractStaticReferences(ctx, expr, sheetId).forEach((first, i) => {
+      const end = last[i] ?? first;
+      frame.deps.push({
+        ...first,
+        row: [
+          Math.min(first.row[0], end.row[0]),
+          Math.max(first.row[1], end.row[1]),
+        ],
+      });
+    });
+  }
+  return Array.from({ length: count }, (_v, k) => {
+    const { error, result } = parser.parse(forRecord(k), { sheetId });
+    return error ? errorValue(error) : result;
+  });
 }
 
 /**
