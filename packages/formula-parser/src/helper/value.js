@@ -14,7 +14,11 @@ import errorParser from "../error";
 
 const { convert, errors: formulajsErrors } = formulajs.utils;
 
-/** Serial number of a Date by its local calendar and clock. */
+/**
+ * Serial number of a Date by its local calendar and clock.
+ *
+ * @type {(date: Date) => number}
+ */
 export const dateToSerial = convert.serialFromLocalDate;
 
 const ERROR_CODES = [
