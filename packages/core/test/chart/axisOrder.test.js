@@ -212,6 +212,67 @@ test("minor gridlines stand a minor unit apart", () => {
   expect(minor({ ...axis, minorUnit: 1e-9 }).length).toBeLessThan(2000);
 });
 
+test("bar charts draw the first series at the bottom, the legend matches", () => {
+  const series = [1, 2, 3].map((i) => ({
+    name: `n${i}`,
+    color: `#00000${i}`,
+    values: [i, 2],
+    errorBars: { type: "fixed", value: 1 },
+  }));
+  const seen = (extra) => {
+    const svg = draw({ type: "bar", series, legend: "right", ...extra });
+    const legend = group(svg, "legend");
+    const top = (find) =>
+      ["1", "2", "3"].sort((a, b) => find(a) - find(b)).join("");
+    return {
+      svg,
+      bars: top(
+        (i) => barsOf(group(svg, `series:${i - 1}`), `#00000${i}`)[0].y
+      ),
+      legend: top((i) => labelOf(legend, `n${i}`).y),
+    };
+  };
+  const plain = seen({ dataLabels: true });
+  expect([plain.bars, plain.legend]).toEqual(["321", "321"]);
+  // labels and error bars are at their bars
+  const bar = barsOf(plain.svg, "#000003")[0];
+  expect(plain.svg).toContain(
+    `y="${Number((bar.y + bar.height / 2).toFixed(2))}"`
+  );
+  const reversed = seen({ categoryAxisOptions: { reversed: true } });
+  expect([reversed.bars, reversed.legend]).toEqual(["123", "123"]);
+  // stacked bars run from the left, as does the legend
+  const stacked = { grouping: "stacked" };
+  expect(seen(stacked).legend).toBe("123");
+  expect(seen({ ...stacked, valueAxis: { reversed: true } }).legend).toBe(
+    "321"
+  );
+  // below the chart the series keep their order
+  const below = group(
+    draw({ type: "bar", series, legend: "bottom" }),
+    "legend"
+  );
+  expect(labelOf(below, "n1").x).toBeLessThan(labelOf(below, "n3").x);
+});
+
+test("stacked areas reach to the axis, stacked bars start at zero", () => {
+  const series = [1, 2].map((i) => ({
+    name: "s",
+    color: `#00000${i}`,
+    values: [2, 3],
+  }));
+  const extra = { series, grouping: "stacked", valueAxis: { crosses: "max" } };
+  const svg = draw({ type: "area", ...extra });
+  const [points] = /<polygon points="([^"]*)"/.exec(svg).slice(1);
+  const last = points.split(" ").pop().split(",")[1];
+  expect(Number(last)).toBeCloseTo(plotOf(svg).y, 1);
+  const bars = draw(extra);
+  expect(barsOf(bars)[0].y + barsOf(bars)[0].height).toBeCloseTo(
+    plotOf(bars).bottom,
+    1
+  );
+});
+
 test("a radar chart in reverse order has its lowest value outside", () => {
   const r = (extra) => {
     const svg = draw({ type: "radar", ...extra });

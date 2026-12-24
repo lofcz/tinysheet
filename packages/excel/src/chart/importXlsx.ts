@@ -474,7 +474,6 @@ function axisBounds(axis: XmlNode | undefined) {
   return Object.keys(scale).length ? scale : undefined;
 }
 
-/** Scale and number format of a value axis. */
 /**
  * The order of an axis and where the axis across it crosses, which that
  * other axis holds (c:crosses, c:crossesAt).
@@ -495,6 +494,7 @@ function axisCrossing(
   };
 }
 
+/** Scale, order, crossing and number format of a value axis. */
 function valueAxisOptions(
   axis: XmlNode | undefined,
   across: XmlNode | undefined

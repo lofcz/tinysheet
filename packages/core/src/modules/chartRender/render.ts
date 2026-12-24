@@ -352,6 +352,21 @@ function renderLegendSwatch(item: LegendItem, x: number, cy: number) {
 }
 
 /**
+ * A legend beside a bar chart lists the series in the order they are seen:
+ * clustered bars from the top, stacked ones from the left.
+ */
+function reorderBarItems(model: ChartRenderModel, items: LegendItem[]) {
+  if (model.type !== "bar" || usesPointLegend(model)) return;
+  const clustered = (model.grouping ?? "clustered") === "clustered";
+  const backwards = clustered
+    ? !model.categoryAxisOptions?.reversed
+    : !!model.valueAxis?.reversed;
+  if (!backwards) return;
+  const count = model.series.length;
+  items.splice(0, count, ...items.slice(0, count).reverse());
+}
+
+/**
  * Lays out and draws the legend; returns the rectangle left for the plot.
  */
 function layoutLegend(
@@ -362,6 +377,8 @@ function layoutLegend(
 ): Rect {
   const position = model.legend ?? "right";
   const items = legendItems(model);
+  if (position === "right" || position === "left")
+    reorderBarItems(model, items);
   if (position === "none" || items.length === 0) return area;
   const rowH = 16;
   const format = model.formats?.legend;
@@ -735,9 +752,9 @@ function renderCategory(
       const barsWide = g.members.length - (g.members.length - 1) * overlap;
       const barW = frame.band / (barsWide + gap);
       const reversed = !!(g.secondary ? secondary : primary)?.scale.reversed;
-      // the whole axis is mirrored, the bars of a category too; bar charts
-      // list them from the top either way
-      const mirrored = !!catOptions?.reversed && !horizontal;
+      // the bars of a category follow the axis: from the left, in bar charts
+      // from the bottom up
+      const mirrored = !!catOptions?.reversed !== horizontal;
       const { plot } = frame;
       const from = horizontal ? plot.y : plot.x;
       const to = from + (horizontal ? plot.height : plot.width);
@@ -838,7 +855,7 @@ function renderCategory(
     const isArea = g.kind === "area";
     const lineW = style.lineWidth ?? 2.25;
     const markerR = style.markerSize ?? 3.5;
-    g.members.forEach((si) => {
+    g.members.forEach((si, member) => {
       const s = model.series[si];
       const spans = g.spans.get(si)!;
       const xAt = (i: number) => frame.catCoord(i);
@@ -848,7 +865,9 @@ function renderCategory(
         const bottom: string[] = [];
         for (let i = 0; i < count; i += 1) {
           const span = spans[i];
-          const a = span && stacked ? span[0] : base;
+          // the first area of a stack reaches to the axis (Excel); stacked
+          // bars start at zero wherever the axis crosses
+          const a = span && stacked && member > 0 ? span[0] : base;
           const b = span ? span[1] : a;
           top.push(`${n(xAt(i))},${n(vPos(b))}`);
           bottom.unshift(`${n(xAt(i))},${n(vPos(a))}`);
