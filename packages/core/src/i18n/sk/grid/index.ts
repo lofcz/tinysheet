@@ -1247,8 +1247,8 @@ const sk = {
     cannotDeleteColumnReadOnly: "Nie je možné odstrániť stĺpec len na čítanie",
     cannotInsertOnRowReadOnly: "Nedá sa vložiť do riadku len na čítanie",
     cannotInsertOnColumnReadOnly: "Nedá sa vložiť do stĺpca len na čítanie",
-    rowOverLimit: "Prekročený limit 10 000 riadkov",
-    columnOverLimit: "Prekročený limit 1000 stĺpcov",
+    rowOverLimit: "Prekročený limit 1 048 576 riadkov",
+    columnOverLimit: "Prekročený limit 16 384 stĺpcov",
   },
   comment: {
     insert: "Vložiť",

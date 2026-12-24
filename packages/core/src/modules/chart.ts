@@ -1900,7 +1900,7 @@ export function adjustChartsForChange(ctx: Context, change: ReferenceChange) {
   if (!hasCharts || change.type === "renameSheet") return;
   adjustChartPlacements(ctx, change);
   forEachChartRange(ctx, (range) => {
-    const next = locateRangeForChange(range, change, range.sheetId);
+    const next = locateRangeForChange(range, change, range.sheetId, true);
     if (!next) return null;
     if (
       next.sheetId === range.sheetId &&

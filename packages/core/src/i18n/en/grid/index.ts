@@ -1242,8 +1242,8 @@ const en = {
     cannotDeleteColumnReadOnly: "Cannot delete column readonly",
     cannotInsertOnRowReadOnly: "Cannot insert on read-only row",
     cannotInsertOnColumnReadOnly: "Cannot insert into read-only column",
-    rowOverLimit: "10000 row limit exceeded",
-    columnOverLimit: "1000 column limit exceeded",
+    rowOverLimit: "1,048,576 row limit exceeded",
+    columnOverLimit: "16,384 column limit exceeded",
   },
   comment: {
     insert: "Insert",

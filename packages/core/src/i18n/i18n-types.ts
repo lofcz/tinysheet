@@ -8213,11 +8213,11 @@ export type NamespaceGridTranslation = {
 		 */
 		cannotInsertOnColumnReadOnly: string
 		/**
-		 * 1​0​0​0​0​ ​r​o​w​ ​l​i​m​i​t​ ​e​x​c​e​e​d​e​d
+		 * 1​,​0​4​8​,​5​7​6​ ​r​o​w​ ​l​i​m​i​t​ ​e​x​c​e​e​d​e​d
 		 */
 		rowOverLimit: string
 		/**
-		 * 1​0​0​0​ ​c​o​l​u​m​n​ ​l​i​m​i​t​ ​e​x​c​e​e​d​e​d
+		 * 1​6​,​3​8​4​ ​c​o​l​u​m​n​ ​l​i​m​i​t​ ​e​x​c​e​e​d​e​d
 		 */
 		columnOverLimit: string
 	}
@@ -15878,6 +15878,10 @@ export type NamespacePivotTranslation = {
 	 * A​ ​P​i​v​o​t​T​a​b​l​e​ ​r​e​p​o​r​t​ ​c​a​n​n​o​t​ ​o​v​e​r​l​a​p​ ​a​ ​t​a​b​l​e​.
 	 */
 	errorOverlapTable: string
+	/**
+	 * T​h​i​s​ ​s​h​e​e​t​ ​a​l​r​e​a​d​y​ ​h​a​s​ ​a​ ​P​i​v​o​t​T​a​b​l​e​ ​r​e​p​o​r​t​ ​w​i​t​h​ ​t​h​a​t​ ​n​a​m​e​.
+	 */
+	errorName: string
 	/**
 	 * T​h​e​r​e​'​s​ ​a​l​r​e​a​d​y​ ​d​a​t​a​ ​i​n​ ​t​h​e​ ​d​e​s​t​i​n​a​t​i​o​n​.​ ​D​o​ ​y​o​u​ ​w​a​n​t​ ​t​o​ ​r​e​p​l​a​c​e​ ​i​t​?
 	 */
@@ -26736,11 +26740,11 @@ export type TranslationFunctions = {
 			 */
 			cannotInsertOnColumnReadOnly: () => LocalizedString
 			/**
-			 * 10000 row limit exceeded
+			 * 1,048,576 row limit exceeded
 			 */
 			rowOverLimit: () => LocalizedString
 			/**
-			 * 1000 column limit exceeded
+			 * 16,384 column limit exceeded
 			 */
 			columnOverLimit: () => LocalizedString
 		}
@@ -34354,6 +34358,10 @@ export type TranslationFunctions = {
 		 * A PivotTable report cannot overlap a table.
 		 */
 		errorOverlapTable: () => LocalizedString
+		/**
+		 * This sheet already has a PivotTable report with that name.
+		 */
+		errorName: () => LocalizedString
 		/**
 		 * There's already data in the destination. Do you want to replace it?
 		 */

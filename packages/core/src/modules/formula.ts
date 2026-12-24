@@ -13,12 +13,7 @@ import type {
 } from "../types";
 import { Context, getFlowdata } from "../context";
 import { cellImageValue } from "./cellImage";
-import {
-  columnCharToIndex,
-  escapeHtml,
-  getSheetIndex,
-  indexToColumnChar,
-} from "../utils";
+import { columnCharToIndex, escapeHtml, getSheetIndex } from "../utils";
 import { getRangetxt, mergeMoveMain, setCellValue } from "./cell";
 import { error } from "./validation";
 import { moveToEnd } from "./cursor";
@@ -54,6 +49,12 @@ import {
 import type { DependencyGraph } from "./dependencyGraph";
 import type { ReferenceDrag } from "./editMode";
 import { COL_STRIDE, peekSheet, sheetSpan } from "./dependencyGraph";
+import {
+  adjustArea,
+  offsetFormula,
+  ReferenceChange,
+  transformReferences,
+} from "./refAdjust";
 import { CellRect, RangeCache } from "./rangeCache";
 import { registerFormatFunctions } from "./formatFunctions";
 import {
@@ -62,8 +63,8 @@ import {
   finishFormulaEvaluation,
   onFormulaRemoved,
   prepareFormulaEvaluation,
-  runSpillPropagation,
   resolveSpill,
+  runSpillPropagation,
   takeSpillChanges,
 } from "./formulaFunctions";
 // eslint-disable-next-line import/no-cycle
@@ -310,7 +311,6 @@ export class FormulaCache {
         done(sheets && sheets.map((s) => s.name));
       }
     );
-    this.parser.on(
     // the size of the spill A1# stands for
     this.parser.on(
       "resolveSpill",
@@ -319,6 +319,7 @@ export class FormulaCache {
         done(resolveSpill(context, reference, options.sheetId));
       }
     );
+    this.parser.on(
       "callCellValue",
       (cellCoord: any, options: any, done: any) => {
         const context = that.parser.context as Context;
@@ -663,7 +664,7 @@ export function getcellrange(
     _.forEach(luckysheetfile, (f) => {
       if (sheettxt.toLowerCase() === f.name?.toLowerCase()) {
         sheetId = f.id;
-        sheetdata = f.data;
+        sheetdata = getSheetDataCached(ctx, f.id);
         return false;
       }
       return true;
@@ -1840,228 +1841,6 @@ export function handleFormulaInput(
   }
 }
 
-function isfreezonFuc(txt: string) {
-  const row = txt.replace(/[^0-9]/g, "");
-  const col = txt.replace(/[^A-Za-z]/g, "");
-  const row$ = txt.substr(txt.indexOf(row) - 1, 1);
-  const col$ = txt.substr(txt.indexOf(col) - 1, 1);
-  const ret = [false, false];
-
-  if (row$ === "$") {
-    ret[0] = true;
-  }
-  if (col$ === "$") {
-    ret[1] = true;
-  }
-
-  return ret;
-}
-
-function functionStrChange_range(
-  txt: string,
-  type: string,
-  rc: "row" | "col",
-  orient: string | null,
-  stindex: number,
-  step: number
-) {
-  const val = txt.split("!");
-  let rangetxt;
-  let prefix = "";
-
-  if (val.length > 1) {
-    [, rangetxt] = val;
-    prefix = `${val[0]}!`;
-  } else {
-    [rangetxt] = val;
-  }
-
-  let r1;
-  let r2;
-  let c1;
-  let c2;
-  let $row0;
-  let $row1;
-  let $col0;
-  let $col1;
-
-  if (rangetxt.indexOf(":") === -1) {
-    r1 = parseInt(rangetxt.replace(/[^0-9]/g, ""), 10) - 1;
-    r2 = r1;
-    c1 = columnCharToIndex(rangetxt.replace(/[^A-Za-z]/g, ""));
-    c2 = c1;
-
-    const freezonFuc = isfreezonFuc(rangetxt);
-
-    $row0 = freezonFuc[0] ? "$" : "";
-    $row1 = $row0;
-    $col0 = freezonFuc[1] ? "$" : "";
-    $col1 = $col0;
-  } else {
-    rangetxt = rangetxt.split(":");
-
-    r1 = parseInt(rangetxt[0].replace(/[^0-9]/g, ""), 10) - 1;
-    r2 = parseInt(rangetxt[1].replace(/[^0-9]/g, ""), 10) - 1;
-    if (r1 > r2) {
-      return txt;
-    }
-
-    c1 = columnCharToIndex(rangetxt[0].replace(/[^A-Za-z]/g, ""));
-    c2 = columnCharToIndex(rangetxt[1].replace(/[^A-Za-z]/g, ""));
-    if (c1 > c2) {
-      return txt;
-    }
-
-    const freezonFuc0 = isfreezonFuc(rangetxt[0]);
-    $row0 = freezonFuc0[0] ? "$" : "";
-    $col0 = freezonFuc0[1] ? "$" : "";
-
-    const freezonFuc1 = isfreezonFuc(rangetxt[1]);
-    $row1 = freezonFuc1[0] ? "$" : "";
-    $col1 = freezonFuc1[1] ? "$" : "";
-  }
-
-  if (type === "del") {
-    if (rc === "row") {
-      if (r1 >= stindex && r2 <= stindex + step - 1) {
-        return error.r;
-      }
-
-      if (r1 > stindex + step - 1) {
-        r1 -= step;
-      } else if (r1 >= stindex) {
-        r1 = stindex;
-      }
-
-      if (r2 > stindex + step - 1) {
-        r2 -= step;
-      } else if (r2 >= stindex) {
-        r2 = stindex - 1;
-      }
-
-      if (r1 < 0) {
-        r1 = 0;
-      }
-
-      if (r2 < r1) {
-        r2 = r1;
-      }
-    } else if (rc === "col") {
-      if (c1 >= stindex && c2 <= stindex + step - 1) {
-        return error.r;
-      }
-
-      if (c1 > stindex + step - 1) {
-        c1 -= step;
-      } else if (c1 >= stindex) {
-        c1 = stindex;
-      }
-
-      if (c2 > stindex + step - 1) {
-        c2 -= step;
-      } else if (c2 >= stindex) {
-        c2 = stindex - 1;
-      }
-
-      if (c1 < 0) {
-        c1 = 0;
-      }
-
-      if (c2 < c1) {
-        c2 = c1;
-      }
-    }
-
-    if (r1 === r2 && c1 === c2) {
-      if (!Number.isNaN(r1) && !Number.isNaN(c1)) {
-        return prefix + $col0 + indexToColumnChar(c1) + $row0 + (r1 + 1);
-      }
-      if (!Number.isNaN(r1)) {
-        return prefix + $row0 + (r1 + 1);
-      }
-      if (!Number.isNaN(c1)) {
-        return prefix + $col0 + indexToColumnChar(c1);
-      }
-      return txt;
-    }
-    if (Number.isNaN(c1) && Number.isNaN(c2)) {
-      return `${prefix + $row0 + (r1 + 1)}:${$row1}${r2 + 1}`;
-    }
-    if (Number.isNaN(r1) && Number.isNaN(r2)) {
-      return `${
-        prefix + $col0 + indexToColumnChar(c1)
-      }:${$col1}${indexToColumnChar(c2)}`;
-    }
-    return `${
-      prefix + $col0 + indexToColumnChar(c1) + $row0 + (r1 + 1)
-    }:${$col1}${indexToColumnChar(c2)}${$row1}${r2 + 1}`;
-  }
-  if (type === "add") {
-    if (rc === "row") {
-      if (orient === "lefttop") {
-        if (r1 >= stindex) {
-          r1 += step;
-        }
-
-        if (r2 >= stindex) {
-          r2 += step;
-        }
-      } else if (orient === "rightbottom") {
-        if (r1 > stindex) {
-          r1 += step;
-        }
-
-        if (r2 > stindex) {
-          r2 += step;
-        }
-      }
-    } else if (rc === "col") {
-      if (orient === "lefttop") {
-        if (c1 >= stindex) {
-          c1 += step;
-        }
-
-        if (c2 >= stindex) {
-          c2 += step;
-        }
-      } else if (orient === "rightbottom") {
-        if (c1 > stindex) {
-          c1 += step;
-        }
-
-        if (c2 > stindex) {
-          c2 += step;
-        }
-      }
-    }
-
-    if (r1 === r2 && c1 === c2) {
-      if (!Number.isNaN(r1) && !Number.isNaN(c1)) {
-        return prefix + $col0 + indexToColumnChar(c1) + $row0 + (r1 + 1);
-      }
-      if (!Number.isNaN(r1)) {
-        return prefix + $row0 + (r1 + 1);
-      }
-      if (!Number.isNaN(c1)) {
-        return prefix + $col0 + indexToColumnChar(c1);
-      }
-      return txt;
-    }
-    if (Number.isNaN(c1) && Number.isNaN(c2)) {
-      return `${prefix + $row0 + (r1 + 1)}:${$row1}${r2 + 1}`;
-    }
-    if (Number.isNaN(r1) && Number.isNaN(r2)) {
-      return `${
-        prefix + $col0 + indexToColumnChar(c1)
-      }:${$col1}${indexToColumnChar(c2)}`;
-    }
-    return `${
-      prefix + $col0 + indexToColumnChar(c1) + $row0 + (r1 + 1)
-    }:${$col1}${indexToColumnChar(c2)}${$row1}${r2 + 1}`;
-  }
-  return "";
-}
-
 export function israngeseleciton(ctx: Context, istooltip?: boolean) {
   if (istooltip == null) {
     istooltip = false;
@@ -2166,6 +1945,11 @@ export function israngeseleciton(ctx: Context, istooltip?: boolean) {
   return false;
 }
 
+/**
+ * A formula (returned without "=") after rows or columns were inserted
+ * ("add", before or after `stindex` by `orient`) or deleted ("del") on the
+ * sheet of its references. See refAdjust.ts for changes of a workbook.
+ */
 export function functionStrChange(
   txt: string,
   type: string,
@@ -2174,156 +1958,42 @@ export function functionStrChange(
   stindex: number,
   step: number
 ) {
-  if (!txt) {
-    return "";
-  }
-  if (txt.substring(0, 1) === "=") {
-    txt = txt.substring(1);
-  }
-
-  const funcstack = txt.split("");
-  let i = 0;
-  let str = "";
-  let function_str = "";
-
-  const matchConfig = {
-    bracket: 0,
-    comma: 0,
-    squote: 0,
-    dquote: 0,
-  };
-
-  while (i < funcstack.length) {
-    const s = funcstack[i];
-
-    if (s === "(" && matchConfig.dquote === 0) {
-      matchConfig.bracket += 1;
-
-      if (str.length > 0) {
-        function_str += `${str}(`;
-      } else {
-        function_str += "(";
-      }
-
-      str = "";
-    } else if (s === ")" && matchConfig.dquote === 0) {
-      matchConfig.bracket -= 1;
-      function_str += `${functionStrChange(
-        str,
-        type,
-        rc,
-        orient,
-        stindex,
-        step
-      )})`;
-      str = "";
-    } else if (s === '"' && matchConfig.squote === 0) {
-      if (matchConfig.dquote > 0) {
-        function_str += `${str}"`;
-        matchConfig.dquote -= 1;
-        str = "";
-      } else {
-        matchConfig.dquote += 1;
-        str += '"';
-      }
-    } else if (s === "," && matchConfig.dquote === 0) {
-      function_str += `${functionStrChange(
-        str,
-        type,
-        rc,
-        orient,
-        stindex,
-        step
-      )},`;
-      str = "";
-    } else if (s === "&" && matchConfig.dquote === 0) {
-      if (str.length > 0) {
-        function_str += `${functionStrChange(
-          str,
-          type,
-          rc,
-          orient,
-          stindex,
-          step
-        )}&`;
-        str = "";
-      } else {
-        function_str += "&";
-      }
-    } else if (s in operatorjson && matchConfig.dquote === 0) {
-      let s_next = "";
-
-      if (i + 1 < funcstack.length) {
-        s_next = funcstack[i + 1];
-      }
-
-      let p = i - 1;
-      let s_pre = null;
-
-      if (p >= 0) {
-        do {
-          s_pre = funcstack[(p -= 1)];
-        } while (p >= 0 && s_pre === " ");
-      }
-
-      if (s + s_next in operatorjson) {
-        if (str.length > 0) {
-          function_str +=
-            functionStrChange(str, type, rc, orient, stindex, step) +
-            s +
-            s_next;
-          str = "";
-        } else {
-          function_str += s + s_next;
+  if (!txt) return "";
+  const formula = txt.replace(/^=/, "");
+  if (type !== "add" && type !== "del") return formula;
+  const axis = rc === "row" ? "row" : "column";
+  const change: ReferenceChange =
+    type === "del"
+      ? {
+          type: "delete",
+          sheetId: "",
+          axis,
+          start: stindex,
+          end: stindex + step - 1,
         }
-
-        i += 1;
-      } else if (
-        !/[^0-9]/.test(s_next) &&
-        s === "-" &&
-        (s_pre === "(" ||
-          s_pre == null ||
-          s_pre === "," ||
-          s_pre === " " ||
-          s_pre in operatorjson)
-      ) {
-        str += s;
-      } else {
-        if (str.length > 0) {
-          function_str +=
-            functionStrChange(str, type, rc, orient, stindex, step) + s;
-          str = "";
-        } else {
-          function_str += s;
-        }
-      }
-    } else {
-      str += s;
-    }
-
-    if (i === funcstack.length - 1) {
-      // a spill reference (A1#) moves like its anchor cell A1
-      const spillRef = /\d#$/.test(_.trim(str)) ? "#" : "";
-      const ref = spillRef ? _.trim(str).slice(0, -1) : _.trim(str);
-      if (iscelldata(ref)) {
-        const moved = functionStrChange_range(
-          ref,
-          type,
-          rc,
-          orient,
-          stindex,
-          step
-        );
-        function_str += moved.startsWith("#") ? moved : moved + spillRef;
-      } else {
-        function_str += _.trim(str);
-      }
-    }
-
-    i += 1;
-  }
-
-  return function_str;
+      : {
+          type: "insert",
+          sheetId: "",
+          axis,
+          index: orient === "rightbottom" ? stindex + 1 : stindex,
+          count: step,
+        };
+  return transformReferences(formula, (ref) => {
+    const moved = adjustArea(
+      {
+        row: ref.kind === "cols" ? null : [ref.r1, ref.r2],
+        column: ref.kind === "rows" ? null : [ref.c1, ref.c2],
+      },
+      change,
+      ""
+    );
+    if (!moved) return "#REF!";
+    const { row, column } = moved.area;
+    const next = { ...ref };
+    if (row) [next.r1, next.r2] = row;
+    if (column) [next.c1, next.c2] = column;
+    return next;
+  });
 }
 
 export function rangeSetValue(
@@ -2878,273 +2548,16 @@ export function rangeDragRow(
   // luckysheetFreezen.scrollFreezen(rowseleted, [0, col_index]);
 }
 
-function updateparam(orient: string, txt: string, step: number) {
-  const val = txt.split("!");
-  let rangetxt;
-  let prefix = "";
-
-  if (val.length > 1) {
-    [, rangetxt] = val;
-    prefix = `${val[0]}!`;
-  } else {
-    [rangetxt] = val;
-  }
-
-  if (rangetxt.indexOf(":") === -1) {
-    let row = parseInt(rangetxt.replace(/[^0-9]/g, ""), 10);
-    let col = columnCharToIndex(rangetxt.replace(/[^A-Za-z]/g, ""));
-    const freezonFuc = isfreezonFuc(rangetxt);
-    const $row = freezonFuc[0] ? "$" : "";
-    const $col = freezonFuc[1] ? "$" : "";
-
-    if (orient === "u" && !freezonFuc[0]) {
-      row -= step;
-    } else if (orient === "r" && !freezonFuc[1]) {
-      col += step;
-    } else if (orient === "l" && !freezonFuc[1]) {
-      col -= step;
-    } else if (orient === "d" && !freezonFuc[0]) {
-      row += step;
-    }
-
-    if (!Number.isNaN(row) && !Number.isNaN(col)) {
-      return prefix + $col + indexToColumnChar(col) + $row + row;
-    }
-    if (!Number.isNaN(row)) {
-      return prefix + $row + row;
-    }
-    if (!Number.isNaN(col)) {
-      return prefix + $col + indexToColumnChar(col);
-    }
-    return txt;
-  }
-  rangetxt = rangetxt.split(":");
-  const row = [];
-  const col = [];
-
-  row[0] = parseInt(rangetxt[0].replace(/[^0-9]/g, ""), 10);
-  row[1] = parseInt(rangetxt[1].replace(/[^0-9]/g, ""), 10);
-  if (row[0] > row[1]) {
-    return txt;
-  }
-
-  col[0] = columnCharToIndex(rangetxt[0].replace(/[^A-Za-z]/g, ""));
-  col[1] = columnCharToIndex(rangetxt[1].replace(/[^A-Za-z]/g, ""));
-  if (col[0] > col[1]) {
-    return txt;
-  }
-
-  const freezonFuc0 = isfreezonFuc(rangetxt[0]);
-  const freezonFuc1 = isfreezonFuc(rangetxt[1]);
-  const $row0 = freezonFuc0[0] ? "$" : "";
-  const $col0 = freezonFuc0[1] ? "$" : "";
-  const $row1 = freezonFuc1[0] ? "$" : "";
-  const $col1 = freezonFuc1[1] ? "$" : "";
-
-  if (orient === "u") {
-    if (!freezonFuc0[0]) {
-      row[0] -= step;
-    }
-
-    if (!freezonFuc1[0]) {
-      row[1] -= step;
-    }
-  } else if (orient === "r") {
-    if (!freezonFuc0[1]) {
-      col[0] += step;
-    }
-
-    if (!freezonFuc1[1]) {
-      col[1] += step;
-    }
-  } else if (orient === "l") {
-    if (!freezonFuc0[1]) {
-      col[0] -= step;
-    }
-
-    if (!freezonFuc1[1]) {
-      col[1] -= step;
-    }
-  } else if (orient === "d") {
-    if (!freezonFuc0[0]) {
-      row[0] += step;
-    }
-
-    if (!freezonFuc1[0]) {
-      row[1] += step;
-    }
-  }
-
-  if (row[0] < 0 || col[0] < 0) {
-    return error.r;
-  }
-
-  if (Number.isNaN(col[0]) && Number.isNaN(col[1])) {
-    return `${prefix + $row0 + row[0]}:${$row1}${row[1]}`;
-  }
-  if (Number.isNaN(row[0]) && Number.isNaN(row[1])) {
-    return `${
-      prefix + $col0 + indexToColumnChar(col[0])
-    }:${$col1}${indexToColumnChar(col[1])}`;
-  }
-  return `${
-    prefix + $col0 + indexToColumnChar(col[0]) + $row0 + row[0]
-  }:${$col1}${indexToColumnChar(col[1])}${$row1}${row[1]}`;
-}
-
-function downparam(txt: string, step: number) {
-  return updateparam("d", txt, step);
-}
-
-function upparam(txt: string, step: number) {
-  return updateparam("u", txt, step);
-}
-
-function leftparam(txt: string, step: number) {
-  return updateparam("l", txt, step);
-}
-
-function rightparam(txt: string, step: number) {
-  return updateparam("r", txt, step);
-}
-
+/** A formula (returned without "=") copied `step` cells in a direction. */
 export function functionCopy(
-  ctx: Context,
+  _ctx: Context,
   txt: string,
   mode: string,
   step: number
 ) {
-  if (mode == null) {
-    mode = "down";
-  }
-
-  if (step == null) {
-    step = 1;
-  }
-
-  if (txt.substring(0, 1) === "=") {
-    txt = txt.substring(1);
-  }
-
-  const funcstack = txt.split("");
-  let i = 0;
-  let str = "";
-  let function_str = "";
-
-  const matchConfig = {
-    bracket: 0,
-    comma: 0,
-    squote: 0,
-    dquote: 0,
-  };
-
-  while (i < funcstack.length) {
-    const s = funcstack[i];
-
-    if (s === "(" && matchConfig.dquote === 0) {
-      matchConfig.bracket += 1;
-
-      if (str.length > 0) {
-        function_str += `${str}(`;
-      } else {
-        function_str += "(";
-      }
-
-      str = "";
-    } else if (s === ")" && matchConfig.dquote === 0) {
-      matchConfig.bracket -= 1;
-      function_str += `${functionCopy(ctx, str, mode, step)})`;
-      str = "";
-    } else if (s === '"' && matchConfig.squote === 0) {
-      if (matchConfig.dquote > 0) {
-        function_str += `${str}"`;
-        matchConfig.dquote -= 1;
-        str = "";
-      } else {
-        matchConfig.dquote += 1;
-        str += '"';
-      }
-    } else if (s === "," && matchConfig.dquote === 0) {
-      function_str += `${functionCopy(ctx, str, mode, step)},`;
-      str = "";
-    } else if (s === "&" && matchConfig.dquote === 0) {
-      if (str.length > 0) {
-        function_str += `${functionCopy(ctx, str, mode, step)}&`;
-        str = "";
-      } else {
-        function_str += "&";
-      }
-    } else if (s in operatorjson && matchConfig.dquote === 0) {
-      let s_next = "";
-
-      if (i + 1 < funcstack.length) {
-        s_next = funcstack[i + 1];
-      }
-
-      let p = i - 1;
-      let s_pre = null;
-
-      if (p >= 0) {
-        do {
-          s_pre = funcstack[p];
-          p -= 1;
-        } while (p >= 0 && s_pre === " ");
-      }
-
-      if (s + s_next in operatorjson) {
-        if (str.length > 0) {
-          function_str += functionCopy(ctx, str, mode, step) + s + s_next;
-          str = "";
-        } else {
-          function_str += s + s_next;
-        }
-
-        i += 1;
-      } else if (
-        !/[^0-9]/.test(s_next) &&
-        s === "-" &&
-        (s_pre === "(" ||
-          s_pre == null ||
-          s_pre === "," ||
-          s_pre === " " ||
-          s_pre in operatorjson)
-      ) {
-        str += s;
-      } else {
-        if (str.length > 0) {
-          function_str += functionCopy(ctx, str, mode, step) + s;
-          str = "";
-        } else {
-          function_str += s;
-        }
-      }
-    } else {
-      str += s;
-    }
-
-    if (i === funcstack.length - 1) {
-      // a spill reference (A1#) moves like its anchor cell A1
-      const spillRef = /\d#$/.test(_.trim(str)) ? "#" : "";
-      const ref = spillRef ? _.trim(str).slice(0, -1) : _.trim(str);
-      if (iscelldata(ref)) {
-        let moved = "";
-        if (mode === "down") {
-          moved = downparam(ref, step);
-        } else if (mode === "up") {
-          moved = upparam(ref, step);
-        } else if (mode === "left") {
-          moved = leftparam(ref, step);
-        } else if (mode === "right") {
-          moved = rightparam(ref, step);
-        }
-        function_str += moved.startsWith("#") ? moved : moved + spillRef;
-      } else {
-        function_str += _.trim(str);
-      }
-    }
-
-    i += 1;
-  }
-
-  return function_str;
+  const by = step ?? 1;
+  const [rows, columns] =
+    { up: [-by, 0], left: [0, -by], right: [0, by] }[mode as string] ??
+    (mode == null || mode === "down" ? [by, 0] : [0, 0]);
+  return offsetFormula(txt.replace(/^=/, ""), rows, columns);
 }

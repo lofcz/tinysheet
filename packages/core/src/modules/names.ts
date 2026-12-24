@@ -1333,7 +1333,9 @@ export function rewriteNameDefinition(
   change: ReferenceChange,
   rewrite: (formula: string, host: string) => string
 ): string {
-  if (change.type === "renameSheet") return rewrite(refersTo, hostSheetId);
+  if (change.type === "renameSheet" || change.type === "deleteSheet") {
+    return rewrite(refersTo, hostSheetId);
+  }
   return transformReferences(refersTo, (ref) => {
     if (!followsChange(ref, change)) return null;
     const text = `=${formatRef(ref)}`;

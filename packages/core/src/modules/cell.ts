@@ -37,7 +37,12 @@ import { sheetPrefix } from "./refAdjust";
 import { isRealNull, isRealNum, valueIsError } from "./validation";
 import { autoGrowRowAfterEdit } from "./autofit";
 import { setFormulaCellInfo } from "./formulaHelper";
-import { peek } from "./dependencyGraph";
+import {
+  getSheetDataCached,
+  getSheetIdByNameCached,
+  peek,
+  peekCell,
+} from "./dependencyGraph";
 import { onTableCellEdited } from "./tables";
 import { applyCellImage, isImageValue } from "./cellImage";
 import {
@@ -177,8 +182,16 @@ function formatLookup(
 ): FormatLookup {
   return (sheet, r, c) => {
     if (sheet == null) return d[r]?.[c];
-    const file = ctx?.luckysheetfile?.find((s) => s.name === sheet);
-    return file?.data?.[r]?.[c];
+    if (!ctx) return null;
+    return peekCell(
+      // a 3-D reference: its first sheet
+      getSheetDataCached(
+        ctx,
+        getSheetIdByNameCached(ctx, sheet.split(":")[0]) ?? undefined
+      ),
+      r,
+      c
+    );
   };
 }
 

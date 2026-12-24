@@ -111,7 +111,10 @@ export function setErrorCheckingOptions(
 /* R1C1 form (memoised per cell object)                                     */
 /* ------------------------------------------------------------------------ */
 
-const r1c1Memo = new WeakMap<object, { r: number; c: number; key: string }>();
+const r1c1Memo = new WeakMap<
+  object,
+  { f: string; r: number; c: number; key: string }
+>();
 
 function part(abs: boolean, v: number, base: number, letter: string) {
   return abs ? `${letter}${v + 1}` : `${letter}[${v - base}]`;
@@ -154,12 +157,17 @@ export function formulaR1C1(
   const f = cell?.f;
   if (!cell || typeof f !== "string" || f.charAt(0) !== "=") return null;
   const hit = r1c1Memo.get(cell);
-  if (hit && hit.r === r && hit.c === c) return hit.key;
+  if (hit && hit.f === f && hit.r === r && hit.c === c) return hit.key;
   const key = scanFormula(f)
-    .map((seg) => (seg.ref ? refR1C1(seg.ref, r, c) : seg.text.toUpperCase()))
-    .join("")
-    .replace(/\s+/g, "");
-  r1c1Memo.set(cell, { r, c, key });
+    .map((seg) => {
+      if (seg.ref) return refR1C1(seg.ref, r, c);
+      // texts differ by case and spaces, the rest of a formula does not
+      return /^["{]/.test(seg.text)
+        ? seg.text
+        : seg.text.toUpperCase().replace(/\s+/g, "");
+    })
+    .join("");
+  r1c1Memo.set(cell, { f, r, c, key });
   return key;
 }
 
@@ -328,12 +336,7 @@ function computeCellError(
     }
     return null;
   }
-  if (
-    on("numberAsText") &&
-    typeof cell.v === "string" &&
-    !cell.mc?.rs &&
-    isRealNum(cell.v)
-  ) {
+  if (on("numberAsText") && typeof cell.v === "string" && isRealNum(cell.v)) {
     return { rule: "numberAsText" };
   }
   return null;

@@ -12,6 +12,8 @@ import { recalculate, setFormulaCellInfo } from "./formulaHelper";
 import {
   adjustForTabOrder,
   adjustReferences,
+  MAX_COLUMNS,
+  MAX_ROWS,
   recalcAfterStructuralChange,
   recalcTabDependents,
   renameQualifiedNames,
@@ -291,16 +293,12 @@ export function expandRowsAndColumns(
     return data;
   }
 
-  if (data.length + rowsToAdd >= 10000) {
-    throw new Error(
-      "This action would increase the number of rows in the workbook above the limit of 10000."
-    );
+  if (data.length + rowsToAdd > MAX_ROWS) {
+    throw new Error(`A sheet cannot have more than ${MAX_ROWS} rows.`);
   }
 
-  if (data[0].length + columnsToAdd >= 1000) {
-    throw new Error(
-      "This action would increase the number of columns in the workbook above the limit of 1000."
-    );
+  if (data[0].length + columnsToAdd > MAX_COLUMNS) {
+    throw new Error(`A sheet cannot have more than ${MAX_COLUMNS} columns.`);
   }
   if (rowsToAdd <= 0) {
     rowsToAdd = 0;

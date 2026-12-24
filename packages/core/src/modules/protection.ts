@@ -29,6 +29,7 @@ import { peek, peekCell } from "./dependencyGraph";
 import { parseSqref } from "./cfRules";
 import { scrollToHighlightCell } from "./selection";
 import { protectionLocale } from "../locale/protection";
+import { pivotLocale } from "../locale/pivot";
 
 export {
   hashProtectionPassword,
@@ -307,16 +308,68 @@ export function alertProtection(ctx: Context, message?: string) {
 }
 
 /**
+ * Whether the cells in `ranges` can change as far as PivotTable reports go:
+ * like Excel, no part of a report can be edited, moved or split. A report
+ * wholly inside `moved` (the cells that move or go away together) is not in
+ * the way. Tells the user and returns false otherwise.
+ */
+export function checkPivotReports(
+  ctx: Context,
+  ranges: ProtectionRange[],
+  sheetId: string = ctx.currentSheetId,
+  moved?: { sheetId: string; range: ProtectionRange }
+) {
+  const reports = getSheetByIndex(ctx, sheetId)?.pivotTables;
+  const blocked = reports?.some(({ output }) => {
+    if (!output) return false;
+    const [r1, r2] = output.row;
+    const [c1, c2] = output.column;
+    if (
+      moved?.sheetId === sheetId &&
+      moved.range.row[0] <= r1 &&
+      moved.range.row[1] >= r2 &&
+      moved.range.column[0] <= c1 &&
+      moved.range.column[1] >= c2
+    ) {
+      return false;
+    }
+    return ranges.some(
+      ({ row, column }) =>
+        row[0] <= r2 &&
+        (row[1] ?? row[0]) >= r1 &&
+        column[0] <= c2 &&
+        (column[1] ?? column[0]) >= c1
+    );
+  });
+  if (blocked) alertProtection(ctx, pivotLocale(ctx).cannotChange);
+  return !blocked;
+}
+
+/**
  * The protection guard of edit entry points: true when `action` may run on
  * the sheet (the current one by default); otherwise tells the user why and
- * returns false. `ranges` (default: the selection) matter for "editCells".
+ * returns false. `ranges` (default: the selection) matter for "editCells",
+ * which also refuses the cells of PivotTable reports (see checkPivotReports
+ * for `moved`).
  */
 export function checkProtection(
   ctx: Context,
   action: ProtectionAction,
   ranges?: ProtectionRange[] | null,
-  sheetId: string = ctx.currentSheetId
+  sheetId: string = ctx.currentSheetId,
+  moved?: { sheetId: string; range: ProtectionRange }
 ): boolean {
+  if (
+    action === "editCells" &&
+    !checkPivotReports(
+      ctx,
+      ranges ?? ctx.luckysheet_select_save ?? [],
+      sheetId,
+      moved
+    )
+  ) {
+    return false;
+  }
   const aut = getSheetProtection(ctx, sheetId);
   if (!aut) return true;
   if (action === "protected") {
@@ -354,6 +407,13 @@ export function checkDeleteRowCol(
   end: number,
   sheetId: string = ctx.currentSheetId
 ) {
+  const lines =
+    type === "row"
+      ? { row: [start, end], column: [0, Infinity] }
+      : { row: [0, Infinity], column: [start, end] };
+  if (!checkPivotReports(ctx, [lines], sheetId, { sheetId, range: lines })) {
+    return false;
+  }
   const aut = getSheetProtection(ctx, sheetId);
   if (!aut) return true;
   if (
@@ -373,7 +433,10 @@ export function checkDeleteRowCol(
     type === "row"
       ? { row: [start, Math.min(end, rows)], column: [0, cols] }
       : { row: [0, rows], column: [start, Math.min(end, cols)] };
-  return checkProtection(ctx, "editCells", [range], sheetId);
+  return checkProtection(ctx, "editCells", [range], sheetId, {
+    sheetId,
+    range,
+  });
 }
 
 /** Can the sheet's cells be edited at all (pure: no message)? */

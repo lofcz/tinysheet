@@ -767,6 +767,14 @@ export function computeCFRules(
     cols,
     today: cfToday(),
   };
+  const evaluate = () => evaluateRules(env, list, map);
+  // rules read the same ranges for cell after cell (=A1>AVERAGE(A:A))
+  if (ctx.formulaCache) ctx.formulaCache.whileSheetsAreStable(evaluate);
+  else evaluate();
+  return map;
+}
+
+function evaluateRules(env: EvalEnv, list: CFRule[], map: CFComputeMap) {
   const stopped = new Set<string>();
   for (let i = list.length - 1; i >= 0; i -= 1) {
     const rule = normalizeRule(peek(list[i]));
@@ -803,7 +811,6 @@ export function computeCFRules(
       // a broken rule must never break painting
     }
   }
-  return map;
 }
 
 /** Evaluate the rules of a sheet (default: the current sheet), uncached. */

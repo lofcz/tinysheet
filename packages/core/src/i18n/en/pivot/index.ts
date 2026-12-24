@@ -177,6 +177,7 @@ const en = {
   errorOverlapPivot:
     "A PivotTable report cannot overlap another PivotTable report.",
   errorOverlapTable: "A PivotTable report cannot overlap a table.",
+  errorName: "This sheet already has a PivotTable report with that name.",
   confirmReplace:
     "There's already data in the destination. Do you want to replace it?",
   drillDownNothing: "There are no rows behind this value.",

@@ -202,13 +202,13 @@ describe("spills past the sheet edge grow the sheet", () => {
 
   test("a spill larger than the sheet can grow stays #SPILL!", () => {
     const ctx = makeContext({ rows: 4, cols: 4 });
-    // 20,000 rows: more than insertRowCol allows a sheet to have
-    input(ctx, "A1", "=ROW(A1:A20000)");
-    expect(value(ctx, "A1")).toBe("#SPILL!");
-    expect(ctx.luckysheetfile[0].data.length).toBe(4);
-    // past Excel's grid: never grown
+    // all of Excel's rows: more cells than a spill may add
     input(ctx, "B1", "=ROW(A1:A1048576)");
     expect(value(ctx, "B1")).toBe("#SPILL!");
+    expect(ctx.luckysheetfile[0].data.length).toBe(4);
+    // sheets are not limited to 10,000 rows
+    input(ctx, "A1", "=ROW(A1:A20000)");
+    expect(value(ctx, "A20000")).toBe(20000);
   });
 
   test("undo removes the rows added for a spill", () => {

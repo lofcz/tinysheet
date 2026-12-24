@@ -86,6 +86,7 @@ class MatrixState {
 
   source?: {
     base: CellMatrix;
+    columns: number;
     extent: { rows: number; columns: number };
     commentRows?: readonly number[];
     stats: { decodedCells: number; materializedRows: number };
@@ -885,6 +886,7 @@ function createSourceView(
     base: st.view,
     stats,
     read,
+    columns: columnCount,
     extent: { rows: rowCount, columns: columnCount },
     ...metadata,
   };
@@ -895,6 +897,17 @@ function createSourceView(
 export function getSourceMatrixStats(data: CellMatrix) {
   const st: MatrixState | undefined = (data as any)?.[MATRIX];
   return st?.source ? { ...st.source.stats } : undefined;
+}
+
+/** Number of columns, without decoding a row of an unchanged source. */
+export function matrixWidth(data: CellMatrix | null | undefined) {
+  if (!data) return 0;
+  const st: MatrixState | undefined = (data as any)[MATRIX];
+  if (st?.source) {
+    const base: MatrixState = (st.source.base as any)[MATRIX];
+    if (st.chunks[0] === base.chunks[0]) return st.source.columns;
+  }
+  return peek(data[0])?.length ?? 0;
 }
 
 /** Conservative occupied bounds of an immutable source view, including edits. */

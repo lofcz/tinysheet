@@ -78,6 +78,9 @@ export type ReferenceChange =
       toSheetId: string;
       toRow: number;
       toColumn: number;
+      /** `range` is whole columns / rows: references like A:A go with it */
+      wholeColumns?: boolean;
+      wholeRows?: boolean;
     }
   | {
       type: "renameSheet";
@@ -662,11 +665,14 @@ export function adjustArea(
       const { range } = change;
       const dr = change.toRow - range.row[0];
       const dc = change.toColumn - range.column[0];
-      if (onSheetId === change.sheetId && areaInside(area, range)) {
+      const inside = (rect: RangeRect) =>
+        (area.row ? within(area.row, rect.row) : change.wholeColumns) &&
+        (area.column ? within(area.column, rect.column) : change.wholeRows);
+      if (onSheetId === change.sheetId && inside(range)) {
         return {
           area: {
-            row: [area.row![0] + dr, area.row![1] + dr],
-            column: [area.column![0] + dc, area.column![1] + dc],
+            row: area.row && [area.row[0] + dr, area.row[1] + dr],
+            column: area.column && [area.column[0] + dc, area.column[1] + dc],
           },
           sheetId: change.toSheetId,
         };
@@ -677,7 +683,7 @@ export function adjustArea(
           column: [range.column[0] + dc, range.column[1] + dc],
         };
         // references to the overwritten destination cells break (Excel)
-        if (areaInside(area, dest)) return null;
+        if (inside(dest)) return null;
       }
       return same;
     }
@@ -686,6 +692,73 @@ export function adjustArea(
     default:
       return same;
   }
+}
+
+/**
+ * A range after some of its cells were cut and pasted. Its first and last
+ * cells mark its ends (Excel): when a whole edge moves along the range,
+ * the range is what stayed together with the place the edge went to.
+ * A1:A10 is A1:A15 after moving A10 to A15, and A1:D1 is B1:D1 after moving
+ * A1 to C1. Cells moved from its middle or to its side change nothing.
+ */
+function moveEdge(
+  area: Area,
+  change: Extract<ReferenceChange, { type: "move" }>
+): Area | null {
+  const { range } = change;
+  const by = {
+    row: change.toRow - range.row[0],
+    column: change.toColumn - range.column[0],
+  };
+  const axes = [
+    ["row", "column", change.wholeRows],
+    ["column", "row", change.wholeColumns],
+  ] as const;
+  for (let i = 0; i < axes.length; i += 1) {
+    const [along, across, whole] = axes[i];
+    const span = area[along];
+    const band = range[along];
+    if (
+      span &&
+      by[across] === 0 &&
+      (area[across] ? within(area[across], range[across]) : whole)
+    ) {
+      const first = band[0] <= span[0] && band[1] >= span[0];
+      const last = band[0] <= span[1] && band[1] >= span[1];
+      if (first !== last) {
+        const stay = first ? [band[1] + 1, span[1]] : [span[0], band[0] - 1];
+        const gone = first ? [span[0], band[1]] : [band[0], span[1]];
+        return {
+          ...area,
+          [along]: [
+            Math.min(stay[0], gone[0] + by[along]),
+            Math.max(stay[1], gone[1] + by[along]),
+          ],
+        };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Like `adjustArea`, for the cells a reference reads: a move can change one
+ * end of the range only.
+ */
+export function adjustReferenceArea(
+  area: Area,
+  change: ReferenceChange,
+  onSheetId: string
+): { area: Area; sheetId: string } | null {
+  if (
+    change.type === "move" &&
+    onSheetId === change.sheetId &&
+    change.toSheetId === change.sheetId
+  ) {
+    const moved = moveEdge(area, change);
+    if (moved) return { area: moved, sheetId: onSheetId };
+  }
+  return adjustArea(area, change, onSheetId);
 }
 
 /** Whether `change` can affect references on sheet `sheetId` at all. */
@@ -865,7 +938,7 @@ export function rewriteFormula(
         };
       }
     } else if (changeTouchesSheet(change, sheetId)) {
-      const res = adjustArea(refToArea(ref), change, sheetId);
+      const res = adjustReferenceArea(refToArea(ref), change, sheetId);
       if (!res) return "#REF!";
       target = res.sheetId;
       const { area } = res;
@@ -882,8 +955,11 @@ export function rewriteFormula(
     return { ...next, prefix: sheetPrefix(name), sheet: name };
   };
   const out = transformReferences(formula, rewrite);
-  return change.type === "renameSheet"
-    ? renameQualifiedNames(out, change.oldName, change.newName)
+  if (change.type === "renameSheet") {
+    return renameQualifiedNames(out, change.oldName, change.newName);
+  }
+  return change.type === "deleteSheet"
+    ? replaceQualifiedNames(out, change.name, () => "#REF!")
     : out;
 }
 
@@ -896,16 +972,26 @@ export function renameQualifiedNames(
   oldName: string,
   newName: string
 ): string {
+  const prefix = sheetPrefix(newName);
+  return replaceQualifiedNames(formula, oldName, (name) => prefix + name);
+}
+
+/** Replaces the defined names written with the sheet `sheetName`. */
+function replaceQualifiedNames(
+  formula: string,
+  sheetName: string,
+  replacement: (name: string) => string
+): string {
   if (formula.indexOf("!") < 0) return formula;
-  const old = oldName.toLowerCase();
+  const wanted = sheetName.toLowerCase();
   let out = "";
   let end = 0;
   Array.from(maskBrackets(formula).matchAll(QUALIFIER_RE)).forEach((m) => {
     const [, prefix, name] = m;
     if (!prefix?.endsWith("!") || !name || CELL_RE.test(name)) return;
-    if (unquoteSheet(prefix)?.toLowerCase() !== old) return;
-    out += formula.slice(end, m.index) + sheetPrefix(newName);
-    end = m.index! + prefix.length;
+    if (unquoteSheet(prefix)?.toLowerCase() !== wanted) return;
+    out += formula.slice(end, m.index) + replacement(name);
+    end = m.index! + m[0].length;
   });
   return end > 0 ? out + formula.slice(end) : formula;
 }
@@ -1050,9 +1136,11 @@ function inRange(r: number, c: number, range: RangeRect) {
 export function locateRangeForChange(
   range: RangeRect,
   change: ReferenceChange,
-  sheetId: string
+  sheetId: string,
+  /** the range is a reference: its ends can move on their own */
+  isReference = false
 ): { range: RangeRect; sheetId: string } | null {
-  const res = adjustArea(
+  const res = (isReference ? adjustReferenceArea : adjustArea)(
     { row: [...range.row] as Span, column: [...range.column] as Span },
     change,
     sheetId
@@ -1096,6 +1184,18 @@ export function adjustRangeForChange(
  * job. Returns the number of formulas whose text changed.
  */
 export function adjustReferences(ctx: Context, change: ReferenceChange) {
+  if (change.type === "move" && change.wholeColumns == null) {
+    const grid = ctx.luckysheetfile.find((s) => s.id === change.sheetId)?.data;
+    const { row, column } = change.range;
+    change = {
+      ...change,
+      wholeColumns: !!grid && row[0] === 0 && row[1] >= grid.length - 1,
+      wholeRows:
+        !!grid &&
+        column[0] === 0 &&
+        column[1] >= (grid[0]?.length ?? Infinity) - 1,
+    };
+  }
   // a previous change whose caller never finished: its cells have moved by
   // now, so complete it before looking at the new one
   finishReferenceChange();

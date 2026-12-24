@@ -155,6 +155,20 @@ function matchAt(
   return null;
 }
 
+/** Where the brackets opened at `i` close; `'` escapes a character there. */
+function bracketsEnd(text: string, i: number) {
+  let depth = 0;
+  for (let j = i; j < text.length; j += 1) {
+    if (text[j] === "'") j += 1;
+    else if (text[j] === "[") depth += 1;
+    else if (text[j] === "]") {
+      depth -= 1;
+      if (depth === 0) return j + 1;
+    }
+  }
+  return text.length;
+}
+
 /**
  * Splits formula text (with or without the leading `=`) into tokens. The
  * tokenizer is lenient: it never throws and every character of the input ends
@@ -199,6 +213,14 @@ export function tokenizeFormula(text: string): FormulaToken[] {
         j += 1;
       }
       push("array", Math.min(j, text.length) - i);
+    } else if (ch === "[") {
+      // a table column (Table1[Q1, "total"]) or another workbook
+      // ([1]Sheet1!A1): nothing in it is a token of its own
+      const end = bracketsEnd(text, i);
+      const hit = matchAt(text, end, hasSheetPrefix);
+      if (hit?.[0] === "reference" && hit[1].includes("!")) {
+        push("reference", end - i + hit[1].length);
+      } else push("unknown", end - i);
     } else if (
       ch === "#" &&
       /^(?:reference|name|rparen)$/.test(tokens[tokens.length - 1]?.type)

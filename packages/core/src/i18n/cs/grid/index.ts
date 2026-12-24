@@ -1240,8 +1240,8 @@ const cs = {
     cannotDeleteColumnReadOnly: "Nelze odstranit sloupec pouze pro čtení",
     cannotInsertOnRowReadOnly: "Nelze vložit na řádek pouze pro čtení",
     cannotInsertOnColumnReadOnly: "Nelze vložit do sloupce pouze pro čtení",
-    rowOverLimit: "Překročen limit 10 000 řádků",
-    columnOverLimit: "Překročen limit 1000 sloupců",
+    rowOverLimit: "Překročen limit 1 048 576 řádků",
+    columnOverLimit: "Překročen limit 16 384 sloupců",
   },
   comment: {
     insert: "Vložit",

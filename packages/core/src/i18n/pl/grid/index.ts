@@ -1249,8 +1249,8 @@ const pl = {
     cannotInsertOnRowReadOnly: "Nie można wstawić w wierszu tylko do odczytu",
     cannotInsertOnColumnReadOnly:
       "Nie można wstawić do kolumny tylko do odczytu",
-    rowOverLimit: "Przekroczono limit 10000 wierszy",
-    columnOverLimit: "Przekroczono limit 1000 kolumn",
+    rowOverLimit: "Przekroczono limit 1 048 576 wierszy",
+    columnOverLimit: "Przekroczono limit 16 384 kolumn",
   },
   comment: {
     insert: "Wstawianie",

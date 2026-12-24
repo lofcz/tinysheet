@@ -49,6 +49,7 @@ import {
   takeSpillChanges,
 } from "./formulaFunctions";
 import { formulaUsesNames } from "./names";
+import { matrixWidth } from "./rowStore";
 import { expandCellData } from "./sheetLoad";
 import {
   deferRecalculation,
@@ -160,8 +161,11 @@ function sheetSignature(ctx: Context) {
   let sig = "";
   for (let i = 0; i < files.length; i += 1) {
     const file = peek(files[i]);
-    // the tab order decides which sheets a 3-D reference spans
-    sig += `${file?.id}\u0001${file?.name}\u0001${file?.order}\u0002`;
+    // the tab order decides which sheets a 3-D reference spans, the size
+    // where whole columns and rows end
+    const data = peek(file?.data);
+    const size = `${data?.length ?? 0}x${matrixWidth(data)}`;
+    sig += `${file?.id}\u0001${file?.name}\u0001${file?.order}\u0001${size}\u0002`;
   }
   return sig;
 }
@@ -169,7 +173,8 @@ function sheetSignature(ctx: Context) {
 /**
  * Returns the dependency graph, (re)creating it when it was invalidated:
  * `formulaCellInfoMap` set to null / replaced (row/column insert & delete,
- * undo of structural changes) or a sheet was added, removed, renamed or moved.
+ * undo of structural changes) or a sheet was added, removed, renamed, moved
+ * or given another size (whole columns end elsewhere).
  * Creating it is O(1); sheets are indexed lazily on first use.
  */
 export function getDependencyGraph(ctx: Context): DependencyGraph {

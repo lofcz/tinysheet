@@ -1,9 +1,18 @@
 import _ from "lodash";
-import { checkDeleteRowCol, checkProtection } from "./protection";
+import {
+  checkDeleteRowCol,
+  checkPivotReports,
+  checkProtection,
+} from "./protection";
 import { Context } from "../context";
 import { Cell, CellMatrix, Sheet } from "../types";
 import { getSheetIndex } from "../utils";
-import { adjustReferences, recalcAfterStructuralChange } from "./refAdjust";
+import {
+  adjustReferences,
+  MAX_COLUMNS,
+  MAX_ROWS,
+  recalcAfterStructuralChange,
+} from "./refAdjust";
 import { adjustFrozenForDelete, adjustFrozenForInsert } from "./freeze";
 // eslint-disable-next-line import/no-cycle
 import { onSpillStructureChange, spillAnchorsOf } from "./spill";
@@ -51,6 +60,16 @@ export function insertRowCol(
 
   const insertAction = type === "row" ? "insertRows" : "insertColumns";
   if (!checkProtection(ctx, insertAction, null, id)) return;
+  const from = direction === "rightbottom" ? index + 1 : index;
+  const following =
+    type === "row"
+      ? { row: [from, Infinity], column: [0, Infinity] }
+      : { row: [0, Infinity], column: [from, Infinity] };
+  if (
+    !checkPivotReports(ctx, [following], id, { sheetId: id, range: following })
+  ) {
+    return;
+  }
 
   const curOrder = getSheetIndex(ctx, id);
   if (curOrder == null) return;
@@ -77,11 +96,11 @@ export function insertRowCol(
     }
   }
 
-  if (type === "row" && d.length + count >= 10000) {
+  if (type === "row" && d.length + count > MAX_ROWS) {
     throw new Error("maxExceeded");
   }
 
-  if (type === "column" && d[0] && d[0].length + count >= 1000) {
+  if (type === "column" && d[0] && d[0].length + count > MAX_COLUMNS) {
     throw new Error("maxExceeded");
   }
 
@@ -1575,18 +1594,13 @@ export function deleteRowCol(
       cfg.borderInfo = borderInfo;
     }
 
-    // let row = [];
-    // for (let c = 0; c < d[0].length; c++) {
-    //     row.push(null);
-    // }
-
-    // d.splice(st, slen);
-
-    // for (let r = 0; r < slen; r++) {
-    //     d.push(row);
-    // }
-
-    d.splice(start, slen);
+    if (slen === d.length) {
+      // a sheet always has rows: with all of them deleted it is empty
+      const width = d[0].length;
+      for (let r = 0; r < slen; r += 1) d[r] = _.times(width, () => null);
+    } else {
+      d.splice(start, slen);
+    }
 
     file.row = d.length;
   } else {
@@ -1708,8 +1722,10 @@ export function deleteRowCol(
       cfg.borderInfo = borderInfo;
     }
 
+    const all = slen === d[0]?.length;
     for (let r = 0; r < d.length; r += 1) {
-      d[r].splice(start, slen);
+      if (all) d[r] = _.times(slen, () => null);
+      else d[r].splice(start, slen);
     }
 
     file.column = d[0]?.length;

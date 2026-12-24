@@ -196,6 +196,30 @@ export function customListsFor(lang?: string | null): string[][] {
   ].map(({ items }) => [...items]);
 }
 
+/**
+ * The custom list (registered, weekdays, months, ...) most of `texts` are in,
+ * as the position of each of its items in lower case; null when none is.
+ */
+export function customListOf(
+  texts: string[],
+  lang?: string | null
+): Map<string, number> | null {
+  const lower = new Set(texts.map((s) => s.toLowerCase()));
+  let best: Map<string, number> | null = null;
+  let most = 0;
+  [...customLists, ...BUILTIN_LISTS, ...getLocaleLists(lang)].forEach(
+    ({ items }) => {
+      const order = new Map(items.map((s, i) => [s.toLowerCase(), i]));
+      const found = [...order.keys()].filter((s) => lower.has(s)).length;
+      if (found > most) {
+        most = found;
+        best = order;
+      }
+    }
+  );
+  return best;
+}
+
 type CaseStyle = "upper" | "lower" | "asis";
 
 function caseStyleOf(text: string): CaseStyle {
@@ -417,11 +441,12 @@ type ValueInfo =
   | {
       kind: "textnum";
       value: number;
+      digits?: string;
       prefix: string;
       suffix: string;
       width: number;
     }
-  | { kind: "ordinal"; value: number; upper: boolean }
+  | { kind: "ordinal"; value: number; digits?: string; upper: boolean }
   | { kind: "chn"; value: number };
 
 function isTimeOnlyFormat(fa: string | undefined) {
@@ -438,6 +463,12 @@ function cellText(cell: Cell): string | null {
 
 /** The last date Excel has, 9999-12-31. */
 const MAX_SERIAL = 2958465;
+
+/** `digits` as a number, and the digits themselves when it cannot hold them. */
+function wholeNumber(digits: string): { value: number; digits?: string } {
+  const value = Number(digits);
+  return Number.isSafeInteger(value) ? { value } : { value, digits };
+}
 
 /** Length of the run of digits a text ends with. */
 function trailingDigits(text: string) {
@@ -530,7 +561,7 @@ export function classifyFillValue(
   if (ordinal) {
     return {
       kind: "ordinal",
-      value: Number(ordinal[1]),
+      ...wholeNumber(ordinal[1]),
       upper: ordinal[2] === ordinal[2].toUpperCase(),
     };
   }
@@ -540,7 +571,7 @@ export function classifyFillValue(
     const digits = text.slice(-trailing);
     return {
       kind: "textnum",
-      value: Number(digits),
+      ...wholeNumber(digits),
       prefix: text.slice(0, -trailing),
       suffix: "",
       width: digits.length > 1 && digits[0] === "0" ? digits.length : 0,
@@ -551,7 +582,7 @@ export function classifyFillValue(
     const digits = leading[1];
     return {
       kind: "textnum",
-      value: Number(digits),
+      ...wholeNumber(digits),
       prefix: "",
       suffix: leading[2],
       width: digits.length > 1 && digits[0] === "0" ? digits.length : 0,
@@ -784,28 +815,49 @@ function makeGenerator(
       };
     }
 
+    // whole numbers within a text keep all of their digits, however long
     case "textnum":
-    case "ordinal":
+    case "ordinal": {
+      const nums = infos.map((i) => {
+        const { value, digits } = i as { value: number; digits?: string };
+        return BigInt(digits ?? value);
+      });
+      if (!wantSeries()) return copy;
+      const step = k === 1 ? BigInt(dir) : nums[1] - nums[0];
+      if (
+        step === BigInt(0) ||
+        nums.some((n, i) => i > 0 && n - nums[i - 1] !== step)
+      ) {
+        return copy;
+      }
+      return (t) => {
+        const signed = nums[0] + BigInt(t) * step;
+        const n = signed < 0 ? -signed : signed;
+        const info = infos[t % k];
+        if (info.kind === "ordinal") {
+          const suffix = ordinalSuffix(Number(n % BigInt(100)));
+          return withText(
+            cells[t % k],
+            `${n}${info.upper ? suffix.toUpperCase() : suffix}`
+          );
+        }
+        const { prefix, suffix, width } = info as {
+          prefix: string;
+          suffix: string;
+          width: number;
+        };
+        const digits = String(n).padStart(width, "0");
+        return withText(cells[t % k], `${prefix}${digits}${suffix}`);
+      };
+    }
+
     case "chn": {
       const nums = infos.map((i) => (i as { value: number }).value);
       if (!wantSeries()) return copy;
       const step = k === 1 ? dir : uniformStep(nums);
       if (step == null || step === 0) return copy;
-      return (t) => {
-        const n = Math.abs(nums[0] + t * step);
-        const info = infos[t % k];
-        let text: string;
-        if (info.kind === "textnum") {
-          const digits = String(n).padStart(info.width, "0");
-          text = `${info.prefix}${digits}${info.suffix}`;
-        } else if (info.kind === "ordinal") {
-          const suffix = ordinalSuffix(n);
-          text = `${n}${info.upper ? suffix.toUpperCase() : suffix}`;
-        } else {
-          text = numberToChinese(n);
-        }
-        return withText(cells[t % k], text);
-      };
+      return (t) =>
+        withText(cells[t % k], numberToChinese(Math.abs(nums[0] + t * step)));
     }
 
     default:

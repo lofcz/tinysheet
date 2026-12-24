@@ -537,6 +537,12 @@ export function onSpillStructureChange(
   });
 }
 
+/**
+ * Cells a spill adds to a sheet at most. The grid is kept cell by cell, so a
+ * formula filling all of Excel's rows would take gigabytes.
+ */
+const MAX_GROWN_CELLS = 2_000_000;
+
 /** Insert rows / columns at the bottom / right edge of a sheet. */
 function growSheet(
   ctx: Context,
@@ -582,11 +588,18 @@ export function settleSpillGrowth(ctx: Context) {
   const requests = takeSpillGrowthRequests(ctx);
   if (!requests) return;
   withoutSpillGrowth(ctx, () => {
-    _.forEach(_.groupBy(requests, "id"), (reqs, id) => {
+    _.forEach(_.groupBy(requests, "id"), (all, id) => {
       const data = getFlowdata(ctx, id);
       if (!data) return;
       const rows = data.length;
       const cols = data[0]?.length ?? 0;
+      // one that asks for too much does not keep the others from spilling
+      const reqs = all.filter(
+        (q) =>
+          Math.max(q.rows, rows) * Math.max(q.cols, cols) - rows * cols <=
+          MAX_GROWN_CELLS
+      );
+      if (reqs.length === 0) return;
       const needRows = _.max(reqs.map((q) => q.rows)) ?? 0;
       const needCols = _.max(reqs.map((q) => q.cols)) ?? 0;
       let ok = true;

@@ -178,6 +178,7 @@ const pl = {
     "Raport w formie tabeli przestawnej nie może nakładać się na inny raport w formie tabeli przestawnej.",
   errorOverlapTable:
     "Raport w formie tabeli przestawnej nie może nakładać się na tabelę.",
+  errorName: "W tym arkuszu jest już raport w formie tabeli przestawnej o tej nazwie.",
   confirmReplace: "Zakres docelowy zawiera już dane. Czy chcesz je zastąpić?",
   drillDownNothing: "Za tą wartością nie ma żadnych wierszy.",
   refreshError: "Nie można odświeżyć tabeli przestawnej: {error}",
