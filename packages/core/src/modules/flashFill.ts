@@ -32,6 +32,7 @@ import { parseInput } from "./inputParse";
 import { jfrefreshgrid } from "./refresh";
 import { getSortRegion } from "./sort";
 import { registerShortcut } from "./extensions";
+import { mayWriteCells } from "./writeGuard";
 
 export type FlashFillSource = {
   /** The value as displayed. */
@@ -687,14 +688,21 @@ export function flashFill(ctx: Context): FlashFillResult {
   }
   if (!program) return { filled: 0, error: "noPattern" };
 
-  let filled = 0;
-  let first = -1;
-  let last = -1;
-  blankRows.forEach((r) => {
+  const fills = blankRows.flatMap((r) => {
     // like Excel, fill below the first example (rows above it are headers)
-    if (!selectedRows && r < exampleRows[0]) return;
+    if (!selectedRows && r < exampleRows[0]) return [];
     const value = runFlashFill(program!, inputsOf(r));
-    if (value == null) return;
+    return value == null ? [] : [{ r, value }];
+  });
+  if (
+    !mayWriteCells(
+      ctx,
+      fills.map(({ r }) => ({ row: [r, r], column: [target, target] }))
+    )
+  ) {
+    return { filled: 0, error: "readOnly" };
+  }
+  fills.forEach(({ r, value }) => {
     const prev = data[r][target];
     const cell: Cell = prev ? { ...prev } : {};
     delete cell.f;
@@ -702,13 +710,11 @@ export function flashFill(ctx: Context): FlashFillResult {
     cell.m = value;
     cell.ct = { fa: cell.ct?.fa === "@" ? "@" : "General", t: "s" };
     data[r][target] = cell;
-    filled += 1;
-    if (first < 0) first = r;
-    last = r;
   });
+  const filled = fills.length;
   if (filled === 0) return { filled: 0, error: "noPattern" };
   const range = {
-    row: [first, last] as [number, number],
+    row: [fills[0].r, fills[filled - 1].r] as [number, number],
     column: [target, target] as [number, number],
   };
   jfrefreshgrid(ctx, data as CellMatrix, [range]);
@@ -721,6 +727,8 @@ export function flashFill(ctx: Context): FlashFillResult {
  */
 export function runFlashFillCommand(ctx: Context): FlashFillResult {
   const res = flashFill(ctx);
+  // (refused: the user has been told why)
+  if (res.error === "readOnly") return res;
   ctx.cellToolsNotice = {
     id: (ctx.cellToolsNotice?.id ?? 0) + 1,
     kind: "flashFill",

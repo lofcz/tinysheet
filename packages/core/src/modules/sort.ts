@@ -10,6 +10,7 @@ import { peekCell } from "./dependencyGraph";
 import { jfrefreshgrid } from "./refresh";
 import { reconcileSpills } from "./spill";
 import { compareTexts } from "./textOrder";
+import { mayWriteCells } from "./writeGuard";
 
 /*
  * Sorting with Excel's semantics.
@@ -456,6 +457,10 @@ export function sortRange(ctx: Context, options: SortOptions): string | null {
     return a - b; // stable
   });
   if (order.every((l, i) => l === lines[i])) return null;
+  const moving = byColumns
+    ? { row: [r1, r2], column: [l1, l2] }
+    : { row: [l1, l2], column: [c1, c2] };
+  if (!mayWriteCells(ctx, [moving])) return null;
 
   // snapshot the moving lines, then write them to their new places
   const [k1, k2] = byColumns ? [r1, r2] : [c1, c2];

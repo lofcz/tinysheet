@@ -6,6 +6,7 @@ import { getCellValue, setCellValue } from "./cell";
 import { formatHasDate, genarate, parseInput, update } from "./format";
 import { jfrefreshgrid } from "./refresh";
 import { reconcileSpills } from "./spill";
+import { mayWriteCells } from "./writeGuard";
 
 export function getNullData(rlen: number, clen: number) {
   const arr = [];
@@ -381,7 +382,7 @@ export function applyTextToColumns(
     row: [dest.r, dest.r + Math.max(rows.length, 1) - 1],
     column: [dest.c, dest.c + Math.max(width, 1) - 1],
   };
-  if (!checkProtection(ctx, "editCells", [target])) return;
+  if (!mayWriteCells(ctx, [target])) return;
   let maxC = dest.c;
   rows.forEach((fields, i) => {
     const r = dest.r + i;
