@@ -3,7 +3,6 @@ import {
   clipboardState,
   handleCopy,
   handlePasteByClick,
-  insertRowCol,
   removeActiveImage,
   deleteSelectedCellText,
   clearGroupedSheetsContents,
@@ -58,6 +57,7 @@ import "./cellMenu.css";
 import { menuIcon } from "./icons";
 import { ContextMenuPopup, Icon, MenuItem } from "../ui";
 import { menuText } from "./text";
+import { runRowColCommand } from "../Workbook/rowColCommands";
 import PasteOptions, {
   PASTE_KEYS,
   PasteOption,
@@ -383,37 +383,36 @@ const ContextMenu: React.FC = () => {
             if (!(count >= 1)) return;
             const direction =
               dir === "top" || dir === "left" ? "lefttop" : "rightbottom";
-            const insertRowColOp: SetContextOptions["insertRowColOp"] = {
-              type,
-              index: position,
-              count,
-              direction,
-              id: context.currentSheetId,
-            };
-            setContext(
-              (draftCtx) => {
-                try {
-                  insertRowCol(draftCtx, insertRowColOp);
-                } catch (err: any) {
-                  if (err.message === "maxExceeded")
-                    showAlert(
-                      type === "row"
-                        ? rightclick.rowOverLimit
-                        : rightclick.columnOverLimit,
-                      "ok"
-                    );
-                  else if (err.message === "readOnly")
-                    showAlert(
-                      type === "row"
-                        ? rightclick.cannotInsertOnRowReadOnly
-                        : rightclick.cannotInsertOnColumnReadOnly,
-                      "ok"
-                    );
-                }
-                draftCtx.contextMenu = {};
+            runRowColCommand(
+              setContext,
+              refs.globalCache,
+              context,
+              {
+                mode: "insert",
+                type,
+                spans: [[position, position + count - 1]],
+                direction,
               },
-              { insertRowColOp }
+              (reason) => {
+                if (reason === "maxExceeded")
+                  showAlert(
+                    type === "row"
+                      ? rightclick.rowOverLimit
+                      : rightclick.columnOverLimit,
+                    "ok"
+                  );
+                else if (reason === "readOnly")
+                  showAlert(
+                    type === "row"
+                      ? rightclick.cannotInsertOnRowReadOnly
+                      : rightclick.cannotInsertOnColumnReadOnly,
+                    "ok"
+                  );
+              }
             );
+            setContext((draftCtx) => {
+              draftCtx.contextMenu = {};
+            });
             focusSheet();
           }}
         >

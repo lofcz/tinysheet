@@ -313,7 +313,9 @@ describe("grouped sheets", () => {
     expect(cell(undone, "A2", "id_3")).toBeNull();
   });
 
-  test("structural changes and sheet switches are not mirrored", () => {
+  test("the cells of a structural update are not mirrored one by one", () => {
+    // (rows and columns: runRowColCommand of the React package runs the
+    // command on every grouped sheet)
     const ctx = threeSheets();
     selectAllSheets(ctx);
     const { next } = editGrouped(ctx, (d) => {

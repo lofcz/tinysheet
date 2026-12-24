@@ -1,3 +1,4 @@
+import { noteEntries } from "./groupEntries";
 import _ from "lodash";
 import { getLL } from "../i18n/runtime";
 import { checkProtection } from "./protection";
@@ -1384,6 +1385,7 @@ export function setDropcownValue(ctx: Context, value: string, arr: any) {
     ctx.dataVerificationDropDownList = false;
   }
   setCellValue(ctx, rowIndex, colIndex, d, value);
+  noteEntries(ctx, { row: [rowIndex], column: [colIndex] });
   jfrefreshgrid(ctx, null, undefined);
 }
 

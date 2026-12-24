@@ -10,10 +10,6 @@ import {
   handleGlobalKeyDown,
   shortcutLetter,
   getRowColShortcutOp,
-  applyRowColShortcutOp,
-  canApplyRowColSteps,
-  rowColShortcutSteps,
-  withUndoGroup,
   getSheetIndex,
   handlePaste,
   isAllowEdit,
@@ -75,6 +71,7 @@ import SheetTabContextMenu from "../ContextMenu/SheetTab";
 import DataToolsLayer from "../DataVerification/DataToolsLayer";
 import { generateAPIs } from "./api";
 import { selectionInside } from "./selection";
+import { runRowColCommand } from "./rowColCommands";
 import { ModalProvider } from "../../context/modal";
 import FilterMenu from "../ContextMenu/FilterMenu";
 import FormatCells from "../FormatCells";
@@ -798,15 +795,22 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
         if (rowColOp) {
           e.preventDefault();
           e.stopPropagation();
-          const steps = rowColShortcutSteps(context, rowColOp);
-          let allowed = false;
-          withUndoGroup(globalCache.current, () =>
-            steps.forEach((step, i) =>
-              setContextWithProduce((draftCtx) => {
-                if (i === 0) allowed = canApplyRowColSteps(draftCtx, steps);
-                if (allowed) applyRowColShortcutOp(draftCtx, step);
-              }, step)
-            )
+          const { insertRowColOp: insert, deleteRowColOp: remove } = rowColOp;
+          runRowColCommand(
+            setContextWithProduce,
+            globalCache.current,
+            context,
+            insert
+              ? {
+                  mode: "insert",
+                  type: insert.type,
+                  spans: [[insert.index, insert.index + insert.count - 1]],
+                }
+              : {
+                  mode: "delete",
+                  type: remove!.type,
+                  spans: [[remove!.start, remove!.end]],
+                }
           );
           return;
         }

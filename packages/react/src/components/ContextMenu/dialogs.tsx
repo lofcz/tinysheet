@@ -1,24 +1,19 @@
 import {
   api,
-  canDeleteSpans,
-  canInsertSpans,
   deleteCells,
-  deleteRowCol,
   editGroupedSheets,
   filterOwnedRows,
   getSheetIndex,
   insertCells,
-  insertRowCol,
   locale,
-  spansToDelete,
-  withUndoGroup,
   Context,
 } from "@lofcz/tinysheet-core";
 import React, { useContext, useEffect, useRef, useState } from "react";
-import WorkbookContext, { SetContextOptions } from "../../context";
+import WorkbookContext from "../../context";
 import { ModalContext } from "../../context/modal";
 import { useAlert } from "../../hooks/useAlert";
 import Dialog from "../Dialog";
+import { runRowColCommand } from "../Workbook/rowColCommands";
 
 export type InsertDeleteChoice =
   | "shiftRight"
@@ -41,36 +36,18 @@ export function normalizeRange(range: Range): Range {
 }
 
 /**
- * Runs Insert / Delete for `range`. Entire rows / columns go through the
- * row-column ops so undo and collaboration see a structural change.
- * Returns an error key when the operation was refused.
+ * Inserts or deletes the cells of `range` (entire rows and columns:
+ * runRowColCommand). Returns an error key when it was refused.
  */
 export function runInsertDelete(
   draftCtx: Context,
   mode: "insert" | "delete",
-  choice: InsertDeleteChoice,
+  choice: Exclude<InsertDeleteChoice, "entireRow" | "entireColumn">,
   selection: Range
 ): string | null {
   const range = normalizeRange(selection);
-  const [r1, r2] = range.row;
-  const [c1, c2] = range.column;
-  const id = draftCtx.currentSheetId;
   try {
-    if (choice === "entireRow" || choice === "entireColumn") {
-      const type = choice === "entireRow" ? "row" : "column";
-      const [start, end] = type === "row" ? [r1, r2] : [c1, c2];
-      if (mode === "insert") {
-        insertRowCol(draftCtx, {
-          type,
-          index: start,
-          count: end - start + 1,
-          direction: "lefttop",
-          id,
-        });
-      } else {
-        deleteRowCol(draftCtx, { type, start, end, id });
-      }
-    } else if (mode === "insert") {
+    if (mode === "insert") {
       const shift = choice === "shiftRight" ? "right" : "down";
       if (insertCells(draftCtx, range, shift)) {
         // each grouped sheet shifts its own cells (Excel)
@@ -92,32 +69,6 @@ export function runInsertDelete(
   return null;
 }
 
-/** The SetContext options that make a row/column change undoable. */
-export function insertDeleteOptions(
-  ctx: Context,
-  mode: "insert" | "delete",
-  choice: InsertDeleteChoice,
-  selection: Range
-): SetContextOptions {
-  if (choice !== "entireRow" && choice !== "entireColumn") return {};
-  const range = normalizeRange(selection);
-  const type = choice === "entireRow" ? "row" : "column";
-  const [start, end] = type === "row" ? range.row : range.column;
-  const id = ctx.currentSheetId;
-  if (mode === "insert") {
-    return {
-      insertRowColOp: {
-        type,
-        index: start,
-        count: end - start + 1,
-        direction: "lefttop",
-        id,
-      },
-    };
-  }
-  return { deleteRowColOp: { type, start, end, id } };
-}
-
 /**
  * Inserts or deletes; entire rows or columns of several ranges are one undo
  * step, all or none. Rows a filter hides are not deleted.
@@ -133,51 +84,29 @@ export function useInsertDeleteRunner() {
   ) => {
     let error: string | null = null;
     const ranges = [selection].flat().map(normalizeRange);
-    const change = (
-      range: Range,
-      allowed: (draftCtx: Context) => boolean = () => true
-    ) =>
-      setContext(
-        (draftCtx) => {
-          if (allowed(draftCtx)) {
-            error = runInsertDelete(draftCtx, mode, choice, range) ?? error;
-          }
-          draftCtx.contextMenu = {};
-        },
-        insertDeleteOptions(context, mode, choice, range)
-      );
-    if (!choice.startsWith("entire")) {
-      ranges.forEach((range) => change(range));
-    } else {
+    if (choice === "entireRow" || choice === "entireColumn") {
       const type = choice === "entireRow" ? "row" : "column";
-      const selected = ranges.map((range) => range[type]);
-      const spans =
-        mode === "delete"
-          ? spansToDelete(context, type, selected)
-          : selected
-              .map(([start, end]): [number, number] => [start, end])
-              .sort((a, b) => b[0] - a[0]);
-      const can = mode === "delete" ? canDeleteSpans : canInsertSpans;
-      let allowed = false;
-      withUndoGroup(refs.globalCache, () =>
-        spans.forEach((span, i) =>
-          change({ ...ranges[0], [type]: span }, (draftCtx) => {
-            if (i > 0) return allowed;
-            try {
-              allowed = can(draftCtx, type, spans);
-            } catch (e: any) {
-              allowed = false;
-              error = e?.message || "error";
-            }
-            return allowed;
-          })
-        )
+      const spans = ranges.map((range) => range[type]);
+      const command = { mode, type, spans } as const;
+      runRowColCommand(
+        setContext,
+        refs.globalCache,
+        context,
+        command,
+        (reason) => {
+          error = reason;
+        }
       );
-      if (spans.length === 0) {
+      setContext((draftCtx) => {
+        draftCtx.contextMenu = {};
+      });
+    } else {
+      ranges.forEach((range) =>
         setContext((draftCtx) => {
+          error = runInsertDelete(draftCtx, mode, choice, range) ?? error;
           draftCtx.contextMenu = {};
-        });
-      }
+        })
+      );
     }
     // setContext runs the recipe synchronously in event handlers; report
     // refusals once it has

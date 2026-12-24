@@ -6,6 +6,7 @@ import {
   Context,
   deleteRowCol,
   deleteSheet,
+  editGroupedSheets,
   insertRowCol,
   Op,
   opToPatch,
@@ -100,7 +101,11 @@ export function generateAPIs(
     }
   };
   const setContext: typeof applyChange = (recipe, options) =>
-    applyChange((ctx) => attempt(() => recipe(ctx)), options);
+    applyChange((ctx) => {
+      // a call names its sheet, and another editor's group is not this one
+      editGroupedSheets(ctx);
+      attempt(() => recipe(ctx));
+    }, options);
   // Sheets not shown yet hold their cells as `celldata` until the browser is
   // idle (see the Workbook); a change needs the matrix now.
   const targetIndex = (ctx: Context, options: api.CommonOptions) =>

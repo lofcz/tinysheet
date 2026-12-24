@@ -1,3 +1,4 @@
+import { noteEntries } from "./groupEntries";
 import _ from "lodash";
 import { Context, getFlowdata } from "../context";
 import {
@@ -824,6 +825,7 @@ export function updateCell(
         !reentered && `${entered}` === getCellEditText(r, c, flowdata);
     }
     if (unchanged) {
+      if (!isRealNull(entered)) noteEntries(ctx, { row: [r], column: [c] });
       cancelNormalSelected(ctx);
       return true;
     }

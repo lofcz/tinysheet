@@ -1,3 +1,4 @@
+import { noteEntries } from "../modules/groupEntries";
 import _ from "lodash";
 import { checkProtection } from "../modules/protection";
 import { Context, getFlowdata } from "../context";
@@ -243,6 +244,7 @@ function pasteHandler(ctx: Context, parsed: ParsedClipboard) {
   file.config = cfg;
   ctx.config = cfg;
   selectPasted(ctx, selection);
+  noteEntries(ctx, target);
   jfrefreshgrid(ctx, null, [target]);
   reconcileSpills(ctx, ctx.currentSheetId, { pasted: [target] });
 }
@@ -354,6 +356,7 @@ function pasteTextHandler(ctx: Context, rows: string[][]) {
   });
 
   selectPasted(ctx, selection);
+  noteEntries(ctx, target);
   jfrefreshgrid(ctx, null, [target]);
   reconcileSpills(ctx, ctx.currentSheetId, { pasted: [target] });
 }

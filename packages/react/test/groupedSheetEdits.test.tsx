@@ -259,6 +259,152 @@ describe("grouped sheets", () => {
     expect(book.cell("s2", 0)).toMatchObject({ v: 5 });
   });
 
+  it("rows and columns are inserted and deleted on every sheet", () => {
+    const book = mount();
+    const whole = (row: number[], column: number[], type: "row" | "column") =>
+      book.run((ctx) => {
+        ctx.luckysheet_select_save = [
+          {
+            ...ctx.luckysheet_select_save![0],
+            row,
+            column,
+            row_select: type === "row",
+            column_select: type === "column",
+          },
+        ];
+      });
+    const rows = (id: string) =>
+      book
+        .data(id)
+        .flatMap((row, r) =>
+          row[0]?.v != null ? [[r, row[0].f ?? row[0].v]] : []
+        );
+    act(() => book.api().setCellValue(6, 3, "=Sheet2!A4", { id: "s1" }));
+    whole([1, 2], [0, 3], "row");
+    step(book, () => book.press("+", { ctrlKey: true, code: "NumpadAdd" }));
+    expect(book.data("s1").length).toBe(10);
+    expect(book.data("s2").length).toBe(10);
+    expect(rows("s2")).toEqual([
+      [0, 5],
+      [3, 45000],
+      [4, "keep"],
+      [5, "=A1*2"],
+    ]);
+    expect(book.cell("s1", 8, 3)?.f).toBe("=Sheet2!A6");
+    whole([0, 0], [0, 3], "row");
+    step(book, () => book.press("-", { ctrlKey: true }));
+    expect(rows("s2")).toEqual([
+      [2, 45000],
+      [3, "keep"],
+      [4, "=#REF!*2"],
+    ]);
+    whole([0, 8], [0, 0], "column");
+    step(book, () => book.press("-", { ctrlKey: true }));
+    expect(book.data("s1")[0].length).toBe(3);
+    expect(book.data("s2")[0].length).toBe(3);
+    expect(book.data("s3")[0].length).toBe(4);
+  });
+
+  it("the deleted rows' place stays selected", () => {
+    const book = mount();
+    const select = (row: number[]) =>
+      book.run((ctx) => {
+        ctx.luckysheet_select_save = [
+          {
+            ...ctx.luckysheet_select_save![0],
+            row,
+            column: [0, 3],
+            row_select: true,
+          },
+        ];
+      });
+    const selected = () => book.api().getSelection()![0].row;
+    select([1, 2]);
+    book.press("-", { ctrlKey: true });
+    expect(selected()).toEqual([1, 2]);
+    book.press("ArrowDown", { keyCode: 40 });
+    expect(selected()).toEqual([2, 2]);
+    select([5, 5]);
+    book.press("-", { ctrlKey: true });
+    expect(book.data("s1").length).toBe(5);
+    expect(selected()).toEqual([4, 4]);
+  });
+
+  it("calls of the host and changes of other editors keep to their sheet", () => {
+    const book = mount();
+    const before = JSON.stringify(book.data("s2"));
+    act(() => book.api().setCellValue(0, 0, 77, { id: "s1" }));
+    act(() => book.api().setCellFormat(1, 0, "bl", 1, { id: "s1" }));
+    act(() =>
+      book.api().applyOp([
+        {
+          op: "replace",
+          id: "s1",
+          path: ["data", 2, 0],
+          value: { v: "theirs", m: "theirs" },
+        },
+      ])
+    );
+    expect(book.cell("s1", 0)?.v).toBe(77);
+    expect(book.cell("s1", 2)?.v).toBe("theirs");
+    expect(JSON.stringify(book.data("s2"))).toBe(before);
+  });
+
+  it("rows stay on a protected sheet of the group, with its filter too", () => {
+    const book = mount({
+      authority: { sheet: 1, selectLockedCells: 1, selectunLockedCells: 1 },
+    });
+    book.run((ctx) => {
+      ctx.luckysheet_select_save = [
+        {
+          ...ctx.luckysheet_select_save![0],
+          row: [0, 0],
+          column: [0, 3],
+          row_select: true,
+        },
+      ];
+    });
+    book.press("-", { ctrlKey: true });
+    expect(book.data("s1").length).toBe(7);
+    expect(book.data("s2").length).toBe(8);
+    expect(book.cell("s2", 0)?.v).toBe(5);
+  });
+
+  it("an entry equal to the active cell is entered on the other sheets", () => {
+    const book = mount();
+    book.select([0, 0]);
+    step(book, () => book.type("1"));
+    expect(book.cell("s2", 0)).toMatchObject({ v: 1, it: 1, bg: "#ff0000" });
+    book.select([2, 2]);
+    book.type("=A1*2");
+    expect(book.cell("s2", 2)).toMatchObject({ f: "=A1*2", v: 2 });
+    book.select([1, 1]);
+    book.run((ctx) => pasteClipboardContent(ctx, "", "2\n"));
+    expect(book.cell("s2", 1)?.v).toBe(2);
+    // nothing typed into an empty cell enters nothing
+    act(() => book.api().setCellValue(6, 0, "own", { id: "s2" }));
+    book.select([6, 6]);
+    book.press("F2", { keyCode: 113 });
+    book.press("Enter", { keyCode: 13 });
+    expect(book.cell("s2", 6)?.v).toBe("own");
+  });
+
+  it("a shorter sheet grows for what is entered past its end", () => {
+    const book = mount();
+    act(() =>
+      book.api().insertRowOrColumn("row", 7, 4, "rightbottom", { id: "s1" })
+    );
+    book.select([10, 10]);
+    step(book, () => book.type("far"));
+    expect(book.cell("s2", 10)?.v).toBe("far");
+    book.select([11, 11]);
+    step(book, () =>
+      book.run((ctx) => pasteClipboardContent(ctx, "", "a\nb\nc"))
+    );
+    expect(book.cell("s1", 13)?.v).toBe("c");
+    expect(book.cell("s2", 13)?.v).toBe("c");
+  });
+
   it("cells inserted and deleted shift the cells of each sheet", () => {
     const book = mount();
     const cells = { row: [0, 0], column: [0, 0] };

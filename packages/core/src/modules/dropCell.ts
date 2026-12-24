@@ -23,6 +23,7 @@ import { jfrefreshgrid } from "./refresh";
 import { reconcileSpills } from "./spill";
 import { classifyFillValue, FillSource, generateFillSeries } from "./autofill";
 import { cellHasValue } from "./navigation";
+import { noteEntries } from "./groupEntries";
 
 export {
   generateFillSeries,
@@ -546,6 +547,8 @@ export function updateDropCell(ctx: Context): boolean {
 
   jfrefreshgrid(ctx, d, [applyRange]);
   reconcileSpills(ctx, ctx.currentSheetId, { pasted: [applyRange] });
+  if (dropCellCache.applyType !== "2")
+    noteEntries(ctx, applyRange, filterHidden);
   return true;
 }
 

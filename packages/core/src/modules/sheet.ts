@@ -42,6 +42,7 @@ import {
 import { delFunctionGroup } from "./formula";
 import { tokenizeFormula } from "./formulaFunctions";
 import { keptCells } from "./writeGuard";
+import { takeEntries } from "./groupEntries";
 
 function storeSheetParam(ctx: Context) {
   const index = getSheetIndex(ctx, ctx.currentSheetId);
@@ -992,9 +993,10 @@ function repeatEdit(
   target: CellLike,
   before: CellLike,
   after: CellLike,
-  mayFormat: (key: string) => boolean
+  mayFormat: (key: string) => boolean,
+  entered: boolean
 ): { cell: Cell | null; edited: boolean } {
-  const edited = contentEdited(before, after);
+  const edited = contentEdited(before, after) || (entered && !after?.spillFrom);
   if (after == null && mayFormat("ct")) {
     // cleared altogether, but not out of a merge of this sheet
     return {
@@ -1092,6 +1094,7 @@ const CONFIG_ACTIONS: Partial<
  */
 export function mirrorGroupedSheetEdits(base: Context, draft: Context) {
   // the update already handled every grouped sheet itself
+  const entries = takeEntries(draft);
   if (GROUP_EDIT_HANDLED.delete(draft)) return;
   const ids = getGroupedSheetIds(draft);
   if (ids.length < 2) return;
@@ -1109,21 +1112,30 @@ export function mirrorGroupedSheetEdits(base: Context, draft: Context) {
   if (isChunkedMatrix(draftSheet.data)) after = peek(draftSheet.data);
   else if (draftSheet.data) after = plainValue(draftSheet.data);
   if (!before || !after) return;
+  const columnsOf = (matrix: CellMatrix) => matrix[0]?.length ?? 0;
   if (
     before.length !== after.length ||
-    (before[0]?.length ?? 0) !== (after[0]?.length ?? 0)
+    columnsOf(before) !== columnsOf(after)
   ) {
-    return;
+    // a sheet only grows at its end for cells entered there
+    const grown =
+      entries.size > 0 &&
+      before.length <= after.length &&
+      columnsOf(before) <= columnsOf(after);
+    if (!grown) return;
   }
 
   const changed: [number, number, CellLike, CellLike][] = [];
-  if (after !== before) {
+  if (after !== before || entries.size > 0) {
     for (let r = 0; r < after.length; r += 1) {
       const nr = after[r];
       const br = before[r];
-      if (nr !== br) {
+      if (nr !== br || entries.size > 0) {
         for (let c = 0; c < nr.length; c += 1) {
-          if (nr[c] !== br?.[c] && !_.isEqual(nr[c], br?.[c])) {
+          if (
+            (nr[c] !== br?.[c] && !_.isEqual(nr[c], br?.[c])) ||
+            entries.has(`${r}_${c}`)
+          ) {
             changed.push([r, c, br?.[c], nr[c]]);
           }
         }
@@ -1137,6 +1149,13 @@ export function mirrorGroupedSheetEdits(base: Context, draft: Context) {
   const configChanged =
     baseConfig !== nextConfig && !_.isEqual(baseConfig, nextConfig);
   if (changed.length === 0 && !configChanged) return;
+  let lastRow = -1;
+  let lastColumn = -1;
+  changed.forEach(([r, c, , is]) => {
+    if (is?.f == null && isRealNull(is?.v) && !richTextRuns(is)) return;
+    lastRow = Math.max(lastRow, r);
+    lastColumn = Math.max(lastColumn, c);
+  });
 
   ids.forEach((id) => {
     if (id === draft.currentSheetId) return;
@@ -1148,8 +1167,14 @@ export function mirrorGroupedSheetEdits(base: Context, draft: Context) {
     if (_.isEmpty(target.data)) initSheetData(draft, j, target);
     const { data } = target;
     if (!data) return;
+    // a shorter sheet grows for what is entered past its end
+    expandRowsAndColumns(
+      data,
+      lastRow + 1 - data.length,
+      lastColumn + 1 - columnsOf(data)
+    );
     const rows = data.length;
-    const cols = data[0]?.length ?? 0;
+    const cols = columnsOf(data);
     const formulas: [number, number, string][] = [];
     const values: { r: number; c: number; id: string }[] = [];
     const isKept = keptCells(draft, id);
@@ -1161,7 +1186,13 @@ export function mirrorGroupedSheetEdits(base: Context, draft: Context) {
     changed.forEach(([r, c, was, is]) => {
       if (r >= rows || c >= cols || isKept(r, c)) return;
       const target = plainValue(data[r][c]);
-      const { cell, edited } = repeatEdit(target, was, is, mayFormat);
+      const { cell, edited } = repeatEdit(
+        target,
+        was,
+        is,
+        mayFormat,
+        entries.has(`${r}_${c}`)
+      );
       const { mc } = cell ?? {};
       const covered = !!mc && (mc.r !== r || mc.c !== c);
       if (covered) {

@@ -43,6 +43,7 @@ import {
 } from "./refAdjust";
 import { isSheetProtected } from "./protection";
 import { pasteThreadedComments } from "./threadedComments";
+import { noteEntries } from "./groupEntries";
 
 export type PasteSpecialMode =
   | "all"
@@ -791,6 +792,8 @@ export function pasteSpecial(
 
   last.row = [minh, maxh];
   last.column = [minc, maxc];
+  if ((parts.content || options.pasteLink) && !options.skipBlanks)
+    noteEntries(ctx, target);
   if (parts.content || options.pasteLink || operation !== "none") {
     jfrefreshgrid(ctx, d as CellMatrix, [
       { row: [minh, maxh], column: [minc, maxc] },
