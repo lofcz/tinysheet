@@ -53,13 +53,15 @@ export const SheetSpan = createToken({
 
 export const ColumnRange = createToken({
   name: "ColumnRange",
-  pattern: new RegExp(`${SHEET_PREFIX}\\$?${COL}:\\$?${COL}${END_OF_REF}`),
+  pattern: new RegExp(
+    `${SHEET_PREFIX}\\$?${COL}:${SHEET_PREFIX}\\$?${COL}${END_OF_REF}`
+  ),
 });
 
 export const RowRange = createToken({
   name: "RowRange",
   pattern: new RegExp(
-    `${SHEET_PREFIX}\\$?${ROW}:\\$?${ROW}(?![${NAME_CHAR}(!:])`
+    `${SHEET_PREFIX}\\$?${ROW}:${SHEET_PREFIX}\\$?${ROW}(?![${NAME_CHAR}(!:])`
   ),
 });
 

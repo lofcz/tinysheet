@@ -221,12 +221,28 @@ export function cell(image) {
   };
 }
 
+/**
+ * Whether the end of a range lies on the sheet of its start for certain. A
+ * sheet written at the end only, or another one, is for the evaluator, which
+ * knows the sheet of the formula.
+ */
+function sharesSheet(sheetName, endSheetName) {
+  return (
+    endSheetName == null ||
+    (sheetName != null &&
+      sheetName.toUpperCase() === endSheetName.toUpperCase())
+  );
+}
+
 export function range(start, end) {
   const a = cellCoordinates(start);
   const b = cellCoordinates(end);
 
   if (!isValidCoordinate(a) || !isValidCoordinate(b)) {
     return REF_ERROR;
+  }
+  if (!sharesSheet(a.sheetName, b.sheetName)) {
+    return rangeRef(cell(start), cell(end));
   }
 
   return {
@@ -244,11 +260,13 @@ export function range(start, end) {
 }
 
 /**
- * Whole columns (`A:C`, `$A:$A`, `Sheet2!B:D`) or rows (`1:3`, `'My Sheet'!2:2`).
+ * Whole columns (`A:C`, `$A:$A`, `Sheet2!B:D`) or rows (`1:3`,
+ * `'My Sheet'!2:'My Sheet'!3`).
  */
 export function wholeRange(kind, image) {
-  const [sheetName, body] = splitSheet(image);
-  const [first, second] = body.split(":");
+  const colon = image.lastIndexOf(":");
+  const [sheetName, first] = splitSheet(image.slice(0, colon));
+  const [endSheetName, second] = splitSheet(image.slice(colon + 1));
   const startAbsolute = first[0] === "$";
   const endAbsolute = second[0] === "$";
   const toIndex =
@@ -261,6 +279,12 @@ export function wholeRange(kind, image) {
 
   if (start < 0 || end < 0 || start > max || end > max) {
     return REF_ERROR;
+  }
+  if (!sharesSheet(sheetName, endSheetName)) {
+    return rangeRef(
+      wholeRange(kind, `${image.slice(0, colon)}:${first}`),
+      wholeRange(kind, `${image.slice(colon + 1)}:${second}`)
+    );
   }
   let absStart = startAbsolute;
   let absEnd = endAbsolute;

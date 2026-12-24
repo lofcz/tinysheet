@@ -87,6 +87,38 @@ describe(".parse() references to other sheets", () => {
     expect(value("SUM('My Sheet'!A1:Sheet1!B2)")).toBe("#VALUE!");
   });
 
+  // [MS-XLSX] 2.2.2: both cells of a range may carry the sheet; Excel reads
+  // whole columns and rows written that way too.
+  it.each([
+    ["SUM('My Sheet'!A:'My Sheet'!B)", 100],
+    ["SUM('My Sheet'!$B:'my sheet'!$A)", 100],
+    ["SUM('It''s'!A:'It''s'!B)", 7],
+    ["SUM('My Sheet'!2:'My Sheet'!2)", 60],
+    ["SUM('My Sheet'!$1:'My Sheet'!$2)", 100],
+    ["ROWS('My Sheet'!A:'My Sheet'!B)", 1048576],
+    ["SUM(A:Sheet1!B)", 10],
+    ["SUM(1:Sheet1!2)", 10],
+    ["SUM('My Sheet'!A:Sheet1!B)", "#VALUE!"],
+    ["SUM(A:'My Sheet'!B)", "#VALUE!"],
+    ["SUM('My Sheet'!1:Sheet1!2)", "#VALUE!"],
+    ["ROWS('My Sheet'!A1:Sheet1!B2)", "#VALUE!"],
+    ["SUM('My Sheet'!A:'My Sheet'!A1)", "#NAME?"],
+  ])("%s", (formula, expected) => {
+    expect(value(formula)).toBe(expected);
+  });
+
+  it("lists a range with the sheet on both ends once", () => {
+    expect(parser.getReferences("'My Sheet'!A:'My Sheet'!B")).toEqual([
+      {
+        sheetName: "My Sheet",
+        startRow: -1,
+        startColumn: 0,
+        endRow: -1,
+        endColumn: 1,
+      },
+    ]);
+  });
+
   it("knows the sheet of the formula in reference operators", () => {
     expect(value("SUM((Sheet1!A1,A2))")).toBe(3);
     expect(value("SUM((A1,sheet1!A2))")).toBe(3);
