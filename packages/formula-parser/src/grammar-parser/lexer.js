@@ -6,7 +6,7 @@
  * strings (`'My Sheet'!A1` vs `'text'`) and numbers (`1:3`).
  */
 import { createToken, createTokenInstance, Lexer } from "chevrotain";
-import { NAME, NAME_CHAR, SHEET_NAME } from "../helper/cell";
+import { NAME, NAME_CHAR, SHEET_NAME, SIMPLE_SHEET_NAME } from "../helper/cell";
 
 export const SHEET_PREFIX = `(?:${SHEET_NAME}!)?`;
 
@@ -34,6 +34,20 @@ export const DeletedReference = createToken({
   name: "DeletedReference",
   pattern: new RegExp(
     `${SHEET_NAME}!#REF!|#REF!(?:${CELL}(?::${CELL})?|\\$?${COL}:\\$?${COL}|\\$?${ROW}:\\$?${ROW})${END_OF_REF}`
+  ),
+});
+
+// `Jan:Mar!A1`, `'Jan 2026:Dec 2026'!B2:B5`: the same cells of every sheet
+// from the first to the second (3-D reference, sheet-range in [MS-XLSX]
+// 2.2.2). Excel quotes a pair whose first name looks like a cell, so
+// `Q1:Q4!A1` starts with the cell Q1.
+const SIMPLE_SPAN = `(?!${COL}${ROW}:)${SIMPLE_SHEET_NAME}:${SIMPLE_SHEET_NAME}`;
+const QUOTED_SPAN = "'(?:[^':]|'')+:(?:[^':]|'')+'";
+
+export const SheetSpan = createToken({
+  name: "SheetSpan",
+  pattern: new RegExp(
+    `(?:${SIMPLE_SPAN}|${QUOTED_SPAN})!(?:#REF!|(?:${CELL}(?::${CELL})?|\\$?${COL}:\\$?${COL}|\\$?${ROW}:\\$?${ROW})${END_OF_REF})`
   ),
 });
 
@@ -197,6 +211,7 @@ export const Intersect = createToken({
 export const allTokens = [
   WhiteSpace,
   FunctionName,
+  SheetSpan,
   DeletedReference,
   ColumnRange,
   RowRange,
@@ -249,6 +264,7 @@ const REFERENCE_END = new Set([
   RelativeCell,
   ColumnRange,
   RowRange,
+  SheetSpan,
   DeletedReference,
   Variable,
   SheetName,
@@ -260,6 +276,7 @@ const REFERENCE_START = new Set([
   RelativeCell,
   ColumnRange,
   RowRange,
+  SheetSpan,
   DeletedReference,
   Variable,
   SheetName,

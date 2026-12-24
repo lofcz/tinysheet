@@ -56,6 +56,12 @@ export type ParseOptions = {
  */
 export type ReferenceInfo = {
   sheetName: string | null;
+  /**
+   * Last sheet of a 3-D reference (`Jan:Mar!A1`), `sheetName` being the first,
+   * both as written; absent on every other reference. The sheets between them
+   * follow from the tab order of the host.
+   */
+  endSheetName?: string;
   startRow: number;
   startColumn: number;
   endRow: number;
@@ -84,6 +90,7 @@ export type ReferenceValue = Readonly<ReferenceInfo>;
  */
 export function createReference(info: {
   sheetName?: string | null;
+  endSheetName?: string;
   startRow: number;
   startColumn: number;
   endRow?: number;
@@ -146,8 +153,22 @@ export type CustomFunction = ((
    * reference-capable (range operands, `ROWS(...)`, `INDEX(...)`, ...).
    */
   returnsReference?: boolean;
+  /**
+   * A 3-D reference (`Jan:Mar!A1`) in one of `referenceParams` is passed as
+   * a descriptor with `endSheetName`. Without it the call is #VALUE!.
+   */
+  takesSheetSpan?: boolean;
 };
 
+/**
+ * Parser events: `callCellValue`, `callRangeValue`, `callVariable`,
+ * `callFunction`, `resolveReference` and `resolveSheetSpan`, called as
+ * `(firstSheetName, lastSheetName, options, done)` for a 3-D reference:
+ * answer `done(names)` with every sheet from one to the other in tab order,
+ * hidden ones included, whichever is written first, or `done(null)` when one
+ * does not exist (#REF!). Each sheet is then read through `callCellValue` or
+ * `callRangeValue`.
+ */
 export declare class Parser {
   constructor();
   parse(expression: string, options?: ParseOptions): ParseResult;

@@ -20,7 +20,11 @@ function boundingInfo(infos) {
   for (let i = 1; i < infos.length; i++) {
     const info = infos[i];
 
-    if (!sameSheet(first.sheetName, info.sheetName)) {
+    if (
+      first.endSheetName ||
+      info.endSheetName ||
+      !sameSheet(first.sheetName, info.sheetName)
+    ) {
       return null;
     }
     if (box.startRow === -1 || info.startRow === -1) {
@@ -88,6 +92,13 @@ function walk(node, bound, out) {
     case "range":
     case "wholeRange":
       out.push(referenceInfo(node.rect));
+      break;
+    case "sheetSpan":
+      out.push({
+        ...referenceInfo(node.target.rect),
+        sheetName: node.sheetName,
+        endSheetName: node.endSheetName,
+      });
       break;
     case "binary":
     case "intersect":

@@ -41,6 +41,7 @@ import {
   RowRange,
   Semicolon,
   SheetName,
+  SheetSpan,
   StringLiteral,
   Variable,
 } from "./lexer";
@@ -295,6 +296,13 @@ class FormulaParser extends EmbeddedActionsParser {
             $.CONSUME(DeletedReference);
 
             return $.ACTION(() => ast.REF_ERROR);
+          },
+        },
+        {
+          ALT: () => {
+            const tok = $.CONSUME(SheetSpan);
+
+            return $.ACTION(() => ast.sheetSpan(tok.image));
           },
         },
       ])

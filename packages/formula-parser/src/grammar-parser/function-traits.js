@@ -227,6 +227,59 @@ export function unionPolicy(key) {
   return null;
 }
 
+// Functions that take 3-D references, and how: the lists of Microsoft's
+// "Create a reference to the same cell range on multiple worksheets" and
+// "Overview of formulas in Excel", [MS-OI29500] 18.17.2.3 (d), and for the
+// order statistics and text functions the behaviour of Excel.
+const SPAN_SPREAD = new Set(
+  names(
+    `SUM AVERAGE AVERAGEA COUNT COUNTA MAX MAXA MIN MINA PRODUCT STDEV STDEV.S
+     STDEV.P STDEVA STDEVP STDEVPA VAR VAR.S VAR.P VARA VARP VARPA AND OR
+     AVEDEV DEVSQ GEOMEAN HARMEAN KURT MEDIAN SKEW SUMSQ CONCAT VSTACK HSTACK`
+  )
+);
+// Functions with other parameters: the first (or only) one that takes a span.
+const SPAN_SPREAD_FROM = { NPV: 1, TEXTJOIN: 2 };
+const SPAN_FLATTEN = {
+  LARGE: 0,
+  SMALL: 0,
+  PERCENTILE: 0,
+  "PERCENTILE.INC": 0,
+  "PERCENTILE.EXC": 0,
+  QUARTILE: 0,
+  "QUARTILE.INC": 0,
+  "QUARTILE.EXC": 0,
+  TRIMMEAN: 0,
+  ZTEST: 0,
+  "Z.TEST": 0,
+  RANK: 1,
+  "RANK.EQ": 1,
+  "RANK.AVG": 1,
+};
+const SPAN_STACK = { TOCOL: 0, TOROW: 0 };
+
+/**
+ * How a 3-D reference (`Jan:Mar!A1:B2`) reaches a parameter: "spread" as one
+ * argument per sheet, "flatten" as a single row of all values, "stack" as one
+ * array with the sheets below each other; null when the function takes none.
+ *
+ * @param {String} key Upper-case function name.
+ * @param {Number} index
+ * @returns {"spread"|"flatten"|"stack"|null}
+ */
+export function spanPolicy(key, index) {
+  const name = canonical(key);
+
+  if (SPAN_SPREAD.has(name) || index >= SPAN_SPREAD_FROM[name]) {
+    return "spread";
+  }
+  if (SPAN_FLATTEN[name] === index) {
+    return "flatten";
+  }
+
+  return SPAN_STACK[name] === index ? "stack" : null;
+}
+
 const WRAP_ALL = new Set(
   names(
     `SUM AVERAGE AVERAGEA COUNT MAX MAXA MIN MINA PRODUCT SUMSQ MEDIAN MODE

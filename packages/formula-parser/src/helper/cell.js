@@ -85,9 +85,9 @@ export const NON_ASCII_NAME_CHAR =
 const nameStart = `A-Za-z_\\\\${NON_ASCII_NAME_CHAR}`;
 export const NAME_CHAR = `${nameStart}0-9.?`;
 export const NAME = `[${nameStart}][${NAME_CHAR}]*`;
-const simpleSheetName = `(?:\\[[^\\[\\]]*\\])?[A-Za-z0-9_${NON_ASCII_NAME_CHAR}]+`;
+export const SIMPLE_SHEET_NAME = `(?:\\[[^\\[\\]]*\\])?[A-Za-z0-9_${NON_ASCII_NAME_CHAR}]+`;
 const quotedSheetName = "'(?:[^']|'')*'";
-export const SHEET_NAME = `(?:${simpleSheetName}|${quotedSheetName})`;
+export const SHEET_NAME = `(?:${SIMPLE_SHEET_NAME}|${quotedSheetName})`;
 const LABEL_EXTRACT_REGEXP = new RegExp(
   `^(?:(${SHEET_NAME})!)?([$])?([A-Za-z]*)([$])?([0-9]*)$`
 );

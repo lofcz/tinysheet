@@ -79,6 +79,7 @@ import {
   builtinArrayParams,
   missingArgument,
   normalizeArrayParams,
+  spanPolicy,
   unionPolicy,
   wrapsReference,
 } from "./function-traits";
@@ -139,14 +140,20 @@ const REFERENCE_CALLS = new Set([
  * A reference value: one or more areas ({sheetName, r1, c1, r2, c2}).
  * `node` is the literal reference node it came from, read through the
  * original labels so hosts see `$` markers and sheet names as written.
+ *
+ * `span` marks a 3-D reference: {sheetName, endSheetName, rect}, without
+ * areas until `pushSpan` asks the host for the sheets. Only the functions of
+ * `spanPolicy` take one: any other function or reference operator is #VALUE!
+ * and using it as a value (`Jan:Mar!A1*2`) #REF!, as in Excel.
  */
 class Reference {
-  constructor(areas, node = null) {
+  constructor(areas, node = null, span = null) {
     if (areas.length > MAX_AREAS) {
       fail("NUM");
     }
     this.areas = areas;
     this.node = node;
+    this.span = span;
     this.hasValue = false;
     this.value = void 0;
   }
@@ -242,6 +249,10 @@ export function referenceInfo(rect) {
     endRow: wholeColumns ? -1 : rect.r2,
     endColumn: wholeRows ? -1 : rect.c2,
   };
+}
+
+function spanInfo({ sheetName, endSheetName, rect }) {
+  return { ...referenceInfo(rect), sheetName, endSheetName };
 }
 
 function isTolerant(key) {
@@ -430,6 +441,7 @@ export default class Evaluator {
       case "intersect":
       case "union":
       case "rangeRef":
+      case "sheetSpan":
         return this.deref(this.evaluateAny(node, scope, false));
       case "negate":
         return negate(this.evaluate(node.value, scope));
@@ -497,6 +509,15 @@ export default class Evaluator {
       case "range":
       case "wholeRange":
         return new Reference([node.rect], node);
+      case "sheetSpan": {
+        const { sheetName, endSheetName, target } = node;
+
+        return new Reference([], null, {
+          sheetName,
+          endSheetName,
+          rect: target.rect,
+        });
+      }
       case "intersect":
       case "union":
       case "rangeRef":
@@ -589,15 +610,13 @@ export default class Evaluator {
       default: {
         const value = this.evaluateAny(node, scope, true);
 
-        if (value instanceof Reference) {
-          return value;
-        }
         if (value instanceof Error) {
           throw value;
         }
-        const hosted = this.hostReference(value, true);
+        const ref =
+          value instanceof Reference ? value : this.hostReference(value, true);
 
-        return hosted || fail("VALUE");
+        return ref && !ref.span ? ref : fail("VALUE");
       }
     }
   }
@@ -629,15 +648,19 @@ export default class Evaluator {
     }
     const whole = (index, max) => (index < 0 ? max : index);
 
-    return new Reference([
-      {
-        sheetName: info.sheetName == null ? null : info.sheetName,
-        r1: info.startRow < 0 ? 0 : info.startRow,
-        c1: info.startColumn < 0 ? 0 : info.startColumn,
-        r2: whole(info.endRow, MAX_ROW_INDEX),
-        c2: whole(info.endColumn, MAX_COLUMN_INDEX),
-      },
-    ]);
+    const sheetName = info.sheetName == null ? null : info.sheetName;
+    const { endSheetName } = info;
+    const rect = {
+      sheetName,
+      r1: info.startRow < 0 ? 0 : info.startRow,
+      c1: info.startColumn < 0 ? 0 : info.startColumn,
+      r2: whole(info.endRow, MAX_ROW_INDEX),
+      c2: whole(info.endColumn, MAX_COLUMN_INDEX),
+    };
+
+    return endSheetName == null
+      ? new Reference([rect])
+      : new Reference([], null, { sheetName, endSheetName, rect });
   }
 
   /**
@@ -660,6 +683,7 @@ export default class Evaluator {
       case "intersect":
       case "union":
       case "rangeRef":
+      case "sheetSpan":
       case "invoke":
         return true;
       case "implicit":
@@ -699,6 +723,9 @@ export default class Evaluator {
     }
     if (value.hasValue) {
       return value.value;
+    }
+    if (value.span) {
+      fail("REF");
     }
     if (value.areas.length !== 1) {
       fail("VALUE");
@@ -910,7 +937,11 @@ export default class Evaluator {
         refs.push(null);
       } else if (value instanceof Reference) {
         hasRefs = true;
-        this.pushReference(params, refs, value, key, tolerant, byReference);
+        if (value.span) {
+          this.pushSpan(node, params, refs, value.span, tolerant, byReference);
+        } else {
+          this.pushReference(params, refs, value, key, tolerant, byReference);
+        }
       } else {
         if (!tolerant && value instanceof Error) {
           throw value;
@@ -1013,6 +1044,71 @@ export default class Evaluator {
     }
     params.push(blankAsNull(value));
     refs.push(referenceInfo(areas[0]));
+  }
+
+  /**
+   * Append a 3-D reference: per sheet, as one array or, to a host function
+   * that declares `takesSheetSpan`, unread as a descriptor.
+   */
+  pushSpan(node, params, refs, span, tolerant, byReference) {
+    const index = params.length;
+    const custom = this.customFunction(node.name);
+
+    if (custom && custom.takesSheetSpan && byReference && byReference(index)) {
+      const info = spanInfo(span);
+
+      params.push(createReference(info));
+      refs.push(info);
+
+      return;
+    }
+    const policy = spanPolicy(node.key, index);
+
+    try {
+      if (!policy) {
+        fail("VALUE");
+      }
+      const areas = this.spanAreas(span);
+      const values = areas.map((area) => {
+        const value = this.readRect(area);
+
+        // The cells of a sheet, not a typed argument: SUM skips text there.
+        return Array.isArray(value) ? value : [[value]];
+      });
+
+      if (policy === "spread") {
+        values.forEach((value, i) => {
+          params.push(value);
+          refs.push(referenceInfo(areas[i]));
+        });
+
+        return;
+      }
+      const rows = values.flatMap(to2D);
+
+      params.push(policy === "stack" ? padRows(rows) : [rows.flat()]);
+      refs.push(null);
+    } catch (ex) {
+      if (!tolerant) {
+        throw ex;
+      }
+      params.push(toErrorValue(ex));
+      refs.push(null);
+    }
+  }
+
+  // One area per sheet, in the order of the tabs.
+  spanAreas({ sheetName, endSheetName, rect }) {
+    const sheets = this.yy.sheetSpan(sheetName, endSheetName);
+
+    if (!sheets || sheets.length === 0) {
+      fail("REF");
+    }
+    if (sheets.length > MAX_AREAS) {
+      fail("NUM");
+    }
+
+    return sheets.map((name) => ({ ...rect, sheetName: name }));
   }
 
   finishCall(node, params, refs) {
@@ -1237,7 +1333,7 @@ export default class Evaluator {
     if (!(ref instanceof Reference)) {
       return firstElement(ref);
     }
-    if (ref.areas.length !== 1) {
+    if (ref.span || ref.areas.length !== 1) {
       return fail("VALUE");
     }
     const rect = ref.areas[0];
@@ -1308,7 +1404,21 @@ function boundingRect(areas) {
   return rect;
 }
 
+function padRows(rows) {
+  const width = columnCount(rows);
+
+  return rows.map((row) =>
+    row.length < width
+      ? row.concat(new Array(width - row.length).fill(null))
+      : row
+  );
+}
+
 function singleArea(ref) {
+  if (ref.span) {
+    fail("VALUE");
+  }
+
   return ref.areas.length === 1 ? ref.areas[0] : fail("REF");
 }
 
@@ -1711,7 +1821,7 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
       preset.set(k, value);
       numbers.push(value);
     }
-    if (first === OMITTED) {
+    if (first === OMITTED || first?.span) {
       fail("VALUE");
     }
     if (!(first instanceof Reference) || numbers.some(Array.isArray)) {
@@ -1850,6 +1960,7 @@ const SPECIAL_FORMS = Object.assign(Object.create(null), {
 
     if (
       !(ref instanceof Reference) ||
+      ref.span ||
       ref.areas.length !== 1 ||
       CELL_INFO.indexOf(kind) === -1
     ) {

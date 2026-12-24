@@ -242,6 +242,22 @@ parser.parse("COUNT(A1:E2)"); // returns `10`
 parser.parse('COUNTIF(A1:E2, ">5")'); // returns `5`
 ```
 
+### 'resolveSheetSpan' (firstSheetName, lastSheetName, options, done)
+
+Fired for a 3-D reference (`Jan:Mar!A1`, `'Jan 2026:Dec 2026'!B2:B5`). Answer with the names of every sheet from one to the other in tab order, hidden ones included, whichever is written first, or with `null` when one of them does not exist (`#REF!`). Each sheet is then read through `callCellValue` or `callRangeValue`.
+
+```js
+parser.on("resolveSheetSpan", function (first, last, options, done) {
+  var tabs = ["Jan", "Feb", "Mar"];
+  var from = Math.min(tabs.indexOf(first), tabs.indexOf(last));
+  var to = Math.max(tabs.indexOf(first), tabs.indexOf(last));
+
+  done(from < 0 ? null : tabs.slice(from, to + 1));
+});
+
+parser.parse("SUM(Jan:Mar!A1)"); // the sum of A1 on Jan, Feb and Mar
+```
+
 ### Want to help?
 
 Please see [CONTRIBUTING.md](CONTRIBUTING.md).

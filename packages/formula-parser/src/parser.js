@@ -53,6 +53,7 @@ class Parser extends Emitter {
       hasFunction: (name) => this.getFunction(name) !== void 0,
       getFunction: (name) => this.getFunction(name),
       resolveReference: (value) => this._resolveReference(value),
+      sheetSpan: (first, last) => this._resolveSheetSpan(first, last),
       getLambdaVariable: (name) => this._getLambdaVariable(name),
       getOptions: () => this.options,
     };
@@ -283,6 +284,30 @@ class Parser extends Emitter {
     );
 
     return value === void 0 ? evaluateByOperator(name, params) : value;
+  }
+
+  /**
+   * The sheets of a 3-D reference (`Jan:Mar!A1`), through the
+   * `resolveSheetSpan` event: `(firstName, lastName, options, done(names))`.
+   * The host answers with the names of every sheet from one to the other in
+   * tab order, hidden ones included, whichever is written first; with null,
+   * or not at all, when one of them does not exist (#REF!).
+   *
+   * @param {String} first Sheet name as written, without quotes.
+   * @param {String} last
+   * @returns {String[]|null}
+   * @private
+   */
+  _resolveSheetSpan(first, last) {
+    let sheets = null;
+
+    this.emit("resolveSheetSpan", first, last, this.options, (names) => {
+      if (Array.isArray(names)) {
+        sheets = names;
+      }
+    });
+
+    return sheets;
   }
 
   /**

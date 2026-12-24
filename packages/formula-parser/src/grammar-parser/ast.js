@@ -12,6 +12,7 @@
  *   call {name, key, args}    invoke {callee, args}
  *   intersect {left, right}   implicit {value}
  *   union {items}             rangeRef {left, right}
+ *   sheetSpan {sheetName, endSheetName, target}
  *
  * `key` is the upper-case name used for LET/LAMBDA scope lookups. A plain
  * relative cell token (`x1`) also carries a key, so a LET/LAMBDA name that
@@ -283,6 +284,43 @@ export function wholeRange(kind, image) {
     endAbsolute: absEnd,
     rect,
   };
+}
+
+/**
+ * 3-D reference (`Jan:Mar!A1`, `'Jan 2026:Dec 2026'!B2:B5`): `target` on
+ * every sheet from `sheetName` to `endSheetName`, as written. A span from a
+ * sheet to itself is an ordinary reference.
+ */
+export function sheetSpan(image) {
+  if (image.endsWith("!#REF!")) {
+    return REF_ERROR;
+  }
+  const bang = image.lastIndexOf("!");
+  const sheets = image.slice(0, bang);
+  const body = image.slice(bang + 1);
+  const [sheetName, endSheetName] = unquoteSheetName(sheets).split(":");
+  const single = sheetName.toUpperCase() === endSheetName.toUpperCase();
+  const prefix = single ? `'${sheetName.replace(/'/g, "''")}'!` : "";
+  const target = areaNode(prefix, body);
+
+  if (single || !isReferenceNode(target)) {
+    return single ? target : REF_ERROR;
+  }
+
+  return { type: "sheetSpan", sheetName, endSheetName, target };
+}
+
+function areaNode(prefix, body) {
+  const [start, end] = body.split(":");
+
+  if (/^\$?\d/.test(body)) {
+    return wholeRange("rows", prefix + body);
+  }
+  if (!/\d/.test(body)) {
+    return wholeRange("columns", prefix + body);
+  }
+
+  return end ? range(prefix + start, end) : cell(prefix + start);
 }
 
 // Array constant elements are plain values.
