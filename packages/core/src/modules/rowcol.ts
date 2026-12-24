@@ -21,6 +21,7 @@ import { onSpillStructureChange, spillAnchorsOf } from "./spill";
 import "./modelSync";
 import { rowsHiddenByFilter, skippedRanges } from "./filteredRows";
 import { formatsOf } from "./merge";
+import { inheritedSize, insertionInherits } from "./sheetGeometry";
 // eslint-disable-next-line import/no-cycle
 import { borderTypesOfPart, syncLiveFilter } from "./moveCells";
 import { filterOwnedRows } from "./tables";
@@ -229,8 +230,9 @@ export function insertRowCol(
   // the first new row or column; it and the others take the formats of the
   // one before them (Excel), unless they only extend the sheet
   const first = direction === "lefttop" ? index : index + 1;
-  const inherits =
-    first > 0 && first < (type === "row" ? d.length : (d[0]?.length ?? 0));
+  const insertion = { sheetId: id, axis: type, index: first };
+  const inherits = insertionInherits(ctx, insertion);
+  const newSize = inheritedSize(ctx, insertion);
   const newBorders = inherits
     ? inheritedBorders(cfg.borderInfo, type, first, count)
     : [];
@@ -934,6 +936,24 @@ export function insertRowCol(
     }
   }
 
+  if (newSize != null) {
+    const lines = _.range(first, first + count);
+    const [sizes, custom] =
+      type === "row"
+        ? (["rowlen", "customHeight"] as const)
+        : (["columnlen", "customWidth"] as const);
+    const byHand = cfg[custom]?.[first - 1];
+    cfg[sizes] = {
+      ...cfg[sizes],
+      ..._.fromPairs(lines.map((i) => [i, newSize])),
+    };
+    if (byHand) {
+      cfg[custom] = {
+        ...cfg[custom],
+        ..._.fromPairs(lines.map((i) => [i, byHand])),
+      };
+    }
+  }
   if (newBorders.length > 0) {
     cfg.borderInfo = [...(cfg.borderInfo ?? []), ...newBorders];
   }
@@ -1038,6 +1058,63 @@ export function insertRowCol(
   // }
 }
 
+/** Whether rows or columns are read-only or hold read-only cells. */
+function holdsReadOnly(
+  cfg: SheetConfig,
+  axis: Axis,
+  start: number,
+  end: number
+) {
+  const inside = (value: unknown, i: number) =>
+    !!value && i >= start && i <= end;
+  const lines = axis === "row" ? cfg.rowReadOnly : cfg.colReadOnly;
+  return (
+    _.some(lines, (value, i) => inside(value, Number(i))) ||
+    _.some(cfg.cellReadOnly, (value, key) =>
+      inside(value, Number(key.split("_")[axis === "row" ? 0 : 1]))
+    )
+  );
+}
+
+/**
+ * The spans to delete one by one when the user deletes entire rows or
+ * columns, from the end: rows a filter hides stay (Excel).
+ */
+export function spansToDelete(
+  ctx: Context,
+  type: "row" | "column",
+  spans: number[][],
+  sheetId: string = ctx.currentSheetId
+): [number, number][] {
+  return spans
+    .flatMap(([start, end]): [number, number][] =>
+      type === "row"
+        ? visibleRowSpans(ctx, start, end, sheetId)
+        : [[start, end]]
+    )
+    .sort((a, b) => b[0] - a[0]);
+}
+
+/**
+ * Whether all these rows or columns can be deleted, so that a refused span
+ * leaves the others as well. Tells about protection; throws Error("readOnly")
+ * as deleteRowCol does.
+ */
+export function canDeleteSpans(
+  ctx: Context,
+  type: "row" | "column",
+  spans: [number, number][],
+  sheetId: string = ctx.currentSheetId
+) {
+  const index = getSheetIndex(ctx, sheetId);
+  if (index == null) return false;
+  const cfg = ctx.luckysheetfile[index].config ?? {};
+  if (spans.some(([a, b]) => holdsReadOnly(cfg, type, a, b))) {
+    throw new Error("readOnly");
+  }
+  return spans.every(([a, b]) => checkDeleteRowCol(ctx, type, a, b, sheetId));
+}
+
 export function deleteRowCol(
   ctx: Context,
   op: {
@@ -1059,25 +1136,7 @@ export function deleteRowCol(
   const file = ctx.luckysheetfile[curOrder];
   if (!file) return;
   const cfg = file.config || {};
-  if (type === "row") {
-    for (let r = start; r <= end; r += 1) {
-      if (cfg.rowReadOnly?.[r]) {
-        throw new Error("readOnly");
-      }
-    }
-  } else {
-    for (let c = start; c <= end; c += 1) {
-      if (cfg.colReadOnly?.[c]) {
-        throw new Error("readOnly");
-      }
-    }
-  }
-
-  const readOnlyCell = _.some(cfg.cellReadOnly, (value, key) => {
-    const at = Number(key.split("_")[type === "row" ? 0 : 1]);
-    return !!value && at >= start && at <= end;
-  });
-  if (readOnlyCell) throw new Error("readOnly");
+  if (holdsReadOnly(cfg, type, start, end)) throw new Error("readOnly");
 
   const d = file.data;
   if (!d) return;

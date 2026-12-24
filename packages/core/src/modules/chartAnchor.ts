@@ -252,7 +252,7 @@ export function adjustChartPlacements(ctx: Context, change: ReferenceChange) {
       const pos = chart[posKey];
       if (change.type === "insert") {
         const edge = edgeOf(change.index);
-        const size = insertedSizePx(ctx, axis, change.count);
+        const size = insertedSizePx(ctx, change);
         const k = key(axis);
         const endInside =
           a.to[k.idx] > change.index ||

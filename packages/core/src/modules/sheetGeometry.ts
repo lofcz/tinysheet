@@ -68,13 +68,49 @@ export function columnLeftPx(ctx: Context, sheetId: string, c: number) {
   return left;
 }
 
-/** Size of `count` freshly inserted rows or columns (default size). */
-export function insertedSizePx(
+type Insertion = {
+  sheetId: string;
+  axis: "row" | "column";
+  /** the first new row or column */
+  index: number;
+  count: number;
+};
+
+/**
+ * Whether new rows or columns take after the one before them, as in Excel;
+ * those that only extend the sheet do not.
+ */
+export function insertionInherits(
   ctx: Context,
-  axis: "row" | "column",
-  count: number
+  { sheetId, axis, index }: Omit<Insertion, "count">
 ) {
-  const one =
-    axis === "row" ? defaultRowHeight(ctx) + 1 : defaultColumnWidth(ctx) + 1;
-  return one * count;
+  const data = sheetOf(ctx, sheetId)?.data;
+  const size = (axis === "row" ? data?.length : data?.[0]?.length) ?? 0;
+  return index > 0 && index < size;
+}
+
+/**
+ * The size new rows or columns take from the one before them: a column's
+ * width, a row's height when it was set by hand (others fit their content).
+ * Undefined for the default size. Called before the insertion.
+ */
+export function inheritedSize(
+  ctx: Context,
+  insertion: Omit<Insertion, "count">
+): number | undefined {
+  if (!insertionInherits(ctx, insertion)) return undefined;
+  const cfg = configOf(ctx, insertion.sheetId);
+  const before = insertion.index - 1;
+  if (insertion.axis === "column") {
+    return Number(cfg.columnlen?.[before]) || undefined;
+  }
+  if (!cfg.customHeight?.[before]) return undefined;
+  return Number(cfg.rowlen?.[before]) || undefined;
+}
+
+/** Size of freshly inserted rows or columns; called before the insertion. */
+export function insertedSizePx(ctx: Context, insertion: Insertion) {
+  const standard =
+    insertion.axis === "row" ? defaultRowHeight(ctx) : defaultColumnWidth(ctx);
+  return ((inheritedSize(ctx, insertion) ?? standard) + 1) * insertion.count;
 }

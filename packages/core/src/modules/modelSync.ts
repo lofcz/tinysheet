@@ -84,7 +84,7 @@ export function adjustNotesForChange(ctx: Context, change: ReferenceChange) {
   // how far the rows/columns after an inserted/deleted block move
   let shift = 0;
   if (change.type === "insert") {
-    shift = insertedSizePx(ctx, change.axis, change.count);
+    shift = insertedSizePx(ctx, change);
   } else if (change.type === "delete") {
     const edge = (i: number) =>
       change.axis === "row"
