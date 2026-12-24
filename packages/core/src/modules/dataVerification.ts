@@ -30,8 +30,17 @@ import { normalizeSelection } from "./selection";
 import { drawCornerMark } from "./cellMarks";
 import { formatValue, genarate } from "./format";
 import { getInputSeparators } from "./inputParse";
-import { offsetRelativeReferences } from "./names";
-import { registerReferenceAdjuster, ReferenceAdjuster } from "./refAdjust";
+import {
+  findDefinedName,
+  offsetRelativeReferences,
+  resolveNameRange,
+  sheetIdByName,
+} from "./names";
+import {
+  getFormulaReferences,
+  registerReferenceAdjuster,
+  ReferenceAdjuster,
+} from "./refAdjust";
 
 export { dataToolsLocale, formatLocaleText } from "../locale/dataTools";
 export type { DataToolsLocale } from "../locale/dataTools";
@@ -433,6 +442,51 @@ function toNumberValue(v: any): number | null {
   return null;
 }
 
+/**
+ * Whether the formula refers to a blank cell. With "Ignore blank" such a rule
+ * allows any value, as in Excel ("a cell is considered valid if ... a cell
+ * referenced by either the MinVal or MaxVal property is blank"); ranges do not
+ * count, nor does the validated cell itself.
+ */
+function refersToBlankCell(
+  ctx: Context,
+  formula: any,
+  r: number | undefined,
+  c: number | undefined,
+  anchor: { r: number; c: number } | null | undefined
+): boolean {
+  const str = `${formula ?? ""}`.trim();
+  if (!str.startsWith("=") || r == null || c == null) return false;
+  const shifted = anchor
+    ? offsetRelativeReferences(str, r - anchor.r, c - anchor.c)
+    : str;
+  return getFormulaReferences(shifted).some((ref) => {
+    if (ref.kind !== "cell") return false;
+    if (ref.sheet == null && ref.r1 === r && ref.c1 === c) return false;
+    const id =
+      ref.sheet == null ? ctx.currentSheetId : sheetIdByName(ctx, ref.sheet);
+    const index = id == null ? null : getSheetIndex(ctx, id);
+    if (index == null) return false;
+    const cell = ctx.luckysheetfile[index].data?.[ref.r1]?.[ref.c1];
+    return !cell?.f && validationValue(cell) == null;
+  });
+}
+
+/** Whether a list source is the name of a range with a blank cell. */
+function isNameWithBlanks(ctx: Context, source: any) {
+  const name = `${source ?? ""}`.trim().replace(/^=\s*/, "");
+  const range = resolveNameRange(ctx, name);
+  const index = range && getSheetIndex(ctx, range.sheetId);
+  if (!range || index == null) return false;
+  const data = ctx.luckysheetfile[index].data ?? [];
+  const lastRow = Math.min(range.row[1], data.length - 1);
+  if (lastRow < range.row[1]) return true;
+  for (let r = range.row[0]; r <= lastRow; r += 1)
+    for (let c = range.column[0]; c <= range.column[1]; c += 1)
+      if (validationValue(data[r]?.[c]) == null) return true;
+  return false;
+}
+
 /** A bound (value1/value2) as a number: literal, date/time text or formula. */
 function resolveBound(
   ctx: Context,
@@ -505,6 +559,15 @@ export function validateCellData(
   if (type === "any" || type === "checkbox") return true;
   if (isBlankValue(cellValue)) return item.ignoreBlank !== false;
   if (isErrorString(cellValue) && type !== "custom") return false;
+  if (
+    item.ignoreBlank !== false &&
+    (type === "dropdown"
+      ? isNameWithBlanks(ctx, item.value1)
+      : [item.value1, item.value2].some((bound) =>
+          refersToBlankCell(ctx, bound, r, c, anchor)
+        ))
+  )
+    return true;
 
   if (type === "dropdown") {
     const { display, raw } = getDataVerificationListSource(
@@ -514,12 +577,19 @@ export function validateCellData(
       c,
       anchor
     );
+    // items typed in the rule tell upper from lower case, those of cells do not
+    const source = `${item.value1 ?? ""}`.trim();
+    const exact =
+      !source.startsWith("=") &&
+      !iscelldata(source) &&
+      !findDefinedName(ctx, source);
+    const key = (v: any) => (exact ? `${v}` : `${v}`.toLowerCase()).trim();
     const allowed = new Set<string>();
-    display.forEach((d) => allowed.add(d.toLowerCase()));
+    display.forEach((d) => allowed.add(key(d)));
     raw.forEach((v) => {
-      if (v != null) allowed.add(`${v}`.toLowerCase());
+      if (v != null) allowed.add(key(v));
     });
-    const has = (v: any) => allowed.has(`${v}`.trim().toLowerCase());
+    const has = (v: any) => allowed.has(key(v));
     if (type2 === "true" && typeof cellValue === "string") {
       return cellValue
         .split(",")

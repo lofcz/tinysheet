@@ -61,11 +61,13 @@ const rule = (item) => ({
 });
 
 describe("list validation", () => {
-  test("literal list, trimmed and case-insensitive", () => {
+  // "Delimited lists are case sensitive", contextures.com/xlDataVal08.html
+  test("literal list, trimmed and case-sensitive", () => {
     const ctx = setupCtx();
     const item = rule({ type: "dropdown", value1: "Yes, No,Maybe" });
     expect(getDropdownList(ctx, item.value1)).toEqual(["Yes", "No", "Maybe"]);
-    expect(validateCellData(ctx, item, "no")).toBe(true);
+    expect(validateCellData(ctx, item, " No")).toBe(true);
+    expect(validateCellData(ctx, item, "no")).toBe(false);
     expect(validateCellData(ctx, item, "Nope")).toBe(false);
     // blanks pass unless "Ignore blank" is off
     expect(validateCellData(ctx, item, "")).toBe(true);
