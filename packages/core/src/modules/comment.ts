@@ -229,8 +229,17 @@ export function getCommentBoxByRC(
 
 const NOTE_BLOCKS = new Set(["DIV", "P", "LI"]);
 
+/** What noteElementText reads of a node, so saved markup needs no DOM. */
+type NoteNode = {
+  nodeType: number;
+  nodeName: string;
+  nodeValue: string | null;
+  childNodes: { forEach: (callback: (node: NoteNode) => void) => void };
+  lastChild: NoteNode | null;
+};
+
 /** Text of a note editor: blocks and `<br>` are line breaks. */
-function noteElementText(root: Element) {
+function noteElementText(root: NoteNode) {
   let out = "";
   let started = false;
   let breakBefore = false;
@@ -239,7 +248,7 @@ function noteElementText(root: Element) {
     breakBefore = false;
     started = true;
   };
-  const walk = (parent: Node) => {
+  const walk = (parent: NoteNode) => {
     parent.childNodes.forEach((node) => {
       if (node.nodeType === 3) {
         if (!node.nodeValue) return;
@@ -262,6 +271,117 @@ function noteElementText(root: Element) {
   return out.replace(/\u00a0/g, " ");
 }
 
+class MarkupNode implements NoteNode {
+  childNodes: MarkupNode[] = [];
+
+  constructor(
+    public nodeName: string,
+    public nodeValue: string | null = null
+  ) {}
+
+  get nodeType() {
+    return this.nodeValue == null ? 1 : 3;
+  }
+
+  get lastChild() {
+    return this.childNodes[this.childNodes.length - 1] ?? null;
+  }
+}
+
+const NAMED_REFERENCES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  nbsp: "\u00a0",
+};
+
+function decodeReferences(text: string) {
+  return text.replace(
+    /&(?:#x([\da-f]+)|#(\d+)|(amp|lt|gt|quot|nbsp));?/gi,
+    (_all, hex?: string, decimal?: string, name?: string) => {
+      if (name) return NAMED_REFERENCES[name.toLowerCase()];
+      const code = hex ? parseInt(hex, 16) : Number(decimal);
+      const valid =
+        code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff);
+      return valid ? String.fromCodePoint(code) : "\ufffd";
+    }
+  );
+}
+
+/** End of the tag whose name ends at `from`: after its `>`, quotes skipped. */
+function tagEnd(html: string, from: number) {
+  let afterEquals = false;
+  for (let i = from; i < html.length; i += 1) {
+    const ch = html[i];
+    if (ch === ">") return i + 1;
+    if (afterEquals && (ch === '"' || ch === "'")) {
+      i = html.indexOf(ch, i + 1);
+      if (i < 0) return html.length;
+    }
+    if (!/\s/.test(ch)) afterEquals = ch === "=";
+  }
+  return html.length;
+}
+
+/** Browsers stop nesting here too; deeper elements become siblings. */
+const MAX_MARKUP_DEPTH = 512;
+
+/** The elements and texts of a note's saved markup. */
+function parseNoteMarkup(markup: string) {
+  const html = markup.replace(/\r\n?/g, "\n").replace(/\0/g, "");
+  const root = new MarkupNode("BODY");
+  const stack = [root];
+  const open = new Map<string, number>();
+  const append = (node: MarkupNode) =>
+    stack[stack.length - 1].childNodes.push(node);
+  const close = (name: string) => {
+    if (!open.get(name)) return;
+    let closed: string;
+    do {
+      closed = stack.pop()!.nodeName;
+      open.set(closed, open.get(closed)! - 1);
+    } while (closed !== name);
+  };
+  const tag = /<(\/?)([a-z][^\s/>]*)|<[!?/]/gi;
+  let at = 0;
+  const text = (end: number) => {
+    if (end > at)
+      append(new MarkupNode("#text", decodeReferences(html.slice(at, end))));
+  };
+  for (let m = tag.exec(html); m; m = tag.exec(html)) {
+    text(m.index);
+    const name = m[2]?.toUpperCase();
+    if (!name) {
+      const comment = html.startsWith("<!--", m.index);
+      const end = html.indexOf(comment ? "-->" : ">", m.index + 2);
+      append(new MarkupNode("#comment"));
+      at = end < 0 ? html.length : end + (comment ? 3 : 1);
+    } else {
+      at = tagEnd(html, m.index + m[0].length);
+      if (name === "BR") {
+        append(new MarkupNode("BR"));
+      } else if (m[1]) {
+        // an end tag without its paragraph makes an empty one
+        if (name === "P" && !open.get("P")) append(new MarkupNode("P"));
+        close(name);
+      } else {
+        // a paragraph ends where the next block starts
+        if (NOTE_BLOCKS.has(name)) close("P");
+        const node = new MarkupNode(name);
+        append(node);
+        if (stack.length < MAX_MARKUP_DEPTH) {
+          stack.push(node);
+          open.set(name, (open.get(name) ?? 0) + 1);
+        }
+      }
+    }
+    tag.lastIndex = at;
+  }
+  text(html.length);
+  return root;
+}
+
 const NOTE_MARKUP = /<br\s*\/?>|<\/?div\b|&(?:nbsp|amp|lt|gt);/i;
 
 /**
@@ -270,13 +390,9 @@ const NOTE_MARKUP = /<br\s*\/?>|<\/?div\b|&(?:nbsp|amp|lt|gt);/i;
  */
 export function notePlainText(value: unknown) {
   const text = String(value ?? "");
-  if (!NOTE_MARKUP.test(text) || typeof DOMParser === "undefined") return text;
-  return noteElementText(
-    new DOMParser().parseFromString(
-      `<!DOCTYPE html><body><div>${text}</div>`,
-      "text/html"
-    ).body
-  );
+  return NOTE_MARKUP.test(text)
+    ? noteElementText(parseNoteMarkup(`<div>${text}</div>`))
+    : text;
 }
 
 export function setEditingComment(
