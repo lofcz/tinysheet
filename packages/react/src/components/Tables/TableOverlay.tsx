@@ -147,7 +147,8 @@ const TableFilterButtons: React.FC<{ table: SheetTable }> = ({ table }) => {
     <>
       {table.columns.map((col, k) => {
         const c = table.range.column[0] + k;
-        if (context.config?.colhidden?.[c] != null) return null;
+        if (col.hiddenButton || context.config?.colhidden?.[c] != null)
+          return null;
         const colStyle = fixColumnStyleOverflowInFreeze(context, c, c, freeze);
         const right = context.visibledatacolumn[c] ?? 0;
         const left =

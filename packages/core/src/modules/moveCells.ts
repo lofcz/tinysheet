@@ -1,4 +1,5 @@
 import _ from "lodash";
+import { moveHiddenButtons } from "./filterButtons";
 import { checkProtection } from "./protection";
 
 import { Context, getFlowdata } from "../context";
@@ -364,7 +365,11 @@ function moveAutoFilter(
   }
   srcFile.filter_select = undefined;
   srcFile.filter = undefined;
-  dstFile.filter_select = { row: next.row, column: next.column };
+  dstFile.filter_select = moveHiddenButtons(
+    sel,
+    { row: next.row, column: next.column },
+    (c) => c + dc
+  );
   dstFile.filter = filter;
   syncLiveFilter(ctx, srcFile);
   syncLiveFilter(ctx, dstFile);

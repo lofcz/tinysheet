@@ -1171,6 +1171,8 @@ const pl = {
     filiterYearText: "Rok",
     filiterByColorTip: "Filtruj według koloru komórki",
     filiterByTextColorTip: "Filtruj według koloru czcionki",
+    filterByIconTip: "Filtruj według ikony komórki",
+    noCellIcon: "Brak ikony komórki",
     filterContainerOneColorTip: "Ta kolumna zawiera tylko jeden kolor",
     filterDateFormatTip: "Format daty",
     valueBlank: "(puste)",

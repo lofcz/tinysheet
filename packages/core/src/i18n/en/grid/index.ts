@@ -1165,6 +1165,8 @@ const en = {
     filiterYearText: "Year",
     filiterByColorTip: "Filter by cell color",
     filiterByTextColorTip: "Filter by font color",
+    filterByIconTip: "Filter by cell icon",
+    noCellIcon: "No cell icon",
     filterContainerOneColorTip: "This column contains only one color",
     filterDateFormatTip: "Date format",
     valueBlank: "(Null)",

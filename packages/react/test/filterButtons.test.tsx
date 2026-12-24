@@ -1,6 +1,7 @@
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import React from "react";
 import Workbook, { WorkbookInstance } from "../src/components/Workbook";
+import { headerFilterMenu } from "../src/components/ContextMenu/headerFilter";
 
 const text = (r: number, c: number, v: string) => ({ r, c, v: { v, m: v } });
 
@@ -57,6 +58,49 @@ it("a hidden column has no filter button", async () => {
   await waitFor(() => expect(view.buttons()).toHaveLength(2));
   fireEvent.click(view.buttons()[1]);
   expect(view.menuColumn()).toBe(2);
+});
+
+it("columns can be without a button, in the AutoFilter and in tables", async () => {
+  const view = mount({
+    filter_select: { row: [0, 9], column: [0, 2], hiddenButtons: [1] },
+    tables: [
+      {
+        name: "Table1",
+        range: { row: [20, 22], column: [0, 2] },
+        headerRow: true,
+        totalRow: false,
+        columns: [
+          { name: "A", hiddenButton: true },
+          { name: "B" },
+          { name: "C" },
+        ],
+      },
+    ],
+  });
+  await waitFor(() => expect(view.buttons()).toHaveLength(4));
+  const names = view.buttons().map((el) => el.getAttribute("aria-label"));
+  ["Name", "Age", "B", "C"].forEach((name) =>
+    expect(names.some((label) => label?.includes(name))).toBe(true)
+  );
+  expect(names.some((label) => label?.includes("Town"))).toBe(false);
+  // nor does Alt+Down open the menu there
+  const menuOf = (r: number, c: number) => {
+    let menu;
+    act(() =>
+      view.ref.current!.setContext(
+        (ctx) => {
+          ctx.luckysheet_select_save = [
+            { row: [r, r], column: [c, c], row_focus: r, column_focus: c },
+          ];
+          menu = headerFilterMenu(ctx, r, c)?.menu.col;
+        },
+        { noHistory: true }
+      )
+    );
+    return menu;
+  };
+  expect([menuOf(0, 0), menuOf(0, 1)]).toEqual([0, undefined]);
+  expect([menuOf(20, 0), menuOf(20, 1)]).toEqual([undefined, 1]);
 });
 
 it("a hidden header row has none", async () => {

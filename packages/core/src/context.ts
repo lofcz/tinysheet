@@ -19,6 +19,7 @@ import {
   Presence,
   LinkCardProps,
   FilterOptions,
+  FilterRange,
   RangeDialogProps,
   DataRegulationProps,
   ConditionRulesProps,
@@ -290,7 +291,7 @@ export type Context = {
 
   filterchage: boolean;
   filterOptions?: FilterOptions;
-  luckysheet_filter_save?: { row: number[]; column: number[] } | undefined;
+  luckysheet_filter_save?: FilterRange | undefined;
   filter: Record<
     string,
     {

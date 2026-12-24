@@ -10,6 +10,7 @@ import type { SheetExportContext } from "./buildWorkbook";
 import {
   filterCell,
   filterColumnXml,
+  filterColumnsXml,
   isWrittenAsValues,
   slicerExport,
   tableFormulaText,
@@ -191,6 +192,8 @@ export function writeTables(ctx: SheetExportContext) {
       totals: {},
       slicers: [],
     };
+    const filterColumns = new Map<number, string>();
+    const hiddenButtons: number[] = [];
     const rows: any[][] = [];
     const rowNumbers: number[] = [];
     if (table.filters) {
@@ -215,8 +218,9 @@ export function writeTables(ctx: SheetExportContext) {
           condition = { type: "values", hidden };
         }
         const xml = filterColumnXml(j, condition, cells);
-        if (xml) extras.filterColumns.push(xml);
+        if (xml) filterColumns.set(j, xml);
       }
+      if (buttons && col?.hiddenButton) hiddenButtons.push(j);
       if (typeof col?.calculatedFormula === "string") {
         extras.calculated[j] = tableFormulaText(
           col.calculatedFormula,
@@ -227,6 +231,7 @@ export function writeTables(ctx: SheetExportContext) {
         extras.totals[j] = tableFormulaText(col.totalFormula, table.name);
       }
     });
+    extras.filterColumns = filterColumnsXml(filterColumns, hiddenButtons);
     (table.slicers ?? []).forEach((slicer: any) => {
       const s = slicerExport(ctx.sheet, table, slicer);
       if (s) extras.slicers.push(s);

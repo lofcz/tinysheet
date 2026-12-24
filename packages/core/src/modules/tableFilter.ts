@@ -312,7 +312,11 @@ export function setTableFilterButton(
   if (!checkProtection(ctx, "protected", null, ref.sheetId)) return false;
   if (!on) clearTableFilters(ctx, tableName);
   const fresh = findTable(ctx, tableName)!;
-  updateTableObject(ctx, fresh, { filterButton: on });
+  // buttons that are turned on are on every column, as Excel makes them
+  const columns = on
+    ? fresh.table.columns.map(({ hiddenButton, ...column }) => column)
+    : fresh.table.columns;
+  updateTableObject(ctx, fresh, { filterButton: on, columns });
   return true;
 }
 

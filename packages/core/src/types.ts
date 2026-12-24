@@ -176,6 +176,14 @@ export type Image = {
   src: string;
 };
 
+/** The range of the sheet's AutoFilter, with the header row. */
+export type FilterRange = {
+  row: number[];
+  column: number[];
+  /** Offsets of the columns whose header has no filter button. */
+  hiddenButtons?: number[];
+};
+
 export type Sheet = {
   name: string;
   config?: SheetConfig;
@@ -227,7 +235,7 @@ export type Sheet = {
   pivotTable?: any;
   isPivotTable?: boolean;
   filter?: Record<string, any>;
-  filter_select?: { row: number[]; column: number[] };
+  filter_select?: FilterRange;
   luckysheet_conditionformat_save?: any[];
   luckysheet_alternateformat_save?: any[];
   dataVerification?: any;
@@ -461,6 +469,8 @@ export type SheetTableColumn = {
   calculatedFormula?: string;
   /** Total-row formula of a "custom" total function (More Functions…). */
   totalFormula?: string;
+  /** The column's header has no filter button (its filter still works). */
+  hiddenButton?: boolean;
 };
 
 /**

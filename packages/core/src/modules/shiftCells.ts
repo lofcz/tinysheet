@@ -11,6 +11,7 @@
  * adjusters (modelSync.ts).
  */
 import _ from "lodash";
+import { moveHiddenButtons } from "./filterButtons";
 import { checkPivotReports, checkProtection } from "./protection";
 import type { Context } from "../context";
 import { locale } from "../locale";
@@ -117,7 +118,11 @@ function shiftFilter(
     file.filter_select = undefined;
     file.filter = undefined;
   } else {
-    file.filter_select = { row: next.row, column: next.column };
+    file.filter_select = moveHiddenButtons(
+      sel,
+      { row: next.row, column: next.column },
+      (c) => map(rect.row[0], c)?.[1] ?? null
+    );
     if (file.filter) {
       const filter: Record<string, any> = {};
       _.forEach(file.filter, (item) => {

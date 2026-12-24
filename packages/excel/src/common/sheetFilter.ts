@@ -9,12 +9,17 @@ import type { SheetExportContext } from "../ToExcel/buildWorkbook";
 import {
   filterCell,
   filterColumnXml,
+  filterColumnsXml,
   isWrittenAsValues,
 } from "../ToExcel/ExcelTableZip";
 import { insertWorksheetElement, setTagAttr } from "../ToExcel/xlsxParts";
-import type { SheetImportContext } from "../ToFortuneSheet/importFeatures";
+import {
+  filterColors,
+  type SheetImportContext,
+} from "../ToFortuneSheet/importFeatures";
 import {
   parseFilterColumn,
+  parseHiddenButtons,
   tableFiltersFromXlsx,
   type RawTableFilter,
 } from "../ToFortuneSheet/tableExtras";
@@ -48,7 +53,7 @@ export function writeSheetFilter(ctx: SheetExportContext) {
   worksheet.autoFilter = ref;
 
   const last = Math.min(r2, data.length - 1);
-  const columns: string[] = [];
+  const columns = new Map<number, string>();
   Object.entries<any>(sheet.filter ?? {})
     .sort(([a], [b]) => Number(a) - Number(b))
     .forEach(([key, state]) => {
@@ -71,16 +76,21 @@ export function writeSheetFilter(ctx: SheetExportContext) {
       }
       if (isWrittenAsValues(condition)) condition = { type: "values", hidden };
       const xml = filterColumnXml(offset, condition, cells);
-      if (xml) columns.push(xml);
+      if (xml) columns.set(offset, xml);
     });
-  if (columns.length === 0) return;
+  const elements = filterColumnsXml(
+    columns,
+    (range.hiddenButtons ?? []).filter((offset: number) => c1 + offset <= c2)
+  );
+  if (elements.length === 0) return;
   const fixups = (ctx.post.sheetXmlFixups ||= {});
   (fixups[worksheet.id] ||= []).push((xml) => {
     const out = insertWorksheetElement(
       xml,
       "autoFilter",
-      `<autoFilter ref="${ref}">${columns.join("")}</autoFilter>`
+      `<autoFilter ref="${ref}">${elements.join("")}</autoFilter>`
     );
+    if (columns.size === 0) return out;
     const sheetPr = /<sheetPr\b[^>]*>/.exec(out)?.[0];
     return sheetPr
       ? out.replace(sheetPr, () => setTagAttr(sheetPr, "filterMode", "1"))
@@ -111,8 +121,15 @@ export function readSheetFilter(ctx: SheetImportContext) {
     row: [range.row[0], range.row[1]],
     column: [range.column[0], range.column[1]],
   };
-  const columns = xmlElements(inner, "filterColumn")
-    .map(parseFilterColumn)
+  const filterColumns = xmlElements(inner, "filterColumn");
+  const width = range.column[1] - range.column[0];
+  const hiddenButtons = parseHiddenButtons(filterColumns).filter(
+    (offset) => offset <= width
+  );
+  if (hiddenButtons.length) sheet.filter_select.hiddenButtons = hiddenButtons;
+  const colorOf = filterColors(ctx);
+  const columns = filterColumns
+    .map((column) => parseFilterColumn(column, colorOf))
     .filter((f): f is RawTableFilter => f != null);
   if (columns.length) sheet._sourceFilter = { ref: attrs.ref, columns };
 }

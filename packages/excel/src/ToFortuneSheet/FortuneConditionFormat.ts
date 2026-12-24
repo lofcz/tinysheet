@@ -575,6 +575,43 @@ function fileByName(files: Record<string, string>, name: string) {
 
 const dxfCache = new WeakMap<object, CFStyle[]>();
 
+const colorResolver =
+  (styles: IStyleCollections): CFColorResolver =>
+  (attrs) => {
+    if (!attrs.rgb && !attrs.theme && !attrs.indexed) return undefined;
+    const attrText = Object.keys(attrs)
+      .map((k) => `${k}="${attrs[k]}"`)
+      .join(" ");
+    const c = getColor(new Element(`<color ${attrText}/>`), styles, "b");
+    return typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? c : undefined;
+  };
+
+/**
+ * The colour of a colour filter: the fill or the font of its differential
+ * format, lower case. Other than in conditional formats, the colour of a solid
+ * fill is its foreground, as in cells.
+ */
+export function readFilterColor(
+  files: Record<string, string>,
+  styles: IStyleCollections,
+  dxfId: number,
+  ofCell: boolean
+) {
+  const xml = files[stylesFile] ?? "";
+  const content = elementContent(xml, "dxfs");
+  if (!content) return undefined;
+  const root = parseXmlTree(xml.slice(content.from, content.until));
+  const dxf = kids(root, "dxf")[dxfId];
+  const resolve = colorResolver(styles);
+  if (!ofCell)
+    return colorOf(kid(kid(dxf, "font"), "color"), resolve)?.toLowerCase();
+  const pattern = kid(kid(dxf, "fill"), "patternFill");
+  return (
+    colorOf(kid(pattern, "fgColor"), resolve) ??
+    colorOf(kid(pattern, "bgColor"), resolve)
+  )?.toLowerCase();
+}
+
 /** The conditional formatting of one sheet of an unzipped workbook. */
 export function readSheetConditionalFormats(
   readXml: ReadXml,
@@ -584,14 +621,7 @@ export function readSheetConditionalFormats(
   const files = readXml.originFile as unknown as Record<string, string>;
   const sheetXml = fileByName(files, sheetFile);
   if (!sheetXml || sheetXml.indexOf("conditionalFormatting") < 0) return [];
-  const resolve: CFColorResolver = (attrs) => {
-    if (!attrs.rgb && !attrs.theme && !attrs.indexed) return undefined;
-    const attrText = Object.keys(attrs)
-      .map((k) => `${k}="${attrs[k]}"`)
-      .join(" ");
-    const c = getColor(new Element(`<color ${attrText}/>`), styles, "b");
-    return typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? c : undefined;
-  };
+  const resolve = colorResolver(styles);
   let dxfs = dxfCache.get(readXml);
   if (!dxfs) {
     dxfs = readDxfStyles(fileByName(files, stylesFile), resolve);

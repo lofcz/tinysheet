@@ -149,11 +149,48 @@ function dateGroupXml(date: number[]) {
 
 /**
  * Whether a filter is written as the list of the values it leaves: value
- * lists and colours, of which Excel takes one only and as a format record.
+ * lists, colours, of which Excel takes one only and as a format record, and
+ * icons, of which it takes one only.
  */
 export const isWrittenAsValues = (condition: any) =>
   !condition?.type ||
-  ["values", "cellColor", "fontColor"].includes(condition.type);
+  ["values", "cellColor", "fontColor"].includes(condition.type) ||
+  (condition.type === "icon" && condition.icons?.length !== 1);
+
+/** Icon sets that came with Excel 2010, unknown to the first schema. */
+const ICON_SETS_2010 = new Set(["3Stars", "3Triangles", "5Boxes"]);
+
+function iconFilterXml(icon: { set: string; index: number } | null) {
+  // no icon: any set, without the number of an icon
+  if (!icon) return '<iconFilter iconSet="3Arrows"/>';
+  const attrs = `iconSet="${xmlEscape(icon.set)}" iconId="${icon.index}"`;
+  if (!ICON_SETS_2010.has(icon.set)) return `<iconFilter ${attrs}/>`;
+  // [MS-XLSX] 2.2.4.12; the cells with an icon are not blank
+  return (
+    `<mc:AlternateContent xmlns:mc="${NS_MC}"><mc:Choice xmlns:x14="${NS_X14}" Requires="x14">` +
+    `<x14:iconFilter ${attrs}/></mc:Choice><mc:Fallback><customFilters>` +
+    `<customFilter operator="notEqual" val=" "/></customFilters></mc:Fallback></mc:AlternateContent>`
+  );
+}
+
+/**
+ * The `<filterColumn>` elements of an AutoFilter, in the order of the columns:
+ * those with criteria (`columns`) and those without a button (`hidden`).
+ */
+export function filterColumnsXml(
+  columns: Map<number, string>,
+  hidden: number[]
+) {
+  const all = new Map(columns);
+  hidden.forEach((offset) => {
+    const xml = all.get(offset) ?? `<filterColumn colId="${offset}"/>`;
+    all.set(
+      offset,
+      xml.replace(/colId="\d+"/, (colId) => `${colId} hiddenButton="1"`)
+    );
+  });
+  return [...all].sort(([a], [b]) => a - b).map(([, xml]) => xml);
+}
 
 /**
  * The `<filterColumn>` of a column filter, or null when it cannot be
@@ -209,6 +246,10 @@ export function filterColumnXml(
       body = `<dynamicFilter type="${
         condition.below ? "belowAverage" : "aboveAverage"
       }"/>`;
+      break;
+    case "icon":
+      if (condition.icons?.length !== 1) return null;
+      body = iconFilterXml(condition.icons[0]);
       break;
     case "datePeriod":
       body = `<dynamicFilter type="${xmlEscape(String(condition.period))}"/>`;

@@ -2,6 +2,7 @@ import _ from "lodash";
 import {
   activeCellTable,
   Context,
+  showsFilterButton,
   tableFilterRange,
 } from "@lofcz/tinysheet-core";
 
@@ -24,6 +25,7 @@ export function headerFilterMenu(
 ): { menu: FilterMenu; scope: Context["filterScope"] } | null {
   const table = activeCellTable(ctx)?.table;
   if (table && table.filterButton !== false && r === table.range.row[0]) {
+    if (table.columns[c - table.range.column[0]]?.hiddenButton) return null;
     const { str, edr, stc, edc } = tableFilterRange(table);
     return {
       menu: {
@@ -40,7 +42,7 @@ export function headerFilterMenu(
   const range = ctx.luckysheet_filter_save;
   if (!range || r !== range.row[0]) return null;
   const [startCol, endCol] = range.column;
-  if (c < startCol || c > endCol) return null;
+  if (c < startCol || c > endCol || !showsFilterButton(range, c)) return null;
   return {
     menu: {
       col: c,

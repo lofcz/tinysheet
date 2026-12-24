@@ -10,8 +10,7 @@
  *
  * Fidelity: value lists become TinySheet value filters (the rows they hide
  * are recomputed from the cells); other criteria keep the rows the file
- * hides. Colour and icon filters, pivot-table slicers and timeline slicers
- * are skipped.
+ * hides. Pivot-table slicers and timeline slicers are skipped.
  */
 import { fromExcelFormula } from "../common/formulaText";
 import { unqualifyStructuredReferences } from "../common/structuredRefs";
@@ -28,7 +27,12 @@ import {
   type XmlElement,
   type XmlTag,
 } from "./xmlScan";
-import { peekCell, type CellMatrix } from "@lofcz/tinysheet-core";
+import {
+  CF_ICON_SETS,
+  peekCell,
+  type CellMatrix,
+  type CFIconSetName,
+} from "@lofcz/tinysheet-core";
 
 const EMU_PER_PX = 9525;
 
@@ -46,6 +50,24 @@ export type RawTableFilter = {
   blank?: boolean;
 };
 
+/** The colour of a filter's differential format (its fill or font). */
+export type FilterColorReader = (
+  dxfId: number,
+  ofCell: boolean
+) => string | undefined;
+
+/** Offsets of the filter columns whose header has no button. */
+export function parseHiddenButtons(columns: XmlElement[]) {
+  const offsets = columns
+    .filter(
+      ({ attrs }) =>
+        isXmlTrue(attrs.hiddenButton) || isXmlFalse(attrs.showButton)
+    )
+    .map(({ attrs }) => Number(attrs.colId))
+    .filter((offset) => Number.isInteger(offset) && offset >= 0);
+  return [...new Set(offsets)];
+}
+
 export type TablePartExtras = {
   /** `id` of the table part (slicer caches refer to it). */
   id: string;
@@ -53,6 +75,8 @@ export type TablePartExtras = {
   columnIds: string[];
   hasAutoFilter: boolean;
   filters: RawTableFilter[];
+  /** Offsets of the columns without a filter button. */
+  hiddenButtons: number[];
   calculated: Record<number, string>;
   totals: Record<number, string>;
 };
@@ -88,12 +112,32 @@ function criterion({ attrs: a }: XmlTag) {
 }
 
 /** One `<filterColumn>` as a TinySheet condition, or null. */
-export function parseFilterColumn({
-  attrs,
-  inner,
-}: XmlElement): RawTableFilter | null {
+export function parseFilterColumn(
+  { attrs, inner }: XmlElement,
+  colorOf?: FilterColorReader
+): RawTableFilter | null {
   const colId = Number(attrs.colId);
   if (!Number.isInteger(colId) || colId < 0) return null;
+  // first: other readers find custom criteria in place of a new icon set
+  const icon = xmlTag(inner, "iconFilter");
+  if (icon) {
+    const set = icon.iconSet as CFIconSetName;
+    if (!CF_ICON_SETS[set]) return null;
+    // "The absence of this attribute means no icon" (ECMA-376)
+    if (icon.iconId == null)
+      return { colId, condition: { type: "icon", icons: [null] } };
+    const index = Number(icon.iconId);
+    if (!CF_ICON_SETS[set][index]) return null;
+    return { colId, condition: { type: "icon", icons: [{ set, index }] } };
+  }
+  const color = xmlTag(inner, "colorFilter");
+  if (color) {
+    const ofCell = !isXmlFalse(color.cellColor);
+    const value = color.dxfId && colorOf?.(Number(color.dxfId), ofCell);
+    if (!value) return null;
+    const type = ofCell ? "cellColor" : "fontColor";
+    return { colId, condition: { type, colors: [value] } };
+  }
   const filters = xmlTag(inner, "filters");
   if (filters) {
     const dates = xmlTags(inner, "dateGroupItem").map((item) =>
@@ -152,11 +196,13 @@ export function parseFilterColumn({
 /** The extras of a table part (filters, formulas, ids). */
 export function parseTablePartExtras(
   xml: string,
-  tableName: string
+  tableName: string,
+  colorOf?: FilterColorReader
 ): TablePartExtras {
   const autoFilter = xmlElement(xml, "autoFilter");
-  const filters = xmlElements(autoFilter?.inner ?? "", "filterColumn")
-    .map(parseFilterColumn)
+  const filterColumns = xmlElements(autoFilter?.inner ?? "", "filterColumn");
+  const filters = filterColumns
+    .map((column) => parseFilterColumn(column, colorOf))
     .filter((f): f is RawTableFilter => f != null);
   const columnIds: string[] = [];
   const calculated: Record<number, string> = {};
@@ -178,6 +224,7 @@ export function parseTablePartExtras(
     columnIds,
     hasAutoFilter: !!autoFilter,
     filters,
+    hiddenButtons: parseHiddenButtons(filterColumns),
     calculated,
     totals,
   };

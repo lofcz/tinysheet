@@ -10,6 +10,7 @@
  * Sheet readers run after a sheet was parsed, in array order; workbook
  * readers run once after every sheet was parsed.
  */
+import { readFilterColor } from "./FortuneConditionFormat";
 import { applyTableFormatting } from "@lofcz/tinysheet-core";
 import { readDataTables } from "../common/dataTables";
 import { readNoteBoxes, type NoteBox } from "../common/noteBoxes";
@@ -51,6 +52,7 @@ import { readShapes } from "../shapes/importXlsx";
 import { readPivotTables } from "../common/pivotTables";
 import {
   parseTablePartExtras,
+  type FilterColorReader,
   readSlicerAnchors,
   readSlicerCaches,
   readSlicerPart,
@@ -324,6 +326,12 @@ function applyTableLook(sheet: FortuneSheet, table: any) {
   }
 }
 
+/** Reads the colours of the colour filters of a workbook. */
+export const filterColors =
+  (ctx: SheetImportContext): FilterColorReader =>
+  (dxfId, ofCell) =>
+    readFilterColor(ctx.files, ctx.styles, dxfId, ofCell);
+
 /** Filter buttons and state, calculated columns and custom totals. */
 function applyTableExtras(
   sheet: FortuneSheet,
@@ -332,6 +340,9 @@ function applyTableExtras(
   sourceBacked = false
 ) {
   if (table.headerRow && !extras.hasAutoFilter) table.filterButton = false;
+  extras.hiddenButtons.forEach((i) => {
+    if (table.columns[i]) table.columns[i].hiddenButton = true;
+  });
   Object.entries(extras.calculated).forEach(([i, f]) => {
     const col = table.columns[Number(i)];
     if (col) col.calculatedFormula = f;
@@ -415,13 +426,14 @@ function readTableSlicers(
  */
 export function readTables(ctx: SheetImportContext) {
   const rels = partRelationships(ctx.files, ctx.sheetFile);
+  const colorOf = filterColors(ctx);
   const parsed = rels
     .filter((x) => TABLE_REL.test(x.type) && ctx.files[x.target])
     .map((rel) => {
       const xml = ctx.files[rel.target];
       const table = parseTablePart(xml);
       return table
-        ? { table, extras: parseTablePartExtras(xml, table.name) }
+        ? { table, extras: parseTablePartExtras(xml, table.name, colorOf) }
         : null;
     })
     .filter((t): t is NonNullable<typeof t> => t != null)

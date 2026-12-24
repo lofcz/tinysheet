@@ -6,6 +6,7 @@ import {
   getSheetIndex,
   indexToColumnChar,
   peekCell,
+  showsFilterButton,
   tableToolsLocale,
 } from "@lofcz/tinysheet-core";
 import _ from "lodash";
@@ -131,7 +132,11 @@ const FilterOptions: React.FC = () => {
         )}
       />
       {filterOptions.items.map((v, i) => {
-        if (headerHidden || context.config?.colhidden?.[v.col] != null) {
+        if (
+          headerHidden ||
+          context.config?.colhidden?.[v.col] != null ||
+          (filter_select && !showsFilterButton(filter_select, v.col))
+        ) {
           return null;
         }
         const active = filter[i] != null;

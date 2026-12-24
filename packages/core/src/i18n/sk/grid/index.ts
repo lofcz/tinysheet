@@ -1170,6 +1170,8 @@ const sk = {
     filiterYearText: "Rok",
     filiterByColorTip: "Filtrovať podľa farby bunky",
     filiterByTextColorTip: "Filtrujte podľa farby písma",
+    filterByIconTip: "Filtrovať podľa ikony bunky",
+    noCellIcon: "Bez ikony bunky",
     filterContainerOneColorTip: "Tento stĺpec obsahuje iba jednu farbu",
     filterDateFormatTip: "Formát dátumu",
     valueBlank: "(prázdne)",

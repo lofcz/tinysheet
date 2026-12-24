@@ -18,6 +18,7 @@ import {
   FilterValue,
   FilterDate,
   FilterColor,
+  FilterIcon,
   Context,
 } from "@lofcz/tinysheet-core";
 import React, {
@@ -33,6 +34,7 @@ import _ from "lodash";
 import { produce } from "immer";
 import WorkbookContext from "../../context";
 import Divider from "./Divider";
+import { IconCanvas } from "../ConditionFormat/previews";
 import FilterValueList, { findFilterValues } from "./FilterValueList";
 import Menu from "./Menu";
 import {
@@ -147,7 +149,8 @@ const FilterMenu: React.FC = () => {
   const [filterColors, setFilterColors] = useState<{
     bgColors: FilterColor[];
     fcColors: FilterColor[];
-  }>({ bgColors: [], fcColors: [] });
+    icons: FilterIcon[];
+  }>({ bgColors: [], fcColors: [], icons: [] });
   const [showSubMenu, setShowSubMenu] = useState(false);
   const [showCondMenu, setShowCondMenu] = useState(false);
   /** the selection the menu was opened with; an emptied search returns to it */
@@ -354,11 +357,10 @@ const FilterMenu: React.FC = () => {
   };
 
   const onColorSelectChange = useCallback(
-    (key: string, color: string, checked: boolean) => {
+    (key: keyof typeof filterColors, index: number, checked: boolean) => {
       setFilterColors(
         produce((draft) => {
-          const colorData = _.find(_.get(draft, key), (v) => v.color === color);
-          colorData.checked = checked;
+          draft[key][index].checked = checked;
         })
       );
     },
@@ -403,19 +405,22 @@ const FilterMenu: React.FC = () => {
 
   const confirmColors = () => {
     if (col == null) return;
-    const { bgColors, fcColors } = filterColors;
-    const unticked = (list: FilterColor[]) => list.some((v) => !v.checked);
-    const ticked = (list: FilterColor[]) =>
-      list.filter((v) => v.checked).map((v) => v.color);
+    const { bgColors, fcColors, icons } = filterColors;
+    const unticked = [bgColors, fcColors, icons].filter((list) =>
+      list.some((v) => !v.checked)
+    );
+    const ticked = <T extends { checked: boolean }>(list: T[]) =>
+      list.filter((v) => v.checked);
+    const colors = (list: FilterColor[]) => ticked(list).map((v) => v.color);
     // one kind of colour is a condition, which Reapply can run again
-    if (unticked(bgColors) && !unticked(fcColors))
-      applyCondition({ type: "cellColor", colors: ticked(bgColors) });
-    else if (unticked(fcColors) && !unticked(bgColors))
-      applyCondition({ type: "fontColor", colors: ticked(fcColors) });
+    if (unticked.length !== 1)
+      saveHiddenRows(unticked.flat().flatMap((v) => (v.checked ? [] : v.rows)));
+    else if (unticked[0] === bgColors)
+      applyCondition({ type: "cellColor", colors: colors(bgColors) });
+    else if (unticked[0] === fcColors)
+      applyCondition({ type: "fontColor", colors: colors(fcColors) });
     else
-      saveHiddenRows(
-        [...bgColors, ...fcColors].flatMap((v) => (v.checked ? [] : v.rows))
-      );
+      applyCondition({ type: "icon", icons: ticked(icons).map((v) => v.icon) });
   };
 
   const applyCondition = useCallback(
@@ -595,28 +600,24 @@ const FilterMenu: React.FC = () => {
 
   const renderColorList = useCallback(
     (
-      key: string,
+      key: "bgColors" | "fcColors" | "icons",
       title: string,
-      colors: FilterColor[],
-      onSelectChange: (datakey: string, color: string, checked: boolean) => void
+      items: { name: string; checked: boolean; mark: React.ReactNode }[]
     ) =>
-      colors.length > 1 ? (
+      items.length > 1 ? (
         <div key={key}>
           <div className="title">{title}</div>
           <div className="color-list">
-            {colors.map((v) => (
-              <label key={v.color} className="item">
-                <span
-                  className="color-label"
-                  style={{ backgroundColor: v.color }}
-                />
+            {items.map((v, i) => (
+              <label key={v.name} className="item">
+                {v.mark}
                 <input
                   className="luckysheet-mousedown-cancel"
                   type="checkbox"
-                  aria-label={v.color}
+                  aria-label={v.name}
                   checked={v.checked}
                   onChange={(e) =>
-                    onSelectChange(key, v.color, e.target.checked)
+                    onColorSelectChange(key, i, e.target.checked)
                   }
                 />
               </label>
@@ -624,7 +625,7 @@ const FilterMenu: React.FC = () => {
           </div>
         </div>
       ) : null,
-    []
+    [onColorSelectChange]
   );
 
   useLayoutEffect(() => {
@@ -1052,25 +1053,48 @@ const FilterMenu: React.FC = () => {
           }}
         >
           {filterColors.bgColors.length < 2 &&
-          filterColors.fcColors.length < 2 ? (
+          filterColors.fcColors.length < 2 &&
+          filterColors.icons.length < 2 ? (
             <div className="one-color-tip">
               {filter.filterContainerOneColorTip}
             </div>
           ) : (
             <>
-              {[
-                {
-                  key: "bgColors",
-                  title: filter.filiterByColorTip,
-                  colors: filterColors.bgColors,
-                },
-                {
-                  key: "fcColors",
-                  title: filter.filiterByTextColorTip,
-                  colors: filterColors.fcColors,
-                },
-              ].map((v) =>
-                renderColorList(v.key, v.title, v.colors, onColorSelectChange)
+              {(
+                [
+                  ["bgColors", filter.filiterByColorTip],
+                  ["fcColors", filter.filiterByTextColorTip],
+                ] as const
+              ).map(([key, title]) =>
+                renderColorList(
+                  key,
+                  title,
+                  filterColors[key].map(({ color, checked }) => ({
+                    name: color,
+                    checked,
+                    mark: (
+                      <span
+                        className="color-label"
+                        style={{ backgroundColor: color }}
+                      />
+                    ),
+                  }))
+                )
+              )}
+              {renderColorList(
+                "icons",
+                filter.filterByIconTip,
+                filterColors.icons.map(({ icon, checked }) => ({
+                  name: icon
+                    ? `${icon.set} ${icon.index + 1}`
+                    : filter.noCellIcon,
+                  checked,
+                  mark: icon ? (
+                    <IconCanvas set={icon.set} index={icon.index} />
+                  ) : (
+                    <span>{filter.noCellIcon}</span>
+                  ),
+                }))
               )}
               <button
                 type="button"

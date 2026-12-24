@@ -8135,6 +8135,14 @@ export type NamespaceGridTranslation = {
 		 */
 		filiterByTextColorTip: string
 		/**
+		 * F​i​l​t​e​r​ ​b​y​ ​c​e​l​l​ ​i​c​o​n
+		 */
+		filterByIconTip: string
+		/**
+		 * N​o​ ​c​e​l​l​ ​i​c​o​n
+		 */
+		noCellIcon: string
+		/**
 		 * T​h​i​s​ ​c​o​l​u​m​n​ ​c​o​n​t​a​i​n​s​ ​o​n​l​y​ ​o​n​e​ ​c​o​l​o​r
 		 */
 		filterContainerOneColorTip: string
@@ -27035,6 +27043,14 @@ export type TranslationFunctions = {
 			 * Filter by font color
 			 */
 			filiterByTextColorTip: () => LocalizedString
+			/**
+			 * Filter by cell icon
+			 */
+			filterByIconTip: () => LocalizedString
+			/**
+			 * No cell icon
+			 */
+			noCellIcon: () => LocalizedString
 			/**
 			 * This column contains only one color
 			 */

@@ -1163,6 +1163,8 @@ const cs = {
     filiterYearText: "Rok",
     filiterByColorTip: "Filtrovat podle barvy buňky",
     filiterByTextColorTip: "Filtrujte podle barvy písma",
+    filterByIconTip: "Filtrovat podle ikony buňky",
+    noCellIcon: "Bez ikony buňky",
     filterContainerOneColorTip: "Tento sloupec obsahuje pouze jednu barvu",
     filterDateFormatTip: "Formát data",
     valueBlank: "(prázdné)",

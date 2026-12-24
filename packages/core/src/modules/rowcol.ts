@@ -1,4 +1,5 @@
 import _ from "lodash";
+import { moveHiddenButtons } from "./filterButtons";
 import {
   checkDeleteRowCol,
   checkPivotReports,
@@ -516,7 +517,15 @@ export function insertRowCol(
       }
     }
 
-    newFilterObj.filter_select = { row: [f_r1, f_r2], column: [f_c1, f_c2] };
+    newFilterObj.filter_select = moveHiddenButtons(
+      filter_select,
+      { row: [f_r1, f_r2], column: [f_c1, f_c2] },
+      (c) =>
+        type === "column" &&
+        (c > index || (c === index && direction === "lefttop"))
+          ? c + count
+          : c
+    );
   }
 
   // rows hidden by the filter are in cfg.rowhidden, which is shifted below
@@ -1385,6 +1394,16 @@ export function deleteRowCol(
         });
       }
     }
+
+    if (newFilterObj.filter_select != null)
+      newFilterObj.filter_select = moveHiddenButtons(
+        filter_select,
+        newFilterObj.filter_select,
+        (c) => {
+          if (type !== "column" || c < start) return c;
+          return c > end ? c - slen : null;
+        }
+      );
   }
 
   // rows hidden by the filter are in cfg.rowhidden, which is shifted below

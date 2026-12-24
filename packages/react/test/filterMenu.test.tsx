@@ -246,3 +246,38 @@ test("the menu works from the keyboard", () => {
     jest.useRealTimers();
   }
 });
+
+it("filters by the icons of a conditional format", () => {
+  const context = makeContext([1, 2, 3].map((v) => cell(v)));
+  (context.luckysheetfile[0] as any).luckysheet_conditionformat_save = [
+    {
+      type: "icons",
+      cellrange: [{ row: [1, 2], column: [0, 0] }],
+      iconSet: {
+        name: "3Arrows",
+        thresholds: [
+          { type: "num", value: 1.5 },
+          { type: "num", value: 9 },
+        ],
+      },
+    },
+  ];
+  const view = render(<Harness initial={context} />);
+  fireEvent.click(view.getByText("Filter by color"));
+  expect(view.getByText("Filter by cell icon")).toBeTruthy();
+  const names = ["3Arrows 2", "3Arrows 1", "No cell icon"];
+  names.forEach((name) =>
+    expect((view.getByLabelText(name) as HTMLInputElement).checked).toBe(true)
+  );
+  fireEvent.click(view.getByLabelText("3Arrows 1"));
+  fireEvent.click(view.getByLabelText("No cell icon"));
+  const submenu = view.container.querySelector(
+    ".luckysheet-filter-bycolor-submenu"
+  )!;
+  fireEvent.click(submenu.querySelector(".button-primary")!);
+  expect(hidden()).toEqual([1, 3]);
+  expect(current.filter[0].caljs).toEqual({
+    type: "icon",
+    icons: [{ set: "3Arrows", index: 1 }],
+  });
+});

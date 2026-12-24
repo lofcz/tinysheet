@@ -44,6 +44,7 @@ export * from "./searchReplace";
 export * from "./goTo";
 export * from "./hyperlink";
 export * from "./filter";
+export * from "./filterButtons";
 export * from "./moveCells";
 export * from "./conditionalFormat";
 export * from "./splitColumn";

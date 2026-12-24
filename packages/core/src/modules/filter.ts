@@ -4,7 +4,7 @@ import { checkProtection } from "./protection";
 import { locale } from "../locale";
 import { dataToolsLocale } from "../locale/dataTools";
 import { Context, getFlowdata } from "../context";
-import { Cell, CellMatrix } from "../types";
+import { Cell, CellMatrix, FilterRange } from "../types";
 import { getSheetIndex, isAllowEdit, rgbToHex } from "../utils";
 import { genarate, update } from "./format";
 import { normalizeSelection } from "./selection";
@@ -19,6 +19,7 @@ import {
 import { execFunctionGroup, groupValuesRefresh } from "./formula";
 import { dateToSerial, serialToDateParts } from "./autofill";
 import { checkCF, getComputeMap } from "./ConditionFormat";
+import type { CFCellResult } from "./cfTypes";
 import { filterOwnedRows } from "./tables";
 import {
   activeCellTable,
@@ -162,12 +163,7 @@ export function orderbydatafiler(
 
 export function createFilterOptions(
   ctx: Context,
-  luckysheet_filter_save:
-    | {
-        row: number[];
-        column: number[];
-      }
-    | undefined,
+  luckysheet_filter_save: FilterRange | undefined,
   sheetId: string | undefined,
   filterObj?: any,
   saveData?: boolean
@@ -577,6 +573,21 @@ export type FilterColor = {
   rows: number[];
 };
 
+export type FilterIcon = {
+  icon: CellIcon;
+  checked: boolean;
+  rows: number[];
+};
+
+/** The icons of a column the filter menu offers, the highest of a set first. */
+function sortFilterIcons(icons: FilterIcon[]) {
+  return icons.sort(({ icon: a }, { icon: b }) => {
+    if (!a || !b) return a ? -1 : 1;
+    if (a.set !== b.set) return a.set < b.set ? -1 : 1;
+    return b.index - a.index;
+  });
+}
+
 export function getFilterColumnColors(
   ctx: Context,
   col: number,
@@ -585,8 +596,9 @@ export function getFilterColumnColors(
 ) {
   const bgMap = new Map<string, FilterColor>();
   const fcMap = new Map<string, FilterColor>();
+  const iconMap = new Map<string, FilterIcon>();
   const flowdata = peek(getFlowdata(ctx));
-  if (flowdata == null) return { bgColors: [], fcColors: [] };
+  if (flowdata == null) return { bgColors: [], fcColors: [], icons: [] };
   const sheet = ctx.luckysheetfile.find((s) => s.id === ctx.currentSheetId);
   const cf = sheet?.luckysheet_conditionformat_save?.length
     ? getComputeMap(ctx)
@@ -622,6 +634,16 @@ export function getFilterColumnColors(
     if (r in others) continue;
     const cell = peekCell(flowdata, r, col);
     const style = cf ? checkCF(r, col, cf) : null;
+    if (cf) {
+      const key = iconKey(style?.icon);
+      let group = iconMap.get(key);
+      if (!group) {
+        group = { icon: style?.icon ?? null, checked: false, rows: [] };
+        iconMap.set(key, group);
+      }
+      group.rows.push(r);
+      if (!(r in own)) group.checked = true;
+    }
     add(bgMap, style?.cellColor ?? cell?.bg ?? "#ffffff", r);
     if (cell && displayText(cell) !== "") {
       add(fcMap, style?.textColor ?? (cell.fc || "#000000"), r);
@@ -630,6 +652,7 @@ export function getFilterColumnColors(
   return {
     bgColors: bgMap.size < 2 ? [] : [...bgMap.values()],
     fcColors: fcMap.size < 2 ? [] : [...fcMap.values()],
+    icons: iconMap.size < 2 ? [] : sortFilterIcons([...iconMap.values()]),
   };
 }
 
@@ -791,12 +814,20 @@ export const DATE_PERIODS: DatePeriod[] = [
   "yearToDate",
 ];
 
+/** The icon a conditional format puts in a cell, null for none. */
+export type CellIcon = CFCellResult["icon"] | null;
+
+const iconKey = (icon: CellIcon | undefined) =>
+  icon ? `${icon.set}_${icon.index}` : "";
+
 export type FilterCondition =
   /** set by the value checklist: the texts it hides, in any case */
   | { type: "values"; hidden?: string[] }
   /** keep rows whose fill (or font) colour is one of `colors` */
   | { type: "cellColor"; colors: string[] }
   | { type: "fontColor"; colors: string[] }
+  /** keep rows with one of these conditional format icons (null: no icon) */
+  | { type: "icon"; icons: CellIcon[] }
   /** Custom AutoFilter: one or two criteria joined by AND / OR */
   | {
       type: "custom";
@@ -1097,6 +1128,10 @@ export function computeFilterConditionRows(
         condition.type === "cellColor" ? colors.bg : colors.fc
       );
     };
+  } else if (condition.type === "icon") {
+    const cfCompute = getComputeMap(ctx);
+    const wanted = new Set(condition.icons.map(iconKey));
+    keep = (r) => wanted.has(iconKey(checkCF(r, col, cfCompute)?.icon));
   }
 
   rows.forEach((r) => {
