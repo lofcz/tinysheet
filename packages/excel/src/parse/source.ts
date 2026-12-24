@@ -21,9 +21,10 @@ import {
   type ScannedElement,
 } from "../ToFortuneSheet/xmlScan";
 import { encodeWorkbookBytes } from "../preservation";
-import { isUtf16Part } from "./utf16";
+import { isForeignPart } from "./repairPackage";
 import type { IuploadfileList } from "../common/ICommon";
 import type { ExcelImportResult } from "./types";
+import { restoreValidationLists } from "../common/validationLists";
 import { checkboxXfIndexes, FEATURE_BAG_PATH } from "../ToExcel/ExcelCheckbox";
 import { formulaShifter } from "../common/formulaText";
 import { unqualifyStructuredReferences } from "../common/structuredRefs";
@@ -44,8 +45,8 @@ export function prepareSourceImport(
   fileName: string
 ): ExcelImportResult {
   const opened = readXlsxSource(bytes);
-  if (Object.entries(opened.files).some(([p, part]) => isUtf16Part(p, part)))
-    throw new Error("The package has parts in UTF-16");
+  if (Object.entries(opened.files).some(([p, part]) => isForeignPart(p, part)))
+    throw new Error("The package has parts that are not in UTF-8");
   const files: IuploadfileList = {};
   const worksheets = opened.worksheets.map((sheet) => {
     const normalized = normalizePart(sheet.xml);
@@ -73,9 +74,23 @@ export function prepareSourceImport(
   const stringOffsets = indexSharedStrings(files["xl/sharedStrings.xml"] ?? "");
   const parser = new FortuneFile(files, fileName, true, stringOffsets);
   parser.Parse();
-  const sheets = structuredClone(
-    parser.serialize().sheets
-  ) as unknown as Sheet[];
+  const sheets = restoreValidationLists(
+    structuredClone(parser.serialize().sheets) as unknown as Sheet[],
+    (sheet, row) => {
+      const backing = worksheets.find((item) => item.name === sheet.name);
+      const xml = backing && worksheetSourceCell(backing, row + 1, 1);
+      let value: any = null;
+      if (xml)
+        scanElements(xml, "c", (cell) => {
+          value = parser.readSourceCell(cell, row, 0);
+        });
+      return (
+        value?.ct?.s?.map((run: any) => run.v ?? "").join("") ??
+        value?.v ??
+        null
+      );
+    }
+  );
   const source: ExcelSource = {
     files,
     worksheets,

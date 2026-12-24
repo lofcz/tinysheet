@@ -850,3 +850,63 @@ test("filters over thousands of columns of the full height import without delay"
   assert.equal(Object.keys(tables[0].filters).length, count);
   assert.deepEqual(tables[0].filters[0].rowhidden, { 2: 0 });
 });
+
+test("packages Excel puts right import", async () => {
+  const broken = async (change) => {
+    const zip = await JSZip.loadAsync(
+      await exportToXlsx([
+        {
+          name: "S",
+          celldata: [
+            { r: 0, c: 0, v: { v: 1, m: "1", ct: { fa: "General", t: "n" } } },
+          ],
+        },
+      ])
+    );
+    const out = new JSZip();
+    for (const entry of Object.values(zip.files)) {
+      if (entry.dir) continue;
+      const [name, content] = change(
+        entry.name,
+        await entry.async("uint8array")
+      );
+      out.file(name, content);
+    }
+    const bytes = await out.generateAsync({ type: "nodebuffer" });
+    return (await importXlsx(bytes)).sheets[0];
+  };
+  // System.IO.Compression wrote Windows separators
+  const windows = await broken((name, content) => [
+    name.replace(/\//g, "\\"),
+    content,
+  ]);
+  assert.equal(cellMap(windows).get("0_0").v, 1);
+
+  const cell = (ref, v) => `<c r="${ref}"><v>${v}</v></c>`;
+  const rows = await broken((name, content) => [
+    name,
+    /sheet1\.xml$/.test(name)
+      ? `<worksheet ${NS}><sheetData><row r="0">${cell("A0", 9)}</row><row r="3" ht="30">${cell("B3", 2)}${cell("XFE3", 9)}</row><row r="1">${cell("A1", 1)}</row><row r="3">${cell("A3", 3)}</row><row r="16777217">${cell("A16777217", 9)}</row></sheetData></worksheet>`
+      : content,
+  ]);
+  assert.deepEqual(
+    [...cellMap(rows)].map(([key, v]) => [key, v.v]),
+    [
+      ["0_0", 1],
+      ["2_0", 3],
+      ["2_1", 2],
+    ]
+  );
+  assert.equal(rows.config.rowlen[2], 40);
+
+  const latin = await broken((name, content) => [
+    name,
+    /sheet1\.xml$/.test(name)
+      ? Buffer.from(
+          `<?xml version="1.0" encoding="ISO-8859-1"?><worksheet ${NS}>${row('<c r="A1" t="inlineStr"><is><t>Série</t></is></c>')}</worksheet>`,
+          "latin1"
+        )
+      : content,
+  ]);
+  assert.equal(cellMap(latin).get("0_0").v, "Série");
+});

@@ -3,7 +3,7 @@ import type { ExcelImportResult, ExcelImportSizing } from "./types";
 import { workBookFile } from "../common/constant";
 import { encodeWorkbookBytes } from "../preservation";
 import { prepareSourceImport, bindSourceImport } from "./source";
-import { utf8Package } from "./utf16";
+import { repairPackage } from "./repairPackage";
 
 /** Why a file could not be imported (`code`), with a readable message. */
 export class ExcelImportError extends Error {
@@ -116,12 +116,13 @@ export async function parseExcelDocument(
     try {
       result = prepareSourceImport(new Uint8Array(buffer), name);
     } catch (e) {
-      // a package that cannot be opened at all stays closed
-      if ((e as any)?.name === "PackageReadError" || head[0] !== 0x50) throw e;
-      const utf8 = await utf8Package(new Uint8Array(buffer)).catch(() => null);
-      if (!utf8) throw e;
-      buffer = utf8.buffer as ArrayBuffer;
-      result = prepareSourceImport(utf8, name);
+      if (head[0] !== 0x50) throw e;
+      const repaired = await repairPackage(new Uint8Array(buffer)).catch(
+        () => null
+      );
+      if (!repaired) throw e;
+      buffer = repaired.buffer as ArrayBuffer;
+      result = prepareSourceImport(repaired, name);
     }
   } catch (e) {
     if (
