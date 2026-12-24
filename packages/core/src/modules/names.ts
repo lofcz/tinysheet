@@ -37,10 +37,15 @@ import type { DefinedName, FormulaDependency, Sheet } from "../types";
 import { columnCharToIndex, indexToColumnChar } from "../utils";
 import { peek } from "./dependencyGraph";
 import { execFunctionGroup, execfunction, groupValuesRefresh } from "./formula";
+import { mapChartRanges } from "./chart";
 import { invalidateDependencyGraph } from "./formulaHelper";
 import { canSelectRange, setSelectionRange } from "./navigation";
 import { onSheetTabActivated } from "./sheet";
-import { extractStaticReferences } from "./formulaFunctions";
+import {
+  decodeAreas,
+  extractStaticReferences,
+  toErrorString,
+} from "./formulaFunctions";
 import type { StructuredRefEnv } from "./tables";
 import { resolveStructuredReference, tableIndexOf } from "./tables";
 import {
@@ -1268,6 +1273,24 @@ function renameUses(
         item.value1 = rewrite(item.value1, null);
       }
     });
+    sheet.charts?.forEach((chart) =>
+      mapChartRanges(chart, (range) => {
+        if (!isName(range.name)) return range;
+        const own = range.sheetId || null;
+        const text = rewrite(range.name!, own);
+        if (text === range.name) return range;
+        const bang = text.lastIndexOf("!");
+        // looked up elsewhere after a change of its scope
+        return bang < 0
+          ? { ...range, name: text }
+          : {
+              ...range,
+              name: text.slice(bang + 1),
+              sheetId: parseRangeText(ctx, `${text.slice(0, bang)}!A1`, "")
+                ?.sheetId!,
+            };
+      })
+    );
     if (tableIndexOf(ctx).has(upper)) return;
     sheet.pivotTables?.forEach((pivot) => {
       if (isName(pivot.source?.table) && rewrite(previous, null) !== previous) {
@@ -1572,6 +1595,58 @@ export function evaluateDefinedName(
     text = formatScalar(v);
   }
   return text.length > maxLength ? `${text.slice(0, maxLength - 3)}...` : text;
+}
+
+/** What a name stands for: ranges, or the rows of values of a formula. */
+export type NameTarget = { ranges: NameRange[] } | { values: unknown[][] };
+
+/**
+ * What a defined name stands for now, for objects that read its cells
+ * (charts): the ranges its definition refers to, also when a formula finds
+ * them (OFFSET, INDEX, CHOOSE…), else its values. Null when there is no such
+ * name or its definition has no result. Safe on frozen contexts.
+ */
+export function evaluateNameTarget(
+  ctx: Context,
+  name: string,
+  sheetId?: string | null
+): NameTarget | null {
+  const entry = findDefinedName(ctx, name, sheetId);
+  if (!entry || isLambdaDefinition(entry.refersTo)) return null;
+  const home = entry.scope ?? sheetId ?? sheetsOf(ctx)[0]?.id;
+  if (!home) return null;
+  const body = entry.refersTo.trim().replace(/^=/, "").trim();
+  if (isPureReference(body)) {
+    const range = parseRangeText(ctx, body, home);
+    return range && { ranges: [range] };
+  }
+  let value: any;
+  try {
+    [, value] = execfunction(
+      { ...ctx } as Context,
+      `=TSREF.AREAS((${body}))`,
+      null as any,
+      null as any,
+      home,
+      undefined,
+      false,
+      true
+    );
+  } catch {
+    return null;
+  }
+  const areas = decodeAreas(value);
+  if (areas)
+    return {
+      ranges: areas.map(({ sheetId: id, r1, r2, c1, c2 }) => ({
+        sheetId: id,
+        row: [r1, r2],
+        column: [c1, c2],
+      })),
+    };
+  if (!Array.isArray(value))
+    return value == null || toErrorString(value) ? null : { values: [[value]] };
+  return { values: Array.isArray(value[0]) ? value : [value] };
 }
 
 /** Names to offer in formula autocomplete (tables included). */

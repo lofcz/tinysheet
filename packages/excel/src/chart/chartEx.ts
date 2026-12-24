@@ -10,7 +10,6 @@ import {
   ChartAxisNumberFormat,
   chartColor,
   ChartElementFormat,
-  chartRangeToText,
   chartTitleLink,
   chartTitleText,
   ChartTitleKey,
@@ -27,6 +26,7 @@ import {
   hex,
   NS_A,
   NS_R,
+  referenceText,
   SheetsCtx,
   solidFill,
   cellValues,
@@ -83,7 +83,7 @@ export function chartExRequires(type: ChartType) {
 
 function txData(ctx: SheetsCtx, ref: ChartRange | null | undefined, v: string) {
   return `<cx:tx><cx:txData>${
-    ref ? `<cx:f>${esc(chartRangeToText(ctx, ref))}</cx:f>` : ""
+    ref ? `<cx:f>${esc(referenceText(ctx, ref))}</cx:f>` : ""
   }<cx:v>${esc(v)}</cx:v></cx:txData></cx:tx>`;
 }
 
@@ -130,7 +130,7 @@ export function chartExToXml(ctx: SheetsCtx, chart: Chart): string {
     for (let i = 0; i < count; i += 1)
       if (cats[i]) pts += `<cx:pt idx="${i}">${esc(cats[i])}</cx:pt>`;
     data += `<cx:strDim type="cat">${
-      catRef ? `<cx:f>${esc(chartRangeToText(ctx, catRef))}</cx:f>` : ""
+      catRef ? `<cx:f>${esc(referenceText(ctx, catRef))}</cx:f>` : ""
     }<cx:lvl ptCount="${count}">${pts}</cx:lvl></cx:strDim>`;
   }
   let vpts = "";
@@ -139,7 +139,7 @@ export function chartExToXml(ctx: SheetsCtx, chart: Chart): string {
       vpts += `<cx:pt idx="${i}">${v}</cx:pt>`;
   });
   data += `<cx:numDim type="val">${
-    s?.values ? `<cx:f>${esc(chartRangeToText(ctx, s.values))}</cx:f>` : ""
+    s?.values ? `<cx:f>${esc(referenceText(ctx, s.values))}</cx:f>` : ""
   }<cx:lvl ptCount="${
     values.length
   }" formatCode="General">${vpts}</cx:lvl></cx:numDim></cx:data>`;
@@ -173,7 +173,7 @@ export function chartExToXml(ctx: SheetsCtx, chart: Chart): string {
     const text = chartTitleText(ctx, chart, key)?.trim();
     if (!text && !ref) return "";
     return `<cx:tx><cx:txData>${
-      ref ? `<cx:f>${esc(chartRangeToText(ctx, ref))}</cx:f>` : ""
+      ref ? `<cx:f>${esc(referenceText(ctx, ref))}</cx:f>` : ""
     }<cx:v>${esc(text ?? "")}</cx:v></cx:txData></cx:tx>`;
   };
   const axisTitle = (key: ChartTitleKey, format?: ChartElementFormat) => {

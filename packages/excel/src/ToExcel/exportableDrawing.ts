@@ -3,6 +3,7 @@
  * a setting DrawingML has no value for is left out, so that the default
  * applies, a number beyond the limits of the schema is brought within them.
  */
+import { namedChartRange } from "@lofcz/tinysheet-core";
 import { MAX_COL, MAX_ROW } from "../common/formulaText";
 import {
   area,
@@ -304,6 +305,12 @@ export function drawingBox(item: any) {
 
 /** A reference; null is one that was deleted (#REF!). */
 const reference: Setting = (value) => {
+  // a defined name in place of the cells
+  if (typeof value?.name === "string" && value.name)
+    return namedChartRange(
+      value.name,
+      typeof value.sheetId === "string" ? value.sheetId : ""
+    );
   const range = value && area(value);
   if (!range) return null;
   return range.areas === undefined

@@ -258,15 +258,20 @@ const ChartLayer: React.FC = () => {
   const readonly = objectsReadOnly(context);
   const sheetId = sheet?.id;
   // Read so row/column resizes and hides re-render the charts.
-  const { config, visibledatarow, visibledatacolumn } = context;
+  const { config, visibledatarow, visibledatacolumn, formulaCache } = context;
 
   const svgFor = useCallback(
     (chart: Chart, width: number, height: number) => {
-      const sheetIds = getChartReferencedSheetIds(chart);
+      const sheetIds = getChartReferencedSheetIds(chart, files);
       // hidden rows and columns are not plotted
       const data = sheetIds.flatMap((id) => {
         const f = files.find((x) => x.id === id);
-        return [f?.data, f?.config?.rowhidden, f?.config?.colhidden];
+        return [
+          f?.data,
+          f?.config?.rowhidden,
+          f?.config?.colhidden,
+          f?.definedNames,
+        ];
       });
       const hit = cache.current.get(chart.id);
       if (
@@ -282,7 +287,7 @@ const ChartLayer: React.FC = () => {
         return hit.svg;
       }
       const svg = renderChartToSvg(
-        { luckysheetfile: files, theme: themeName, lang },
+        { luckysheetfile: files, theme: themeName, lang, formulaCache },
         chart,
         themeName,
         { width, height }
@@ -298,7 +303,7 @@ const ChartLayer: React.FC = () => {
       });
       return svg;
     },
-    [files, themeName, lang]
+    [files, themeName, lang, formulaCache]
   );
 
   /** Where a chart is shown now (it follows its anchor cells). */

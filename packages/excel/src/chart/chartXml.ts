@@ -51,6 +51,11 @@ export const NS_R =
 
 export type SheetsCtx = { luckysheetfile: Sheet[] };
 
+/** A reference as files have it: names of the workbook as `[0]!Name`. */
+export const referenceText = (ctx: SheetsCtx, range: ChartRange) =>
+  (range.name != null && !range.sheetId ? "[0]!" : "") +
+  chartRangeToText(ctx, range);
+
 /**
  * `c:userShapes` of a chart with shapes drawn in it (its r:id is the one
  * the package writer gives the chart drawing part: "rIdUserShapes").
@@ -173,11 +178,11 @@ function refXml(
 ) {
   const ext = full
     ? `<c:extLst><c:ext uri="${EXT_C15}" xmlns:c15="${NS_C15}"><c15:fullRef><c15:sqref>${esc(
-        chartRangeToText(ctx, full)
+        referenceText(ctx, full)
       )}</c15:sqref></c15:fullRef></c:ext></c:extLst>`
     : "";
   return `<c:${kind}Ref><c:f>${esc(
-    chartRangeToText(ctx, range)
+    referenceText(ctx, range)
   )}</c:f><c:${kind}Cache>${cache}</c:${kind}Cache>${ext}</c:${kind}Ref>`;
 }
 
@@ -650,7 +655,12 @@ function seriesXml(
     else x += errBarsXml(ctx, s, m);
   }
   // the axis shows formatted numbers and dates; their cache holds the values
-  const cells = s.categories ? readChartRange(ctx, s.categories) : undefined;
+  // (those of a name that is gone are the ones read last)
+  const read = s.categories ? readChartRange(ctx, s.categories) : [];
+  const cells =
+    s.categories && (read.length || !model.categories.length)
+      ? read
+      : undefined;
   const categories = cells ? cells.map((c) => c.display) : model.categories;
   const hidden = o.hidden;
   if (kind === "scatter" || kind === "bubble") {
@@ -939,7 +949,7 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
   );
   const linkOf = (key: ChartTitleKey) => {
     const ref = chartTitleLink(chart, key);
-    return ref && chartRangeToText(ctx, ref);
+    return ref && referenceText(ctx, ref);
   };
   const axisTitle = (
     t: string | undefined,

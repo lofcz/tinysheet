@@ -505,7 +505,9 @@ export class FortuneSheet extends FortuneSheetBase {
     try {
       let chart = importChartExXml(spaces[0].elementString, {
         resolveRange: (ref) =>
-          parseChartRange({ luckysheetfile: sheets as any }, ref, this.id),
+          parseChartRange({ luckysheetfile: sheets as any }, ref, this.id, {
+            anyName: true,
+          }),
         theme: this.getThemeColors(),
       });
       if (chart != null) {
@@ -693,7 +695,9 @@ export class FortuneSheet extends FortuneSheetBase {
     try {
       const chart = importChartXml(spaces[0].elementString, {
         resolveRange: (ref) =>
-          parseChartRange({ luckysheetfile: sheets as any }, ref, this.id),
+          parseChartRange({ luckysheetfile: sheets as any }, ref, this.id, {
+            anyName: true,
+          }),
         theme: this.getThemeColors(),
       });
       if (chart) {

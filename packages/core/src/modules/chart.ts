@@ -13,6 +13,14 @@ import { dissolveLoneGroups } from "./shapes";
 import type { Cell, CellMatrix, Sheet } from "../types";
 import { getSheetIndex, indexToColumnChar } from "../utils";
 import { chartLocales } from "../locale/chart";
+import { FormulaCache } from "./formula";
+import { toErrorString } from "./formulaFunctions";
+import {
+  evaluateNameTarget,
+  findDefinedName,
+  looksLikeCellReference,
+  sheetIdByName,
+} from "./names";
 import { locateRangeForChange, ReferenceChange } from "./refAdjust";
 import {
   adjustChartPlacements,
@@ -70,13 +78,60 @@ export type ChartRangeArea = {
 export type ChartRange = ChartRangeArea & {
   /** Further areas of a union reference, in order. */
   areas?: ChartRangeArea[];
+  /**
+   * A defined name in place of the cells (`namedChartRange`), which are found
+   * when they are read: the name may refer to other cells later, or to values
+   * a formula gives. `sheetId` is the sheet it is looked up on, "" for the
+   * workbook; `row` and `column` are empty.
+   */
+  name?: string;
 };
 
-/** Every area of a (possibly union) reference, in order. */
+/** The reference to a defined name (see ChartRange.name). */
+export function namedChartRange(name: string, sheetId = ""): ChartRange {
+  return { sheetId, row: [0, -1], column: [0, -1], name };
+}
+
+type NameSource = Pick<Context, "luckysheetfile"> &
+  Partial<Pick<Context, "formulaCache" | "currentSheetId">>;
+
+/** Formula caches of workbooks that come without one (exports). */
+const nameCaches = new WeakMap<object, FormulaCache>();
+
+function nameContext(ctx: NameSource): Context {
+  let { formulaCache } = ctx;
+  if (!formulaCache) {
+    const files = ctx.luckysheetfile;
+    formulaCache = nameCaches.get(files) ?? new FormulaCache();
+    nameCaches.set(files, formulaCache);
+  }
+  return { currentSheetId: "", ...ctx, formulaCache } as Context;
+}
+
+const chartNameTarget = (ctx: NameSource, range: ChartRange) =>
+  evaluateNameTarget(nameContext(ctx), range.name!, range.sheetId || null);
+
+/**
+ * The cells a reference stands for: itself, or those of its name. Null when
+ * the name has none: it is gone, or gives values.
+ */
+export function resolveChartRange(
+  ctx: NameSource,
+  range: ChartRange | null | undefined
+): ChartRange | null {
+  if (range?.name == null) return range ?? null;
+  const target = chartNameTarget(ctx, range);
+  // eslint-disable-next-line no-use-before-define
+  return target && "ranges" in target
+    ? chartRangeFromAreas(target.ranges)
+    : null;
+}
+
+/** Every area of a (possibly union) reference, in order; a name has none. */
 export function chartRangeAreas(
   range: ChartRange | null | undefined
 ): ChartRangeArea[] {
-  if (!range) return [];
+  if (!range || range.name != null) return [];
   const first: ChartRangeArea = {
     sheetId: range.sheetId,
     row: range.row,
@@ -492,22 +547,51 @@ export function stripChartParens(text: string) {
   return text.slice(from, to);
 }
 
+const CHART_NAME = /^[A-Za-z_\\\u00C0-\uFFFF][\w.\\?\u00C0-\uFFFF]*$/;
+
+/** The reference to a defined name, null when the text is none. */
+function parseChartName(
+  ctx: NameSource,
+  text: string,
+  anyName: boolean
+): ChartRange | null {
+  const bang = text.lastIndexOf("!");
+  const name = text.slice(bang + 1);
+  if (!CHART_NAME.test(name) || looksLikeCellReference(name)) return null;
+  const qualifier = text
+    .slice(0, Math.max(bang, 0))
+    .replace(/^'(.*)'$/, "$1")
+    .replace(/''/g, "'");
+  if (qualifier === "[0]") return namedChartRange(name);
+  const context = nameContext(ctx);
+  const sheetId = bang < 0 ? null : sheetIdByName(context, qualifier);
+  if (bang >= 0 && sheetId == null) return null;
+  const entry = findDefinedName(context, name, sheetId);
+  if (!entry && !anyName) return null;
+  return namedChartRange(name, (entry ? entry.scope : sheetId) ?? "");
+}
+
 /**
  * Parse `Sheet1!$A$1:$B$4`, `'My sheet'!A1`, `A1:B4`, `A:B` or `1:3` into a
  * range, and unions of them (`(Sheet1!$B$2:$B$3,Sheet1!$B$5)`, Excel's
- * non-contiguous references). Returns null for anything else (external
- * references, names).
+ * non-contiguous references), or a defined name: `Sales`, `Sheet1!Sales`, or
+ * as files have the names of the workbook, `[0]!Sales`. Returns null for
+ * anything else (external references, names there are not).
  */
 export function parseChartRange(
   ctx: Pick<Context, "luckysheetfile">,
   text: string,
-  defaultSheetId: string
+  defaultSheetId: string,
+  /** `anyName`: also names the workbook does not have (yet, in a file) */
+  options: { anyName?: boolean } = {}
 ): ChartRange | null {
   if (text == null) return null;
   let t = String(text).trim();
   if (t.startsWith("=")) t = t.slice(1).trim();
   t = stripChartParens(t);
   if (!t) return null;
+  const named = parseChartName(ctx, t, !!options.anyName);
+  if (named) return named;
   const parts = splitChartArgs(t);
   if (parts.length > 1) {
     const areas: ChartRangeArea[] = [];
@@ -609,6 +693,11 @@ export function chartRangeToText(
   options: { absolute?: boolean; sheet?: boolean } = {}
 ): string {
   if (!range) return "#REF!";
+  if (range.name != null) {
+    const home = ctx.luckysheetfile.find((s) => s.id === range.sheetId);
+    if (range.sheetId && !home) return "#REF!";
+    return home ? `${quoteSheetName(home.name)}!${range.name}` : range.name;
+  }
   if (range.areas?.length) {
     return `(${chartRangeAreas(range)
       .map((a) => chartRangeToText(ctx, a, options))
@@ -648,6 +737,19 @@ const EMPTY_CELL: ChartCell = {
   text: false,
   date: false,
 };
+
+const MAX_NAME_VALUES = 100000;
+
+/** A value of a formula as the cell of a series. */
+function valueCell(value: unknown): ChartCell {
+  if (value == null || value === "") return EMPTY_CELL;
+  if (typeof value === "number" && Number.isFinite(value))
+    return { display: String(value), numeric: value, text: false, date: false };
+  const display =
+    toErrorString(value) ??
+    (typeof value === "boolean" ? String(value).toUpperCase() : String(value));
+  return { display, numeric: null, text: true, date: false };
+}
 
 function isDateFormat(cell: Cell) {
   if (cell.ct?.t === "d") return true;
@@ -705,6 +807,13 @@ export function readChartRange(
   range: ChartRange | null | undefined
 ): ChartCell[] {
   if (!range) return [];
+  if (range.name != null) {
+    const target = chartNameTarget(ctx, range);
+    if (!target) return [];
+    return "ranges" in target
+      ? target.ranges.flatMap((area) => readChartRange(ctx, area))
+      : target.values.flat().slice(0, MAX_NAME_VALUES).map(valueCell);
+  }
   if (range.areas?.length) {
     return chartRangeAreas(range).flatMap((a) => readChartRange(ctx, a));
   }
@@ -1318,7 +1427,7 @@ export function setChartSource(
 }
 
 function unionRange(a: ChartRange | null, b: ChartRange | null | undefined) {
-  if (!b) return a;
+  if (!b || b.name != null) return a;
   if (!a)
     return {
       sheetId: b.sheetId,
@@ -1470,7 +1579,8 @@ function hiddenCellsOf(
   ctx: Pick<Context, "luckysheetfile">,
   range: ChartRange | null | undefined
 ): boolean[] {
-  return chartRangeCells(range).map(({ sheetId, r, c }) => {
+  const cells = resolveChartRange(ctx, range);
+  return chartRangeCells(cells).map(({ sheetId, r, c }) => {
     const config = sheetById(ctx, sheetId)?.config;
     return (
       config?.rowhidden?.[r] != null || config?.colhidden?.[c] != null || false
@@ -1557,7 +1667,10 @@ export function chartTitleText(
 ): string | undefined {
   const ref = chartTitleLink(chart, key);
   const text = staticTitle(chart, key);
-  if (!ref || !ctx.luckysheetfile.some((s) => s.id === ref.sheetId))
+  if (!ref) return text;
+  if (
+    ref.name != null ? !chartNameTarget(ctx, ref) : !sheetById(ctx, ref.sheetId)
+  )
     return text;
   return readChartRange(ctx, ref)
     .map((c) => c.display)
@@ -1587,13 +1700,35 @@ export function setChartTitle(
   else delete chart.titleLinks;
 }
 
+/**
+ * The chart without references to names that give nothing any more: such
+ * series show what was read last (their cache), as in Excel.
+ */
+function withoutLostNames(ctx: NameSource, chart: Chart): Chart {
+  const lost = (range: ChartRange | null | undefined) =>
+    range?.name != null && !chartNameTarget(ctx, range);
+  if (!chart.series.some((s) => SERIES_REFS.some((key) => lost(s[key]))))
+    return chart;
+  return {
+    ...chart,
+    series: chart.series.map((s) => {
+      const next = { ...s };
+      SERIES_REFS.forEach((key) => {
+        if (lost(next[key])) next[key] = null;
+      });
+      return next;
+    }),
+  };
+}
+
 export function resolveChartModel(
   ctx: Pick<Context, "luckysheetfile"> & {
     theme?: string;
     lang?: string | null;
   },
-  chart: Chart
+  source: Chart
 ): ChartRenderModel {
+  const chart = withoutLostNames(ctx, source);
   let categories: string[] = [];
   // the X values of a scatter series are not the categories
   const listed = (s: ChartSeries) => !(s.scatter && chart.type === "combo");
@@ -1974,7 +2109,7 @@ export function chartThemeFor(
 
 /** Render a chart to an SVG string at its own size. */
 export function renderChartToSvg(
-  ctx: Pick<Context, "luckysheetfile"> & {
+  ctx: NameSource & {
     theme?: string;
     lang?: string | null;
   },
@@ -1993,7 +2128,10 @@ export function renderChartToSvg(
   );
 }
 
-/** Every range a chart reads. */
+/** The references of a series. */
+const SERIES_REFS = ["values", "nameRef", "categories", "sizes"] as const;
+
+/** Every range a chart reads, but for those of names. */
 export function getChartRanges(chart: Chart): ChartRange[] {
   const out: ChartRange[] = [];
   const add = (r: ChartRange | null | undefined) => {
@@ -2012,9 +2150,17 @@ export function getChartRanges(chart: Chart): ChartRange[] {
   return out;
 }
 
-/** Ranges a chart depends on (for cheap change detection). */
-export function getChartReferencedSheetIds(chart: Chart): string[] {
+/** Sheets a chart depends on (for cheap change detection). */
+export function getChartReferencedSheetIds(
+  chart: Chart,
+  files: Pick<Sheet, "id">[] = []
+): string[] {
   const ids = new Set<string>();
+  // a name may be a formula with cells of any sheet
+  mapChartRanges(chart, (range) => {
+    if (range.name != null) files.forEach(({ id }) => id && ids.add(id));
+    return range;
+  });
   getChartRanges(chart).forEach((r) => ids.add(r.sheetId));
   return Array.from(ids);
 }
@@ -2033,6 +2179,7 @@ export function mapChartRange(
   range: ChartRange,
   fn: (area: ChartRangeArea) => ChartRangeArea | null
 ): ChartRange | null {
+  if (range.name != null) return range;
   if (!range.areas?.length) {
     const next = fn(range);
     if (!next) return null;
@@ -2049,30 +2196,44 @@ export function mapChartRange(
   return chartRangeFromAreas(mapped.filter((a): a is ChartRangeArea => !!a));
 }
 
+/** Replaces every reference of a chart by `fn` of it, in place. */
+export function mapChartRanges(
+  chart: Chart,
+  fn: (range: ChartRange) => ChartRange | null
+) {
+  const replace = <K extends string>(
+    owner: { [key in K]?: ChartRange | null } | undefined,
+    key: K
+  ) => {
+    const range = owner?.[key];
+    if (!range) return;
+    const next = fn(range);
+    // (untouched references are not written: the chart may be frozen)
+    if (next !== range) owner![key] = next;
+  };
+  replace(chart, "source");
+  Object.entries(chart.titleLinks ?? {}).forEach(([key, link]) => {
+    const ref = fn(link.ref);
+    if (!ref) delete chart.titleLinks![key as ChartTitleKey];
+    else if (ref !== link.ref) link.ref = ref;
+  });
+  chart.series.forEach((s) => {
+    SERIES_REFS.forEach((key) => replace(s, key));
+    [s.errorBars, s.xErrorBars].forEach((bars) => {
+      replace(bars, "plus");
+      replace(bars, "minus");
+    });
+  });
+}
+
 function forEachChartRange(
   ctx: Pick<Context, "luckysheetfile">,
   area: (range: ChartRangeArea) => ChartRangeArea | null
 ) {
-  const fn = (range: ChartRange) => mapChartRange(range, area);
   ctx.luckysheetfile.forEach((sheet) => {
-    sheet.charts?.forEach((chart) => {
-      if (chart.source) chart.source = fn(chart.source);
-      Object.entries(chart.titleLinks ?? {}).forEach(([key, link]) => {
-        const ref = fn(link.ref);
-        if (ref) link.ref = ref;
-        else delete chart.titleLinks![key as ChartTitleKey];
-      });
-      chart.series.forEach((s) => {
-        if (s.values) s.values = fn(s.values);
-        if (s.nameRef) s.nameRef = fn(s.nameRef);
-        if (s.categories) s.categories = fn(s.categories);
-        if (s.sizes) s.sizes = fn(s.sizes);
-        [s.errorBars, s.xErrorBars].forEach((bars) => {
-          if (bars?.plus) bars.plus = fn(bars.plus);
-          if (bars?.minus) bars.minus = fn(bars.minus);
-        });
-      });
-    });
+    sheet.charts?.forEach((chart) =>
+      mapChartRanges(chart, (range) => mapChartRange(range, area))
+    );
   });
 }
 
@@ -2184,11 +2345,14 @@ export function remapDuplicatedCharts(
 ): Chart[] | undefined {
   if (!charts?.length) return charts;
   const remap = <T extends ChartRange | null | undefined>(range: T): T =>
-    range
-      ? (mapChartRange(range, (a) =>
-          a.sheetId === fromSheetId ? { ...a, sheetId: toSheetId } : a
-        ) as T)
-      : range;
+    // a name of the copied sheet is one of the copy, too
+    range?.name != null && range.sheetId === fromSheetId
+      ? { ...range, sheetId: toSheetId }
+      : range
+        ? (mapChartRange(range, (a) =>
+            a.sheetId === fromSheetId ? { ...a, sheetId: toSheetId } : a
+          ) as T)
+        : range;
   const remapErrors = (bars: ChartSeriesErrorBars) => ({
     ...bars,
     plus: remap(bars.plus),
@@ -2198,6 +2362,16 @@ export function remapDuplicatedCharts(
     ...chart,
     id: generateChartId(),
     source: remap(chart.source),
+    ...(chart.titleLinks
+      ? {
+          titleLinks: Object.fromEntries(
+            Object.entries(chart.titleLinks).map(([key, link]) => [
+              key,
+              { ...link, ref: remap(link.ref) },
+            ])
+          ),
+        }
+      : {}),
     series: chart.series.map((s) => ({
       ...s,
       values: remap(s.values),

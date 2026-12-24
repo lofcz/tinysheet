@@ -362,6 +362,7 @@ export function parseReference(
 // ---------------------------------------------------------------------------
 
 const MARKER = "\u0001TSREF:";
+const AREAS_MARKER = "\u0001TSAREAS:";
 
 function refToDependency(ref: RefRange): FormulaDependency {
   return {
@@ -1080,6 +1081,16 @@ const allFunctions: Record<string, Fn> = {
     const ref = refOf(args[0], frame);
     return !!ref && !(ref instanceof Error);
   },
+  // not a function of Excel: the ranges an expression refers to (see
+  // evaluateNameTarget); a value is returned as it is
+  "TSREF.AREAS": (args, frame) => {
+    const v = args[0];
+    if (!isReference(v)) return v;
+    const areas = v.areas?.map((area) => createReference(area)) ?? [v];
+    const refs = areas.map((area) => refOf(area, frame));
+    const failed = refs.find((ref) => ref instanceof Error);
+    return failed ?? AREAS_MARKER + JSON.stringify(refs);
+  },
   ISFORMULA(args, frame) {
     const ref = refArg(args[0], frame);
     if (ref instanceof Error) return ref;
@@ -1432,6 +1443,7 @@ const REFERENCE_PARAMS: Record<string, (k: number) => boolean> = {
   CELL: (k) => k === 1,
   SUBTOTAL: (k) => k >= 1,
   GETPIVOTDATA: (k) => k === 1,
+  "TSREF.AREAS": (k) => k === 0,
 };
 
 /** Functions called once per element of an array argument. */
@@ -1487,7 +1499,8 @@ export function installWorkbookFunctions(parser: any) {
     hostFn.referenceParams = REFERENCE_PARAMS[fnName];
     hostFn.returnsReference = RETURNS_REFERENCE.has(fnName);
     hostFn.takesSheetSpan = fnName === "SHEETS";
-    hostFn.takesUnions = fnName === "CELL" || fnName === "ISFORMULA";
+    hostFn.takesUnions =
+      fnName === "CELL" || fnName === "ISFORMULA" || fnName === "TSREF.AREAS";
     if (CALLED_PER_ELEMENT.has(fnName)) hostFn.arrayParams = [];
     parser.setFunction(name, hostFn);
   };
@@ -1590,6 +1603,13 @@ export function finishFormulaEvaluation(
   if (deps.length > 0) state.dynamicDeps.set(key, deps);
   else state.dynamicDeps.delete(key);
   return result;
+}
+
+/** The ranges a value of `TSREF.AREAS(…)` names, null when it is a value. */
+export function decodeAreas(v: unknown): RefRange[] | null {
+  return typeof v === "string" && v.startsWith(AREAS_MARKER)
+    ? JSON.parse(v.slice(AREAS_MARKER.length))
+    : null;
 }
 
 // ---------------------------------------------------------------------------

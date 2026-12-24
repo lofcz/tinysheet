@@ -439,7 +439,8 @@ export type ChartDataBlock = {
 
 type Span = [number, number];
 
-const single = (r: ChartRange | null | undefined) => !!r && !r.areas?.length;
+const single = (r: ChartRange | null | undefined) =>
+  !!r && !r.areas?.length && r.name == null;
 
 /**
  * The block the chart's series form, or null when they do not form one
@@ -670,6 +671,7 @@ function chartDataUnion(chart: Chart): ChartRange | null {
   const firstValues = list[0].values;
   if (!firstValues) return null;
   const firstAreas = chartRangeAreas(firstValues);
+  if (!firstAreas.length) return null;
   const { sheetId } = firstAreas[0];
   const colLines = firstAreas.every((a) => a.column[0] === a.column[1]);
   const rowLines = firstAreas.every((a) => a.row[0] === a.row[1]);
