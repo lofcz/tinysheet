@@ -7,6 +7,7 @@ import { getSheetIndex, isAllowEdit } from "../utils";
 import { checkEditGuards } from "./extensions";
 import { delFunctionGroup, execfunction } from "./formula";
 import { update } from "./format";
+import { peek, peekCell } from "./dependencyGraph";
 import { getLastUsedCell } from "./navigation";
 import { jfrefreshgrid } from "./refresh";
 import { reconcileSpills } from "./spill";
@@ -114,14 +115,16 @@ export function removeDuplicates(
   if (!checkProtection(ctx, "editCells", [options.range]))
     return { removed: 0, unique: 0 };
   const data = getFlowdata(ctx);
-  if (data == null || !isAllowEdit(ctx, [options.range]))
+  // read without drafting: a draft of every cell takes seconds in long sheets
+  const read = peek(data);
+  if (data == null || read == null || !isAllowEdit(ctx, [options.range]))
     return { removed: 0, unique: 0 };
   const range = clipDuplicatesRange(data, options.range);
   const [r1, r2] = range.row;
   const [c1, c2] = range.column;
   for (let r = r1; r <= r2; r += 1) {
     for (let c = c1; c <= c2; c += 1) {
-      if (data[r]?.[c]?.mc != null) {
+      if (peekCell(read, r, c)?.mc != null) {
         return {
           removed: 0,
           unique: 0,
@@ -130,7 +133,7 @@ export function removeDuplicates(
       }
     }
   }
-  const { start, keep, removed } = analyzeDuplicates(data, options);
+  const { start, keep, removed } = analyzeDuplicates(read, options);
   if (start > r2 || removed === 0) return { removed: 0, unique: keep.length };
   const refused = checkEditGuards(ctx, [range], "edit");
   if (refused) return { removed: 0, unique: 0, error: refused };
@@ -138,7 +141,7 @@ export function removeDuplicates(
   // snapshot, then compact the kept rows to the top of the range
   const rows = keep.map((r) => {
     const row: (Cell | null)[] = [];
-    for (let c = c1; c <= c2; c += 1) row.push(data[r]?.[c] ?? null);
+    for (let c = c1; c <= c2; c += 1) row.push(peekCell(read, r, c) ?? null);
     return row;
   });
   const formulaCells: { r: number; c: number }[] = [];
@@ -147,11 +150,12 @@ export function removeDuplicates(
     const from = keep[i];
     for (let c = c1; c <= c2; c += 1) {
       let cell = i < rows.length ? rows[i][c - c1] : null;
-      if (cell?.f && from !== to) {
-        cell = { ...cell, f: shiftFormula(ctx, cell.f, to - from, 0) };
+      if (cell && from !== to) {
+        cell = { ...cell };
+        if (cell.f) cell.f = shiftFormula(ctx, cell.f, to - from, 0);
       }
       if (cell?.f) formulaCells.push({ r: to, c });
-      else if (data[to][c]?.f) delFunctionGroup(ctx, to, c);
+      else if (peekCell(data, to, c)?.f) delFunctionGroup(ctx, to, c);
       data[to][c] = cell;
     }
   }

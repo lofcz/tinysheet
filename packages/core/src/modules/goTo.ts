@@ -13,6 +13,7 @@ import _ from "lodash";
 import { Context, getFlowdata, updateContextWithSheetData } from "../context";
 import { Cell, CellMatrix, Selection, Sheet } from "../types";
 import { getSheetIndex } from "../utils";
+import { peek } from "./dependencyGraph";
 import {
   extractStaticReferences,
   getSpillAnchor,
@@ -526,7 +527,8 @@ export function getGoToSpecialRanges(
   type: GoToSpecialType,
   options: GoToSpecialOptions = {}
 ): SimpleRange[] {
-  const data = getFlowdata(ctx);
+  // read without drafting: a draft of every cell takes seconds in long sheets
+  const data = peek(getFlowdata(ctx));
   const sheet = currentSheet(ctx);
   if (!data || !sheet || data.length === 0) return [];
   const rows = data.length;

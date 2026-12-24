@@ -1,6 +1,12 @@
 import _ from "lodash";
 import { checkProtection, checkProtectionAllSelected } from "./protection";
-import type { Sheet as SheetType, Freezen, Range, Selection } from "../types";
+import type {
+  Cell,
+  Sheet as SheetType,
+  Freezen,
+  Range,
+  Selection,
+} from "../types";
 import { Context, getFlowdata } from "../context";
 import {
   getCellValue,
@@ -16,7 +22,7 @@ import clipboard, {
 } from "./clipboard";
 import { getBorderInfoCompute } from "./border";
 import { cellFocus } from "./dataVerification";
-import { peek } from "./dependencyGraph";
+import { peek, peekCell } from "./dependencyGraph";
 import { checkEditGuards } from "./extensions";
 import { checkboxClearMode, clearCheckboxCell } from "./checkbox";
 import { delFunctionGroup } from "./formula";
@@ -1708,7 +1714,8 @@ function rangesInUse(ctx: Context, ranges: Selection[]) {
 }
 
 export function copy(ctx: Context) {
-  const flowdata = getFlowdata(ctx);
+  // read without drafting: a draft of every copied cell takes seconds
+  const flowdata = peek(getFlowdata(ctx));
 
   ctx.luckysheet_selection_range = [];
 
@@ -1744,7 +1751,7 @@ export function copy(ctx: Context) {
           continue;
         }
 
-        const cell = flowdata?.[copyR]?.[copyC];
+        const cell = peekCell(flowdata, copyR, copyC);
 
         if (!_.isNil(cell?.mc?.rs)) {
           HasMC = true;
@@ -1847,9 +1854,9 @@ export function deleteSelectedCellText(ctx: Context): string {
             if (!data[r]) data[r] = [];
 
             // Clear the contents but keep the formatting, like Excel's Delete
-            const cell = data[r]?.[c];
+            if (peekCell(data, r, c)?.f) delFunctionGroup(ctx, r, c);
+            const cell: Cell | null = peekCell(data, r, c);
             if (cell) {
-              if (cell.f) delFunctionGroup(ctx, r, c);
               const kept = _.omit(cell, ["v", "m", "f", "qp", "hl", "img"]);
               if (kept.ct?.t === "inlineStr") {
                 kept.ct = { fa: "General", t: "g" };

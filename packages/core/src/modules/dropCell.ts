@@ -9,6 +9,7 @@ import { getBorderInfoCompute } from "./border";
 import { setCellValue } from "./cell";
 import { moveCFRuleTo, subtractCFRange } from "./cfManage";
 import { cleanCFRanges } from "./cfRules";
+import { peekCell } from "./dependencyGraph";
 import { checkEditGuards } from "./extensions";
 import type { CFRule } from "./cfTypes";
 import { rowsHiddenByFilter, skippedRanges } from "./filteredRows";
@@ -267,45 +268,80 @@ function writeFilledFormula(
   setCellValue(ctx, r, c, d, { v, f: text });
 }
 
+/** The cells `a` and `b` share. */
+function commonCells(a: SingleRange, b: SingleRange): SingleRange[] {
+  const row = [Math.max(a.row[0], b.row[0]), Math.min(a.row[1], b.row[1])];
+  const column = [
+    Math.max(a.column[0], b.column[0]),
+    Math.min(a.column[1], b.column[1]),
+  ];
+  return row[0] > row[1] || column[0] > column[1] ? [] : [{ row, column }];
+}
+
+/** The cells of `range` in `strips`, disjoint ranges from top to bottom. */
+function cellsInStrips(range: SingleRange, strips: SingleRange[]) {
+  const out: SingleRange[] = [];
+  let i = _.sortedIndexBy<{ row: number[] }>(
+    strips,
+    { row: [0, range.row[0]] },
+    ({ row }) => row[1]
+  );
+  for (; i < strips.length && strips[i].row[0] <= range.row[1]; i += 1) {
+    out.push(...commonCells(range, strips[i]));
+  }
+  return out;
+}
+
+/** The ranges with those that continue one another along `axis` as one. */
+function joinAlong(ranges: SingleRange[], axis: "row" | "column") {
+  const across = axis === "row" ? "column" : "row";
+  const lines = Object.values(
+    _.groupBy(ranges, (range) => range[across].join())
+  );
+  return lines.flatMap((line) => {
+    const out: SingleRange[] = [];
+    _.sortBy(line, (range) => range[axis][0]).forEach((range) => {
+      const last = out[out.length - 1];
+      if (last && range[axis][0] <= last[axis][1] + 1) {
+        last[axis] = [last[axis][0], Math.max(last[axis][1], range[axis][1])];
+      } else out.push({ ...range });
+    });
+    return out;
+  });
+}
+
 /**
- * The conditional formats of the copied cells repeat over the filled `cells`
- * and replace the ones those had.
+ * The conditional formats of the copied cells repeat over the filled ones,
+ * all of `applyRange` but the rows `isSkipped` tells, and replace the ones
+ * those had.
  */
 function fillConditionalFormats(
   file: Sheet,
   copyRange: SingleRange,
   applyRange: SingleRange,
   direction: string,
-  cells: SingleRange[]
+  isSkipped: (row: number) => boolean
 ) {
   const rules = file.luckysheet_conditionformat_save as CFRule[] | undefined;
   if (!rules?.length) return;
   const axis = direction === "down" || direction === "up" ? "row" : "column";
-  const across = axis === "row" ? "column" : "row";
   const reverse = direction === "up" || direction === "left";
   const [from, to] = copyRange[axis];
   const [first, last] = applyRange[axis];
   const size = to - from + 1;
-  const cut = (ranges: SingleRange[], holes: SingleRange[]) =>
-    holes.reduce(
-      (rest, hole) => rest.flatMap((range) => subtractCFRange(range, hole)),
-      ranges
-    );
-  const common = (a: SingleRange, b: SingleRange): SingleRange[] => {
-    const row = [Math.max(a.row[0], b.row[0]), Math.min(a.row[1], b.row[1])];
-    const column = [
-      Math.max(a.column[0], b.column[0]),
-      Math.min(a.column[1], b.column[1]),
-    ];
-    return row[0] > row[1] || column[0] > column[1] ? [] : [{ row, column }];
+  const area = {
+    row: [applyRange.row[0], applyRange.row[1]] as [number, number],
+    column: [applyRange.column[0], applyRange.column[1]] as [number, number],
   };
+  const skipped = skippedRanges(area, isSkipped);
+  const filled = skippedRanges(area, (row) => !isSkipped(row));
 
   const next: CFRule[] = [];
   rules.forEach((rule) => {
     const own = cleanCFRanges(rule.cellrange);
     const repeated: SingleRange[] = [];
     own.forEach((range) =>
-      common(range, copyRange).forEach((part) => {
+      commonCells(range, copyRange).forEach((part) => {
         const [a, b] = part[axis];
         if (a === from && b === to) {
           repeated.push({ ...part, [axis]: [first, last] });
@@ -314,36 +350,25 @@ function fillConditionalFormats(
         const count = Math.ceil((last - first + 1) / size);
         for (let i = 1; i <= count; i += 1) {
           const by = reverse ? -i * size : i * size;
-          repeated.push({ ...part, [axis]: [a + by, b + by] });
+          repeated.push(
+            ...commonCells({ ...part, [axis]: [a + by, b + by] }, area)
+          );
         }
       })
     );
-    const wanted = repeated.flatMap((range) =>
-      cells.flatMap((area) => common(range, area))
-    );
-    const had = own.flatMap((range) =>
-      cells.flatMap((area) => common(range, area))
-    );
-    if (cut(wanted, had).length === 0 && cut(had, wanted).length === 0) {
+    const had = own.flatMap((range) => commonCells(range, area));
+    if (_.isEqual(joinAlong(repeated, axis), joinAlong(had, axis))) {
       next.push(rule);
       return;
     }
-    // a part the fill continues grows instead of getting a neighbour
-    const ranges = cut(own, cells);
-    wanted.forEach((range) => {
-      const beside = ranges.find(
-        (other) =>
-          _.isEqual(other[across], range[across]) &&
-          (other[axis][1] + 1 === range[axis][0] ||
-            range[axis][1] + 1 === other[axis][0])
-      );
-      if (beside) {
-        beside[axis] = [
-          Math.min(beside[axis][0], range[axis][0]),
-          Math.max(beside[axis][1], range[axis][1]),
-        ];
-      } else ranges.push({ ...range });
-    });
+    const ranges = joinAlong(
+      [
+        ...own.flatMap((range) => subtractCFRange(range, area)),
+        ...own.flatMap((range) => cellsInStrips(range, skipped)),
+        ...repeated.flatMap((range) => cellsInStrips(range, filled)),
+      ],
+      axis
+    );
     if (ranges.length > 0) next.push(moveCFRuleTo(rule, ranges));
   });
   file.luckysheet_conditionformat_save = next as any[];
@@ -427,7 +452,7 @@ export function updateDropCell(ctx: Context): boolean {
       let cell = applyData[i] as Cell | null | undefined;
       if (!d[r]) d[r] = [];
       // a note belongs to its cell: it is neither copied nor removed
-      const note = d[r][c]?.ps;
+      const note = peekCell(d, r, c)?.ps;
       if (cell) {
         delete cell.ps;
         delete cell.hl;
@@ -517,17 +542,7 @@ export function updateDropCell(ctx: Context): boolean {
 
   if (hyperlinkChanged) file.hyperlink = hyperlink!;
 
-  const skipped = skippedRanges(applyRange, filterHidden);
-  fillConditionalFormats(
-    file,
-    copyRange,
-    applyRange,
-    direction,
-    skipped.reduce(
-      (cells, hidden) => cells.flatMap((area) => subtractCFRange(area, hidden)),
-      [_.pick(applyRange, ["row", "column"])] as SingleRange[]
-    )
-  );
+  fillConditionalFormats(file, copyRange, applyRange, direction, filterHidden);
 
   jfrefreshgrid(ctx, d, [applyRange]);
   reconcileSpills(ctx, ctx.currentSheetId, { pasted: [applyRange] });
@@ -537,7 +552,7 @@ export function updateDropCell(ctx: Context): boolean {
 function rangeHasMerge(d: CellMatrix, rows: number[], cols: number[]): boolean {
   for (let r = rows[0]; r <= rows[1]; r += 1) {
     for (let c = cols[0]; c <= cols[1]; c += 1) {
-      if (d[r]?.[c]?.mc != null) return true;
+      if (peekCell(d, r, c)?.mc != null) return true;
     }
   }
   return false;
@@ -595,7 +610,7 @@ export function autoFillToDataEnd(ctx: Context): boolean {
   const [c1, c2] = sel.column;
   const rows = d.length;
   const cols = d[0]?.length ?? 0;
-  const filled = (r: number, c: number) => cellHasValue(d[r]?.[c]);
+  const filled = (r: number, c: number) => cellHasValue(peekCell(d, r, c));
 
   const scan = (col: number) => {
     if (col < 0 || col >= cols || r2 + 1 >= rows || !filled(r2 + 1, col))

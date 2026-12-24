@@ -12,6 +12,7 @@ import { Context, getFlowdata } from "../context";
 import type { Cell, CellMatrix, Selection } from "../types";
 import { getSheetIndex } from "../utils";
 import { cellFocus } from "./dataVerification";
+import { peek, peekCell } from "./dependencyGraph";
 import {
   checkProtectionAllSelected,
   checkProtectionSelectLockedOrUnLockedCells,
@@ -200,13 +201,18 @@ export function getCurrentRegion(
 export function getLastUsedCell(data: CellMatrix): [number, number] {
   let lastRow = 0;
   let lastCol = 0;
-  for (let r = 0; r < data.length; r += 1) {
-    const row = data[r];
+  // read without drafting: a draft of every cell takes seconds in long sheets
+  const rows = peek(data);
+  for (let r = rows.length - 1; r >= 0; r -= 1) {
+    const row = peek(rows[r]);
     if (!row) continue;
-    for (let c = 0; c < row.length; c += 1) {
+    // a row with values above the last one matters for the column only
+    const end = lastRow > 0 ? lastCol : -1;
+    for (let c = row.length - 1; c > end; c -= 1) {
       if (cellHasValue(row[c])) {
-        if (r > lastRow) lastRow = r;
-        if (c > lastCol) lastCol = c;
+        lastRow = Math.max(lastRow, r);
+        lastCol = Math.max(lastCol, c);
+        break;
       }
     }
   }
@@ -337,7 +343,7 @@ export function getSheetNavInfo(ctx: Context): SheetNavInfo | null {
   const merges = (ctx.config?.merge ?? {}) as MergeMap;
 
   const blockAt = (r: number, c: number): SimpleRange => {
-    const mc = data[r]?.[c]?.mc;
+    const mc = peekCell(data, r, c)?.mc;
     if (mc) {
       const m = merges[`${mc.r}_${mc.c}`];
       if (m) {
@@ -351,9 +357,9 @@ export function getSheetNavInfo(ctx: Context): SheetNavInfo | null {
   };
 
   const isFilled = (r: number, c: number) => {
-    const cell = data[r]?.[c];
+    const cell = peekCell(data, r, c);
     if (cell?.mc && (cell.mc.r !== r || cell.mc.c !== c)) {
-      return cellHasValue(data[cell.mc.r]?.[cell.mc.c]);
+      return cellHasValue(peekCell(data, cell.mc.r, cell.mc.c));
     }
     return cellHasValue(cell);
   };
