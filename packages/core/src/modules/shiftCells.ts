@@ -16,6 +16,7 @@ import type { Context } from "../context";
 import { locale } from "../locale";
 import type { Cell, Sheet } from "../types";
 import { getSheetIndex } from "../utils";
+import { keepCFFormulas } from "./cfManage";
 import { delFunctionGroup } from "./formula";
 import { formatsOf } from "./merge";
 import {
@@ -207,7 +208,22 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
   const d = file.data;
   if (!d || d.length === 0) return false;
   const cfg = liveSheetConfig(ctx, sheetId);
-  const { range, vertical, insert } = spec;
+  const { vertical, insert } = spec;
+  // only the part of the range on the sheet has cells to shift
+  const onSheet = ([from, to]: [number, number], size: number) =>
+    [from, Math.min(to, size - 1)] as [number, number];
+  const range: Rect = {
+    row:
+      insert && vertical ? spec.range.row : onSheet(spec.range.row, d.length),
+    column:
+      insert && !vertical
+        ? spec.range.column
+        : onSheet(spec.range.column, d[0].length),
+  };
+  if (range.row[0] > range.row[1] || range.column[0] > range.column[1]) {
+    return false;
+  }
+  spec = { ...spec, range };
   if (mergeBlocks(cfg.merge || {}, spec)) throw new Error("partMC");
   // "This operation is not allowed. The operation is attempting to shift
   // cells in a table on your worksheet." (Excel)
@@ -257,7 +273,18 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
     }
   }
 
+  const placeCFFormulas = insert
+    ? undefined
+    : keepCFFormulas(
+        ctx,
+        file,
+        change,
+        vertical ? "row" : "column",
+        [s1, s2],
+        [b1, b2]
+      );
   adjustReferences(ctx, change);
+  placeCFFormulas?.();
 
   // new cells take after the one above or left of them (Excel)
   const inherits = insert && s1 > 0;

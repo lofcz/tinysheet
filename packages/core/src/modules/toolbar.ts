@@ -68,6 +68,9 @@ export function updateFormatCell(
     return;
   }
   const skipped = rowsHiddenByFilter(ctx);
+  // (a selection may reach over cells that are gone)
+  row_ed = Math.min(row_ed, d.length - 1);
+  col_ed = Math.min(col_ed, (d[0]?.length ?? 0) - 1);
   if (attr === "ct") {
     for (let r = row_st; r <= row_ed; r += 1) {
       if (skipped(r)) continue;

@@ -604,7 +604,7 @@ export function moveCellRange(
   // 3. clear the source
   for (let r = range.row[0]; r <= range.row[1]; r += 1) {
     for (let c = range.column[0]; c <= range.column[1]; c += 1) {
-      if (srcData[r]) srcData[r][c] = null;
+      if (srcData[r]?.[c] !== undefined) srcData[r][c] = null;
     }
   }
   srcCfg.borderInfo = stripBorders(srcCfg.borderInfo, range);

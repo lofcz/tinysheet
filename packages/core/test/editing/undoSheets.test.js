@@ -72,6 +72,31 @@ test("references to a sheet that comes back are restored", () => {
   expect(cells()).toEqual(before);
 });
 
+test("a deleted sheet that was never shown comes back with its cells", () => {
+  const host = threeSheets();
+  type(host, "A1", "5", "id_2");
+  type(host, "B1", "=Sheet2!A1*2");
+  host.ctx = {
+    ...host.ctx,
+    luckysheetfile: host.ctx.luckysheetfile.map(({ data, ...sheet }) =>
+      sheet.id === "id_2"
+        ? { ...sheet, celldata: [{ r: 0, c: 0, v: data[0][0] }] }
+        : { data, ...sheet }
+    ),
+  };
+  remove(host, "id_2");
+  for (let i = 0; i < 2; i += 1) {
+    host.undo();
+    const back = host.ctx.luckysheetfile.find(({ id }) => id === "id_2");
+    expect(back.celldata).toEqual([
+      { r: 0, c: 0, v: expect.objectContaining({ v: 5 }) },
+    ]);
+    host.redo();
+  }
+  host.undo().undo().undo();
+  expect(val(host.ctx, "A1", "id_2")).toBeUndefined();
+});
+
 describe("sheets of other editors", () => {
   test("one they add survives the undo of an own one", () => {
     const host = threeSheets();

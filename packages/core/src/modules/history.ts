@@ -200,8 +200,9 @@ function dataToCelldata(data: CellMatrix | undefined) {
 function sheetWithCelldata(sheet: Sheet): Sheet {
   const { data, ...rest } = sheet;
   const value = _.cloneDeep(rest) as Sheet;
-  value.celldata = _.cloneDeep(dataToCelldata(data));
+  // (a sheet that was not shown yet has its cells in `celldata` only)
   if (data?.length) {
+    value.celldata = _.cloneDeep(dataToCelldata(data));
     value.row = data.length;
     value.column = data[0].length;
   }
