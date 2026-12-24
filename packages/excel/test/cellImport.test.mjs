@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import JSZip from "jszip";
 import { exportToXlsx } from "../dist/index.js";
-import { cellMap, importXlsx } from "./helpers.mjs";
+import { cellMap, importXlsx, zipText } from "./helpers.mjs";
 
 const NS =
   'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
@@ -36,6 +36,7 @@ async function importBook({
   workbookPr = "",
   names = "",
   parts = {},
+  encode,
 }) {
   const zip = new JSZip();
   zip.file(
@@ -90,6 +91,10 @@ async function importBook({
   if (strings) zip.file("xl/sharedStrings.xml", `<sst ${NS}>${strings}</sst>`);
   if (theme) zip.file("xl/theme/theme1.xml", theme);
   Object.entries(parts).forEach(([path, xml]) => zip.file(path, xml));
+  for (const path of encode ? Object.keys(zip.files) : []) {
+    if (/\.(xml|rels)$/.test(path))
+      zip.file(path, encode(await zip.file(path).async("string")));
+  }
   return importXlsx(
     await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" })
   );
@@ -717,4 +722,131 @@ test("a time rule survives export and import", async () => {
       ["time", "between", "09:00:00", "18:00:00"]
     );
   }
+});
+
+test("default and own sizes come back as they were", async () => {
+  // widths as Excel stores them: whole pixels of 1/7 character, in 1/256
+  const stored = (px) => Math.floor((px / 7) * 256) / 256;
+  const widths = Array.from({ length: 300 }, (_, i) => stored(i * 5 + 2));
+  const cols = widths
+    .map(
+      (w, i) =>
+        `<col min="${i + 3}" max="${i + 3}" width="${w}" customWidth="1"/>`
+    )
+    .join("");
+  const sheet = await importSheet({
+    sheet: `<sheetFormatPr defaultColWidth="${stored(90)}" defaultRowHeight="30" customHeight="1"/><cols>${cols}</cols><sheetData><row r="2" ht="45" customHeight="1"><c r="A2"><v>1</v></c></row></sheetData>`,
+  });
+  assert.equal(sheet.defaultRowHeight, 40);
+  assert.deepEqual(sheet.config.rowlen, { 1: 60 });
+  assert.equal(Object.keys(sheet.config.columnlen).length, widths.length);
+  const bytes = await exportToXlsx([sheet]);
+  const xml = await zipText(bytes, "xl/worksheets/sheet1.xml");
+  const format = /<sheetFormatPr\b[^>]*>/.exec(xml)[0];
+  assert.match(format, new RegExp(`defaultColWidth="${stored(90)}"`));
+  assert.match(format, /defaultRowHeight="30"/);
+  assert.deepEqual(
+    [...xml.matchAll(/<col\b[^>]*\bwidth="([^"]*)"/g)].map((m) => Number(m[1])),
+    widths
+  );
+  const again = (await importXlsx(bytes)).sheets[0];
+  assert.equal(again.defaultColWidth, sheet.defaultColWidth);
+  assert.equal(again.defaultRowHeight, sheet.defaultRowHeight);
+  assert.deepEqual(again.config.columnlen, sheet.config.columnlen);
+  assert.deepEqual(again.config.rowlen, sheet.config.rowlen);
+});
+
+test("a base column width leads to Excel's default width", async () => {
+  // 10 digits of 7px and 5px, rounded up to a multiple of 8: 80px
+  const sheet = await importSheet({
+    sheet:
+      '<sheetFormatPr baseColWidth="10" defaultRowHeight="15"/><sheetData/>',
+  });
+  assert.equal(sheet.defaultColWidth, Math.round((80 / 7 - 0.83) * 8 + 5));
+});
+
+for (const encoding of ["utf-16le", "utf-16be"]) {
+  test(`parts in ${encoding} import and are preserved`, async () => {
+    const encode = (text) => {
+      const bytes = Buffer.from(
+        `\uFEFF<?xml version="1.0" encoding="UTF-16"?>${text}`,
+        "utf16le"
+      );
+      return encoding === "utf-16be" ? bytes.swap16() : bytes;
+    };
+    const result = await importBook({
+      sheets: [["Přehled", row('<c r="A1" t="s"><v>0</v></c>')]],
+      strings: "<si><t>žluťoučký 漢字 😀</t></si>",
+      encode,
+    });
+    assert.equal(result.sheets[0].name, "Přehled");
+    assert.equal(cellMap(result.sheets[0]).get("0_0").v, "žluťoučký 漢字 😀");
+    const bytes = await exportToXlsx(result.sheets, {
+      preservation: result.preservation,
+    });
+    const again = (await importXlsx(bytes)).sheets[0];
+    assert.equal(cellMap(again).get("0_0").v, "žluťoučký 漢字 😀");
+  });
+}
+
+const tableBook = (ref, count, filterColumns, sheetData) => ({
+  sheet: `${sheetData}<tableParts count="1"><tablePart r:id="rId1"/></tableParts>`,
+  rels: `<Relationship Id="rId1" Type="${REL}/table" Target="../tables/table1.xml"/>`,
+  parts: {
+    "xl/tables/table1.xml": `<table ${NS} id="1" name="T" displayName="T" ref="${ref}"><autoFilter ref="${ref}">${filterColumns}</autoFilter><tableColumns count="${count}">${Array.from(
+      { length: count },
+      (_, i) => `<tableColumn id="${i + 1}" name="c${i}"/>`
+    ).join("")}</tableColumns></table>`,
+  },
+});
+
+test("value filters hide the rows of the texts not listed", async () => {
+  const cell = (ref, text) =>
+    text == null ? "" : `<c r="${ref}" t="str"><v>${text}</v></c>`;
+  const rows = [
+    ["h1", "h2"],
+    ["a", "x"],
+    ["b", null],
+    [null, "x"],
+    ["a", "y"],
+    [null, null],
+  ];
+  const { tables } = await importSheet(
+    tableBook(
+      "A1:B6",
+      2,
+      '<filterColumn colId="0"><filters blank="1"><filter val="a"/></filters></filterColumn><filterColumn colId="1"><filters><filter val="x"/></filters></filterColumn>',
+      `<sheetData>${rows
+        .map(
+          ([a, b], i) =>
+            `<row r="${i + 1}"${[2, 4, 5].includes(i) ? ' hidden="1"' : ""}>${cell(`A${i + 1}`, a)}${cell(`B${i + 1}`, b)}</row>`
+        )
+        .join("")}</sheetData>`
+    )
+  );
+  assert.deepEqual(tables[0].filters, {
+    0: { condition: { type: "values", hidden: ["b"] }, rowhidden: { 2: 0 } },
+    1: {
+      condition: { type: "values", hidden: ["y", ""] },
+      rowhidden: { 2: 0, 4: 0, 5: 0 },
+    },
+  });
+});
+
+test("filters over thousands of columns of the full height import without delay", async () => {
+  const count = 16384;
+  const { tables } = await quickly(
+    tableBook(
+      "A1:XFD1048576",
+      count,
+      Array.from(
+        { length: count },
+        (_, i) =>
+          `<filterColumn colId="${i}"><filters><filter val="a"/></filters></filterColumn>`
+      ).join(""),
+      '<sheetData><row r="2"><c r="A2" t="str"><v>a</v></c></row><row r="3" hidden="1"><c r="B3" t="str"><v>b</v></c></row></sheetData>'
+    )
+  );
+  assert.equal(Object.keys(tables[0].filters).length, count);
+  assert.deepEqual(tables[0].filters[0].rowhidden, { 2: 0 });
 });

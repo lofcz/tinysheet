@@ -3,6 +3,7 @@ import type { ExcelImportResult, ExcelImportSizing } from "./types";
 import { workBookFile } from "../common/constant";
 import { encodeWorkbookBytes } from "../preservation";
 import { prepareSourceImport, bindSourceImport } from "./source";
+import { utf8Package } from "./utf16";
 
 /** Why a file could not be imported (`code`), with a readable message. */
 export class ExcelImportError extends Error {
@@ -100,7 +101,7 @@ export async function parseExcelDocument(
     return parseTextFile(file, name, options.csv);
   }
 
-  const buffer =
+  let buffer =
     file instanceof ArrayBuffer ? file : await (file as Blob).arrayBuffer();
   const head = new Uint8Array(buffer, 0, Math.min(8, buffer.byteLength));
   if (head[0] === 0xd0 && head[1] === 0xcf && head[2] === 0x11) {
@@ -112,7 +113,16 @@ export async function parseExcelDocument(
   }
   let result: ExcelImportResult;
   try {
-    result = prepareSourceImport(new Uint8Array(buffer), name);
+    try {
+      result = prepareSourceImport(new Uint8Array(buffer), name);
+    } catch (e) {
+      // a package that cannot be opened at all stays closed
+      if ((e as any)?.name === "PackageReadError" || head[0] !== 0x50) throw e;
+      const utf8 = await utf8Package(new Uint8Array(buffer)).catch(() => null);
+      if (!utf8) throw e;
+      buffer = utf8.buffer as ArrayBuffer;
+      result = prepareSourceImport(utf8, name);
+    }
   } catch (e) {
     if (
       head[0] === 0x50 &&

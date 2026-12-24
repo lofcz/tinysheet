@@ -21,8 +21,10 @@ import {
   type ScannedElement,
 } from "../ToFortuneSheet/xmlScan";
 import { encodeWorkbookBytes } from "../preservation";
+import { isUtf16Part } from "./utf16";
 import type { IuploadfileList } from "../common/ICommon";
 import type { ExcelImportResult } from "./types";
+import { restoreValidationLists } from "../common/validationLists";
 import { checkboxXfIndexes, FEATURE_BAG_PATH } from "../ToExcel/ExcelCheckbox";
 import { formulaShifter } from "../common/formulaText";
 import { unqualifyStructuredReferences } from "../common/structuredRefs";
@@ -43,6 +45,8 @@ export function prepareSourceImport(
   fileName: string
 ): ExcelImportResult {
   const opened = readXlsxSource(bytes);
+  if (Object.entries(opened.files).some(([p, part]) => isUtf16Part(p, part)))
+    throw new Error("The package has parts in UTF-16");
   const files: IuploadfileList = {};
   const worksheets = opened.worksheets.map((sheet) => {
     const normalized = normalizePart(sheet.xml);
@@ -70,9 +74,23 @@ export function prepareSourceImport(
   const stringOffsets = indexSharedStrings(files["xl/sharedStrings.xml"] ?? "");
   const parser = new FortuneFile(files, fileName, true, stringOffsets);
   parser.Parse();
-  const sheets = structuredClone(
-    parser.serialize().sheets
-  ) as unknown as Sheet[];
+  const sheets = restoreValidationLists(
+    structuredClone(parser.serialize().sheets) as unknown as Sheet[],
+    (sheet, row) => {
+      const backing = worksheets.find((item) => item.name === sheet.name);
+      const xml = backing && worksheetSourceCell(backing, row + 1, 1);
+      let value: any = null;
+      if (xml)
+        scanElements(xml, "c", (cell) => {
+          value = parser.readSourceCell(cell, row, 0);
+        });
+      return (
+        value?.ct?.s?.map((run: any) => run.v ?? "").join("") ??
+        value?.v ??
+        null
+      );
+    }
+  );
   const source: ExcelSource = {
     files,
     worksheets,
@@ -248,13 +266,22 @@ export function bindSourceImport(result: ExcelImportResult): ExcelImportResult {
         ],
       }),
     };
+    /** Every cell the file or a reader has, by row; there is no other. */
+    const usedCells = (fn: (r: number, c: number) => void) => {
+      const { rows: lines, cells, rowCellStarts } = backing;
+      for (let i = 0; i * 3 < lines.length; i += 1) {
+        for (let k = rowCellStarts[i]; k < rowCellStarts[i + 1]; k += 1)
+          fn(lines[i * 3] - 1, cells[k * 3] - 1);
+      }
+      overrides.forEach((row, r) => row.forEach((_cell, c) => fn(r, c)));
+    };
     if (metadata.tables)
       sheet.tables = metadata.tables.map((table) => {
         const raw = (table as any)._sourceFilters;
         if (!raw) return table;
         const next = {
           ...table,
-          filters: tableFiltersFromXlsx(sheet, table, raw),
+          filters: tableFiltersFromXlsx(sheet, table, raw, usedCells),
         };
         delete (next as any)._sourceFilters;
         return next;

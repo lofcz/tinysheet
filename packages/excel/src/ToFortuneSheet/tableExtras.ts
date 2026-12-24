@@ -213,62 +213,120 @@ function dateGroupsOf(v: any): string[] {
   return parts.map((_part, i) => parts.slice(0, i + 1).join("-"));
 }
 
+/** Hidden-row entries the value filters of one table may list on their own. */
+const MAX_FILTER_ROWS = 5000000;
+
 /**
  * The table's filters (`table.filters`) from the raw filter columns: value
  * lists hide the rows whose text is not shown; other criteria keep the
  * rows the file hides.
+ *
+ * `usedCells` names the cells there are (by default the sheet's celldata).
+ * The rows without one are blank in every column: they are told by the rows
+ * the file hides, so a table over the whole grid costs what it holds.
  */
 export function tableFiltersFromXlsx(
   sheet: { celldata?: any[]; data?: CellMatrix; config?: any },
   table: any,
-  raw: RawTableFilter[]
+  raw: RawTableFilter[],
+  usedCells?: (fn: (r: number, c: number) => void) => void
 ) {
   if (raw.length === 0) return undefined;
   const [r1, r2] = table.range.row;
   const dataStart = r1 + (table.headerRow !== false ? 1 : 0);
   const dataEnd = r2 - (table.totalRow ? 1 : 0);
-  const c1 = table.range.column[0];
-  const values = new Map<string, any>();
-  (sheet.data ? [] : (sheet.celldata ?? [])).forEach((cell) => {
-    if (cell.r >= dataStart && cell.r <= dataEnd) {
-      values.set(`${cell.r}_${cell.c}`, cell.v);
-    }
-  });
-  const sheetHidden = sheet.config?.rowhidden ?? {};
-  const out: Record<string, any> = {};
+  const [c1, c2] = table.range.column;
   // one filter per column: of several the last counts
-  new Map(raw.map((f) => [f.colId, f])).forEach((f) => {
-    if (f.colId < 0 || f.colId >= table.columns.length) return;
-    const c = c1 + f.colId;
-    const rowhidden: Record<string, number> = {};
-    if (f.condition.type === "values") {
-      const shown = new Set(f.shown ?? []);
-      if (f.blank) shown.add("");
-      const dates = f.dates && new Set(f.dates);
-      const hidden = new Set<string>();
-      for (let r = dataStart; r <= dataEnd; r += 1) {
-        const value = sheet.data
-          ? peekCell(sheet.data, r, c)
-          : values.get(`${r}_${c}`);
-        const text = cellText(value);
-        if (
-          !shown.has(text) &&
-          !(dates && dateGroupsOf(value).some((group) => dates.has(group)))
-        ) {
-          hidden.add(text);
-          rowhidden[r] = 0;
-        }
-      }
-      out[f.colId] = {
-        condition: { type: "values", hidden: Array.from(hidden) },
-        rowhidden,
-      };
+  const filters = new Map(
+    raw
+      .filter((f) => f.colId >= 0 && f.colId < table.columns.length)
+      .map((f) => [f.colId, f])
+  );
+
+  const fileHidden: Record<string, number> = {};
+  Object.keys(sheet.config?.rowhidden ?? {}).forEach((key) => {
+    if (Number(key) >= dataStart && Number(key) <= dataEnd) fileHidden[key] = 0;
+  });
+  const usedRows = new Set<number>();
+  const columns = new Map<number, Map<number, any>>();
+  const use = (r: number, c: number, read: () => any) => {
+    if (r < dataStart || r > dataEnd || c < c1 || c > c2) return;
+    usedRows.add(r);
+    if (filters.get(c - c1)?.condition.type !== "values") return;
+    let column = columns.get(c);
+    if (!column) {
+      column = new Map();
+      columns.set(c, column);
+    }
+    column.set(r, read());
+  };
+  if (usedCells && sheet.data) {
+    usedCells((r, c) => use(r, c, () => peekCell(sheet.data, r, c)));
+  } else {
+    (sheet.celldata ?? []).forEach(({ r, c, v }) => use(r, c, () => v));
+  }
+
+  // the rows a column without any cell hides when it hides blanks
+  let blankRows: Record<string, number> | undefined;
+  const allBlank = () => {
+    if (!blankRows) {
+      blankRows = { ...fileHidden };
+      for (const r of usedRows) blankRows[r] = 0;
+    }
+    return blankRows;
+  };
+
+  const out: Record<string, any> = {};
+  let listed = 0;
+  filters.forEach((f) => {
+    if (f.condition.type !== "values") {
+      out[f.colId] = { condition: f.condition, rowhidden: fileHidden };
       return;
     }
-    for (let r = dataStart; r <= dataEnd; r += 1) {
-      if (sheetHidden[r] != null) rowhidden[r] = 0;
+    const shown = new Set(f.shown ?? []);
+    if (f.blank) shown.add("");
+    const dates = f.dates && new Set(f.dates);
+    const cells = columns.get(c1 + f.colId) ?? new Map<number, any>();
+    const hidden = new Set<string>();
+    const hiddenRows: number[] = [];
+    const shownRows: number[] = [];
+    let texts = 0;
+    cells.forEach((value, r) => {
+      const text = cellText(value);
+      if (text === "") return;
+      texts += 1;
+      if (
+        shown.has(text) ||
+        (dates && dateGroupsOf(value).some((group) => dates.has(group)))
+      ) {
+        shownRows.push(r);
+      } else {
+        hidden.add(text);
+        hiddenRows.push(r);
+      }
+    });
+    const hidesBlanks = !shown.has("") && dataEnd - dataStart + 1 > texts;
+    if (hidesBlanks) hidden.add("");
+
+    let rowhidden: Record<string, number>;
+    if (hidesBlanks && shownRows.length === 0) {
+      rowhidden = allBlank();
+    } else if (!hidesBlanks) {
+      rowhidden = {};
+      for (const r of hiddenRows) rowhidden[r] = 0;
+    } else {
+      listed += Object.keys(allBlank()).length;
+      if (listed > MAX_FILTER_ROWS) {
+        rowhidden = fileHidden;
+      } else {
+        rowhidden = { ...allBlank() };
+        for (const r of shownRows) delete rowhidden[r];
+      }
     }
-    out[f.colId] = { condition: f.condition, rowhidden };
+    out[f.colId] = {
+      condition: { type: "values", hidden: Array.from(hidden) },
+      rowhidden,
+    };
   });
   return Object.keys(out).length > 0 ? out : undefined;
 }
