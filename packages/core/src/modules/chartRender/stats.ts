@@ -4,6 +4,7 @@
  * in `packages/core/test/chart/stats.test.js`.
  */
 import type {
+  ChartBoxOptions,
   ChartErrorBars,
   ChartHistogramBinning,
   ChartTrendline,
@@ -329,6 +330,55 @@ export function computeErrorAmounts(
       minus: minusOn ? minus : 0,
     };
   });
+}
+
+export type BoxStatistics = {
+  q1: number;
+  median: number;
+  q3: number;
+  mean: number;
+  /** The ends of the whiskers: the outermost values that are no outliers. */
+  low: number;
+  high: number;
+  /** The values between the ends, and those beyond them. */
+  inner: number[];
+  outliers: number[];
+};
+
+/**
+ * What a box-and-whisker chart shows of a group of values. Quartiles are those
+ * of QUARTILE.EXC or QUARTILE.INC; values more than one and a half times the
+ * height of the box away from it are outliers. Null without values.
+ */
+export function computeBoxStatistics(
+  valuesIn: (number | null)[],
+  method: ChartBoxOptions["quartileMethod"] = "exclusive"
+): BoxStatistics | null {
+  const values = valuesIn.filter(isNum).sort((a, b) => a - b);
+  const count = values.length;
+  if (count === 0) return null;
+  const quartile = (part: number) => {
+    const rank =
+      method === "inclusive" ? part * (count - 1) : part * (count + 1) - 1;
+    // QUARTILE.EXC has no answer for fewer than three values
+    const at = Math.min(count - 1, Math.max(0, rank));
+    const below = values[Math.floor(at)];
+    return below + (values[Math.ceil(at)] - below) * (at - Math.floor(at));
+  };
+  const [q1, median, q3] = [0.25, 0.5, 0.75].map(quartile);
+  const reach = 1.5 * (q3 - q1);
+  const isInner = (v: number) => v >= q1 - reach && v <= q3 + reach;
+  const inner = values.filter(isInner);
+  return {
+    q1,
+    median,
+    q3,
+    mean: values.reduce((sum, v) => sum + v / count, 0),
+    low: Math.min(q1, inner[0] ?? q1),
+    high: Math.max(q3, inner[inner.length - 1] ?? q3),
+    inner,
+    outliers: values.filter((v) => !isInner(v)),
+  };
 }
 
 export type HistogramBin = {

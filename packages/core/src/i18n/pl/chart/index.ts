@@ -70,6 +70,7 @@ const pl = {
   waterfall: "Kaskadowy",
   histogram: "Histogram",
   pareto: "Pareto",
+  boxWhisker: "Skrzynka i wąsy",
   funnel: "Lejkowy",
   stockHLC: "Maksimum–minimum–zamknięcie",
   stockOHLC: "Otwarcie–maksimum–minimum–zamknięcie",

@@ -98,7 +98,7 @@ export const CHART_FAMILIES: {
     tip: "chartOtherTip",
     sections: [
       { id: "waterfall", keys: ["waterfall", "funnel"] },
-      { id: "statistic", keys: ["histogram", "pareto"] },
+      { id: "statistic", keys: ["histogram", "pareto", "boxWhisker"] },
       { id: "stock", keys: ["stockHLC", "stockOHLC"] },
       { id: "radar", keys: ["radar", "radarMarkers", "radarFilled"] },
       {

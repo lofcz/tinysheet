@@ -577,6 +577,10 @@ export type NamespaceChartTranslation = {
 	 */
 	pareto: string
 	/**
+	 * B​o​x​ ​a​n​d​ ​w​h​i​s​k​e​r
+	 */
+	boxWhisker: string
+	/**
 	 * F​u​n​n​e​l
 	 */
 	funnel: string
@@ -2473,6 +2477,34 @@ export type NamespaceChartToolsTranslation = {
 		 * G​a​p​ ​w​i​d​t​h
 		 */
 		gapWidth: string
+		/**
+		 * Q​u​a​r​t​i​l​e​ ​c​a​l​c​u​l​a​t​i​o​n
+		 */
+		quartiles: string
+		/**
+		 * E​x​c​l​u​s​i​v​e​ ​m​e​d​i​a​n
+		 */
+		quartilesExclusive: string
+		/**
+		 * I​n​c​l​u​s​i​v​e​ ​m​e​d​i​a​n
+		 */
+		quartilesInclusive: string
+		/**
+		 * S​h​o​w​ ​i​n​n​e​r​ ​p​o​i​n​t​s
+		 */
+		innerPoints: string
+		/**
+		 * S​h​o​w​ ​o​u​t​l​i​e​r​ ​p​o​i​n​t​s
+		 */
+		outlierPoints: string
+		/**
+		 * S​h​o​w​ ​m​e​a​n​ ​m​a​r​k​e​r​s
+		 */
+		meanMarkers: string
+		/**
+		 * S​h​o​w​ ​m​e​a​n​ ​l​i​n​e
+		 */
+		meanLine: string
 		/**
 		 * S​m​o​o​t​h​e​d​ ​l​i​n​e
 		 */
@@ -17827,6 +17859,10 @@ export type NamespaceRibbonTabsTranslation = {
 			 */
 			histogram: string
 			/**
+			 * B​o​x​ ​&​ ​W​h​i​s​k​e​r
+			 */
+			boxWhisker: string
+			/**
 			 * W​a​t​e​r​f​a​l​l
 			 */
 			waterfall: string
@@ -17920,6 +17956,10 @@ export type NamespaceRibbonTabsTranslation = {
 			 * A​ ​P​a​r​e​t​o​ ​c​h​a​r​t​ ​s​o​r​t​s​ ​t​h​e​ ​b​i​n​s​ ​o​f​ ​a​ ​h​i​s​t​o​g​r​a​m​ ​i​n​ ​d​e​s​c​e​n​d​i​n​g​ ​o​r​d​e​r​ ​a​n​d​ ​a​d​d​s​ ​a​ ​c​u​m​u​l​a​t​i​v​e​ ​t​o​t​a​l​ ​l​i​n​e​.
 			 */
 			pareto: string
+			/**
+			 * A​ ​b​o​x​ ​a​n​d​ ​w​h​i​s​k​e​r​ ​c​h​a​r​t​ ​s​h​o​w​s​ ​h​o​w​ ​v​a​l​u​e​s​ ​a​r​e​ ​s​p​r​e​a​d​ ​w​i​t​h​i​n​ ​c​a​t​e​g​o​r​i​e​s​:​ ​t​h​e​ ​q​u​a​r​t​i​l​e​s​,​ ​t​h​e​ ​m​e​d​i​a​n​,​ ​t​h​e​ ​m​e​a​n​ ​a​n​d​ ​t​h​e​ ​o​u​t​l​i​e​r​s​.
+			 */
+			boxWhisker: string
 			/**
 			 * A​ ​w​a​t​e​r​f​a​l​l​ ​c​h​a​r​t​ ​s​h​o​w​s​ ​a​ ​r​u​n​n​i​n​g​ ​t​o​t​a​l​ ​a​s​ ​v​a​l​u​e​s​ ​a​r​e​ ​a​d​d​e​d​ ​o​r​ ​s​u​b​t​r​a​c​t​e​d​.
 			 */
@@ -19542,6 +19582,10 @@ export type TranslationFunctions = {
 		 * Pareto
 		 */
 		pareto: () => LocalizedString
+		/**
+		 * Box and whisker
+		 */
+		boxWhisker: () => LocalizedString
 		/**
 		 * Funnel
 		 */
@@ -21423,6 +21467,34 @@ export type TranslationFunctions = {
 			 * Gap width
 			 */
 			gapWidth: () => LocalizedString
+			/**
+			 * Quartile calculation
+			 */
+			quartiles: () => LocalizedString
+			/**
+			 * Exclusive median
+			 */
+			quartilesExclusive: () => LocalizedString
+			/**
+			 * Inclusive median
+			 */
+			quartilesInclusive: () => LocalizedString
+			/**
+			 * Show inner points
+			 */
+			innerPoints: () => LocalizedString
+			/**
+			 * Show outlier points
+			 */
+			outlierPoints: () => LocalizedString
+			/**
+			 * Show mean markers
+			 */
+			meanMarkers: () => LocalizedString
+			/**
+			 * Show mean line
+			 */
+			meanLine: () => LocalizedString
 			/**
 			 * Smoothed line
 			 */
@@ -36681,6 +36753,10 @@ export type TranslationFunctions = {
 				 */
 				histogram: () => LocalizedString
 				/**
+				 * Box & Whisker
+				 */
+				boxWhisker: () => LocalizedString
+				/**
 				 * Waterfall
 				 */
 				waterfall: () => LocalizedString
@@ -36774,6 +36850,10 @@ export type TranslationFunctions = {
 				 * A Pareto chart sorts the bins of a histogram in descending order and adds a cumulative total line.
 				 */
 				pareto: () => LocalizedString
+				/**
+				 * A box and whisker chart shows how values are spread within categories: the quartiles, the median, the mean and the outliers.
+				 */
+				boxWhisker: () => LocalizedString
 				/**
 				 * A waterfall chart shows a running total as values are added or subtracted.
 				 */

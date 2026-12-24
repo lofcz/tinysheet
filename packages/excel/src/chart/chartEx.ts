@@ -1,13 +1,16 @@
 /**
- * Office 2016 chart types (waterfall, histogram, Pareto, funnel) are stored
- * as "chartex" parts (xl/charts/chartExN.xml, namespace
+ * Office 2016 chart types (waterfall, histogram, Pareto, box and whisker,
+ * funnel) are stored as "chartex" parts (xl/charts/chartExN.xml, namespace
  * http://schemas.microsoft.com/office/drawing/2014/chartex) and anchored
  * in the drawing through mc:AlternateContent. This module writes and reads
  * those parts.
  */
 import {
+  isOffice2016Chart,
+  readChartRange,
   Chart,
   ChartAxisNumberFormat,
+  ChartBoxOptions,
   chartColor,
   ChartElementFormat,
   chartTitleLink,
@@ -63,16 +66,7 @@ export const REL_CHARTEX =
   "http://schemas.microsoft.com/office/2014/relationships/chartEx";
 export const CT_CHARTEX = "application/vnd.ms-office.chartex+xml";
 
-const CHARTEX_TYPES: ChartType[] = [
-  "waterfall",
-  "histogram",
-  "pareto",
-  "funnel",
-];
-
-export function isChartExType(type: ChartType) {
-  return CHARTEX_TYPES.includes(type);
-}
+export const isChartExType = isOffice2016Chart;
 
 /** The mc:Choice requirement of a chartex type. */
 export function chartExRequires(type: ChartType) {
@@ -107,6 +101,46 @@ const POS: Record<string, string> = {
   insideBase: "inBase",
   outsideEnd: "outEnd",
 };
+/** Label positions of box-and-whisker charts. */
+const BOX_POS: Record<string, string> = {
+  center: "ctr",
+  above: "t",
+  below: "b",
+  left: "l",
+  right: "r",
+};
+const positionsOf = (type: ChartType) =>
+  type === "boxWhisker" ? BOX_POS : POS;
+
+/** A `<cx:data>`: the categories and values of one series. */
+function dataXml(
+  id: number,
+  ctx: SheetsCtx,
+  s: ChartSeries | undefined,
+  cats: string[],
+  values: (number | null)[]
+) {
+  const count = Math.max(values.length, cats.length);
+  let data = `<cx:data id="${id}">`;
+  if (s?.categories || cats.length) {
+    let pts = "";
+    for (let i = 0; i < count; i += 1)
+      if (cats[i]) pts += `<cx:pt idx="${i}">${esc(cats[i])}</cx:pt>`;
+    data += `<cx:strDim type="cat">${
+      s?.categories
+        ? `<cx:f>${esc(referenceText(ctx, s.categories))}</cx:f>`
+        : ""
+    }<cx:lvl ptCount="${count}">${pts}</cx:lvl></cx:strDim>`;
+  }
+  let vpts = "";
+  values.forEach((v, i) => {
+    if (v != null && Number.isFinite(v))
+      vpts += `<cx:pt idx="${i}">${v}</cx:pt>`;
+  });
+  return `${data}<cx:numDim type="val">${
+    s?.values ? `<cx:f>${esc(referenceText(ctx, s.values))}</cx:f>` : ""
+  }<cx:lvl ptCount="${values.length}" formatCode="General">${vpts}</cx:lvl></cx:numDim></cx:data>`;
+}
 
 function uid(i: number) {
   const h = (n: number) => n.toString(16).toUpperCase().padStart(8, "0");
@@ -121,46 +155,34 @@ export function chartExToXml(ctx: SheetsCtx, chart: Chart): string {
   const m = model.series[0];
   const values = cellValues(ctx, s?.values, m?.values ?? []);
   const cats = model.categories;
-  const count = Math.max(values.length, cats.length);
 
-  let data = '<cx:data id="0">';
-  const catRef = s?.categories;
-  if (catRef || (cats.length && type !== "histogram")) {
-    let pts = "";
-    for (let i = 0; i < count; i += 1)
-      if (cats[i]) pts += `<cx:pt idx="${i}">${esc(cats[i])}</cx:pt>`;
-    data += `<cx:strDim type="cat">${
-      catRef ? `<cx:f>${esc(referenceText(ctx, catRef))}</cx:f>` : ""
-    }<cx:lvl ptCount="${count}">${pts}</cx:lvl></cx:strDim>`;
-  }
-  let vpts = "";
-  values.forEach((v, i) => {
-    if (v != null && Number.isFinite(v))
-      vpts += `<cx:pt idx="${i}">${v}</cx:pt>`;
-  });
-  data += `<cx:numDim type="val">${
-    s?.values ? `<cx:f>${esc(referenceText(ctx, s.values))}</cx:f>` : ""
-  }<cx:lvl ptCount="${
-    values.length
-  }" formatCode="General">${vpts}</cx:lvl></cx:numDim></cx:data>`;
+  let data = dataXml(
+    0,
+    ctx,
+    s,
+    s?.categories || type !== "histogram" ? cats : [],
+    values
+  );
 
-  const name = m?.name ?? "Series1";
-  const tx =
-    s?.nameRef && !s.name
-      ? txData(ctx, s.nameRef, name)
-      : txData(ctx, null, name);
+  const nameXml = (item: ChartSeries | undefined, name = "Series1") =>
+    txData(ctx, item?.nameRef && !item.name ? item.nameRef : null, name);
+  const tx = nameXml(s, m?.name);
   const color = hex(s?.color, chartColor(chart, 0));
   const o = chart.dataLabelOptions ?? {};
   const labels = chart.dataLabels
     ? `<cx:dataLabels${
-        o.position && POS[o.position] ? ` pos="${POS[o.position]}"` : ""
+        o.position && positionsOf(type)[o.position]
+          ? ` pos="${positionsOf(type)[o.position]}"`
+          : ""
       }>${
         o.numberFormat
           ? `<cx:numFmt formatCode="${esc(o.numberFormat)}" sourceLinked="0"/>`
           : ""
       }<cx:visibility seriesName="${o.showSeriesName ? 1 : 0}" categoryName="${
         o.showCategory ? 1 : 0
-      }" value="${o.showValue !== false ? 1 : 0}"/></cx:dataLabels>`
+      }" value="${o.showValue !== false ? 1 : 0}"/>${
+        o.separator ? `<cx:separator>${esc(o.separator)}</cx:separator>` : ""
+      }</cx:dataLabels>`
     : "";
 
   let series = "";
@@ -277,6 +299,41 @@ export function chartExToXml(ctx: SheetsCtx, chart: Chart): string {
         : ""
     }<cx:dataId val="0"/></cx:series>`;
     axes = catAxis(0.06) + valAxis(true);
+  } else if (type === "boxWhisker") {
+    data = "";
+    chart.series.forEach((item, i) => {
+      const cells = item.categories
+        ? readChartRange(ctx, item.categories).map((c) => c.display)
+        : [];
+      data += dataXml(
+        i,
+        ctx,
+        item,
+        cells.length ? cells : cats,
+        cellValues(ctx, item.values, model.series[i]?.values ?? [])
+      );
+      const show = item.box ?? {};
+      const flag = (on: boolean) => Number(on);
+      const line = item.outline;
+      series += `<cx:series layoutId="boxWhisker"${hiddenAttr(!!item.filtered)} uniqueId="${uid(
+        i + 1
+      )}">${nameXml(item, model.series[i]?.name)}${shapeProps(
+        {
+          fill: `#${hex(item.color, chartColor(chart, i))}`,
+          ...(line !== undefined ? { line } : {}),
+        },
+        "cx"
+      )}${labels}<cx:dataId val="${i}"/><cx:layoutPr><cx:visibility meanLine="${flag(
+        show.meanLine === true
+      )}" meanMarker="${flag(show.meanMarker !== false)}" nonoutliers="${flag(
+        show.innerPoints === true
+      )}" outliers="${flag(
+        show.outliers !== false
+      )}"/><cx:statistics quartileMethod="${
+        show.quartileMethod === "inclusive" ? "inclusive" : "exclusive"
+      }"/></cx:layoutPr></cx:series>`;
+    });
+    axes = catAxis(1) + valAxis();
   } else {
     // histogram and Pareto
     const textCats =
@@ -375,6 +432,74 @@ function num(v: string | undefined) {
   return Number.isFinite(n) ? n : undefined;
 }
 
+/** Box and whisker: what a series shows, its outline, whether it is hidden. */
+function readBox(series: ChartSeries, node: XmlNode, theme: ThemeColors) {
+  const layoutPr = child(node, "layoutPr");
+  const visibility = child(layoutPr, "visibility")?.attrs ?? {};
+  const box: ChartBoxOptions = {};
+  if (on(visibility.meanLine)) box.meanLine = true;
+  if (visibility.meanMarker != null && !on(visibility.meanMarker))
+    box.meanMarker = false;
+  if (on(visibility.nonoutliers)) box.innerPoints = true;
+  if (visibility.outliers != null && !on(visibility.outliers))
+    box.outliers = false;
+  if (child(layoutPr, "statistics")?.attrs.quartileMethod === "inclusive")
+    box.quartileMethod = "inclusive";
+  if (Object.keys(box).length) series.box = box;
+  const { line } = shapeFormat(child(node, "spPr"), theme);
+  if (line !== undefined) series.outline = line;
+  if (on(node.attrs.hidden)) series.filtered = true;
+}
+
+/** A series with its data, which is in another place of the part. */
+function readExSeries(
+  node: XmlNode,
+  space: XmlNode | undefined,
+  type: ChartType,
+  opts: ImportChartOptions,
+  theme: ThemeColors,
+  blanks: BlankBudget
+): ChartSeries {
+  const dataId = child(node, "dataId")?.attrs.val ?? "0";
+  const dataNode = children(child(space, "chartData"), "data").find(
+    (d) => (d.attrs.id ?? "0") === dataId
+  );
+  const catDim =
+    children(dataNode, "strDim").find((d) => d.attrs.type === "cat") ??
+    children(dataNode, "numDim").find((d) => d.attrs.type === "cat");
+  const valDim = children(dataNode, "numDim").find(
+    (d) => (d.attrs.type ?? "val") === "val"
+  );
+
+  const series: ChartSeries = { values: null };
+  const valRef = child(valDim, "f")?.text.trim();
+  series.values = valRef ? opts.resolveRange(valRef) : null;
+  const cachedValues = levelPoints(valDim, blanks).map((v) => num(v) ?? null);
+  const cache: NonNullable<ChartSeries["cache"]> = {};
+  if (cachedValues.length) cache.values = cachedValues;
+  if (catDim) {
+    const catRef = child(catDim, "f")?.text.trim();
+    const range = catRef ? opts.resolveRange(catRef) : null;
+    if (range) series.categories = range;
+    const cats = levelPoints(catDim, blanks);
+    if (cats.length) cache.categories = cats;
+  }
+  const txNode = child(node, "tx", "txData");
+  const nameRef = child(txNode, "f")?.text.trim();
+  const nameCached = child(txNode, "v")?.text;
+  if (nameRef) {
+    const range = opts.resolveRange(nameRef);
+    if (range) series.nameRef = range;
+    else if (nameCached) series.name = nameCached;
+  } else if (nameCached != null) series.name = nameCached;
+  if (nameCached) cache.name = nameCached;
+  if (Object.keys(cache).length) series.cache = cache;
+  const color = colorIn(child(node, "spPr", "solidFill"), theme)?.color;
+  if (color && type !== "waterfall") series.color = color;
+  if (type === "boxWhisker") readBox(series, node, theme);
+  return series;
+}
+
 /** Parse a chartex part; null for layouts TinySheet cannot draw. */
 export function importChartExXml(
   xml: string,
@@ -393,48 +518,20 @@ export function importChartExXml(
   let type: ChartType;
   if (layout === "waterfall") type = "waterfall";
   else if (layout === "funnel") type = "funnel";
+  else if (layout === "boxWhisker") type = "boxWhisker";
   else if (layout === "clusteredColumn") type = pareto ? "pareto" : "histogram";
   else return null;
 
-  const dataId = child(first, "dataId")?.attrs.val ?? "0";
-  const dataNode = children(child(space, "chartData"), "data").find(
-    (d) => (d.attrs.id ?? "0") === dataId
-  );
-  const catDim =
-    children(dataNode, "strDim").find((d) => d.attrs.type === "cat") ??
-    children(dataNode, "numDim").find((d) => d.attrs.type === "cat");
-  const valDim = children(dataNode, "numDim").find(
-    (d) => (d.attrs.type ?? "val") === "val"
-  );
-
   const blanks = blankBudget();
-  const series: ChartSeries = { values: null };
-  const valRef = child(valDim, "f")?.text.trim();
-  series.values = valRef ? opts.resolveRange(valRef) : null;
-  const cachedValues = levelPoints(valDim, blanks).map((v) => num(v) ?? null);
-  const cache: NonNullable<ChartSeries["cache"]> = {};
-  if (cachedValues.length) cache.values = cachedValues;
-  if (catDim) {
-    const catRef = child(catDim, "f")?.text.trim();
-    const range = catRef ? opts.resolveRange(catRef) : null;
-    if (range) series.categories = range;
-    const cats = levelPoints(catDim, blanks);
-    if (cats.length) cache.categories = cats;
-  }
-  const txNode = child(first, "tx", "txData");
-  const nameRef = child(txNode, "f")?.text.trim();
-  const nameCached = child(txNode, "v")?.text;
-  if (nameRef) {
-    const range = opts.resolveRange(nameRef);
-    if (range) series.nameRef = range;
-    else if (nameCached) series.name = nameCached;
-  } else if (nameCached != null) series.name = nameCached;
-  if (nameCached) cache.name = nameCached;
-  if (Object.keys(cache).length) series.cache = cache;
-  const color = colorIn(child(first, "spPr", "solidFill"), theme)?.color;
-  if (color && type !== "waterfall") series.color = color;
+  const read = (node: XmlNode) =>
+    readExSeries(node, space, type, opts, theme, blanks);
+  // the other types have one series
+  const series =
+    type === "boxWhisker"
+      ? seriesNodes.filter((s) => s.attrs.layoutId === layout).map(read)
+      : [read(first)];
 
-  const out: ImportedChart = { type, series: [series] };
+  const out: ImportedChart = { type, series };
   const links: NonNullable<Chart["titleLinks"]> = {};
   const readTitle = (key: ChartTitleKey, node: XmlNode | undefined) => {
     const text = textOf(node);
@@ -456,10 +553,14 @@ export function importChartExXml(
     if (vis?.attrs.value === "0") o.showValue = false;
     if (vis?.attrs.categoryName === "1") o.showCategory = true;
     if (vis?.attrs.seriesName === "1") o.showSeriesName = true;
-    const pos = Object.entries(POS).find(([, v]) => v === labels.attrs.pos);
+    const pos = Object.entries(positionsOf(type)).find(
+      ([, v]) => v === labels.attrs.pos
+    );
     if (pos) o.position = pos[0] as NonNullable<typeof o.position>;
     const fmt = child(labels, "numFmt")?.attrs.formatCode;
     if (fmt) o.numberFormat = fmt;
+    const separator = child(labels, "separator")?.text;
+    if (separator) o.separator = separator;
     if (Object.keys(o).length) out.dataLabelOptions = o;
   } else if (type === "funnel") out.dataLabels = false;
 
@@ -509,7 +610,8 @@ export function importChartExXml(
   // a fraction of a bar here; each type has its own default
   const gap = num(child(catAxis, "catScaling")?.attrs.gapWidth);
   const gapWidth = gap != null && gap >= 0 ? Math.round(gap * 100) : undefined;
-  const usual = { waterfall: 50, funnel: 6 }[type as string] ?? 0;
+  const usual =
+    { waterfall: 50, funnel: 6, boxWhisker: 100 }[type as string] ?? 0;
   if (gapWidth != null && gapWidth !== usual)
     out.gapWidth = Math.min(500, gapWidth);
   const catTitle = readTitle("categoryAxisTitle", child(catAxis, "title"));

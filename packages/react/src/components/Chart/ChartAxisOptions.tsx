@@ -1,7 +1,9 @@
 import React, { useContext } from "react";
 import {
   Chart,
+  ChartBoxOptions,
   chartAxisFor,
+  isOffice2016Chart,
   chartSecondaryXHasValues,
   resolveChartModel,
   chartCategoriesAreDates,
@@ -48,9 +50,6 @@ export const isAxisElement = (element: string): element is ChartAxisElement =>
   /^(categoryAxis|valueAxis|secondaryCategoryAxis|secondaryValueAxis)$/.test(
     element
   );
-
-/** Office 2016 types: their axes have neither an order nor a crossing. */
-const UPRIGHT: ChartType[] = ["waterfall", "histogram", "pareto", "funnel"];
 
 const FIELDS = {
   categoryAxis: "categoryAxisOptions",
@@ -151,7 +150,7 @@ const ValueScale: React.FC<
         {number(names.majorUnit, "majorUnit")}
         {scale.logBase == null && number(names.minorUnit, "minorUnit")}
       </div>
-      {!UPRIGHT.includes(chart.type) && (
+      {!isOffice2016Chart(chart.type) && (
         <CheckField
           label={names.logarithmicScale}
           checked={scale.logBase != null}
@@ -468,7 +467,7 @@ export const AxisOptions: React.FC<Props & { element: ChartAxisElement }> = (
   const { names } = tt;
   const key = FIELDS[element];
   const value = element === "valueAxis" || element === "secondaryValueAxis";
-  const upright = UPRIGHT.includes(chart.type);
+  const upright = isOffice2016Chart(chart.type);
   const xy = hasXValues(chart, element);
   const usualLabels = element.startsWith("secondary")
     ? "nextTo"
@@ -550,6 +549,47 @@ function patchMarker(s: ChartSeries, patch: Partial<ChartMarker>) {
   else delete s.marker;
 }
 
+/** Box and whisker: the points, the means and how quartiles are found. */
+const BoxOptions: React.FC<{
+  names: ChartToolsLocale["names"];
+  box: ChartBoxOptions;
+  disabled?: boolean;
+  onChange: (patch: ChartBoxOptions) => void;
+}> = ({ names, box, disabled, onChange }) => (
+  <>
+    {(
+      [
+        ["innerPoints", names.innerPoints, false],
+        ["outliers", names.outlierPoints, true],
+        ["meanMarker", names.meanMarkers, true],
+        ["meanLine", names.meanLine, false],
+      ] as const
+    ).map(([key, label, usual]) => (
+      <CheckField
+        key={key}
+        label={label}
+        checked={box[key] ?? usual}
+        disabled={disabled}
+        onChange={(on) => onChange({ [key]: on })}
+      />
+    ))}
+    <SelectField
+      label={names.quartiles}
+      value={box.quartileMethod ?? "exclusive"}
+      disabled={disabled}
+      options={[
+        { value: "exclusive", label: names.quartilesExclusive },
+        { value: "inclusive", label: names.quartilesInclusive },
+      ]}
+      onChange={(quartileMethod) =>
+        onChange({
+          quartileMethod: quartileMethod as ChartBoxOptions["quartileMethod"],
+        })
+      }
+    />
+  </>
+);
+
 /** Format Data Series › Series Options: overlap, gap width, line, markers. */
 export const SeriesShape: React.FC<Props & { series: ChartSeries }> = ({
   tt,
@@ -561,7 +601,7 @@ export const SeriesShape: React.FC<Props & { series: ChartSeries }> = ({
   const { type } = chart;
   const kind = type === "combo" ? (series.type ?? "column") : type;
   const bars = kind === "column" || kind === "bar";
-  const gapOnly = ["waterfall", "histogram", "pareto", "funnel"].includes(type);
+  const gapOnly = isOffice2016Chart(type);
   const gap = series.secondary ? "secondaryGapWidth" : "gapWidth";
   const overlap = series.secondary ? "secondaryOverlap" : "overlap";
   const { context } = useContext(WorkbookContext);
@@ -611,6 +651,18 @@ export const SeriesShape: React.FC<Props & { series: ChartSeries }> = ({
     <>
       {bars && field(overlap, tt.names.seriesOverlap, -100, 100)}
       {(bars || gapOnly) && field(gap, tt.names.gapWidth, 0, 500)}
+      {type === "boxWhisker" && (
+        <BoxOptions
+          names={tt.names}
+          box={series.box ?? {}}
+          disabled={disabled}
+          onChange={(patch) =>
+            set((s) => {
+              s.box = { ...s.box, ...patch };
+            })
+          }
+        />
+      )}
       {marked && (
         <SelectField
           label={tt.names.markerType}

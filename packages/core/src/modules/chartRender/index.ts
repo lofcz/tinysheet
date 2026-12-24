@@ -24,10 +24,16 @@ export { LABELS_AT, secondaryCrossings } from "./combine";
 export { formatWithCode } from "./svg";
 export {
   fitTrendline,
+  computeBoxStatistics,
   computeErrorAmounts,
   computeHistogramBins,
   formatCoefficient,
   sampleStdDev,
   solveLinearSystem,
 } from "./stats";
-export type { TrendlineFit, ErrorAmount, HistogramBin } from "./stats";
+export type {
+  BoxStatistics,
+  TrendlineFit,
+  ErrorAmount,
+  HistogramBin,
+} from "./stats";

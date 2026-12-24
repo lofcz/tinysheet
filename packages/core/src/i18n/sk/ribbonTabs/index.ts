@@ -99,6 +99,7 @@ const sk = {
       stock: "Burzový",
       radar: "Lúčový",
       histogram: "Histogram",
+      boxWhisker: "Škatuľový",
       waterfall: "Vodopádový",
       funnel: "Lievikový",
       combo: "Kombinovaný",
@@ -140,6 +141,8 @@ const sk = {
         "Histogram zobrazuje rozdelenie údajov: počet hodnôt v jednotlivých intervaloch.",
       pareto:
         "Paretov graf radí intervaly histogramu zostupne a pridáva krivku kumulatívneho súčtu.",
+      boxWhisker:
+        "Škatuľový graf ukazuje rozloženie hodnôt v kategóriách: kvartily, medián, priemer a odľahlé hodnoty.",
       waterfall:
         "Vodopádový graf zobrazuje priebežný súčet, keď sa hodnoty pripočítavajú alebo odčítavajú.",
       funnel:

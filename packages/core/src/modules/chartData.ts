@@ -27,6 +27,7 @@ import {
   chartSupportsTrendlines,
   detectChartSeries,
   findChart,
+  isOffice2016Chart,
   keepSeriesFormat,
   parseChartRange,
   readChartRange,
@@ -1171,8 +1172,7 @@ export function chartLegendEntries(
   chart: Chart
 ): ChartLegendEntry[] {
   // the legends of Office 2016 charts have no entries to delete
-  if (["waterfall", "histogram", "pareto", "funnel"].includes(chart.type))
-    return [];
+  if (isOffice2016Chart(chart.type)) return [];
   const model = resolveChartModel(ctx, chart);
   const points =
     chart.type === "pie" ||

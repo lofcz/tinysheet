@@ -48,7 +48,7 @@ const DEFAULT_ACCENTS: [string, string, string] = [
 ];
 
 /** Space between bars as a fraction of a bar: own, the style's, default. */
-function barGap(model: ChartRenderModel, otherwise: number) {
+export function barGap(model: ChartRenderModel, otherwise: number) {
   return model.gapWidth != null
     ? Math.min(500, Math.max(0, model.gapWidth)) / 100
     : (model.style?.gapWidth ?? otherwise);
@@ -58,7 +58,7 @@ function barGap(model: ChartRenderModel, otherwise: number) {
  * Waterfall and histogram axes always run upwards, with their labels beside
  * them if there are any (cx:axis has no order or crossing).
  */
-function upright(axis: ChartRenderModel["valueAxis"]) {
+export function upright(axis: ChartRenderModel["valueAxis"]) {
   if (!axis) return undefined;
   const { reversed, crosses, crossesAt, logBase, labelPosition, ...rest } =
     axis;
@@ -66,7 +66,9 @@ function upright(axis: ChartRenderModel["valueAxis"]) {
 }
 
 /** Of a category axis of these charts: whether it has labels. */
-function uprightCategories(axis: ChartRenderModel["categoryAxisOptions"]) {
+export function uprightCategories(
+  axis: ChartRenderModel["categoryAxisOptions"]
+) {
   return axis?.labelPosition === "none"
     ? { labelPosition: axis.labelPosition }
     : undefined;

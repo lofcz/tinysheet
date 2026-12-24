@@ -2,7 +2,7 @@
  * Pure SVG chart renderer: column, bar, line, area (clustered, stacked and
  * 100% stacked), combo (per-series column/line/area with a secondary axis),
  * pie, doughnut, scatter, bubble, radar, waterfall, histogram, Pareto,
- * funnel and stock. Output is a standalone SVG string so it can be inlined
+ * box and whisker, funnel and stock. Output is a standalone SVG string so it can be inlined
  * in the sheet's chart layer, turned into a data URI for an image, or
  * rasterised for export.
  */
@@ -27,6 +27,7 @@ import {
   TrendContext,
   trendlineTypeLabel,
 } from "./marks";
+import { renderBoxWhisker } from "./boxWhisker";
 import {
   renderFunnel,
   renderHistogram,
@@ -2031,6 +2032,7 @@ export function renderChartSvg(
     else if (type === "waterfall") renderWaterfall(model, area, theme, out);
     else if (type === "histogram" || type === "pareto")
       renderHistogram(model, area, theme, out);
+    else if (type === "boxWhisker") renderBoxWhisker(model, area, theme, out);
     else if (type === "funnel") renderFunnel(model, area, theme, out);
     else if (type === "stock") renderStock(model, area, theme, out);
     else renderPie(model, area, theme, out);

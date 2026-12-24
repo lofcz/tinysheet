@@ -70,6 +70,7 @@ const sk = {
   waterfall: "Vodopádový",
   histogram: "Histogram",
   pareto: "Pareto",
+  boxWhisker: "Škatuľový",
   funnel: "Lievikový",
   stockHLC: "Maximum–minimum–záver",
   stockOHLC: "Otvorenie–maximum–minimum–záver",

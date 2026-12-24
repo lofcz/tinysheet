@@ -382,6 +382,33 @@ function body(key: string): React.ReactNode {
           {...LINE}
         />,
       ];
+    case "boxWhisker":
+      return [
+        <Axes key="ax" />,
+        ...(
+          [
+            [9, 6, 10, 18, 24, A],
+            [20, 4, 7, 13, 20, B],
+            [31, 9, 13, 20, 25, A],
+          ] as const
+        ).map(([x, high, top, bottom, low, style]) => (
+          <g key={x}>
+            <path
+              d={`M${x} ${high}V${low}M${x - 2} ${high}h4M${x - 2} ${low}h4`}
+              stroke="currentColor"
+              strokeOpacity={0.6}
+              fill="none"
+            />
+            <rect
+              x={x - 4}
+              y={top}
+              width={8}
+              height={bottom - top}
+              {...style}
+            />
+          </g>
+        )),
+      ];
     case "waterfall": {
       const steps: [number, number, typeof A][] = [
         [0, 13, A],

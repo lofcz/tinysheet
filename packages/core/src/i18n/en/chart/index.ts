@@ -70,6 +70,7 @@ const en = {
   waterfall: "Waterfall",
   histogram: "Histogram",
   pareto: "Pareto",
+  boxWhisker: "Box and whisker",
   funnel: "Funnel",
   stockHLC: "High-low-close",
   stockOHLC: "Open-high-low-close",

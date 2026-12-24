@@ -35,6 +35,7 @@ const ALL_FAMILIES: { id: string; keys: string[] }[] = [
   { id: "stock", keys: ["stockHLC", "stockOHLC"] },
   { id: "radar", keys: ["radar", "radarMarkers", "radarFilled"] },
   { id: "histogram", keys: ["histogram", "pareto"] },
+  { id: "boxWhisker", keys: ["boxWhisker"] },
   { id: "waterfall", keys: ["waterfall"] },
   { id: "funnel", keys: ["funnel"] },
   {

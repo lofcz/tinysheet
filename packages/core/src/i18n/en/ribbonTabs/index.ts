@@ -97,6 +97,7 @@ const en = {
       stock: "Stock",
       radar: "Radar",
       histogram: "Histogram",
+      boxWhisker: "Box & Whisker",
       waterfall: "Waterfall",
       funnel: "Funnel",
       combo: "Combo",
@@ -139,6 +140,8 @@ const en = {
         "A histogram shows how the data is distributed: how many values fall into each range (bin).",
       pareto:
         "A Pareto chart sorts the bins of a histogram in descending order and adds a cumulative total line.",
+      boxWhisker:
+        "A box and whisker chart shows how values are spread within categories: the quartiles, the median, the mean and the outliers.",
       waterfall:
         "A waterfall chart shows a running total as values are added or subtracted.",
       funnel:

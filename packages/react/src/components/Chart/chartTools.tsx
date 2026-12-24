@@ -219,6 +219,7 @@ function labelOptions(chart: Chart): string[] {
     case "scatter":
     case "bubble":
     case "combo":
+    case "boxWhisker":
       return ["center", "left", "right", "above", "below", "callout"];
     default:
       return ["show"];

@@ -99,6 +99,7 @@ const pl = {
       stock: "Giełdowy",
       radar: "Radarowy",
       histogram: "Histogram",
+      boxWhisker: "Skrzynka i wąsy",
       waterfall: "Kaskadowy",
       funnel: "Lejkowy",
       combo: "Kombi",
@@ -141,6 +142,8 @@ const pl = {
         "Histogram przedstawia rozkład danych: liczbę wartości w poszczególnych przedziałach.",
       pareto:
         "Wykres Pareto porządkuje przedziały histogramu malejąco i dodaje linię sumy skumulowanej.",
+      boxWhisker:
+        "Wykres skrzynkowy pokazuje rozkład wartości w kategoriach: kwartyle, medianę, średnią i wartości odstające.",
       waterfall:
         "Wykres kaskadowy przedstawia sumę bieżącą w miarę dodawania lub odejmowania wartości.",
       funnel:

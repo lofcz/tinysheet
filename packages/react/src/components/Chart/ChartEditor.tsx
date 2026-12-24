@@ -124,6 +124,7 @@ function labelPositions(chart: Chart): ChartDataLabelPosition[] {
     case "bubble":
     case "radar":
     case "combo":
+    case "boxWhisker":
       return ["auto", "center", "left", "right", "above", "below"];
     default:
       return [];

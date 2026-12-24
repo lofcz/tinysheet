@@ -35,6 +35,7 @@ import {
   getChartTheme,
   paletteColor,
   renderChartSvg,
+  ChartBoxOptions,
   ChartDataLabelOptions,
   ChartErrorBars,
   ChartFormats,
@@ -219,6 +220,8 @@ export type ChartSeries = ChartSeriesLine & {
   legendHidden?: boolean;
   /** Bubble charts: bubble sizes. */
   sizes?: ChartRange | null;
+  /** Box-and-whisker charts: quartiles, means and points. */
+  box?: ChartBoxOptions;
   trendlines?: ChartTrendline[];
   errorBars?: ChartSeriesErrorBars;
   /** Horizontal error bars of scatter and bubble series. */
@@ -385,9 +388,21 @@ export const CHART_TYPES: ChartType[] = [
   "waterfall",
   "histogram",
   "pareto",
+  "boxWhisker",
   "funnel",
   "stock",
 ];
+
+/**
+ * The types that came with Office 2016 (files have them as chartEx parts):
+ * their axes have neither an order nor a crossing, their legends no entries to
+ * delete.
+ */
+export function isOffice2016Chart(type: ChartType) {
+  return ["waterfall", "histogram", "pareto", "boxWhisker", "funnel"].includes(
+    type
+  );
+}
 
 /** Types whose series can be clustered / stacked. */
 export function chartHasGrouping(type: ChartType) {
@@ -1098,6 +1113,8 @@ export function applyChartTypeDefaults(
   }
   if (type === "histogram") chart.legend = "none";
   if (type === "pareto") chart.legend = "top";
+  if (type === "boxWhisker")
+    chart.legend = chart.series.length > 1 ? "top" : "none";
   if (type === "funnel") {
     chart.dataLabels = true;
     chart.legend = "none";
@@ -1397,6 +1414,7 @@ export function keepSeriesFormat(series: ChartSeries, old: ChartSeries) {
   keep("errorBars");
   keep("xErrorBars");
   keep("legendHidden");
+  keep("box");
 }
 
 /** Re-read the series from the chart's source range. */
@@ -1898,6 +1916,7 @@ export function resolveChartModel(
       ...(s.lineDash ? { lineDash: s.lineDash } : {}),
       ...(s.legendHidden ? { legendHidden: true } : {}),
       ...(sizes ? { sizes } : {}),
+      ...(s.box && chart.type === "boxWhisker" ? { box: s.box } : {}),
       ...(s.trendlines?.length && chartSupportsTrendlines(chart.type)
         ? { trendlines: s.trendlines }
         : {}),

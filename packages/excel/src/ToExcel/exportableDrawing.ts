@@ -412,6 +412,7 @@ const series = object(
     color: string,
     outline: color,
     effects,
+    box: object({ quartileMethod: choice(["exclusive", "inclusive"]) }),
     pointColors: (value) =>
       Array.isArray(value)
         ? value.map((item) => (typeof item === "string" ? item : undefined))
@@ -516,6 +517,7 @@ const chartSettings = object(
         "waterfall",
         "histogram",
         "pareto",
+        "boxWhisker",
         "funnel",
         "stock",
       ],

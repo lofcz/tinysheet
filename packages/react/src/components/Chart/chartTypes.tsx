@@ -128,6 +128,7 @@ export const CHART_TYPE_OPTIONS: ChartTypeOption[] = [
   { key: "bubble", group: "groupScatter", type: "bubble" },
   { key: "histogram", group: "groupStatistical", type: "histogram" },
   { key: "pareto", group: "groupStatistical", type: "pareto" },
+  { key: "boxWhisker", group: "groupStatistical", type: "boxWhisker" },
   { key: "waterfall", group: "groupOther", type: "waterfall" },
   { key: "funnel", group: "groupOther", type: "funnel" },
   {
@@ -382,6 +383,19 @@ export const ChartTypeIcon: React.FC<{ type: ChartType; size?: number }> = ({
             {...stroke}
             strokeWidth={1.6}
           />
+        </>
+      );
+      break;
+    case "boxWhisker":
+      body = (
+        <>
+          <path
+            d="M7.5 3v18M5.5 3h4M5.5 21h4M16.5 5v14M14.5 5h4M14.5 19h4"
+            stroke="currentColor"
+            strokeWidth="1.2"
+          />
+          <rect x="4.5" y="8" width="6" height="8" />
+          <rect x="13.5" y="9" width="6" height="6" />
         </>
       );
       break;

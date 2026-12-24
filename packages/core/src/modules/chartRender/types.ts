@@ -21,6 +21,7 @@ export type ChartType =
   | "waterfall"
   | "histogram"
   | "pareto"
+  | "boxWhisker"
   | "funnel"
   | "stock";
 
@@ -112,6 +113,20 @@ export type ChartHistogramBinning = {
   overflow?: number;
   /** Values at or below go into one `≤ underflow` bin. */
   underflow?: number;
+};
+
+/** Box and whisker: what a series shows (Format Data Series). */
+export type ChartBoxOptions = {
+  /** How quartiles are found: without the median (default) or with it. */
+  quartileMethod?: "exclusive" | "inclusive";
+  /** A line from mean to mean of the categories (default false). */
+  meanLine?: boolean;
+  /** A cross at the mean (default true). */
+  meanMarker?: boolean;
+  /** The points between the whiskers (default false). */
+  innerPoints?: boolean;
+  /** The points beyond the whiskers (default true). */
+  outliers?: boolean;
 };
 
 export type ChartRadarStyle = "marker" | "line" | "filled";
@@ -420,6 +435,7 @@ export type ChartRenderSeries = {
   legendHidden?: boolean;
   /** Bubble sizes. */
   sizes?: (number | null)[];
+  box?: ChartBoxOptions;
   trendlines?: ChartTrendline[];
   errorBars?: ChartRenderErrorBars;
   /** Horizontal error bars of scatter and bubble series. */
