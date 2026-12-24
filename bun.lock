@@ -48,10 +48,10 @@
     },
     "packages/core": {
       "name": "@lofcz/tinysheet-core",
-      "version": "3.3.1",
+      "version": "3.4.0",
       "dependencies": {
         "@lofcz/formulajs": "6.1.0",
-        "@lofcz/tinysheet-formula-parser": "^3.3.1",
+        "@lofcz/tinysheet-formula-parser": "^3.4.0",
         "dayjs": "^1.11.0",
         "immer": "^9.0.12",
         "lodash": "^4.17.21",
@@ -65,9 +65,9 @@
     },
     "packages/excel": {
       "name": "@lofcz/tinysheet-excel",
-      "version": "3.3.1",
+      "version": "3.4.0",
       "dependencies": {
-        "@lofcz/tinysheet-core": "^3.3.1",
+        "@lofcz/tinysheet-core": "^3.4.0",
         "@lofcz/ts-xlsx": "^4.4.3",
         "@types/file-saver": "^2.0.7",
         "dayjs": "^1.11.10",
@@ -86,7 +86,7 @@
     },
     "packages/formula-parser": {
       "name": "@lofcz/tinysheet-formula-parser",
-      "version": "3.3.1",
+      "version": "3.4.0",
       "dependencies": {
         "@lofcz/formulajs": "6.1.0",
         "chevrotain": "^11.0.3",
@@ -99,9 +99,9 @@
     },
     "packages/react": {
       "name": "@lofcz/tinysheet-react",
-      "version": "3.3.1",
+      "version": "3.4.0",
       "dependencies": {
-        "@lofcz/tinysheet-core": "^3.3.1",
+        "@lofcz/tinysheet-core": "^3.4.0",
         "@types/regenerator-runtime": "^0.13.6",
         "immer": "^9.0.12",
         "lodash": "^4.17.21",

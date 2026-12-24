@@ -1,6 +1,6 @@
 {
   "name": "@lofcz/tinysheet-core",
-  "version": "3.3.1",
+  "version": "3.4.0",
   "keywords": [
     "collabration",
     "collabrative",
@@ -41,7 +41,7 @@
   },
   "dependencies": {
     "@lofcz/formulajs": "6.1.0",
-    "@lofcz/tinysheet-formula-parser": "^3.3.1",
+    "@lofcz/tinysheet-formula-parser": "^3.4.0",
     "dayjs": "^1.11.0",
     "immer": "^9.0.12",
     "lodash": "^4.17.21",
