@@ -42,4 +42,18 @@ describe(".parse() custom function", () => {
       result: 6,
     });
   });
+
+  // JIS(#N/A) in English Excel (XLibur, FormulaConformance)
+  it("does not know a function before an error among its arguments", () => {
+    expect(parser.parse("NOSUCH(#N/A)").error).toBe("#NAME?");
+    expect(parser.parse("SUM(1,NOSUCH(1/0,2))").error).toBe("#NAME?");
+
+    parser.on("callFunction", (name, params, done) => {
+      if (name === "NOSUCH") {
+        done(params[0]);
+      }
+    });
+    expect(parser.parse("NOSUCH(#N/A)").error).toBe("#N/A");
+    expect(parser.parse("NOSUCH(3)").result).toBe(3);
+  });
 });

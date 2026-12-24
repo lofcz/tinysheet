@@ -1018,7 +1018,36 @@ export default class Evaluator {
       }
     }
 
-    return this.callEager(node, scope);
+    if (
+      special ||
+      BUILTIN_FUNCTIONS.has(key) ||
+      this.hasCustomFunction(node.name)
+    ) {
+      return this.callEager(node, scope);
+    }
+    try {
+      return this.callEager(node, scope);
+    } catch (ex) {
+      throw this.unknownFunction(node, ex) || ex;
+    }
+  }
+
+  /**
+   * #NAME? when nobody knows the function: it comes before an error among the
+   * arguments. A host may answer to names the engine does not know.
+   */
+  unknownFunction(node, error) {
+    try {
+      this.yy.callFunction(
+        node.name,
+        node.args.map(() => toErrorValue(error)),
+        []
+      );
+    } catch (ex) {
+      return toErrorValue(ex).message === "NAME" ? ex : null;
+    }
+
+    return null;
   }
 
   /**
