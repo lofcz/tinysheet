@@ -8,6 +8,7 @@ import { rowsHiddenByFilter, skippedRanges } from "./filteredRows";
 import { update } from "./format";
 import { isInlineStringCell } from "./inline-string";
 import { stripBorders } from "./moveCells";
+import { isSheetProtected } from "./protection";
 import { isRealNum } from "./validation";
 
 /** The fields of a cell that are not formats. */
@@ -61,6 +62,7 @@ export function clearRangeFormats(
   if (!data || index == null) return;
   const file = ctx.luckysheetfile[index];
   const hidden = rowsHiddenByFilter(ctx);
+  const keepsLocks = isSheetProtected(ctx);
   const [r1, r2] = range.row;
   const [c1, c2] = range.column;
 
@@ -82,7 +84,10 @@ export function clearRangeFormats(
     if (!data[r] || hidden(r)) continue;
     for (let c = c1; c <= c2; c += 1) {
       const cell = data[r][c];
-      if (cell) data[r][c] = cellWithoutFormats(cell);
+      if (!cell) continue;
+      data[r][c] = cellWithoutFormats(cell);
+      // a protected sheet keeps what it locks and hides
+      if (keepsLocks) Object.assign(data[r][c]!, _.pick(cell, ["lo", "hi"]));
     }
   }
 

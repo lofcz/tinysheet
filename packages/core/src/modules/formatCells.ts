@@ -7,7 +7,7 @@
  * inside one `setContext` call and the whole change is one undo step.
  */
 import _ from "lodash";
-import { checkProtection } from "./protection";
+import { checkProtection, isSheetProtected } from "./protection";
 import { Context, getFlowdata } from "../context";
 import { Cell, CellMatrix } from "../types";
 import { getSheetIndex, isAllowEdit } from "../utils";
@@ -563,6 +563,7 @@ export function applyFormatCells(
   // blank cells are only written for the formats that cells hold
   const { fa, borders, merge, ...ofCells } = changes;
   const formatted = _.some(ofCells, (x) => x !== undefined) ? ranges : [];
+  const protectedSheet = isSheetProtected(ctx);
   eachCell(ctx, d, formatted, (cell) => {
     if (changes.ht !== undefined) {
       if (changes.ht === "general") delete cell.ht;
@@ -594,6 +595,8 @@ export function applyFormatCells(
       if (changes.bg === null) delete cell.bg;
       else cell.bg = changes.bg;
     }
+    // which cells are protected is not a format a protected sheet lets change
+    if (protectedSheet) return;
     if (changes.locked !== undefined) cell.lo = changes.locked ? 1 : 0;
     if (changes.hidden !== undefined) {
       if (changes.hidden) cell.hi = 1;
@@ -839,6 +842,7 @@ export function applyCellStyle(
     });
     const d = getFlowdata(ctx);
     if (!d) return;
+    const protectedSheet = isSheetProtected(ctx);
     eachCell(ctx, d, (ctx.luckysheet_select_save ?? []) as Rect[], (cell) => {
       setStyleAttr(cell, "fs", null);
       setStyleAttr(cell, "va", null);
@@ -847,8 +851,10 @@ export function applyCellStyle(
       delete cell.rt;
       delete cell.sk;
       delete cell.ind;
-      delete cell.lo;
-      delete cell.hi;
+      if (!protectedSheet) {
+        delete cell.lo;
+        delete cell.hi;
+      }
       if (cell.tb === "2") delete cell.tb;
     });
     return;
