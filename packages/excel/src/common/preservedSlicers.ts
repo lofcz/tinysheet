@@ -146,6 +146,33 @@ function slicerItems(
   );
 }
 
+/** The slicer without the reports `gone` tells. */
+const withoutReports = (
+  xml: string,
+  gone: (attrs: Record<string, string>) => boolean
+) =>
+  xml
+    .replace(/<(?:\w+:)?pivotTable\b[^>]*\/>/g, (tag) =>
+      gone(xmlTag(tag, "pivotTable") ?? {}) ? "" : tag
+    )
+    .replace(/<((?:\w+:)?pivotTables)\b[^>]*>\s*<\/\1>/, "");
+
+/** Slicers and timelines let go of the reports of deleted sheets. */
+export async function forgetSheets(
+  zip: JSZip,
+  tabIds: Set<string | undefined>
+) {
+  await Promise.all(
+    zip.file(SLICER_CACHES).map(async (part) => {
+      const xml = await part.async("string");
+      zip.file(
+        part.name,
+        withoutReports(xml, ({ tabId }) => !tabIds.has(tabId))
+      );
+    })
+  );
+}
+
 /**
  * Leads the slicers and timelines of a report to its new parts, which may
  * have to say more for them. A slicer it shares with other reports, or by a
@@ -190,7 +217,7 @@ export async function moveSlicers(
       if (cacheId == null) {
         const ids = await Promise.all(
           zip
-            .file(/^xl\/pivotCache\/pivotCacheDefinition[^/]*\.xml$/)
+            .file(/\/pivotCacheDefinition[^/]*\.xml$/)
             .map(async (part) => slicerIdOf(await part.async("string")))
         );
         cacheId = String(Math.max(0, ...ids.map((id) => Number(id ?? 0))) + 1);
@@ -202,11 +229,7 @@ export async function moveSlicers(
           tag.replace(/ name="[^"]*"/, () => ` name="${escapeXmlAttr(name)}"`)
         );
     } else {
-      xml = xml
-        .replace(/<(?:\w+:)?pivotTable\b[^>]*\/>/g, (tag) =>
-          isIt(xmlTag(tag, "pivotTable") ?? {}) ? "" : tag
-        )
-        .replace(/<((?:\w+:)?pivotTables)\b[^>]*>\s*<\/\1>/, "");
+      xml = withoutReports(xml, isIt);
     }
     zip.file(path, xml);
   }

@@ -11,6 +11,7 @@ import JSZip from "jszip";
 import {
   addContentTypeOverride,
   addRelationship,
+  escapeXmlAttr,
   relativeTarget,
 } from "../ToExcel/xlsxParts";
 import { xmlTags } from "../ToFortuneSheet/xmlScan";
@@ -27,7 +28,12 @@ import {
   SLICER_CACHES,
   withPivotCaches,
 } from "./pivotTables";
-import { moveSlicers, type ReportParts, slicerIdOf } from "./preservedSlicers";
+import {
+  forgetSheets,
+  moveSlicers,
+  type ReportParts,
+  slicerIdOf,
+} from "./preservedSlicers";
 import { openPackage, type SheetMapping } from "./preservedViews";
 import { internalRelationships, relsPathFor } from "./relationships";
 
@@ -44,6 +50,12 @@ type Report = ReportParts & {
 
 const read = async (zip: JSZip, path: string) =>
   (await zip.file(path)?.async("string")) ?? "";
+
+/** The parts of a content type, wherever the writer put them. */
+const partsOfType = async (zip: JSZip, type: string) =>
+  xmlTags(await read(zip, TYPES), "Override")
+    .filter(({ attrs }) => attrs.ContentType === type && attrs.PartName)
+    .map(({ attrs }) => attrs.PartName.slice(1));
 
 async function related(zip: JSZip, part: string, type: string) {
   const rels = relsPathFor(part);
@@ -218,12 +230,13 @@ async function dropUnusedCaches(
   zip: JSZip,
   remove: (path: string, from: string) => Promise<string | null>
 ) {
-  const reports = zip.file(/^xl\/pivotTables\/[^/]+\.xml$/);
+  const reports = await partsOfType(zip, CT_PIVOT_TABLE);
   const readBy = await Promise.all(
-    reports.map((part) => related(zip, part.name, REL_CACHE_DEF))
+    reports.map((part) => related(zip, part, REL_CACHE_DEF))
   );
   const used = new Set(readBy.flat().map(({ target }) => target));
-  const caches = await related(zip, WORKBOOK, REL_CACHE_DEF);
+  // those of copied sheets aren't listed in the workbook
+  const caches = await partsOfType(zip, CT_CACHE_DEF);
   const slicers = await Promise.all(
     zip.file(SLICER_CACHES).map((part) => part.async("string"))
   );
@@ -233,7 +246,7 @@ async function dropUnusedCaches(
     )
   );
   /* eslint-disable no-await-in-loop */
-  for (const { target } of caches.filter((cache) => !used.has(cache.target))) {
+  for (const target of caches.filter((cache) => !used.has(cache))) {
     const id = slicerIdOf(await read(zip, target));
     if (id != null && sliced.has(id)) continue;
     for (const part of await related(zip, target, REL_CACHE_RECORDS)) {
@@ -253,6 +266,39 @@ async function dropUnusedCaches(
   /* eslint-enable no-await-in-loop */
 }
 
+/** Leads the caches to renamed sheets. */
+async function renameSources(zip: JSZip, mapping: SheetMapping[]) {
+  const names = new Map(
+    mapping
+      .filter((x) => x.originalName && x.originalName !== x.name)
+      .map((x) => [x.originalName!.toLowerCase(), x.name])
+  );
+  if (!names.size) return false;
+  const changes = await Promise.all(
+    (await partsOfType(zip, CT_CACHE_DEF)).map(async (part) => {
+      const xml = await read(zip, part);
+      const next = xml.replace(
+        /<(?:\w+:)?(?:worksheetSource|rangeSet)\b[^>]*>/g,
+        (tag) => {
+          const { attrs } = xmlTags(tag, "worksheetSource|rangeSet")[0];
+          // with a relationship it is a sheet of another workbook
+          const outside = Object.keys(attrs).some((x) => /^r:id$/.test(x));
+          const name = !outside && names.get(attrs.sheet?.toLowerCase());
+          return name
+            ? tag.replace(
+                / sheet=("[^"]*"|'[^']*')/,
+                () => ` sheet="${escapeXmlAttr(name)}"`
+              )
+            : tag;
+        }
+      );
+      if (next !== xml) zip.file(part, next);
+      return next !== xml;
+    })
+  );
+  return changes.includes(true);
+}
+
 export async function mergePivotTables(
   baseline: Uint8Array,
   edited: Uint8Array,
@@ -265,9 +311,12 @@ export async function mergePivotTables(
       openPackage(await JSZip.loadAsync(bytes))
     )
   );
-  const hasReports = ({ zip }: Package) =>
-    zip.file(/^xl\/pivotTables\/[^/]+\.xml$/).length > 0;
-  if (!hasReports(before) && !hasReports(after)) return merged;
+  const reports = await Promise.all(
+    [before, after].map(({ zip: written }) =>
+      partsOfType(written, CT_PIVOT_TABLE)
+    )
+  );
+  if (!reports.flat().length) return merged;
   const result = await openPackage(await JSZip.loadAsync(merged));
   const { zip } = result;
   const writer = partWriter(
@@ -306,7 +355,8 @@ export async function mergePivotTables(
       const { found, gone } = pairs(own, now);
       for (const report of now) {
         const base = found.get(report);
-        const original = originalOf(base);
+        // a new sheet has the parts of its reports already
+        const original = originalOf(base ?? report);
         if (!original || base?.model !== report.model) {
           const parts = original
             ? await moveSlicers(zip, tabId, original, report)
@@ -332,7 +382,18 @@ export async function mergePivotTables(
     }
   }
   /* eslint-enable no-await-in-loop */
+  // reports of deleted sheets
+  const left = new Set(mapping.map((x) => x.baselineName?.toLowerCase()));
+  const lost = [...before.sheets].filter(([name]) => !left.has(name));
+  for (const [, part] of lost) {
+    // eslint-disable-next-line no-await-in-loop
+    if ((await related(before.zip, part, REL_PIVOT_TABLE)).length) {
+      changed = true;
+    }
+  }
+  if (await renameSources(zip, mapping)) changed = true;
   if (!changed) return merged;
+  await forgetSheets(zip, new Set(tabIds.values()));
   await dropUnusedCaches(zip, writer.remove);
   zip.file("xl/styles.xml", writer.styles());
   return zip.generateAsync({

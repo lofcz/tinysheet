@@ -325,3 +325,41 @@ test("a slicer filters by a field that isn't in the report", async () => {
   // Excel ignores what is left of a filter otherwise
   assert.equal(await total([]), 65);
 });
+
+test("sheets of reports and of their source are renamed, copied, deleted", async () => {
+  const bytes = await source(1, [
+    {
+      field: "Region",
+      items: '<items count="1"><i x="0" s="1"/></items>',
+      tables: ["PivotTable1"],
+    },
+  ]);
+  const renamed = await open(bytes);
+  renamed.ctx.luckysheetfile.find((x) => x.name === "Data").name = "A & B";
+  const { parts } = await renamed.save();
+  assert.match(
+    parts["xl/pivotCache/pivotCacheDefinition1.xml"],
+    /<worksheetSource ref="A1:C5" sheet="A &amp; B"\/>/
+  );
+  assert.match(parts["xl/pivotTables/pivotTable1.xml"], / chartFormat="7"/);
+
+  const copied = await open(bytes);
+  const copy = structuredClone(copied.report);
+  Object.assign(copy, { id: "copy", name: "Copy" });
+  Object.assign(copy.pivotTables[0], { id: "p9", name: "PivotTable9" });
+  copied.ctx.luckysheetfile.push(copy);
+  const two = (await copied.save()).parts;
+  assert.equal(list(two, "pivotTables").length, 2);
+  assert.equal(list(two, "pivotCache").length, 4);
+
+  const deleted = await open(bytes);
+  deleted.ctx.luckysheetfile.splice(
+    deleted.ctx.luckysheetfile.indexOf(deleted.report),
+    1
+  );
+  const none = (await deleted.save()).parts;
+  assert.deepEqual(list(none, "pivotTables"), []);
+  Object.entries(none)
+    .filter(([path]) => path.startsWith("xl/slicerCaches"))
+    .forEach(([, xml]) => assert.doesNotMatch(xml, /<pivotTable /));
+});
