@@ -3,6 +3,7 @@ import { Context, getFlowdata } from "../context";
 import { CellMatrix, Sheet } from "../types";
 import { getSheetIndex } from "../utils";
 import { getCellValue, getRangeByTxt } from "./cell";
+import { getInputSeparators, parseInput } from "./inputParse";
 import { checkProtectionFormatCells } from "./protection";
 import { computeCFRules, getCFComputeMap } from "./cfEngine";
 import type { CFCellResult, CFComputeMap } from "./cfTypes";
@@ -56,6 +57,57 @@ export function getCurrentRules(fileC: Sheet[]) {
   return currentRules;
 }
 
+/**
+ * What was typed as the operand of a rule, read as in a cell: "1,5" is a
+ * number where the decimal separator is a comma, a date is its serial number.
+ */
+export function readCFInput(typed: any): any {
+  if (typeof typed !== "string") return typed;
+  const { type, v } = parseInput(typed);
+  return type === "number" || type === "date" ? v : typed;
+}
+
+/** An operand as it is typed and shown, with the locale's decimal separator. */
+export function cfInputText(value: any): string {
+  if (typeof value !== "number") return `${value ?? ""}`;
+  return `${value}`.replace(".", getInputSeparators().decimal);
+}
+
+/** The selection as plain ranges, not the live objects of the selection. */
+function selectedRanges(ctx: Context) {
+  return (ctx.luckysheet_select_save ?? []).map(({ row, column }) => ({
+    row: [row[0], row[1]],
+    column: [column[0], column[1]],
+  }));
+}
+
+/** What the user typed for a rule: a value, or one cell whose value counts. */
+function readConditionValue(ctx: Context, typed: any, conditionformat: any) {
+  const ranges = getRangeByTxt(ctx, typed);
+  if (ranges.length === 0) {
+    if (!_.isNaN(typed) && typed !== "") return { value: typed };
+    ctx.warnDialog = conditionformat.conditionValueCanOnly;
+    return null;
+  }
+  const { row, column } = ranges[0] ?? {};
+  const flowdata = getFlowdata(ctx);
+  if (
+    ranges.length > 1 ||
+    !flowdata ||
+    !row ||
+    !column ||
+    row[0] !== row[1] ||
+    column[0] !== column[1]
+  ) {
+    ctx.warnDialog = conditionformat.onlySingleCell;
+    return null;
+  }
+  return {
+    value: getCellValue(row[0], column[0], flowdata),
+    range: { row, column },
+  };
+}
+
 export function setConditionRules(
   ctx: Context,
   protection: any,
@@ -69,105 +121,30 @@ export function setConditionRules(
 
   const conditionName = rules.rulesType;
 
-  const conditionRange = [];
+  const conditionRange: any[] = [];
 
-  const conditionValue = [];
+  const conditionValue: any[] = [];
 
   if (
     conditionName === "greaterThan" ||
     conditionName === "lessThan" ||
     conditionName === "equal" ||
-    conditionName === "textContains"
+    conditionName === "textContains" ||
+    conditionName === "between"
   ) {
-    let v = rules.rulesValue;
-    const rangeArr = getRangeByTxt(ctx, v);
-
-    if (rangeArr.length > 1) {
-      const r1 = rangeArr[0]?.row[0];
-      const r2 = rangeArr[0]?.row[1];
-      const c1 = rangeArr[0]?.column[0];
-      const c2 = rangeArr[0]?.column[1];
-      if (r1 === r2 && c1 === c2) {
-        const d = getFlowdata(ctx);
-        if (!d || _.isNil(r1) || _.isNil(c1)) return;
-        v = getCellValue(r1, c1, d);
-        conditionRange.push({
-          row: rangeArr?.[0]?.row,
-          column: rangeArr?.[0]?.column,
-        });
-        conditionValue.push(v);
-      } else {
-        ctx.warnDialog = conditionformat.onlySingleCell;
-      }
-    } else if (rangeArr.length === 0) {
-      if (_.isNaN(v) || v === "") {
-        ctx.warnDialog = conditionformat.conditionValueCanOnly;
-        return;
-      }
-      conditionValue.push(v);
-    }
-  } else if (conditionName === "between") {
-    let v1 = rules.betweenValue.value1;
-    let v2 = rules.betweenValue.value2;
-
-    const rangeArr1 = getRangeByTxt(ctx, v1);
-    if (rangeArr1.length > 1) {
-      ctx.warnDialog = conditionformat.onlySingleCell;
-      return;
-    }
-    if (rangeArr1.length === 1) {
-      const r1 = rangeArr1[0]?.row[0];
-      const r2 = rangeArr1[0]?.row[1];
-      const c1 = rangeArr1[0]?.column[0];
-      const c2 = rangeArr1[0]?.column[1];
-      if (r1 === r2 && c1 === c2) {
-        const d = getFlowdata(ctx);
-        if (!d || _.isNil(r1) || _.isNil(c1)) return;
-        v1 = getCellValue(r1, c1, d);
-        conditionRange.push({
-          row: rangeArr1?.[0]?.row,
-          column: rangeArr1?.[0]?.column,
-        });
-        conditionValue.push(v1);
-      } else {
-        ctx.warnDialog = conditionformat.onlySingleCell;
-        return;
-      }
-    } else if (rangeArr1.length === 0) {
-      if (_.isNaN(v1) || v1 === "") {
-        ctx.warnDialog = conditionformat.conditionValueCanOnly;
-        return;
-      }
-      conditionValue.push(v1);
-    }
-    const rangeArr2 = getRangeByTxt(ctx, v2);
-    if (rangeArr2.length > 1) {
-      ctx.warnDialog = conditionformat.onlySingleCell;
-      return;
-    }
-    if (rangeArr2.length === 1) {
-      const r1 = rangeArr2[0]?.row[0];
-      const r2 = rangeArr2[0]?.row[1];
-      const c1 = rangeArr2[0]?.column[0];
-      const c2 = rangeArr2[0]?.column[1];
-      if (r1 === r2 && c1 === c2) {
-        const d = getFlowdata(ctx);
-        if (!d || _.isNil(r1) || _.isNil(c1)) return;
-        v2 = getCellValue(r1, c1, d);
-        conditionRange.push({
-          row: rangeArr2?.[0]?.row,
-          column: rangeArr2?.[0]?.column,
-        });
-      } else {
-        ctx.warnDialog = conditionformat.onlySingleCell;
-        return;
-      }
-    } else if (rangeArr2.length === 0) {
-      if (_.isNaN(v2) || v2 === "") {
-        ctx.warnDialog = conditionformat.conditionValueCanOnly;
-      } else {
-        conditionValue.push(v2);
-      }
+    const typed =
+      conditionName === "between"
+        ? [rules.betweenValue.value1, rules.betweenValue.value2]
+        : [rules.rulesValue];
+    for (const text of typed) {
+      const read = readConditionValue(ctx, text, conditionformat);
+      if (!read) return;
+      conditionValue.push(
+        read.range || conditionName === "textContains"
+          ? read.value
+          : readCFInput(read.value)
+      );
+      if (read.range) conditionRange.push(read.range);
     }
   } else if (conditionName === "occurrenceDate") {
     const v = rules.dateValue;
@@ -186,7 +163,7 @@ export function setConditionRules(
   ) {
     const v = rules.projectValue;
     if (
-      parseInt(v, 10).toString() !== v ||
+      parseInt(v, 10).toString() !== `${v}` ||
       parseInt(v, 10) < 1 ||
       parseInt(v, 10) > 1000
     ) {
@@ -218,7 +195,7 @@ export function setConditionRules(
 
   const rule = {
     type: "default",
-    cellrange: ctx.luckysheet_select_save ?? [],
+    cellrange: selectedRanges(ctx),
     format: {
       textColor,
       cellColor,
@@ -312,7 +289,7 @@ export function updateItem(ctx: Context, type: string) {
   }
   const rule = {
     type,
-    cellrange: ctx.luckysheet_select_save ?? [],
+    cellrange: selectedRanges(ctx),
     format: {
       textColor: ctx.conditionRules.textColor,
       cellColor: ctx.conditionRules.cellColor,

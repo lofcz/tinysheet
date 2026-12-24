@@ -1,6 +1,8 @@
 import React, { useCallback, useId, useMemo, useState } from "react";
 import {
   CF_ICON_SET_GROUPS,
+  cfInputText,
+  readCFInput,
   makeDataBar,
   makeIconSet,
   normalizeRule,
@@ -101,6 +103,46 @@ function containsGroup(name = "") {
   if (TEXT_OPERATORS.some((o) => o.name === name)) return "text";
   return name;
 }
+
+/** The rule with the operands of its cell values and thresholds replaced. */
+function mapOperands(rule: CFRule, read: (value: any) => any): CFRule {
+  const threshold = <T extends CFValueObject | undefined>(vo: T): T =>
+    vo && needsValue(vo.type) && vo.type !== "formula"
+      ? { ...vo, value: read(vo.value) }
+      : vo;
+  const out = { ...rule };
+  if (rule.type === "default" && containsGroup(rule.conditionName) === "value")
+    out.conditionValue = rule.conditionValue?.map(read);
+  if (rule.colorScale)
+    out.colorScale = { stops: rule.colorScale.stops.map(threshold) };
+  if (rule.dataBar)
+    out.dataBar = {
+      ...rule.dataBar,
+      min: threshold(rule.dataBar.min),
+      max: threshold(rule.dataBar.max),
+    };
+  if (rule.iconSet)
+    out.iconSet = {
+      ...rule.iconSet,
+      thresholds: rule.iconSet.thresholds.map(threshold),
+    };
+  return out;
+}
+
+/** Stored texts of numbers have a decimal point whatever the locale. */
+const storedOperand = (value: any) =>
+  typeof value === "string" &&
+  value.trim() !== "" &&
+  Number.isFinite(Number(value))
+    ? Number(value)
+    : value;
+
+const isOperandMissing = (vo: CFValueObject | undefined) =>
+  !!vo &&
+  needsValue(vo.type) &&
+  (vo.type === "formula"
+    ? `${vo.value ?? ""}`.trim() === ""
+    : typeof vo.value !== "number" && !`${vo.value ?? ""}`.startsWith("="));
 
 const DEFAULT_STYLE: CFStyle = { cellColor: "#FFC7CE", textColor: "#9C0006" };
 
@@ -225,18 +267,8 @@ const ValueInput: React.FC<{
     type="text"
     aria-label={label}
     disabled={!needsValue(vo.type)}
-    value={needsValue(vo.type) ? `${vo.value ?? ""}` : ""}
-    onChange={(e) => {
-      const raw = e.target.value;
-      const n = Number(raw);
-      onChange({
-        ...vo,
-        value:
-          vo.type !== "formula" && raw.trim() !== "" && !Number.isNaN(n)
-            ? n
-            : raw,
-      });
-    }}
+    value={needsValue(vo.type) ? cfInputText(vo.value) : ""}
+    onChange={(e) => onChange({ ...vo, value: e.target.value })}
   />
 );
 
@@ -627,7 +659,7 @@ const RuleEditor: React.FC<{
 }> = ({ rule: initial, isNew, text, buttons, onOk, onCancel }) => {
   const id = useId();
   const [rule, setRule] = useState<CFRule>(() =>
-    _.cloneDeep(normalizeRule(initial))
+    mapOperands(_.cloneDeep(normalizeRule(initial)), storedOperand)
   );
   const [range, setRange] = useState(() => formatSqref(initial.cellrange));
   const [error, setError] = useState("");
@@ -685,7 +717,7 @@ const RuleEditor: React.FC<{
     patch({ conditionValue: next });
   };
 
-  const validate = (): string => {
+  const validate = (read: CFRule): string => {
     const ranges = parseSqref(range);
     if (!ranges) return text.invalidRange;
     if (rule.type === "default") {
@@ -710,16 +742,24 @@ const RuleEditor: React.FC<{
         }
       }
     }
+    const thresholds = [
+      ...(read.colorScale?.stops ?? []),
+      ...(read.iconSet?.thresholds ?? []),
+      read.dataBar?.min,
+      read.dataBar?.max,
+    ];
+    if (thresholds.some(isOperandMissing)) return text.enterValue;
     return "";
   };
 
   const confirm = () => {
-    const err = validate();
+    const read = mapOperands(rule, readCFInput);
+    const err = validate(read);
     if (err) {
       setError(err);
       return;
     }
-    const out: CFRule = { ...rule, cellrange: parseSqref(range)! };
+    const out: CFRule = { ...read, cellrange: parseSqref(range)! };
     if (out.type === "default") {
       delete out.dataBar;
       delete out.colorScale;
@@ -888,7 +928,7 @@ const RuleEditor: React.FC<{
                 className="fortune-cf-input"
                 type="text"
                 aria-label={text.valueLabel}
-                value={values[0] ?? ""}
+                value={cfInputText(values[0])}
                 onChange={(e) => setValue(0, e.target.value)}
               />
             )}
@@ -900,7 +940,7 @@ const RuleEditor: React.FC<{
                   className="fortune-cf-input"
                   type="text"
                   aria-label={text.valueLabel}
-                  value={values[1] ?? ""}
+                  value={cfInputText(values[1])}
                   onChange={(e) => setValue(1, e.target.value)}
                 />
               </>

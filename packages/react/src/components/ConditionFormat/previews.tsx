@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import {
   CF_ICON_SETS,
+  cfInputText,
   drawCFIcon,
   normalizeRule,
   formatSqref,
@@ -180,10 +181,7 @@ export const RuleFormatPreview: React.FC<{ rule: CFRule; text: CFText }> = ({
   );
 };
 
-function valueText(v: any) {
-  if (v === null || v === undefined) return "";
-  return `${v}`;
-}
+const valueText = cfInputText;
 
 export function valueObjectText(vo: CFValueObject | undefined, text: CFText) {
   if (!vo) return "";

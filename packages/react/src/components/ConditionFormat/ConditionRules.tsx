@@ -1,6 +1,6 @@
 import React, { useCallback, useContext, useId, useState } from "react";
 import "./index.css";
-import { addHighlightRule, locale } from "@lofcz/tinysheet-core";
+import { addHighlightRule, locale, readCFInput } from "@lofcz/tinysheet-core";
 import type { CFRule, CFStyle } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
 import { useDialog } from "../../hooks/useDialog";
@@ -32,6 +32,16 @@ function initialValues(type: string): string[] {
   if (type.startsWith("top10") || type.startsWith("last10")) return ["10"];
   if (type === "aboveAverage" || type === "belowAverage") return [];
   return [""];
+}
+
+const OPERAND_RULES = ["greaterThan", "lessThan", "equal", "between"];
+
+/** Texts to search for stay as typed. */
+function readOperands(type: string, values: string[]) {
+  if (type.startsWith("top10") || type.startsWith("last10")) {
+    return [Number(values[0])];
+  }
+  return OPERAND_RULES.includes(type) ? values.map(readCFInput) : values;
 }
 
 /**
@@ -81,7 +91,7 @@ const ConditionRules: React.FC<{ type: string }> = ({ type }) => {
       addHighlightRule(
         ctx,
         type as CFRule["conditionName"],
-        isRank ? [Number(values[0])] : values,
+        readOperands(type, values),
         style
       );
     });
