@@ -290,7 +290,9 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
         last = Math.max(last, along[1]);
       }
     });
-    const areas = (file.tables ?? []).map((table) => table.range);
+    const areas: { row: number[]; column: number[] }[] = (
+      file.tables ?? []
+    ).map((table) => table.range);
     if (file.filter_select) areas.push(file.filter_select);
     areas.forEach(({ row, column }) => {
       const [band, along] = vertical ? [column, row] : [row, column];
