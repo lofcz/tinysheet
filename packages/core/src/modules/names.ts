@@ -50,6 +50,7 @@ import {
   ParsedRef,
   ReferenceAdjusterApi,
   ReferenceChange,
+  rewriteWorkbookFormulas,
   sheetPrefix,
   transformReferences,
 } from "./refAdjust";
@@ -439,7 +440,20 @@ type ScanEnv = {
   stack: Set<DefinedNameEntry>;
   /** characters names may still expand to, in the whole formula */
   budget: { left: number };
+  /** writes the names anew instead of expanding the formula */
+  rename?: NameWriter;
 };
+
+/**
+ * What takes the place of a name (null: it stays). `sheetId`: the sheet it
+ * is looked up from; `shadowed`: the LET variables and LAMBDA parameters
+ * there, null when it is written with its sheet.
+ */
+type NameWriter = (
+  entry: DefinedNameEntry,
+  sheetId: string,
+  shadowed: Set<string> | null
+) => string | null;
 
 const NAME_ERROR = "#NAME?";
 const MAX_DEPTH = 32;
@@ -529,11 +543,13 @@ function scan(s: string, env: ScanEnv): string {
         i = end;
         continue;
       }
-      out += resolveStructuredReference(
-        env as StructuredRefEnv,
-        null,
-        s.slice(i + 1, end - 1)
-      );
+      out += env.rename
+        ? s.slice(i, end)
+        : resolveStructuredReference(
+            env as StructuredRefEnv,
+            null,
+            s.slice(i + 1, end - 1)
+          );
       i = end;
       continue;
     }
@@ -548,7 +564,7 @@ function scan(s: string, env: ScanEnv): string {
       if (s[end] === "!") {
         const sheetName = s.slice(i + 1, end - 1).replace(/''/g, "'");
         // eslint-disable-next-line no-use-before-define
-        const res = qualified(s, end + 1, sheetName, env);
+        const res = qualified(s, i, end + 1, sheetName, env);
         if (res) {
           out += res.text;
           i = res.end;
@@ -581,7 +597,7 @@ function scan(s: string, env: ScanEnv): string {
       const next = s[end];
       if (next === "!") {
         // eslint-disable-next-line no-use-before-define
-        const res = qualified(s, end + 1, ident, env);
+        const res = qualified(s, i, end + 1, ident, env);
         if (res) {
           out += res.text;
           i = res.end;
@@ -594,11 +610,13 @@ function scan(s: string, env: ScanEnv): string {
       if (next === "[") {
         const bEnd = bracketEnd(s, end);
         if (bEnd > 0) {
-          out += resolveStructuredReference(
-            env as StructuredRefEnv,
-            ident,
-            s.slice(end + 1, bEnd - 1)
-          );
+          out += env.rename
+            ? s.slice(i, bEnd)
+            : resolveStructuredReference(
+                env as StructuredRefEnv,
+                ident,
+                s.slice(end + 1, bEnd - 1)
+              );
           i = bEnd;
           continue;
         }
@@ -607,7 +625,9 @@ function scan(s: string, env: ScanEnv): string {
       if (next === "(") {
         const entry = shadowed.has(upper) ? null : findEntry(env, upper);
         if (entry && isLambdaDefinition(entry.refersTo)) {
-          out += expandEntry(entry, env);
+          out += env.rename
+            ? (env.rename(entry, env.sheetId, shadowed) ?? ident)
+            : expandEntry(entry, env);
         } else {
           out += ident;
         }
@@ -635,6 +655,11 @@ function scan(s: string, env: ScanEnv): string {
       }
       if (!shadowed.has(upper)) {
         const entry = findEntry(env, upper);
+        if (env.rename) {
+          out += (entry && env.rename(entry, env.sheetId, shadowed)) ?? ident;
+          i = end;
+          continue;
+        }
         if (entry) {
           const text = expandEntry(entry, env);
           // see `qualified`
@@ -672,9 +697,13 @@ function scan(s: string, env: ScanEnv): string {
   return out;
 }
 
-/** `Sheet!Name` (the sheet part already consumed); null when not a name. */
+/**
+ * `Sheet!Name`: the sheet part is written at `from`, the name at `start`;
+ * null when it is not a name.
+ */
 function qualified(
   s: string,
+  from: number,
   start: number,
   sheetName: string,
   env: ScanEnv
@@ -684,10 +713,19 @@ function qualified(
   const end = start + ident.length;
   if (s[end] === "!" || s[end] === "(") return null;
   const sheetId = sheetIdByName(env.ctx, sheetName);
-  if (sheetId == null) return { text: "#REF!", end };
+  if (sheetId == null) {
+    return { text: env.rename ? s.slice(from, end) : "#REF!", end };
+  }
   const upper = ident.toUpperCase();
   const entry =
     env.index.local.get(sheetId)?.get(upper) ?? env.index.workbook.get(upper);
+  if (env.rename) {
+    const next = entry && env.rename(entry, sheetId, null);
+    if (next == null) return { text: s.slice(from, end), end };
+    // (a name written with another sheet than before)
+    const sheet = next.includes("!") ? "" : s.slice(from, start);
+    return { text: sheet + next, end };
+  }
   if (!entry) return null;
   const text = expandEntry(entry, { ...env, sheetId });
   // # takes the whole range of a name (corner#), not its last cell
@@ -1151,7 +1189,97 @@ function removeEntry(ctx: Context, name: string, scope: string | null) {
 }
 
 /**
+ * Writes formulas anew for a name that gets another name or scope. Null when
+ * formulas stay as they are.
+ */
+function nameRewriter(
+  ctx: Context,
+  previous: { name: string; scope: string | null },
+  name: string,
+  scope: string | null
+): ((formula: string, sheetId: string | null) => string) | null {
+  const index = getNameIndex(ctx);
+  const oldUpper = previous.name.toUpperCase();
+  const entry =
+    previous.scope == null
+      ? index.workbook.get(oldUpper)
+      : index.local.get(previous.scope)?.get(oldUpper);
+  if (!entry || (entry.name === name && entry.scope === scope)) return null;
+  const upper = name.toUpperCase();
+  /** Whether the new name, looked up from the sheet, is this one. */
+  const reaches = (sheetId: string) => {
+    if (scope != null) return sheetId === scope;
+    const own = index.local.get(sheetId)?.get(upper);
+    return !own || own === entry;
+  };
+  const home =
+    scope ??
+    sheetsOf(ctx)
+      .map((sheet) => peek(sheet).id)
+      .find((id) => id != null && reaches(id));
+  const homeName = home == null ? null : sheetNameById(ctx, home);
+  const rename: NameWriter = (found, sheetId, shadowed) => {
+    if (found !== entry) return null;
+    if (homeName == null || (reaches(sheetId) && !shadowed?.has(upper))) {
+      return name;
+    }
+    return sheetPrefix(homeName) + name;
+  };
+  return (formula, sheetId) => {
+    if (!formula.toUpperCase().includes(oldUpper)) return formula;
+    return scan(formula, {
+      ctx,
+      index,
+      // (workbook names see no sheet's own names)
+      sheetId: sheetId ?? "",
+      r: null,
+      c: null,
+      stack: new Set(),
+      budget: { left: MAX_EXPANSION },
+      rename,
+    });
+  };
+}
+
+/** All uses of a renamed name in the workbook change with it (Excel). */
+function renameUses(
+  ctx: Context,
+  previous: string,
+  name: string,
+  rewrite: (formula: string, sheetId: string | null) => string
+) {
+  rewriteWorkbookFormulas(ctx, (formula, site) =>
+    site.kind === "definedName" ? formula : rewrite(formula, site.sheetId)
+  );
+  const upper = previous.toUpperCase();
+  const isName = (text: unknown) =>
+    typeof text === "string" && text.trim().toUpperCase() === upper;
+  ctx.luckysheetfile.forEach((sheet) => {
+    if (sheet.definedNames?.length) {
+      sheet.definedNames = sheet.definedNames.map((d) => {
+        if (typeof d.refersTo !== "string") return d;
+        const refersTo = rewrite(d.refersTo, d.local ? sheet.id! : null);
+        return refersTo === d.refersTo ? d : { ...d, refersTo };
+      });
+    }
+    // a list validation and a PivotTable may hold the name alone
+    Object.values(sheet.dataVerification ?? {}).forEach((item: any) => {
+      if (item?.type === "dropdown" && isName(item.value1)) {
+        item.value1 = rewrite(item.value1, null);
+      }
+    });
+    if (tableIndexOf(ctx).has(upper)) return;
+    sheet.pivotTables?.forEach((pivot) => {
+      if (isName(pivot.source?.table) && rewrite(previous, null) !== previous) {
+        pivot.source.table = name;
+      }
+    });
+  });
+}
+
+/**
  * Adds a defined name (or replaces the one being edited, `previous`).
+ * Formulas follow a name that is renamed.
  * Returns the validation error, or null on success. The definition is
  * normalised relative to `sheetId` (default: the current sheet): relative
  * references are taken as typed with `base` active (default: the active
@@ -1177,10 +1305,17 @@ export function saveDefinedName(
     (sheetId === ctx.currentSheetId ? activeCellOf(ctx) : { r: 0, c: 0 });
   const refersTo = normalizeRefersTo(ctx, input.refersTo, sheetId, base);
   if (!refersTo) return "emptyDefinition";
-  if (previous) removeEntry(ctx, previous.name, previous.scope);
   const idx = storageSheetIndex(ctx, scope);
   if (idx < 0) return "emptyDefinition";
   const entry: DefinedName = { name: input.name.trim(), refersTo };
+  if (previous) {
+    const rewrite = nameRewriter(ctx, previous, entry.name, scope);
+    if (rewrite) {
+      entry.refersTo = rewrite(refersTo, scope);
+      renameUses(ctx, previous.name, entry.name, rewrite);
+    }
+    removeEntry(ctx, previous.name, previous.scope);
+  }
   if (scope != null) entry.local = true;
   if (input.comment) entry.comment = input.comment;
   if (input.hidden) entry.hidden = true;
