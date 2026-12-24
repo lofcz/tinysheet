@@ -13,10 +13,11 @@
 import _ from "lodash";
 import { checkPivotReports, checkProtection } from "./protection";
 import type { Context } from "../context";
+import { locale } from "../locale";
 import type { Cell, Sheet } from "../types";
 import { getSheetIndex } from "../utils";
 import { delFunctionGroup } from "./formula";
-import { liveSheetConfig } from "./moveCells";
+import { borderTypesOfPart, liveSheetConfig } from "./moveCells";
 import {
   adjustRangeForChange,
   adjustReferences,
@@ -37,22 +38,23 @@ type ShiftSpec = {
 };
 
 /**
- * `rect` after the shift. Only its part inside the shifted band moves, so a
- * range wider than the band is split (conditional-format ranges, Excel);
- * parts that are deleted disappear.
+ * `rect` after the shift, in the parts it is split into: where each was and
+ * where it goes. Only the part inside the shifted band moves (conditional
+ * formats and borders, Excel); parts that are deleted disappear.
  */
-function shiftRect(
+function shiftParts(
   rect: Rect,
   change: ReferenceChange,
   sheetId: string,
   spec: ShiftSpec
-): Rect[] {
+): { from: Rect; to: Rect }[] {
+  const whole = [{ from: rect, to: rect }];
   const key = spec.vertical ? "column" : "row";
   const band = spec.range[key];
   const span = rect[key];
   const lo = Math.max(span[0], band[0]);
   const hi = Math.min(span[1], band[1]);
-  if (lo > hi) return [rect];
+  if (lo > hi) return whole;
   const mid: Rect = { ...rect, [key]: [lo, hi] };
   const moved = adjustRangeForChange(mid, change, sheetId);
   const same = (a: Rect | null) =>
@@ -61,11 +63,12 @@ function shiftRect(
     a.row[1] === mid.row[1] &&
     a.column[0] === mid.column[0] &&
     a.column[1] === mid.column[1];
-  if (same(moved)) return [rect];
-  const parts: Rect[] = [];
-  if (span[0] < band[0]) parts.push({ ...rect, [key]: [span[0], band[0] - 1] });
-  if (moved) parts.push(moved);
-  if (span[1] > band[1]) parts.push({ ...rect, [key]: [band[1] + 1, span[1]] });
+  if (same(moved)) return whole;
+  const parts: { from: Rect; to: Rect }[] = [];
+  const stays = (from: Rect) => parts.push({ from, to: from });
+  if (span[0] < band[0]) stays({ ...rect, [key]: [span[0], band[0] - 1] });
+  if (moved) parts.push({ from: mid, to: moved });
+  if (span[1] > band[1]) stays({ ...rect, [key]: [band[1] + 1, span[1]] });
   return parts;
 }
 
@@ -322,10 +325,20 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
           });
         }
       } else if (b.rangeType === "range") {
-        const ranges = (b.range || [])
-          .map((rg: Rect) => adjustRangeForChange(rg, change, sheetId))
-          .filter(Boolean);
-        if (ranges.length > 0) borders.push({ ...b, range: ranges });
+        // an outline of the whole is no outline of its parts
+        const byType = new Map<string, Rect[]>();
+        (b.range || []).forEach((rg: Rect) =>
+          shiftParts(rg, change, sheetId, spec).forEach(({ from, to }) =>
+            borderTypesOfPart(b.borderType, rg, from).forEach((type) => {
+              const moved = byType.get(type);
+              if (moved) moved.push(to);
+              else byType.set(type, [to]);
+            })
+          )
+        );
+        byType.forEach((range, borderType) =>
+          borders.push({ ...b, borderType, range })
+        );
       } else borders.push(b);
     });
     cfg.borderInfo = borders;
@@ -339,7 +352,7 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
       .map((rule: any) => ({
         ...rule,
         cellrange: (rule.cellrange || []).flatMap((rg: Rect) =>
-          shiftRect(rg, change, sheetId, spec)
+          shiftParts(rg, change, sheetId, spec).map(({ to }) => to)
         ),
       }))
       .filter((rule: any) => rule.cellrange.length > 0);
@@ -379,7 +392,34 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
   return true;
 }
 
-/** The cells of `range` and those that shift with them hold no part of a report. */
+/** Whether a read-only row, column or cell of the sheet lies in `band`. */
+function holdsReadOnly(
+  ctx: Context,
+  sheetId: string,
+  band: { row: number[]; column: number[] }
+) {
+  const index = getSheetIndex(ctx, sheetId);
+  const cfg =
+    sheetId === ctx.currentSheetId
+      ? ctx.config
+      : index == null
+        ? undefined
+        : ctx.luckysheetfile[index].config;
+  const inside = ([from, to]: number[], i: number) => i >= from && i <= to;
+  return (
+    _.some(cfg?.rowReadOnly, (v, r) => !!v && inside(band.row, Number(r))) ||
+    _.some(cfg?.colReadOnly, (v, c) => !!v && inside(band.column, Number(c))) ||
+    _.some(cfg?.cellReadOnly, (v, key) => {
+      const [r, c] = key.split("_").map(Number);
+      return !!v && inside(band.row, r) && inside(band.column, c);
+    })
+  );
+}
+
+/**
+ * The cells of `range` and those that shift with them are not read-only and
+ * hold no part of a report.
+ */
 function canShift(
   ctx: Context,
   sheetId: string,
@@ -390,6 +430,10 @@ function canShift(
   const band = vertical
     ? { row: [range.row[0], Infinity], column: range.column }
     : { row: range.row, column: [range.column[0], Infinity] };
+  if (ctx.allowEdit === false || holdsReadOnly(ctx, sheetId, band)) {
+    ctx.warnDialog = locale(ctx).generalDialog.readOnlyError;
+    return false;
+  }
   return (
     checkPivotReports(ctx, [band], sheetId, { sheetId, range: band }) &&
     (!remove || checkPivotReports(ctx, [range], sheetId, { sheetId, range }))
