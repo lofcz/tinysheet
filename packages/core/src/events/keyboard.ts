@@ -71,6 +71,17 @@ const MODIFIER_KEYS = new Set([
   "OS",
 ]);
 
+/** Keys with a name that nevertheless write text: accents and input methods. */
+const TEXT_KEYS = new Set(["Dead", "Process", "Unidentified"]);
+
+/**
+ * Whether the key writes nothing (AltGr, the volume, the menu key): its name
+ * is longer than a character.
+ */
+function isNamedKey(key: string) {
+  return /^[A-Z][A-Za-z0-9]+$/.test(key) && !TEXT_KEYS.has(key);
+}
+
 const ARROW_DIRECTIONS: Record<string, nav.NavDirection> = {
   ArrowUp: "up",
   ArrowDown: "down",
@@ -1196,7 +1207,8 @@ export function handleGlobalKeyDown(
     ) {
       handleArrowKey(ctx, e);
     } else if (
-      !(
+      !isNamedKey(kstr) &&
+      (!(
         (kcode >= 112 && kcode <= 123) ||
         kcode <= 46 ||
         kcode === 144 ||
@@ -1206,11 +1218,11 @@ export function handleGlobalKeyDown(
         (e.shiftKey &&
           (kcode === 37 || kcode === 38 || kcode === 39 || kcode === 40))
       ) ||
-      kcode === 8 ||
-      kcode === 32 ||
-      kcode === 46 ||
-      kcode === 0 ||
-      (e.ctrlKey && kcode === 86)
+        kcode === 8 ||
+        kcode === 32 ||
+        kcode === 46 ||
+        kcode === 0 ||
+        (e.ctrlKey && kcode === 86))
     ) {
       if (!checkActiveCellEdit(ctx)) {
         // the refused key must not stay in the (hidden) cell editor, where
