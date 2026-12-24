@@ -988,12 +988,43 @@ export type ChartAxisDirection = "horizontal" | "vertical";
 
 /** Which axis runs horizontally / vertically ("category" or "value"). */
 export function chartAxisFor(
-  chart: Pick<Chart, "type">,
-  dir: ChartAxisDirection
+  chart: Pick<Chart, "type"> & Partial<Pick<Chart, "series">>,
+  dir: ChartAxisDirection,
+  secondary = false
 ): "category" | "value" {
-  const horizontalValue = chart.type === "bar" || chart.type === "funnel";
+  const horizontalValue =
+    chart.type === "bar" ||
+    chart.type === "funnel" ||
+    (chart.type === "combo" &&
+      !!chart.series?.some(
+        (s) => s.type === "bar" && !!s.secondary === secondary
+      ));
   if (dir === "horizontal") return horizontalValue ? "value" : "category";
   return horizontalValue ? "category" : "value";
+}
+
+/** Whether a combination has horizontal bars. */
+export function chartCombinesBars(chart: Chart) {
+  return chart.type === "combo" && chart.series.some((s) => s.type === "bar");
+}
+
+/** Whether the secondary horizontal axis is one of values (scatter series). */
+export function chartSecondaryXHasValues(chart: Chart) {
+  const second = chart.series.filter((s) => s.secondary);
+  return (
+    chart.type === "combo" &&
+    second.length > 0 &&
+    second.every((s) => s.scatter)
+  );
+}
+
+/** Horizontal bars and other types stand on axes of their own (Excel). */
+function separateBars(chart: Chart) {
+  if (!chartCombinesBars(chart)) return;
+  chart.series.forEach((s) => {
+    if (s.type === "bar") delete s.secondary;
+    else s.secondary = true;
+  });
 }
 
 export type ChartElementName =
@@ -1056,13 +1087,20 @@ export function chartSeriesStacked(chart: Chart, index: number) {
 export function setChartSeriesType(
   chart: Chart,
   index: number,
-  type: ChartSeriesType,
-  grouping: ChartGrouping
+  type: ChartSeriesType | "scatter",
+  grouping: ChartGrouping = "clustered"
 ) {
   const s = chart.series[index];
   if (!s || chart.type !== "combo") return;
+  if (type === "scatter") {
+    s.type = "line";
+    s.scatter = true;
+    separateBars(chart);
+    return;
+  }
   s.type = type;
   delete s.scatter;
+  separateBars(chart);
   // what each group had, but the one that is set
   const all: NonNullable<Chart["groupings"]> = {};
   chart.series.forEach((x, i) => {
@@ -1251,6 +1289,9 @@ export function chartElementToggles(
   const v = chartAxisFor(chart, "vertical");
   const second = chartHasSecondaryAxis(chart);
   const across = chart.secondaryCategoryAxis;
+  const upright = chartAxisFor(chart, "vertical", true) === "value";
+  const cat2 = upright ? "secondaryHorizontal" : "secondaryVertical";
+  const val2 = upright ? "secondaryVertical" : "secondaryHorizontal";
   if (chart.type === "funnel" && el !== "gridlines")
     return {
       vertical:
@@ -1262,13 +1303,8 @@ export function chartElementToggles(
     return {
       horizontal: chart.axes?.[h] !== false,
       vertical: chart.axes?.[v] !== false,
-      ...(second &&
-        chart.type !== "pareto" && {
-          secondaryHorizontal: !!across?.visible,
-        }),
-      ...(second && {
-        secondaryVertical: chart.axes?.secondaryValue !== false,
-      }),
+      ...(second && chart.type !== "pareto" && { [cat2]: !!across?.visible }),
+      ...(second && { [val2]: chart.axes?.secondaryValue !== false }),
     };
   }
   if (el === "axisTitles") {
@@ -1277,8 +1313,8 @@ export function chartElementToggles(
     return {
       horizontal: title(h),
       vertical: title(v),
-      ...(second && across?.visible && { secondaryHorizontal: !!across.title }),
-      ...(second && { secondaryVertical: !!chart.secondaryValueAxisTitle }),
+      ...(second && across?.visible && { [cat2]: !!across.title }),
+      ...(second && { [val2]: !!chart.secondaryValueAxisTitle }),
     };
   }
   const major = (a: "category" | "value") =>
@@ -1290,14 +1326,19 @@ export function chartElementToggles(
     majorVertical: major(h),
     minorHorizontal: minor(v),
     minorVertical: minor(h),
+    // horizontal lines belong to the vertical axis
     ...(second && {
-      secondaryMajorHorizontal: !!chart.secondaryGridlines,
-      secondaryMinorHorizontal: !!chart.secondaryMinorGridlines,
+      [`secondaryMajor${upright ? "Horizontal" : "Vertical"}`]:
+        !!chart.secondaryGridlines,
+      [`secondaryMinor${upright ? "Horizontal" : "Vertical"}`]:
+        !!chart.secondaryMinorGridlines,
     }),
     ...(second &&
       across?.visible && {
-        secondaryMajorVertical: !!across.gridlines,
-        secondaryMinorVertical: !!across.minorGridlines,
+        [`secondaryMajor${upright ? "Vertical" : "Horizontal"}`]:
+          !!across.gridlines,
+        [`secondaryMinor${upright ? "Vertical" : "Horizontal"}`]:
+          !!across.minorGridlines,
       }),
   };
 }
@@ -1334,12 +1375,16 @@ export function applyChartElement(
     case "axisTitles":
     case "gridlines": {
       const now = chartElementToggles(chart, el);
+      const cat2 =
+        chartAxisFor(chart, "horizontal", true) === "category"
+          ? "secondaryHorizontal"
+          : "secondaryVertical";
       const on = option === "all" ? true : !now[option];
       const keys =
         option === "all"
           ? Object.keys(now).filter(
               // nothing of the secondary axes that is not there by default
-              (k) => !/^secondary(Horizontal|M)/.test(k)
+              (k) => k !== cat2 && !k.startsWith("secondaryM")
             )
           : [option];
       if (option === "none") {
@@ -1479,8 +1524,11 @@ function setSecondaryToggle(
   labels: { axisTitle: string }
 ) {
   const minor = key.startsWith("secondaryMinor");
-  // the horizontal axis; vertical gridlines are its lines
-  if (key.endsWith(el === "gridlines" ? "Vertical" : "Horizontal")) {
+  const upright = chartAxisFor(chart, "vertical", true) === "value";
+  // the category axis; the gridlines from it run the other way
+  if (
+    key.endsWith((el === "gridlines") === upright ? "Vertical" : "Horizontal")
+  ) {
     const own = on || undefined;
     if (el === "axes") patchSecondaryCategoryAxis(chart, { visible: own });
     else if (el === "axisTitles")
@@ -1856,6 +1904,7 @@ function clearSeriesFormat(s: ChartSeries) {
   delete s.pointOutlines;
   delete s.lines;
   delete s.markers;
+  delete s.marker;
   delete s.lineWidth;
   delete s.lineDash;
 }

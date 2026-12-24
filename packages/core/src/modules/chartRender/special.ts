@@ -36,6 +36,7 @@ import {
   truncateText,
   widestText,
   dashAttr,
+  markerSvg,
 } from "./svg";
 import type { ChartRenderModel, ChartRenderSeries, ChartTheme } from "./types";
 
@@ -216,7 +217,9 @@ export function renderRadar(
     if (style === "marker") {
       pts.forEach(([x, y, i]) => {
         if (finite(s.values[i]))
-          out.push(circle(x, y, model.style?.markerSize ?? 3.5, s.color));
+          out.push(
+            markerSvg(s.marker, x, y, model.style?.markerSize ?? 3.5, s.color)
+          );
       });
     }
     if (model.dataLabels) {

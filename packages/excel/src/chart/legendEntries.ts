@@ -24,15 +24,16 @@ const listsPoints = ({ type, varyColors, series }: LegendChart) =>
 function entries(chart: LegendChart): (ChartSeries | ChartTrendline)[] {
   const layer = (s: ChartSeries) =>
     chart.type === "combo"
-      ? ["area", "column", "line"].indexOf(s.type ?? "column")
+      ? ["area", "column", "bar", "line"].indexOf(s.type ?? "column")
       : 0;
   const listed = chart.series.filter((s) => !s.filtered);
-  const series = listed
-    .slice()
-    .sort(
-      (a, b) =>
-        layer(a) - layer(b) || Number(!!a.secondary) - Number(!!b.secondary)
-    );
+  const series = listed.slice().sort(
+    (a, b) =>
+      layer(a) - layer(b) ||
+      Number(!!a.secondary) - Number(!!b.secondary) ||
+      // horizontal bars are counted backwards
+      (a.type === "bar" ? listed.indexOf(b) - listed.indexOf(a) : 0)
+  );
   if (chart.type === "bar") series.reverse();
   return [...series, ...listed.flatMap((s) => s.trendlines ?? [])];
 }

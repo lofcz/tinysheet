@@ -143,7 +143,7 @@ export type ChartSeries = ChartSeriesLine & {
    * index; null: no outline (`<a:ln><a:noFill/>`).
    */
   pointOutlines?: Record<number, string | null>;
-  /** Combo charts: column, line or area (default column). */
+  /** Combo charts: column, bar (horizontal), line or area; default column. */
   type?: ChartSeriesType;
   /** Plot on the secondary value axis (combo, column, line, area). */
   secondary?: boolean;
@@ -247,6 +247,8 @@ export type Chart = {
   /** Order, crossing and position of the category (horizontal / X) axis. */
   categoryAxisOptions?: ChartCategoryAxisOptions;
   secondaryCategoryAxis?: ChartSecondaryCategoryAxis;
+  /** The scale of that axis when its series are scatter series. */
+  secondaryCategoryAxisScale?: ChartAxisScale;
   /**
    * Format Axis › Number of the category (horizontal / X) axis; linked to
    * the category cells' formats by default.
@@ -360,7 +362,11 @@ export function chartSupportsTrendlines(type: ChartType) {
 /** Types where series can be moved to a secondary axis. */
 export function chartSupportsSecondaryAxis(type: ChartType) {
   return (
-    type === "combo" || type === "column" || type === "line" || type === "area"
+    type === "combo" ||
+    type === "column" ||
+    type === "bar" ||
+    type === "line" ||
+    type === "area"
   );
 }
 
@@ -1269,6 +1275,7 @@ export function keepSeriesFormat(series: ChartSeries, old: ChartSeries) {
   keep("smooth");
   keep("lines");
   keep("markers");
+  keep("marker");
   keep("lineWidth");
   keep("lineDash");
   keep("trendlines");
@@ -1739,6 +1746,7 @@ export function resolveChartModel(
       ...(s.smooth ? { smooth: true } : {}),
       ...(s.lines !== undefined ? { lines: s.lines } : {}),
       ...(s.markers !== undefined ? { markers: s.markers } : {}),
+      ...(s.marker ? { marker: s.marker } : {}),
       ...(s.lineWidth !== undefined ? { lineWidth: s.lineWidth } : {}),
       ...(s.lineDash ? { lineDash: s.lineDash } : {}),
       ...(s.legendHidden ? { legendHidden: true } : {}),
@@ -1809,6 +1817,9 @@ export function resolveChartModel(
             title: chartTitleText(ctx, chart, "secondaryCategoryAxisTitle"),
           },
         }
+      : {}),
+    ...(chart.secondaryCategoryAxisScale
+      ? { secondaryCategoryAxisScale: chart.secondaryCategoryAxisScale }
       : {}),
     ...(secondaryCategories ? { secondaryCategories } : {}),
     ...(categoryDates ? { categoryDates } : {}),
@@ -1917,6 +1928,14 @@ export function chartAxisFormats(
       firstFormat(true)
     );
     if (secondary) out.secondary = secondary;
+    const xs = chart.series.find((s) => s.secondary && s.scatter)?.categories;
+    if (xs && chart.secondaryCategoryAxis?.visible) {
+      const format = effectiveAxisFormat(
+        chart.secondaryCategoryAxis,
+        readChartRange(ctx, xs).find((c) => c.numeric != null)?.format
+      );
+      if (format) out.secondaryCategory = format;
+    }
   }
   if (isXYType(chart.type)) {
     let source = categoryCellFormat;

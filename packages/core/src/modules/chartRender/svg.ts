@@ -11,6 +11,7 @@ import type {
   ChartRenderSeries,
   ChartStyleSpec,
   ChartLineDash,
+  ChartMarker,
 } from "./types";
 
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -295,4 +296,77 @@ export function dashAttr(dash: ChartLineDash | undefined, width: number) {
   return Array.isArray(pattern) && pattern.length
     ? ` stroke-dasharray="${pattern.map((v) => n(v * width)).join(" ")}"`
     : "";
+}
+
+/**
+ * A marker around a point. `radius` is that of a marker of the default size
+ * of 5 points; `usual` the line of a circle that has none of its own.
+ */
+export function markerSvg(
+  marker: ChartMarker | undefined,
+  x: number,
+  y: number,
+  radius: number,
+  color: string,
+  usual = ""
+) {
+  const symbol = marker?.symbol ?? "circle";
+  const size = Number(marker?.size ?? 5);
+  const r = (radius * Math.min(72, Math.max(2, size || 5))) / 5;
+  const { fill, line: own } = marker ?? {};
+  const width = Number(marker?.lineWidth ?? 0.75) || 0.75;
+  const inside = fill === null ? "none" : (fill ?? color);
+  const stroke = (usualColor: string) =>
+    own === null
+      ? ""
+      : ` stroke="${escapeXml(own ?? usualColor)}" stroke-width="${width}"`;
+  const path = (d: string, extra: string, paint = inside) =>
+    `<path d="${d}" fill="${escapeXml(paint)}"${extra}/>`;
+  const outline = own === undefined ? usual : stroke(color);
+  const at = (dx: number, dy: number) => `${n(x + dx * r)} ${n(y + dy * r)}`;
+  /** Strokes from point to point, for what has no inside. */
+  const strokes = (...ends: [number, number, number, number][]) =>
+    path(
+      ends.map(([a, b, c, d]) => `M${at(a, b)} L${at(c, d)}`).join(" "),
+      own === null
+        ? ""
+        : ` stroke="${escapeXml(own ?? color)}" stroke-width="${
+            marker?.lineWidth == null ? n(Math.max(1, r / 3)) : width
+          }"`,
+      "none"
+    );
+  const cross: [number, number, number, number][] = [
+    [-1, -1, 1, 1],
+    [-1, 1, 1, -1],
+  ];
+  switch (symbol) {
+    case "square":
+      return path(
+        `M${at(-1, -1)} L${at(1, -1)} L${at(1, 1)} L${at(-1, 1)} Z`,
+        outline
+      );
+    case "diamond":
+      return path(
+        `M${at(0, -1)} L${at(1, 0)} L${at(0, 1)} L${at(-1, 0)} Z`,
+        outline
+      );
+    case "triangle":
+      return path(`M${at(0, -1)} L${at(1, 1)} L${at(-1, 1)} Z`, outline);
+    case "x":
+      return strokes(...cross);
+    case "star":
+      return strokes(...cross, [0, -1, 0, 1]);
+    case "plus":
+      return strokes([0, -1, 0, 1], [-1, 0, 1, 0]);
+    case "dash":
+    case "dot": {
+      const half = symbol === "dash" ? 1 : 0.5;
+      return path(
+        `M${at(-half, -0.25)} L${at(half, -0.25)} L${at(half, 0.25)} L${at(-half, 0.25)} Z`,
+        outline
+      );
+    }
+    default:
+      return circle(x, y, r, inside, outline);
+  }
 }

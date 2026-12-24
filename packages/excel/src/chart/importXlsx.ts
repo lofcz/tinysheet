@@ -17,6 +17,8 @@ import type {
   ChartErrorBars,
   ChartGrouping,
   ChartLegendPosition,
+  ChartMarker,
+  ChartMarkerSymbol,
   ChartRange,
   ChartSeries,
   ChartSeriesType,
@@ -284,6 +286,57 @@ function hiddenPoints(full: ChartRange, shown: ChartRange): number[] {
   return out;
 }
 
+const MARKERS = new Set<string>([
+  "circle",
+  "square",
+  "diamond",
+  "triangle",
+  "x",
+  "star",
+  "dot",
+  "dash",
+  "plus",
+]);
+
+/** The order in which Excel gives series their automatic markers. */
+const AUTO_MARKERS: ChartMarkerSymbol[] = [
+  "diamond",
+  "square",
+  "triangle",
+  "x",
+  "star",
+  "circle",
+  "plus",
+  "dot",
+  "dash",
+];
+
+/** A c:marker; what is as the series has it anyway is left out. */
+function readMarker(
+  node: XmlNode | undefined,
+  color: string | undefined,
+  theme: ThemeColors
+): ChartMarker {
+  const out: ChartMarker = {};
+  const symbol = val(node, "symbol") ?? "";
+  if (MARKERS.has(symbol)) out.symbol = symbol as ChartMarkerSymbol;
+  const size = numberVal(node, "size");
+  if (size != null && size !== 5) out.size = Math.min(72, Math.max(2, size));
+  const spPr = child(node, "spPr");
+  const same = (c: string) => c.toUpperCase() === color?.toUpperCase();
+  const fill = colorIn(child(spPr, "solidFill"), theme)?.color;
+  if (child(spPr, "noFill")) out.fill = null;
+  else if (fill && !same(fill)) out.fill = fill;
+  const ln = child(spPr, "ln");
+  const line = colorIn(child(ln, "solidFill"), theme)?.color;
+  if (child(ln, "noFill")) out.line = null;
+  else if (line && (!same(line) || out.fill !== undefined)) out.line = line;
+  const width = Number(ln?.attrs.w) / 12700;
+  if (out.line && width > 0 && Math.abs(width - 0.75) > 0.005)
+    out.lineWidth = Math.min(1584, Math.round(width * 100) / 100);
+  return out;
+}
+
 function readSeries(
   ser: XmlNode,
   type: ChartType,
@@ -376,8 +429,19 @@ function readSeries(
     if (Number.isFinite(count)) series.pointCount = count;
   }
 
-  const symbol = val(ser, "marker", "symbol");
-  if (symbol != null) series.markers = symbol !== "none";
+  if (lineLike) {
+    const look = child(ser, "marker");
+    const symbol = val(look, "symbol");
+    series.markers = symbol !== "none";
+    if (series.markers) {
+      const marker = readMarker(look, series.color, opts.theme);
+      // Excel chooses by the number of the series where the file does not say
+      if (symbol == null || symbol === "auto")
+        marker.symbol = AUTO_MARKERS[Number(val(ser, "idx") ?? 0) % 9];
+      if (marker.symbol === "circle") delete marker.symbol;
+      if (Object.keys(marker).length) series.marker = marker;
+    }
+  }
 
   if (
     (type === "line" || type === "scatter") &&
@@ -675,12 +739,12 @@ export function importChartXml(
   if (!chart || !plot) return null;
   const allGroups = plot.children.filter((c) => c.name.endsWith("Chart"));
   if (allGroups.length === 0 || !SUPPORTED[allGroups[0].name]) return null;
-  const first = allGroups[0];
+  // the axes of the first bars, lines or areas are the primary ones
+  const first = allGroups.find((g) => COMBINABLE[g.name]) ?? allGroups[0];
   let type = SUPPORTED[first.name];
-  const horizontal =
-    (first.name === "barChart" || first.name === "bar3DChart") &&
-    val(first, "barDir") === "bar";
-  if (horizontal) type = "bar";
+  const isBar = (g: XmlNode) =>
+    /^bar(3D)?Chart$/.test(g.name) && val(g, "barDir") === "bar";
+  if (isBar(first)) type = "bar";
 
   // Combination charts: several bar / line / area groups, or groups on a
   // secondary axis. The value axis of the first group is the primary one.
@@ -691,26 +755,17 @@ export function importChartXml(
     return ids.length > 0 && !ids.every((id) => primaryAxisIds.includes(id));
   };
   // the prices of a stock chart with volume are lines over its columns
-  // and points of a scatter group stand over the categories
+  // and scatter series stand over other groups
   const xyOver = (g: XmlNode) =>
     g.name === "scatterChart" && !!COMBINABLE[first.name];
-  const kindOf = (g: XmlNode): ChartSeriesType | undefined =>
-    xyOver(g) || (g.name === "stockChart" && first.name === "barChart")
-      ? "line"
-      : COMBINABLE[g.name];
-  // unless they have an X axis of their own, which cannot be drawn
-  const ownX = (g: XmlNode) =>
-    xyOver(g) &&
-    isSecondary(g) &&
-    valAxes.some(
-      (a) =>
-        /^[bt]$/.test(val(a, "axPos") ?? "") &&
-        !flag(a, "delete", false) &&
-        children(g, "axId").some((id) => id.attrs.val === val(a, "axId"))
-    );
-  const groups = allGroups.filter((g) => SUPPORTED[g.name] && !ownX(g));
+  const kindOf = (g: XmlNode): ChartSeriesType | undefined => {
+    if (xyOver(g) || (g.name === "stockChart" && first.name === "barChart"))
+      return "line";
+    return isBar(g) ? "bar" : COMBINABLE[g.name];
+  };
+  const groups = allGroups.filter((g) => SUPPORTED[g.name]);
   const kinds = new Set(groups.map(kindOf).filter(Boolean));
-  const combinable = groups.every(kindOf) && !horizontal;
+  const combinable = groups.every(kindOf);
   const combo = combinable && kinds.size > 1;
   if (combo) type = "combo";
 
@@ -745,7 +800,7 @@ export function importChartXml(
   const all: ReadSeries[] = [];
   const orders: number[] = [];
   used.forEach((g) => {
-    const gType = combinable ? kindOf(g)! : type;
+    const gType: ChartType = combinable ? kindOf(g)! : type;
     const secondary = combinable && isSecondary(g);
     // series hidden by the Chart Filters live in a c15 extension
     const filtered = children(child(g, "extLst"), "ext").flatMap((ext) =>
@@ -755,11 +810,7 @@ export function importChartXml(
         .filter((s): s is XmlNode => !!s)
     );
     const read = (ser: XmlNode, hidden: boolean) => {
-      const s = readSeries(
-        ser,
-        gType === "column" && horizontal ? "bar" : gType,
-        opts
-      );
+      const s = readSeries(ser, gType, opts);
       if (combo) s.type = kindOf(g);
       if (combo && xyOver(g)) s.scatter = true;
       if (secondary) s.secondary = true;
@@ -804,13 +855,11 @@ export function importChartXml(
       .find(Boolean);
     shownLabels = ser0;
   }
-  let markersSeen = false;
   let anyMarker = false;
   let anyLines = false;
   // columns and areas of a combination have neither
   const lined = all.filter((s) => !combo || s.type === "line");
   lined.forEach((s) => {
-    if (s.markers != null) markersSeen = true;
     if (s.markers !== false) anyMarker = true;
     if (s.lines !== false) anyLines = true;
   });
@@ -834,21 +883,21 @@ export function importChartXml(
     };
   }
 
-  if (type === "line" || type === "combo") {
-    const lineGroup = used.find((g) => g.name.startsWith("line")) ?? first;
-    out.markers = markersSeen ? anyMarker : flag(lineGroup, "marker", true);
-  }
+  // Office draws lines and markers unless a series has none: c:marker of the
+  // group is ignored, and every c:scatterStyle has both ([MS-OI29500]
+  // 2.1.1495, 2.1.1594)
+  if (type === "line" || type === "combo")
+    out.markers = lined.length === 0 || anyMarker;
   // what a series has unlike the others
   if (type === "line" || type === "combo" || type === "scatter") {
     if (type === "scatter") {
-      const style = val(first, "scatterStyle") ?? "marker";
-      out.markers = markersSeen ? anyMarker : !/^(line|smooth)$/.test(style);
-      out.scatterLines = style === "marker" ? false : anyLines;
+      out.markers = anyMarker;
+      out.scatterLines = anyLines;
     }
     const lines = type !== "scatter" || !!out.scatterLines;
     all.forEach((s, i) => {
       if (!lined.includes(s)) return;
-      const markers = s.markers ?? (markersSeen || !!out.markers);
+      const markers = s.markers !== false;
       if (markers !== out.markers) out.series[i].markers = markers;
       if (lines && s.lines === false) out.series[i].lines = false;
     });
@@ -871,8 +920,7 @@ export function importChartXml(
   if (type === "radar") {
     const style = val(first, "radarStyle") ?? "marker";
     if (style === "filled") out.radarStyle = "filled";
-    else if (style === "standard" || (markersSeen && !anyMarker))
-      out.radarStyle = "line";
+    else if (style === "standard" || !anyMarker) out.radarStyle = "line";
     else out.radarStyle = "marker";
   }
   if (type === "bubble") {
@@ -977,9 +1025,15 @@ export function importChartXml(
     if (child(secondaryAxis, "majorGridlines")) out.secondaryGridlines = true;
     if (child(secondaryAxis, "minorGridlines"))
       out.secondaryMinorGridlines = true;
-    const across = catAxes.find(
+    // scatter series have an X axis of values; one that is deleted leaves
+    // them to the axis of the other series
+    const points = used.filter(isSecondary).every(xyOver);
+    const across = [...(points ? valAxes : catAxes)].find(
       (a) =>
-        a !== categoryAxis && val(a, "axId") === val(secondaryAxis, "crossAx")
+        a !== categoryAxis &&
+        a !== valueAxis &&
+        val(a, "axId") === val(secondaryAxis, "crossAx") &&
+        !(points && flag(a, "delete", false))
     );
     const bounds = {
       ...valueAxisOptions(secondaryAxis, across),
@@ -991,9 +1045,20 @@ export function importChartXml(
       across,
       secondaryAxis,
       primary,
-      primary.crossBetween ?? (type === "area" ? "midCat" : "between"),
+      // (points stand on the ticks of their axis)
+      (points && val(secondaryAxis, "crossBetween")) ||
+        (primary.crossBetween ?? (type === "area" ? "midCat" : "between")),
       readLinked("secondaryCategoryAxisTitle", child(across, "title"))
     );
+    if (second && points) {
+      // the axes cross at zero, which is no first category
+      if (second.crosses === "min") {
+        delete second.crosses;
+        if (val(secondaryAxis, "crosses") !== "min") second.crossesAt = 0;
+      }
+      const scale = axisBounds(across);
+      if (scale) out.secondaryCategoryAxisScale = scale;
+    }
     if (second) out.secondaryCategoryAxis = second;
     secondAxes = [across, secondaryAxis];
   }

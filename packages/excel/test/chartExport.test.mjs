@@ -707,3 +707,130 @@ test("points over columns are kept, on either axis", () => {
     );
   });
 });
+
+const shape = (back) =>
+  back.series.map((s) => [s.type, !!s.scatter, !!s.secondary]);
+
+test("horizontal bars keep the other types beside them", () => {
+  const kinds = {
+    line: [{ type: "line" }, /<c:lineChart>/],
+    area: [{ type: "area" }, /<c:areaChart>/],
+    column: [{ type: "column" }, /<c:barDir val="col"\/>/],
+    points: [{ type: "line", scatter: true, lines: false }, /<c:scatterChart>/],
+  };
+  Object.entries(kinds).forEach(([name, [other, group]]) => {
+    const series = [
+      { name: "b", type: "bar", categories: range(0), values: range(1) },
+      {
+        name: "o",
+        categories: range(0),
+        values: range(1),
+        secondary: true,
+        ...other,
+      },
+    ];
+    const xml = xmlOf({ type: "combo", series });
+    assert.match(xml, /<c:barDir val="bar"\/>/, name);
+    assert.match(xml, group, name);
+    const places = Array.from(
+      xml.matchAll(/<c:(cat|val)Ax><c:axId val="\d+"\/>.*?<c:axPos val="(\w)"/g)
+    ).map((m) => m[2]);
+    // the bars' categories on the left, values below; the others across
+    assert.deepEqual(places.slice(0, 2), ["l", "b"], name);
+    assert.equal(places[3], "r", name);
+    const back = read(xml);
+    assert.equal(back.type, "combo", name);
+    assert.deepEqual(shape(back), shape({ series }), name);
+  });
+  const two = read(
+    xmlOf({
+      type: "bar",
+      series: [
+        { name: "a", values: range(1) },
+        { name: "b", values: range(1), secondary: true },
+      ],
+    })
+  );
+  assert.equal(two.type, "bar");
+  assert.deepEqual(
+    two.series.map((s) => !!s.secondary),
+    [false, true]
+  );
+});
+
+test("scatter series keep an X axis of their own", () => {
+  const own = {
+    secondaryCategoryAxis: {
+      visible: true,
+      title: "X",
+      gridlines: true,
+      reversed: true,
+      numberFormat: "0.0",
+      sourceLinked: false,
+    },
+    secondaryCategoryAxisScale: { min: 1, max: 9, majorUnit: 2 },
+  };
+  const series = [
+    { name: "s", type: "column", categories: range(0), values: range(1) },
+    {
+      name: "p",
+      type: "line",
+      scatter: true,
+      secondary: true,
+      categories: range(1),
+      values: range(1),
+    },
+  ];
+  const xml = xmlOf({ type: "combo", series, ...own });
+  // one category axis; scatter groups need two axes of values
+  assert.equal(xml.match(/<c:catAx>/g).length, 1);
+  assert.equal(xml.match(/<c:valAx>/g).length, 3);
+  const back = read(xml);
+  Object.keys(own).forEach((key) => assert.deepEqual(back[key], own[key], key));
+  assert.deepEqual(shape(back), shape({ series }));
+  // deleted: the points stand over the categories
+  const plain = read(xmlOf({ type: "combo", series }));
+  assert.equal(plain.secondaryCategoryAxis, undefined);
+  assert.deepEqual(shape(plain), shape({ series }));
+});
+
+test("markers are kept, and those of a file that does not say are Excel's", () => {
+  const markers = [
+    { symbol: "square", size: 9 },
+    { symbol: "x" },
+    { fill: null, line: "#FF0000", lineWidth: 2 },
+    { symbol: "dash", fill: "#00FF00", line: null },
+    undefined,
+  ];
+  ["line", "scatter", "radar"].forEach((type) => {
+    const back = read(
+      xmlOf({
+        type,
+        scatterLines: true,
+        series: markers.map((marker) => ({
+          name: "s",
+          values: range(1),
+          marker,
+        })),
+      })
+    );
+    assert.deepEqual(
+      back.series.map((s) => s.marker),
+      markers,
+      type
+    );
+  });
+  // [MS-OI29500] 2.1.1495: c:marker of the group does not count
+  const bare = xmlOf({
+    type: "line",
+    series: [0, 1, 2].map(() => ({ name: "s", values: range(1) })),
+  })
+    .replace(/<c:marker><c:symbol.*?<\/c:marker>/g, "")
+    .replace('<c:marker val="1"/>', '<c:marker val="0"/>');
+  const auto = read(bare);
+  assert.equal(auto.markers, true);
+  assert.deepEqual(
+    auto.series.map((s) => s.marker?.symbol),
+    ["diamond", "square", "triangle"]
+  );
+});

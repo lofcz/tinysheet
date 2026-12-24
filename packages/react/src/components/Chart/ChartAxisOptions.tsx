@@ -1,10 +1,14 @@
 import React, { useContext } from "react";
 import {
   Chart,
+  chartAxisFor,
+  chartSecondaryXHasValues,
   chartCategoriesAreDates,
   chartCategoryDates,
   ChartDateAxisOptions,
   ChartLineDash,
+  ChartMarker,
+  ChartMarkerSymbol,
   chartSeriesIsLine,
   ChartSecondaryCategoryAxis,
   ChartSeries,
@@ -23,6 +27,7 @@ import {
   NumberField,
   SelectField,
 } from "./ChartEditorParts";
+import { ColorField } from "./ColorField";
 
 type Update = (recipe: (chart: Chart) => void) => void;
 type Props = {
@@ -53,7 +58,16 @@ const FIELDS = {
   secondaryValueAxis: "secondaryValueAxis",
 } as const;
 
-type AxisField = (typeof FIELDS)[ChartAxisElement] | "categoryAxisScale";
+type AxisField =
+  | (typeof FIELDS)[ChartAxisElement]
+  | "categoryAxisScale"
+  | "secondaryCategoryAxisScale";
+
+/** Whether an axis across is one of values (scatter and bubble charts). */
+const hasXValues = (chart: Chart, element: ChartAxisElement) =>
+  chart.type === "scatter" ||
+  chart.type === "bubble" ||
+  (element === "secondaryCategoryAxis" && chartSecondaryXHasValues(chart));
 
 /** Applies a change to an axis' options; what is unset leaves no trace. */
 export function patchAxis<K extends AxisField>(
@@ -98,7 +112,11 @@ function showAxis(chart: Chart, element: ChartAxisElement, on: boolean) {
 /** Bounds, units and logarithmic scale of an axis of values. */
 const ValueScale: React.FC<
   Props & {
-    field: "valueAxis" | "secondaryValueAxis" | "categoryAxisScale";
+    field:
+      | "valueAxis"
+      | "secondaryValueAxis"
+      | "categoryAxisScale"
+      | "secondaryCategoryAxisScale";
   }
 > = ({ tt: { names }, chart, disabled, update, field }) => {
   const scale: ChartValueAxisOptions = chart[field] ?? {};
@@ -300,7 +318,7 @@ const Crossing: React.FC<Props & { element: ChartAxisElement }> = ({
   const options: ChartSecondaryCategoryAxis | ChartValueAxisOptions =
     chart[key] ?? {};
   const value = element === "valueAxis" || element === "secondaryValueAxis";
-  const xy = chart.type === "scatter" || chart.type === "bubble";
+  const xy = hasXValues(chart, element);
   const byCategory = !value && !xy;
   const primary = chart.categoryAxisOptions;
   const second = element === "secondaryCategoryAxis";
@@ -340,7 +358,9 @@ const Crossing: React.FC<Props & { element: ChartAxisElement }> = ({
     <>
       <SelectField
         label={
-          value === (chart.type === "bar")
+          value ===
+          (chartAxisFor(chart, "horizontal", element.startsWith("second")) ===
+            "value")
             ? names.verticalAxisCrosses
             : names.horizontalAxisCrosses
         }
@@ -448,7 +468,7 @@ export const AxisOptions: React.FC<Props & { element: ChartAxisElement }> = (
   const key = FIELDS[element];
   const value = element === "valueAxis" || element === "secondaryValueAxis";
   const upright = UPRIGHT.includes(chart.type);
-  const xy = chart.type === "scatter" || chart.type === "bubble";
+  const xy = hasXValues(chart, element);
   const usualLabels = element.startsWith("secondary")
     ? "nextTo"
     : defaultTickLabelPosition(chart, value ? "value" : "category");
@@ -466,7 +486,13 @@ export const AxisOptions: React.FC<Props & { element: ChartAxisElement }> = (
       {(value || xy) && (
         <ValueScale
           {...props}
-          field={value ? (key as "valueAxis") : "categoryAxisScale"}
+          field={
+            value
+              ? (key as "valueAxis")
+              : element === "secondaryCategoryAxis"
+                ? "secondaryCategoryAxisScale"
+                : "categoryAxisScale"
+          }
         />
       )}
       {!value && !xy && !upright && (
@@ -502,7 +528,28 @@ export const AxisOptions: React.FC<Props & { element: ChartAxisElement }> = (
   );
 };
 
-/** Format Data Series › Series Options: overlap, gap width, smoothed line. */
+const MARKER_SYMBOLS: ChartMarkerSymbol[] = [
+  "circle",
+  "square",
+  "diamond",
+  "triangle",
+  "x",
+  "star",
+  "dot",
+  "dash",
+  "plus",
+];
+
+/** Changes the markers of a series; what is unset leaves no trace. */
+function patchMarker(s: ChartSeries, patch: Partial<ChartMarker>) {
+  const next = Object.fromEntries(
+    Object.entries({ ...s.marker, ...patch }).filter(([, v]) => v !== undefined)
+  );
+  if (Object.keys(next).length) s.marker = next;
+  else delete s.marker;
+}
+
+/** Format Data Series › Series Options: overlap, gap width, line, markers. */
 export const SeriesShape: React.FC<Props & { series: ChartSeries }> = ({
   tt,
   chart,
@@ -520,6 +567,12 @@ export const SeriesShape: React.FC<Props & { series: ChartSeries }> = ({
   const { shape } = locale(context);
   const lines = chartSeriesIsLine(chart, series) && series.lines !== false;
   const marked = kind === "line" || kind === "scatter";
+  const marker = series.marker ?? {};
+  const hasMarkers =
+    kind === "radar"
+      ? (chart.radarStyle ?? "marker") === "marker"
+      : (series.markers ??
+        (chart.markers !== false || (kind === "scatter" && !lines)));
   const at = chart.series.indexOf(series);
   const set = (recipe: (s: ChartSeries) => void) =>
     update((c) => {
@@ -550,15 +603,66 @@ export const SeriesShape: React.FC<Props & { series: ChartSeries }> = ({
       {bars && field(overlap, tt.names.seriesOverlap, -100, 100)}
       {(bars || gapOnly) && field(gap, tt.names.gapWidth, 0, 500)}
       {marked && (
-        <CheckField
-          label={locale(context).chart.markers}
-          checked={
-            series.markers ??
-            (chart.markers !== false || (kind === "scatter" && !lines))
-          }
+        <SelectField
+          label={tt.names.markerType}
+          value={hasMarkers ? (marker.symbol ?? "circle") : "none"}
           disabled={disabled}
-          onChange={(on) => set((s) => (s.markers = on))}
+          options={[
+            { value: "none", label: locale(context).chart.none },
+            ...MARKER_SYMBOLS.map((value) => ({
+              value,
+              label: tt.markers[value],
+            })),
+          ]}
+          onChange={(v) =>
+            set((s) => {
+              s.markers = v !== "none";
+              if (v !== "none")
+                patchMarker(s, {
+                  symbol: v === "circle" ? undefined : (v as ChartMarkerSymbol),
+                });
+            })
+          }
         />
+      )}
+      {(marked || (kind === "radar" && lines)) && hasMarkers && (
+        <div className="fortune-chart-editor-sub">
+          <NumberField
+            label={`${tt.names.markerSize} (pt)`}
+            value={marker.size ?? 5}
+            min={2}
+            max={72}
+            step={1}
+            disabled={disabled}
+            onCommit={(v) =>
+              set((s) =>
+                patchMarker(s, {
+                  size: v == null || v === 5 ? undefined : Math.round(v),
+                })
+              )
+            }
+          />
+          {!["x", "star", "plus"].includes(marker.symbol ?? "") && (
+            <ColorField
+              label={tt.names.markerFill}
+              value={marker.fill ?? undefined}
+              none={marker.fill === null}
+              noneLabel={tt.format.noFill}
+              autoLabel={tt.format.automatic}
+              disabled={disabled}
+              onChange={(fill) => set((s) => patchMarker(s, { fill }))}
+            />
+          )}
+          <ColorField
+            label={tt.names.markerLine}
+            value={marker.line ?? undefined}
+            none={marker.line === null}
+            noneLabel={tt.format.noOutline}
+            autoLabel={tt.format.automatic}
+            disabled={disabled}
+            onChange={(line) => set((s) => patchMarker(s, { line }))}
+          />
+        </div>
       )}
       {lines && (
         <>

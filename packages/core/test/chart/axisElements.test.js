@@ -75,8 +75,9 @@ test("the secondary value axis has an element, a format and gridlines of its own
   });
   expect(group(same, "secondaryValueAxis")).toContain("#ff0000");
   const hidden = draw({ series: secondary, hideSecondaryValueAxis: true });
-  expect(texts(hidden)).not.toContain("40");
-  expect(texts(hidden)).toContain("4");
+  // deleted: its series follow the primary axis
+  expect(group(hidden, "secondaryValueAxis")).toBe("");
+  expect(texts(group(hidden, "valueAxis"))).toContain("40");
 });
 
 test("No line hides an axis line and gridlines", () => {

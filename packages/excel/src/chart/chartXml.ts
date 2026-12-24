@@ -23,9 +23,13 @@ import {
   ChartCategoryAxisOptions,
   ChartDateAxisOptions,
   ChartLineDash,
+  ChartMarker,
+  ChartMarkerSymbol,
   ChartTickLabelPosition,
   chartAxisFormats,
+  chartAxisFor,
   chartGroupKey,
+  chartSecondaryXHasValues,
   defaultTickLabelPosition,
   ChartElementFormat,
   legacyShadowEffects,
@@ -457,6 +461,42 @@ const LINE_DASHES: ChartLineDash[] = [
   "sysDot",
 ];
 
+const MARKERS: ChartMarkerSymbol[] = [
+  "circle",
+  "square",
+  "diamond",
+  "triangle",
+  "x",
+  "star",
+  "dot",
+  "dash",
+  "plus",
+];
+
+function markerXml(marker: ChartMarker | undefined, color: string) {
+  const { symbol, size, fill, line } = marker ?? {};
+  const known = symbol && MARKERS.includes(symbol) ? symbol : "circle";
+  const points = Math.min(72, Math.max(2, Math.round(Number(size ?? 5)) || 5));
+  const inside =
+    fill === null ? "<a:noFill/>" : solidFill(hex(fill ?? undefined, color));
+  let ln = "";
+  if (line === null) ln = "<a:ln><a:noFill/></a:ln>";
+  else if (
+    line ||
+    fill !== undefined ||
+    ["x", "star", "plus"].includes(known)
+  ) {
+    const width = Math.min(
+      1584,
+      Math.max(0, Number(marker?.lineWidth ?? 0.75))
+    );
+    ln = `<a:ln w="${Math.round((width || 0.75) * 12700)}">${solidFill(
+      hex(line, color)
+    )}</a:ln>`;
+  }
+  return `<c:marker><c:symbol val="${known}"/><c:size val="${points}"/><c:spPr>${inside}${ln}</c:spPr></c:marker>`;
+}
+
 type SeriesOptions = {
   kind: GroupKind;
   index: number;
@@ -519,14 +559,12 @@ function seriesXml(
   if (kind === "line" || kind === "scatter" || kind === "radar") {
     const markers =
       kind === "radar"
-        ? chart.radarStyle === "marker"
+        ? (chart.radarStyle ?? "marker") === "marker"
         : (s.markers ??
           (chart.markers !== false || (kind === "scatter" && !lineLike)));
     x += !markers
       ? '<c:marker><c:symbol val="none"/></c:marker>'
-      : `<c:marker><c:symbol val="circle"/><c:size val="5"/><c:spPr>${solidFill(
-          color
-        )}</c:spPr></c:marker>`;
+      : markerXml(s.marker, color);
   }
   if (kind === "stock") {
     const close =
@@ -681,6 +719,8 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
     // one chart group per (series type, axis), primary groups first
     type Group = {
       kind: "bar" | "line" | "area" | "scatter";
+      /** Horizontal bars. */
+      across: boolean;
       secondary: boolean;
       members: number[];
     };
@@ -691,16 +731,25 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
       if (type === "combo")
         kind = s.type === "line" || s.type === "area" ? s.type : "bar";
       if (type === "combo" && kind === "line" && s.scatter) kind = "scatter";
-      const secondary = !!s.secondary && type !== "bar";
-      let g = keys.find((k) => k.kind === kind && k.secondary === secondary);
+      const across = type === "bar" || (type === "combo" && s.type === "bar");
+      const secondary = !!s.secondary;
+      let g = keys.find(
+        (k) =>
+          k.kind === kind && k.across === across && k.secondary === secondary
+      );
       if (!g) {
-        g = { kind, secondary, members: [] };
+        g = { kind, across, secondary, members: [] };
         keys.push(g);
       }
       g.members.push(i);
     });
     if (keys.length === 0)
-      keys.push({ kind: "bar", secondary: false, members: [] });
+      keys.push({
+        kind: "bar",
+        across: type === "bar",
+        secondary: false,
+        members: [],
+      });
     keys.sort((a, b) => Number(a.secondary) - Number(b.secondary));
     ([false, true] as const).forEach((secondary) => {
       const own = keys.filter((g) => g.secondary === secondary);
@@ -721,7 +770,7 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
           (g.secondary ? chart.secondaryOverlap : chart.overlap) ??
           (stacked ? 100 : 0);
         groups +=
-          `<c:barChart><c:barDir val="${type === "bar" ? "bar" : "col"}"/>` +
+          `<c:barChart><c:barDir val="${g.across ? "bar" : "col"}"/>` +
           `<c:grouping val="${own}"/><c:varyColors val="${
             vary ? 1 : 0
           }"/>${series}${dLbls}<c:gapWidth val="${percent(
@@ -929,10 +978,14 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
   const side = (other: Crossing | undefined, low: string, high: string) =>
     (other?.crosses === "max") !== !!other?.reversed ? high : low;
   const category = chart.categoryAxisOptions;
-  const catPos = (value: Chart["valueAxis"]) =>
-    type === "bar" ? side(value, "l", "r") : side(value, "b", "t");
-  const valPos =
-    type === "bar" ? side(category, "b", "t") : side(category, "l", "r");
+  // horizontal bars have their categories on the left
+  const lying = (secondary: boolean) =>
+    chartAxisFor(chart, "horizontal", secondary) === "value";
+  const catPos = (value: Chart["valueAxis"], secondary: boolean) =>
+    lying(secondary) ? side(value, "l", "r") : side(value, "b", "t");
+  const valPos = lying(false)
+    ? side(category, "b", "t")
+    : side(category, "l", "r");
   // Format Axis › Number: "Linked to source" writes the source cells'
   // format with sourceLinked="1", an own format with sourceLinked="0"
   const linked = chartAxisFormats(ctx, chart) ?? {};
@@ -954,6 +1007,8 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
     percent && options?.sourceLinked !== false
       ? '<c:numFmt formatCode="0%" sourceLinked="1"/>'
       : numFmt(options, source);
+  const farther = category?.crosses === "max" ? 0 : 1;
+  const valPos2 = (lying(true) ? ["b", "t"] : ["l", "r"])[farther];
   const deleted = (axis: "category" | "value") =>
     chart.axes?.[axis] === false ? 1 : 0;
   const second = chart.secondaryCategoryAxis;
@@ -982,7 +1037,7 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
       own.reversed
     )}<c:delete val="${
       secondary ? Number(!second?.visible) : deleted("category")
-    }"/><c:axPos val="${catPos(value)}"/>${
+    }"/><c:axPos val="${catPos(value, secondary)}"/>${
       secondary
         ? gridlines(!!second?.gridlines, !!second?.minorGridlines)
         : categoryGrid
@@ -1002,6 +1057,30 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
           }<c:noMultiLvlLbl val="0"/>`
     }</c:${name}>`;
   };
+  /** The X axis of secondary scatter series: one of values. */
+  const points = chartSecondaryXHasValues(chart);
+  const secondX = (title: string) =>
+    `<c:valAx><c:axId val="${AX.cat2}"/>${scaling(
+      chart.secondaryCategoryAxisScale,
+      second?.reversed
+    )}<c:delete val="${Number(!second?.visible)}"/><c:axPos val="${side(
+      chart.secondaryValueAxis ?? { crosses: "max" },
+      "b",
+      "t"
+    )}"/>${gridlines(
+      !!second?.gridlines,
+      !!second?.minorGridlines
+    )}${title}${numFmt(second, linked.secondaryCategory)}${common(
+      "secondaryCategoryAxis",
+      second?.labelPosition
+    )}<c:crossAx val="${AX.val2}"/>${crosses(
+      chart.secondaryValueAxis?.crosses ||
+        chart.secondaryValueAxis?.crossesAt != null
+        ? chart.secondaryValueAxis
+        : { crosses: "max" }
+    )}<c:crossBetween val="midCat"/>${units(
+      chart.secondaryCategoryAxisScale
+    )}</c:valAx>`;
   const between =
     category?.crossBetween ?? (type === "area" ? "midCat" : "between");
 
@@ -1065,18 +1144,14 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
         category
       )}<c:crossBetween val="${between}"/>${units(chart.valueAxis)}</c:valAx>`;
     if (hasSecondary) {
+      const title2 = axisTitle(second?.title, "secondaryCategoryAxisTitle");
       axes +=
-        catAx(
-          AX.cat2,
-          AX.val2,
-          true,
-          axisTitle(second?.title, "secondaryCategoryAxisTitle")
-        ) +
+        (points ? secondX(title2) : catAx(AX.cat2, AX.val2, true, title2)) +
         `<c:valAx><c:axId val="${AX.val2}"/>${scaling(
           chart.secondaryValueAxis
         )}<c:delete val="${Number(
           chart.axes?.secondaryValue === false
-        )}"/><c:axPos val="${valPos === "r" ? "l" : "r"}"/>${gridlines(
+        )}"/><c:axPos val="${valPos2}"/>${gridlines(
           !!chart.secondaryGridlines,
           !!chart.secondaryMinorGridlines
         )}${axisTitle(
@@ -1089,9 +1164,9 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
           second?.crosses || second?.crossesAt != null
             ? second
             : { crosses: category?.crosses === "max" ? "min" : "max" }
-        )}<c:crossBetween val="${second?.crossBetween ?? between}"/>${units(
-          chart.secondaryValueAxis
-        )}</c:valAx>`;
+        )}<c:crossBetween val="${
+          points ? "midCat" : (second?.crossBetween ?? between)
+        }"/>${units(chart.secondaryValueAxis)}</c:valAx>`;
     }
   }
   const dataTable =

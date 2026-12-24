@@ -10,6 +10,7 @@ import {
   ChartSeriesType,
   applyChartElement,
   chartAxisFormats,
+  chartCombinesBars,
   chartCategoryFormat,
   chartLegendEntries,
   chartSeriesGrouping,
@@ -75,7 +76,7 @@ import {
 const COMBO_TYPES = CHART_TYPE_OPTIONS.filter(
   (o) =>
     o.grouping &&
-    ["column", "line", "area"].includes(o.type) &&
+    ["column", "bar", "line", "area"].includes(o.type) &&
     o.key !== "lineMarkers"
 );
 
@@ -591,10 +592,7 @@ const ChartEditor: React.FC = () => {
             ]}
             onChange={(key) => {
               if (key === "scatter")
-                upd((x) => {
-                  x.type = "line";
-                  x.scatter = true;
-                });
+                update((_ctx, c) => setChartSeriesType(c, i, "scatter"));
               const next = COMBO_TYPES.find((o) => o.key === key);
               if (!next) return;
               update((_ctx, c) =>
@@ -612,7 +610,8 @@ const ChartEditor: React.FC = () => {
           <CheckField
             label={t.secondaryAxis}
             checked={!!s.secondary}
-            disabled={readonly}
+            // horizontal bars and other types have axes of their own
+            disabled={readonly || (chartCombinesBars(chart) && !s.scatter)}
             onChange={(on) =>
               upd((x) => {
                 if (on) x.secondary = true;

@@ -10,10 +10,13 @@ import { computeErrorAmounts } from "./stats";
 import {
   frameChrome,
   layoutCategoryFrame,
+  crossedAt,
   layoutXYFrame,
   makeValueAxis,
   tagged,
   CategoryFrame,
+  OverPlot,
+  ValueAxis,
 } from "./frame";
 import {
   barLabelPlace,
@@ -59,10 +62,12 @@ import {
   labelVisible,
   linePath,
   LinePoint,
+  markerSvg,
   widestText,
 } from "./svg";
 import { dateAxisOf, dateInBounds } from "./dateAxis";
-import { chartGroupKey } from "./groups";
+import { splitCombination } from "./combine";
+import { chartGroupKey, isScattered, onSecondary } from "./groups";
 import { chartThemes } from "./theme";
 import {
   ChartReflection,
@@ -77,6 +82,7 @@ import type {
   ChartFormatKey,
   ChartFormats,
   ChartLineDash,
+  ChartMarker,
   ChartRenderModel,
   ChartRenderSeries,
   ChartSeriesType,
@@ -95,6 +101,7 @@ type LegendItem = {
   /** The entry was deleted from the legend. */
   hidden?: boolean;
   dash?: ChartLineDash;
+  marker?: ChartMarker;
 };
 
 const DOUGHNUT_HOLE = 0.5;
@@ -231,16 +238,6 @@ function seriesKind(model: ChartRenderModel, s: ChartRenderSeries): Kind {
   }
 }
 
-function onSecondary(model: ChartRenderModel, s: ChartRenderSeries) {
-  return (
-    !!s.secondary &&
-    (model.type === "combo" ||
-      model.type === "column" ||
-      model.type === "line" ||
-      model.type === "area")
-  );
-}
-
 function usesPointLegend(model: ChartRenderModel) {
   if (model.type === "pie" || model.type === "doughnut") return true;
   return (
@@ -277,6 +274,7 @@ function seriesItem(s: ChartRenderSeries, kind: LegendKind): LegendItem {
     kind,
     hidden: s.legendHidden,
     dash: s.lineDash,
+    marker: s.marker,
   };
 }
 
@@ -376,11 +374,17 @@ function legendItems(model: ChartRenderModel): LegendItem[] {
 
 function renderLegendSwatch(item: LegendItem, x: number, cy: number) {
   const c = escapeXml(item.color);
+  // the entries have room for a marker of up to 7 points
+  const small = item.marker && {
+    ...item.marker,
+    size: Math.min(7, item.marker.size ?? 5),
+  };
   switch (item.kind) {
     case "line":
     case "lineMarker": {
       let out = line(x, cy, x + 16, cy, item.color, 2, dashAttr(item.dash, 2));
-      if (item.kind === "lineMarker") out += circle(x + 8, cy, 3, item.color);
+      if (item.kind === "lineMarker")
+        out += markerSvg(small, x + 8, cy, 3, item.color);
       return { svg: out, width: 16 };
     }
     case "dotted":
@@ -391,7 +395,7 @@ function renderLegendSwatch(item: LegendItem, x: number, cy: number) {
         width: 16,
       };
     case "marker":
-      return { svg: circle(x + 4, cy, 3.5, item.color), width: 8 };
+      return { svg: markerSvg(small, x + 4, cy, 3.5, item.color), width: 8 };
     default:
       return {
         svg: rect({ x, y: cy - 4, width: 8, height: 8 }, item.color),
@@ -431,7 +435,7 @@ function groupingOf(
  */
 function legendOrder(model: ChartRenderModel, beside: boolean): number[] {
   const order = model.series.map((_, i) => i);
-  if (model.type === "bar") {
+  if (model.type === "bar" && !model.series.some((s) => s.secondary)) {
     const backwards =
       (model.grouping ?? "clustered") !== "clustered"
         ? beside && !!model.valueAxis?.reversed
@@ -442,6 +446,12 @@ function legendOrder(model: ChartRenderModel, beside: boolean): number[] {
     const kind = seriesKind(model, s);
     const secondary = onSecondary(model, s);
     const stacked = groupingOf(model, kind, secondary) !== "clustered";
+    if (kind === "bar" && !stacked)
+      return {
+        kind,
+        secondary,
+        step: model.categoryAxisOptions?.reversed ? 1 : -1,
+      };
     return { kind, secondary, step: beside && stacked ? -1 : 1 };
   });
   return order.sort(
@@ -597,10 +607,6 @@ function layoutLegend(
 // Category charts: column, bar, line, area, combo
 // ---------------------------------------------------------------------------
 
-/** A scatter series over the categories of a combination. */
-const isScattered = (model: ChartRenderModel, s: ChartRenderSeries) =>
-  model.type === "combo" && s.type === "line" && !!s.xValues;
-
 type Spans = ([number, number] | null)[];
 
 type Group = {
@@ -683,7 +689,9 @@ function renderCategory(
   model: ChartRenderModel,
   area: Rect,
   theme: ChartTheme,
-  out: string[]
+  out: string[],
+  /** `values`: others that the value axis reaches. */
+  o: OverPlot & { values?: number[] } = {}
 ) {
   const style = model.style ?? {};
   // a secondary category axis that is shown has its own categories
@@ -722,8 +730,10 @@ function renderCategory(
     p: [Infinity, -Infinity],
     s: [Infinity, -Infinity],
   };
+  // without the secondary axis all is on the scale of the primary one
+  const oneScale = !!model.hideSecondaryValueAxis && !second;
   const track = (v: number, secondary: boolean) => {
-    const e = secondary ? ext.s : ext.p;
+    const e = secondary && !oneScale ? ext.s : ext.p;
     if (v < e[0]) e[0] = v;
     if (v > e[1]) e[1] = v;
   };
@@ -749,15 +759,15 @@ function renderCategory(
       track(a.center - a.minus, secondary);
     });
   });
-  const hasSecondary = groups.some((g) => g.secondary);
+  o.values?.forEach((v) => track(v, false));
+  const hasSecondary = !oneScale && groups.some((g) => g.secondary);
   const fixExt = (e: number[]) => (Number.isFinite(e[0]) ? e : [0, 1]);
   const [pmin, pmax] = fixExt(ext.p);
   // 0–100% when nothing but 100% stacks stand on the axis
-  const percent = (side: boolean) =>
-    groups.some((g) => g.secondary === side) &&
-    groups.every(
-      (g) => g.secondary !== side || g.grouping === "percentStacked"
-    );
+  const percent = (side: boolean) => {
+    const on = groups.filter((g) => oneScale || g.secondary === side);
+    return on.length > 0 && on.every((g) => g.grouping === "percentStacked");
+  };
   const primary = makeValueAxis(
     pmin,
     pmax,
@@ -825,6 +835,8 @@ function renderCategory(
     ...dateAxisOf(model.categoryDates, catOptions?.date),
     ...frameChrome(model),
     style,
+    plot: o.plot,
+    over: o.over,
     ...(table
       ? {
           bottomReserve: rowH * (model.series.length + 1) + 4,
@@ -884,7 +896,8 @@ function renderCategory(
       // in bar widths, without the gap
       const barsWide = g.members.length - (g.members.length - 1) * overlap;
       const barW = cats.band / (barsWide + gap);
-      const reversed = !!(g.secondary ? secondary : primary)?.scale.reversed;
+      const reversed = !!(g.secondary && secondary ? secondary : primary).scale
+        .reversed;
       // the bars of a category follow the axis: from the left, in bar charts
       // from the bottom up
       const mirrored = !!backwards !== horizontal;
@@ -1056,7 +1069,8 @@ function renderCategory(
             const span = spans[i];
             if (!span || !finite(s.values[i])) continue;
             marks.push(
-              circle(
+              markerSvg(
+                s.marker,
                 xAt(i),
                 vPos(span[1]),
                 markerR,
@@ -1161,6 +1175,86 @@ function renderCategory(
   pushAll(out, frame.post);
   drawTrendNotes(out, tc);
   pushAll(out, dataLabels);
+  return { ...frame, axis: primary };
+}
+
+const SECONDARY_TAGS = new RegExp(
+  ' data-chart-el="(value|category)(Axis|AxisTitle)"',
+  "g"
+);
+
+/** A category chart, or the two that a combination is drawn as. */
+function renderCombination(
+  model: ChartRenderModel,
+  area: Rect,
+  theme: ChartTheme,
+  out: string[]
+) {
+  const parts = splitCombination(model);
+  if (!parts) {
+    renderCategory(model, area, theme, out);
+    return;
+  }
+  const { base, over } = parts;
+  if (!over) {
+    renderCategory(base.model, area, theme, out);
+    return;
+  }
+  const values: number[] = [];
+  over.model.series.forEach((s) =>
+    s.values.forEach((y, i) => {
+      const x = s.xValues?.[i];
+      if (!finite(y) || (over.xy && !finite(x))) return;
+      if (over.sharedX) values.push(x as number);
+      if (over.sharedY === "value") values.push(y);
+    })
+  );
+  const named = (secondary: boolean, parts: string[]) =>
+    secondary
+      ? parts.map((p) =>
+          p.replace(
+            SECONDARY_TAGS,
+            (_m, axis: string, rest: string) =>
+              ` data-chart-el="secondary${
+                axis === "value" ? "Value" : "Category"
+              }${rest}"`
+          )
+        )
+      : parts;
+  const draw = (plot?: Rect) => {
+    const below: string[] = [];
+    const above: string[] = [];
+    const frame = renderCategory(base.model, area, theme, below, {
+      plot,
+      values,
+    });
+    const place: XYPlace = { plot, over: true };
+    // the shared scale, crossed where the axes of these series cross
+    if (over.sharedX)
+      place.x = crossedAt(frame.axis, over.model.categoryAxisOptions);
+    if (over.sharedY === "value")
+      place.y = crossedAt(frame.axis, over.model.valueAxis);
+    if (over.sharedY === "category") place.yPos = (y) => frame.slotCoord(y - 1);
+    const other = over.xy
+      ? renderXY(over.model, area, theme, above, place)
+      : renderCategory(over.model, area, theme, above, { plot, over: true });
+    // the gridlines of both are under the marks
+    const grids = above.splice(0, other.pre.length);
+    below.splice(frame.pre.length, 0, ...named(over.secondary, grids));
+    return { below, above, plots: [frame.plot, other.plot] };
+  };
+  // both leave room for their axes; the plot area is what is left by both
+  const [a, b] = draw().plots;
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  const { below, above } = draw({
+    x,
+    y,
+    width: Math.max(10, Math.min(a.x + a.width, b.x + b.width) - x),
+    height: Math.max(10, Math.min(a.y + a.height, b.y + b.height) - y),
+  });
+  pushAll(out, named(base.secondary, below));
+  pushAll(out, named(over.secondary, above));
 }
 
 /** The data table under a category chart's plot (Add Chart Element). */
@@ -1244,11 +1338,19 @@ function renderDataTable(
 // XY charts: scatter and bubble
 // ---------------------------------------------------------------------------
 
+/** Where a scatter chart over another one takes its places from. */
+type XYPlace = OverPlot & {
+  x?: ValueAxis;
+  y?: ValueAxis;
+  yPos?: (y: number) => number;
+};
+
 function renderXY(
   model: ChartRenderModel,
   area: Rect,
   theme: ChartTheme,
-  out: string[]
+  out: string[],
+  place: XYPlace = {}
 ) {
   const style = model.style ?? {};
   const bubble = model.type === "bubble";
@@ -1295,33 +1397,40 @@ function renderXY(
     ymax = 1;
   }
   const frame = layoutXYFrame(area, theme, {
-    x: makeValueAxis(
-      xmin,
-      xmax,
-      { ...model.categoryAxisScale, ...model.categoryAxisOptions },
-      false,
-      model.axisFormats?.category
-    ),
-    y: makeValueAxis(
-      ymin,
-      ymax,
-      model.valueAxis,
-      false,
-      model.axisFormats?.value
-    ),
+    plot: place.plot,
+    over: place.over,
+    x:
+      place.x ??
+      makeValueAxis(
+        xmin,
+        xmax,
+        { ...model.categoryAxisScale, ...model.categoryAxisOptions },
+        false,
+        model.axisFormats?.category
+      ),
+    y:
+      place.y ??
+      makeValueAxis(
+        ymin,
+        ymax,
+        model.valueAxis,
+        false,
+        model.axisFormats?.value
+      ),
     xTitle: model.categoryAxisTitle,
     yTitle: model.valueAxisTitle,
     gridlines: model.gridlines,
     style,
-    hideXAxis: model.hideCategoryAxis,
-    hideYAxis: model.hideValueAxis,
+    hideXAxis: model.hideCategoryAxis || !!place.x,
+    hideYAxis: model.hideValueAxis || !!place.y || !!place.yPos,
     xGridlines: model.categoryGridlines,
     minorGridlines: model.minorGridlines,
     minorXGridlines: model.minorCategoryGridlines,
     formats: model.formats,
   });
   out.push(...frame.pre);
-  const { plot, xPos, yPos } = frame;
+  const { plot, xPos } = frame;
+  const yPos = place.yPos ?? frame.yPos;
   const labels: string[] = [];
   const overlays: string[] = [];
   const tc: TrendContext = { plot, theme, notes: [] };
@@ -1391,7 +1500,14 @@ function renderXY(
       if (parts.markers) {
         pts.forEach(([x, y]) => {
           marks.push(
-            circle(x, y, style.markerSize ?? 3.5, s.color, outlineAttr(s))
+            markerSvg(
+              s.marker,
+              x,
+              y,
+              style.markerSize ?? 3.5,
+              s.color,
+              outlineAttr(s)
+            )
           );
         });
       }
@@ -1439,6 +1555,7 @@ function renderXY(
   pushAll(out, frame.post);
   drawTrendNotes(out, tc);
   pushAll(out, labels);
+  return frame;
 }
 
 // ---------------------------------------------------------------------------
@@ -1802,7 +1919,7 @@ export function renderChartSvg(
       out.push(tagged("legend", out.splice(legendStart)));
     }
     const { type } = model;
-    if (isCategoryChart(type)) renderCategory(model, area, theme, out);
+    if (isCategoryChart(type)) renderCombination(model, area, theme, out);
     else if (type === "scatter" || type === "bubble")
       renderXY(model, area, theme, out);
     else if (type === "radar") renderRadar(model, area, theme, out);

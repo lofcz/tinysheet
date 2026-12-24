@@ -27,6 +27,7 @@ import {
   applyChartElement,
   Chart,
   chartAxisFor,
+  chartSecondaryXHasValues,
   chartElementAvailable,
   chartElementOption,
   chartElementToggles,
@@ -126,6 +127,16 @@ export function chartElementLabel(
       return axis === "category" ? n.horizontalValueAxis : n.verticalValueAxis;
     return horizontal ? n.horizontalValueAxis : n.verticalValueAxis;
   };
+  const secondName = (axis: "category" | "value") => {
+    const horizontal = chartAxisFor(chart, "horizontal", true) === axis;
+    if (axis === "category" && !chartSecondaryXHasValues(chart))
+      return horizontal
+        ? n.secondaryHorizontalCategoryAxis
+        : n.secondaryVerticalCategoryAxis;
+    return horizontal
+      ? n.secondaryHorizontalValueAxis
+      : n.secondaryVerticalValueAxis;
+  };
   const m = /^series:(\d+)$/.exec(element);
   if (m) {
     const model = resolveChartModel(ctx, chart);
@@ -146,13 +157,13 @@ export function chartElementLabel(
     case "valueAxis":
       return axisName("value");
     case "secondaryCategoryAxis":
-      return n.secondaryHorizontalCategoryAxis;
+      return secondName("category");
     case "secondaryValueAxis":
-      return n.secondaryVerticalValueAxis;
+      return secondName("value");
     case "secondaryCategoryAxisTitle":
-      return n.axisTitle.replace("{axis}", n.secondaryHorizontalCategoryAxis);
+      return n.axisTitle.replace("{axis}", secondName("category"));
     case "secondaryValueAxisTitle":
-      return n.axisTitle.replace("{axis}", n.secondaryVerticalValueAxis);
+      return n.axisTitle.replace("{axis}", secondName("value"));
     case "categoryAxisTitle":
       return n.axisTitle.replace("{axis}", axisName("category"));
     case "valueAxisTitle":

@@ -25,7 +25,7 @@ export type ChartType =
   | "stock";
 
 /** How one series of a combo chart is drawn. */
-export type ChartSeriesType = "column" | "line" | "area";
+export type ChartSeriesType = "column" | "line" | "area" | "bar";
 
 export type ChartTrendlineType =
   | "linear"
@@ -333,9 +333,35 @@ export type ChartSeriesLine = {
   lines?: boolean;
   /** Whether the points have markers. Absent: as the chart has it. */
   markers?: boolean;
+  marker?: ChartMarker;
   /** Width in points (default 2.25). */
   lineWidth?: number;
   lineDash?: ChartLineDash;
+};
+
+/** Built-in markers (ST_MarkerStyle); no marker is `markers: false`. */
+export type ChartMarkerSymbol =
+  | "circle"
+  | "square"
+  | "diamond"
+  | "triangle"
+  | "x"
+  | "star"
+  | "dot"
+  | "dash"
+  | "plus";
+
+/** Format Data Series › Marker: what the markers of a series look like. */
+export type ChartMarker = {
+  /** Default: a circle. */
+  symbol?: ChartMarkerSymbol;
+  /** Size in points, 2–72 (default 5). */
+  size?: number;
+  /** Fill and line; null: none. Absent: the colour of the series. */
+  fill?: string | null;
+  line?: string | null;
+  /** Width of the line in points (default 0.75). */
+  lineWidth?: number;
 };
 
 /** One plottable series after its references have been resolved. */
@@ -378,6 +404,7 @@ export type ChartRenderSeries = {
   smooth?: boolean;
   lines?: ChartSeriesLine["lines"];
   markers?: ChartSeriesLine["markers"];
+  marker?: ChartMarker;
   lineWidth?: ChartSeriesLine["lineWidth"];
   lineDash?: ChartSeriesLine["lineDash"];
   /** Not listed in the legend. */
@@ -426,6 +453,8 @@ export type ChartRenderModel = {
   categoryAxisScale?: ChartAxisScale;
   categoryAxisOptions?: ChartCategoryAxisOptions;
   secondaryCategoryAxis?: ChartSecondaryCategoryAxis;
+  /** Bounds and scale of the X axis of secondary scatter series. */
+  secondaryCategoryAxisScale?: ChartAxisScale;
   /** The labels of a secondary category axis that is shown. */
   secondaryCategories?: string[];
   secondaryCategoryDates?: ChartRenderModel["categoryDates"];
@@ -437,7 +466,12 @@ export type ChartRenderModel = {
    * The number format codes the axes' tick labels use (the source cells'
    * when linked to source); absent: General.
    */
-  axisFormats?: { value?: string; secondary?: string; category?: string };
+  axisFormats?: {
+    value?: string;
+    secondary?: string;
+    category?: string;
+    secondaryCategory?: string;
+  };
   secondaryValueAxisTitle?: string;
   dataLabelOptions?: ChartDataLabelOptions;
   /** Histogram and Pareto bins. */

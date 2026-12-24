@@ -57,6 +57,12 @@ function crossingOf(options: ChartValueAxisOptions | undefined) {
   return at != null && Number.isFinite(at) ? { crossing: at } : {};
 }
 
+/** An axis that is crossed as these options say. */
+export const crossedAt = (
+  { crossing, ...axis }: ValueAxis,
+  options: ChartValueAxisOptions | undefined
+): ValueAxis => ({ ...axis, ...crossingOf(options) });
+
 function crossingValue({ scale, crossing }: ValueAxis) {
   return Math.min(scale.max, Math.max(scale.min, crossing ?? 0));
 }
@@ -234,13 +240,16 @@ export function pushAxisTitles(
     );
   }
   if (rightTitle) {
+    const rightKey = horizontal
+      ? "secondaryCategoryAxisTitle"
+      : "secondaryValueAxisTitle";
     const x = swap.x ? leftX : rightX;
     const y = plot.y + plot.height / 2;
     out.push(
-      tagged("secondaryValueAxisTitle", [
+      tagged(rightKey, [
         svgText(x, y, truncateText(rightTitle, plot.height, AXIS_TITLE_SIZE), {
           size: AXIS_TITLE_SIZE,
-          fill: formats?.secondaryValueAxisTitle?.text ?? theme.mutedText,
+          fill: formats?.[rightKey]?.text ?? theme.mutedText,
           anchor: "middle",
           baseline: "central",
           weight: "600",
@@ -348,7 +357,13 @@ export type CategoryFrameOptions = {
   bottomReserve?: number;
   /** Minimum room left of the plot (the data table's series names). */
   minLeft?: number;
-};
+} & OverPlot;
+
+/**
+ * A chart over another one, with axes of its own: it has the other's plot
+ * area, and leaves that area's fill and outline to it.
+ */
+export type OverPlot = { plot?: Rect; over?: boolean };
 
 /** What the frame of every chart takes from its model. */
 export function frameChrome(model: ChartRenderModel) {
@@ -532,6 +547,19 @@ export function layoutCategoryFrame(
     horizontal && catLabelsShown
       ? Math.min(widestText(shownLabels, LABEL_SIZE, 8), area.width * 0.3)
       : 0;
+  const secondCatLabelW =
+    horizontal && showSecondCats
+      ? Math.min(
+          widestText(
+            second!.dates
+              ? dateLabels(20, second).map((l) => l.text)
+              : second!.labels,
+            LABEL_SIZE,
+            8
+          ),
+          area.width * 0.3
+        )
+      : 0;
   const leftLabelW = horizontal ? catLabelW : valueLabelW;
   const leftTitleW = leftTitle ? AXIS_TITLE_SIZE + 8 : 0;
   const rightTitleW = secTitle ? AXIS_TITLE_SIZE + 8 : 0;
@@ -562,13 +590,23 @@ export function layoutCategoryFrame(
   const [leftPad, rightPad] = rooms(
     area.width,
     [leftLabelW + 6, xAt, leftTitleW],
-    sScale
-      ? [
-          showSecondValues ? secondaryLabelW + 8 : 6,
-          horizontal ? opposite(xAt) : secondValueAt,
-          rightTitleW,
-        ]
-      : null,
+    // across from the primary axis on the left: the secondary values, or
+    // the secondary categories of a bar chart
+    horizontal
+      ? second
+        ? [
+            showSecondCats ? secondCatLabelW + 6 : 6,
+            secondCatAt,
+            secondCatTitle ? AXIS_TITLE_SIZE + 8 : 0,
+          ]
+        : null
+      : sScale
+        ? [
+            showSecondValues ? secondaryLabelW + 8 : 6,
+            secondValueAt,
+            rightTitleW,
+          ]
+        : null,
     horizontal ? valueLabelW / 2 : 6
   );
   const [bottomPad, topPad] = o.bottomReserve
@@ -576,9 +614,13 @@ export function layoutCategoryFrame(
     : rooms(
         area.height,
         [bottomShown ? textH : 6, yAt, bottomTitleH],
-        second && !horizontal
-          ? [showSecondCats ? textH : 6, secondCatAt, topTitleH]
-          : null,
+        horizontal
+          ? sScale
+            ? [showSecondValues ? textH : 6, secondValueAt, rightTitleW]
+            : null
+          : second
+            ? [showSecondCats ? textH : 6, secondCatAt, topTitleH]
+            : null,
         6
       );
   const plot: Rect = {
@@ -589,6 +631,7 @@ export function layoutCategoryFrame(
   };
   plot.width = Math.max(10, area.x + area.width - rightPad - plot.x);
   plot.height = Math.max(10, area.y + area.height - bottomPad - plot.y);
+  if (o.plot) Object.assign(plot, o.plot);
 
   const scaleFor = (secondary?: boolean) =>
     secondary && sScale ? sScale : pScale;
@@ -669,7 +712,7 @@ export function layoutCategoryFrame(
 
   const pre: string[] = [];
   const post: string[] = [];
-  pre.push(plotAreaRect(plot, o.style, o.formats));
+  if (!o.over) pre.push(plotAreaRect(plot, o.style, o.formats));
   const dash = o.style?.gridDash ? ' stroke-dasharray="3 3"' : "";
   const gridColor = lineColor(o.formats?.majorGridlines?.line, theme.gridline);
   const grid: string[] = [];
@@ -795,13 +838,20 @@ export function layoutCategoryFrame(
     sScale.ticks.forEach((t, i) => {
       if (offScale(sScale, t)) return;
       secondValueText.push(
-        svgText(labelX(secondValueAt), vPos(t, true), secondaryLabels[i], {
-          size: LABEL_SIZE,
-          fill: secondValueFormat?.text ?? theme.mutedText,
-          anchor: anchorOf(secondValueAt),
-          baseline: "central",
-          family,
-        })
+        horizontal
+          ? svgText(vPos(t, true), labelY(secondValueAt), secondaryLabels[i], {
+              size: LABEL_SIZE,
+              fill: secondValueFormat?.text ?? theme.mutedText,
+              anchor: "middle",
+              family,
+            })
+          : svgText(labelX(secondValueAt), vPos(t, true), secondaryLabels[i], {
+              size: LABEL_SIZE,
+              fill: secondValueFormat?.text ?? theme.mutedText,
+              anchor: anchorOf(secondValueAt),
+              baseline: "central",
+              family,
+            })
       );
     });
   }
@@ -835,7 +885,7 @@ export function layoutCategoryFrame(
   };
   if (!o.hideValueAxis)
     valueAxisLine(catAxis, valueText, o.formats?.valueAxis?.line);
-  if (sScale && !horizontal && !o.hideSecondaryValueAxis)
+  if (sScale && !o.hideSecondaryValueAxis)
     valueAxisLine(secondAxis, secondValueText, secondValueFormat?.line);
 
   // Category labels
@@ -859,9 +909,10 @@ export function layoutCategoryFrame(
     into: string[],
     dated: boolean,
     interval: number | undefined,
-    fill = catFill
+    fill = catFill,
+    room = leftLabelW
   ) => {
-    const maxLabel = horizontal ? leftLabelW : cats.band - 2;
+    const maxLabel = horizontal ? room : cats.band - 2;
     const own = Math.round(interval ?? 0);
     let every = own >= 1 ? own : labelStep(cats, labels);
     if (dated) every = 1;
@@ -906,17 +957,14 @@ export function layoutCategoryFrame(
       o.categoryAxis?.labelInterval
     );
   const secondText: string[] = [];
-  if (second && !horizontal) {
+  if (second) {
     const at = vPos(baseline(true), true);
     const own = secondaryFormat(o.formats, "CategoryAxis");
+    const color = lineColor(own?.line, theme.axisLine);
     secondText.push(
-      line(
-        plot.x,
-        at,
-        plot.x + plot.width,
-        at,
-        lineColor(own?.line, theme.axisLine)
-      )
+      horizontal
+        ? line(at, plot.y, at, plot.y + plot.height, color)
+        : line(plot.x, at, plot.x + plot.width, at, color)
     );
     if (showSecondCats)
       categoryText(
@@ -928,24 +976,28 @@ export function layoutCategoryFrame(
         secondText,
         !!second.dates,
         second.labelInterval,
-        own?.text ?? theme.mutedText
+        own?.text ?? theme.mutedText,
+        secondCatLabelW
       );
   }
   post.push(tagged("valueAxis", valueText));
   post.push(tagged("secondaryValueAxis", secondValueText));
   post.push(tagged("categoryAxis", catText));
   post.push(tagged("secondaryCategoryAxis", secondText));
-  if (secondCatTitle && !horizontal)
+  /** The title of a horizontal axis across from the usual one. */
+  const topTitle = (
+    key: "secondaryCategoryAxisTitle" | "secondaryValueAxisTitle",
+    text: string
+  ) =>
     post.push(
-      tagged("secondaryCategoryAxisTitle", [
+      tagged(key, [
         svgText(
           plot.x + plot.width / 2,
           swapY ? area.y + area.height - 3 : area.y + AXIS_TITLE_SIZE,
-          truncateText(secondCatTitle, plot.width, AXIS_TITLE_SIZE),
+          truncateText(text, plot.width, AXIS_TITLE_SIZE),
           {
             size: AXIS_TITLE_SIZE,
-            fill:
-              o.formats?.secondaryCategoryAxisTitle?.text ?? theme.mutedText,
+            fill: o.formats?.[key]?.text ?? theme.mutedText,
             anchor: "middle",
             weight: "600",
             family,
@@ -953,6 +1005,9 @@ export function layoutCategoryFrame(
         ),
       ])
     );
+  if (horizontal && secTitle) topTitle("secondaryValueAxisTitle", secTitle);
+  if (!horizontal && secondCatTitle)
+    topTitle("secondaryCategoryAxisTitle", secondCatTitle);
 
   pushAxisTitles(
     post,
@@ -961,7 +1016,7 @@ export function layoutCategoryFrame(
     theme,
     leftTitle,
     bottomTitle,
-    secTitle,
+    horizontal ? secondCatTitle : secTitle,
     o.formats,
     horizontal,
     { x: swapX, y: swapY }
@@ -1008,7 +1063,7 @@ export function layoutXYFrame(
     minorGridlines?: boolean;
     minorXGridlines?: boolean;
     formats?: ChartFormats;
-  }
+  } & OverPlot
 ): XYFrame {
   const family = theme.fontFamily;
   const yLabels = o.y.scale.ticks.map((t) => o.y.format(t));
@@ -1044,6 +1099,7 @@ export function layoutXYFrame(
     10,
     area.y + area.height - (swapY ? 6 : labelH) - plot.y
   );
+  if (o.plot) Object.assign(plot, o.plot);
   const xs = o.x.scale;
   const ys = o.y.scale;
   const xPos = (x: number) => plot.x + axisFraction(xs, x) * plot.width;
@@ -1051,7 +1107,7 @@ export function layoutXYFrame(
     plot.y + plot.height - axisFraction(ys, y) * plot.height;
   const pre: string[] = [];
   const post: string[] = [];
-  pre.push(plotAreaRect(plot, o.style, o.formats));
+  if (!o.over) pre.push(plotAreaRect(plot, o.style, o.formats));
   const dash = o.style?.gridDash ? ' stroke-dasharray="3 3"' : "";
   const gridColor = lineColor(o.formats?.majorGridlines?.line, theme.gridline);
   const grid: string[] = [];
