@@ -1,6 +1,7 @@
 import { makeContext, input, value, values } from "../formula/helpers";
 import {
   createDataTable,
+  finishGoalSeek,
   goalSeek,
   recalcDataTables,
   runGoalSeekCommand,
@@ -60,6 +61,45 @@ describe("input cells outside the sheet", () => {
     // (table "b" covers the same cells and can be computed)
     expect(values(ctx, "B4", "B5")).toEqual([[10], [30]]);
     expect(value(ctx, "B1")).toBe(2);
+  });
+});
+
+describe("values that are only tried", () => {
+  const size = (ctx) => {
+    const { data } = ctx.luckysheetfile[0];
+    return [data.length, data[0].length];
+  };
+
+  test("Goal Seek does not grow the sheet for an array", () => {
+    const ctx = makeContext();
+    const before = size(ctx);
+    input(ctx, "A1", "2");
+    input(ctx, "C1", "=SEQUENCE(A1)");
+    input(ctx, "D1", "=C1*0+SQRT(A1)");
+    const changingCell = { r: 0, c: 0 };
+    runGoalSeekCommand(ctx, {
+      setCell: { r: 0, c: 3 },
+      toValue: 100,
+      changingCell,
+    });
+    expect(size(ctx)).toEqual(before);
+    finishGoalSeek(ctx, "restore");
+    expect(size(ctx)).toEqual(before);
+    expect(values(ctx, "C1", "C3")).toEqual([[1], [2], [undefined]]);
+  });
+
+  test("nor does a data table", () => {
+    const ctx = makeContext();
+    const before = size(ctx);
+    input(ctx, "B1", "2");
+    input(ctx, "B3", "=ROWS(C1#)");
+    input(ctx, "C1", "=SEQUENCE(B1)");
+    input(ctx, "A4", "3");
+    input(ctx, "A5", "500");
+    createDataTable(ctx, { range: table, colInput: { r: 0, c: 1 } });
+    expect(size(ctx)).toEqual(before);
+    expect(value(ctx, "B4")).toBe(3);
+    expect(values(ctx, "C1", "C3")).toEqual([[1], [2], [undefined]]);
   });
 });
 

@@ -34,6 +34,7 @@ import { dataTableBody as bodyOf } from "./dataTableMoves";
 import { checkEditGuards, registerEditGuard } from "./extensions";
 import { update } from "./format";
 import { groupValuesRefresh } from "./formula";
+import { withoutSpillGrowth } from "./formulaFunctions";
 import { checkProtection } from "./protection";
 import { withoutRecalcSlicing } from "./recalcScheduler";
 import { jfrefreshgrid } from "./refresh";
@@ -96,6 +97,13 @@ function recalcFrom(ctx: Context, data: CellMatrix, cells: CellPos[]) {
   });
   if (ctx.groupValuesRefreshData?.length) groupValuesRefresh(ctx);
 }
+
+/**
+ * The same for a value that is only tried or put back: no sheet grows for a
+ * formula that spills further with it.
+ */
+const recalcTrial: typeof recalcFrom = (ctx, data, cells) =>
+  withoutSpillGrowth(ctx, () => recalcFrom(ctx, data, cells));
 
 /** Put a constant into a cell, keeping its format. */
 function putValue(data: CellMatrix, { r, c }: CellPos, value: unknown) {
@@ -191,7 +199,7 @@ export function goalSeek(
 
   const f = (x: number) => {
     putValue(data, changingCell, x);
-    recalcFrom(ctx, data, [changingCell]);
+    recalcTrial(ctx, data, [changingCell]);
     const y = numeric(setSheet.data![setCell.r]?.[setCell.c]);
     return y == null ? NaN : y - toValue;
   };
@@ -277,7 +285,7 @@ export function restoreGoalSeek(
   const data = getFlowdata(ctx);
   if (!data) return;
   data[changingCell.r][changingCell.c] = original ? { ...original } : null;
-  recalcFrom(ctx, data, [changingCell]);
+  recalcTrial(ctx, data, [changingCell]);
 }
 
 /** Set a number into a cell and recalculate (Goal Seek's OK). */
@@ -445,7 +453,7 @@ function computeTable(
         putValue(data, t.rowInput!, valueOf(data[r1][c]));
         formula = { r, c: c1 };
       }
-      recalcFrom(ctx, data, inputs);
+      recalcTrial(ctx, data, inputs);
       const fcell = data[formula.r]?.[formula.c];
       out.push({
         r,
@@ -459,7 +467,7 @@ function computeTable(
   inputs.forEach((p, i) => {
     data[p.r][p.c] = saved[i] ? { ...saved[i]! } : null;
   });
-  recalcFrom(ctx, data, inputs);
+  recalcTrial(ctx, data, inputs);
   return out;
 }
 
