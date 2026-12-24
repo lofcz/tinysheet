@@ -187,17 +187,20 @@ describe(".parse() LET and LAMBDA", () => {
 
   describe("ISOMITTED", () => {
     it("detects omitted trailing and empty arguments", () => {
-      const f = 'LAMBDA(a, b, IF(ISOMITTED(b), "no b", a + b))';
+      const f = 'LAMBDA(a, [b], IF(ISOMITTED(b), "no b", a + b))';
 
       expect(value(`${f}(1)`)).toBe("no b");
       expect(value(`${f}(1,)`)).toBe("no b");
       expect(value(`${f}(1, 2)`)).toBe(3);
       expect(value("LAMBDA(a, b, ISOMITTED(a))(, 2)")).toBe(true);
+      // Microsoft, LAMBDA function: an incorrect number of arguments
+      expect(value("LAMBDA(a, b, a)(1)")).toBe("#VALUE!");
+      expect(value("LAMBDA(a, b, a)(1, 2, 3)")).toBe("#VALUE!");
     });
 
     it("reads omitted parameters as blank", () => {
-      expect(value("LAMBDA(a, b, a + b)(1)")).toBe(1);
-      expect(value('LAMBDA(a, b, a & b)("x")')).toBe("x");
+      expect(value("LAMBDA(a, [b], a + b)(1)")).toBe(1);
+      expect(value('LAMBDA(a, [b], a & b)("x")')).toBe("x");
     });
 
     it("is FALSE for anything that is not an omitted parameter", () => {

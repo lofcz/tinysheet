@@ -1070,6 +1070,10 @@ export default class Evaluator {
     let hasRefs = false;
 
     for (let i = 0; i < values.length; i++) {
+      if (key === "OFFSET" && i === 0) {
+        // a value there is refused before the other arguments are read
+        value = this.offsetBase(value);
+      }
       const value =
         i === 2 && !custom && sizedByRange(key)
           ? sizedAs(values[i], values[0])
@@ -1381,7 +1385,9 @@ export default class Evaluator {
     return Array.isArray(value)
       ? new ReferenceArray(
           map2D(value, (element) =>
-            element instanceof Error ? element : VALUE_ERROR
+            element instanceof Error && key !== "AGGREGATE"
+              ? element
+              : VALUE_ERROR
           )
         )
       : this.hostReference(value, true) || VALUE_ERROR;
@@ -1415,6 +1421,12 @@ export default class Evaluator {
   }
 
   holdsNumber(ref) {
+  offsetBase(value) {
+    return isAnyReference(value) || value === OMITTED || Array.isArray(value)
+      ? value
+      : this.asReference(value);
+  }
+
     const value = this.derefSafe(ref);
 
     return !(
@@ -1807,6 +1819,10 @@ export default class Evaluator {
 
   /**
    * What IF, CHOOSE and the like decide on. For an array of one element that
+
+    if (argNodes.length < fn.required) {
+      fail("VALUE");
+    }
    * element, and true: the result is an array, but only the branch it picks
    * is evaluated, so that a LAMBDA can end its recursion with it.
    */

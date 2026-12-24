@@ -13,9 +13,10 @@
  *     parameters and returns the result (scalar or 2D array). Formula errors
  *     are thrown as `Error` values, exactly like any other function. Use
  *     `callLambdaSafe(fn, args)` to get the error back as a value instead.
- *   - Passing fewer arguments than parameters (or `undefined`) leaves the
- *     trailing parameters "omitted": `ISOMITTED(param)` is TRUE and the
- *     parameter reads as blank. Passing more arguments is #VALUE!.
+ *   - Leaving out optional parameters (`[b]`), or passing `undefined`, leaves
+ *     them "omitted": `ISOMITTED(param)` is TRUE and the
+ *     parameter reads as blank. In a formula, more arguments or fewer than the
+ *     required ones are #VALUE!.
  *   - The result `undefined` is a missing value, LAMBDA(x,IF(x=1,,x))(1). In
  *     an array it is a missing element, where null is a blank cell.
  *   - `fn.params` is the upper-case parameter name list, `fn.length` is not
@@ -249,7 +250,8 @@ function SCAN(...args) {
       if (accumulator === OMITTED) {
         accumulator = cells.element(i, j);
 
-        return value;
+        // a blank cell is a missing element of the result
+        return value ?? void 0;
       }
       accumulator = toElement(
         callLambdaSafe(fn, [accumulator, cells.element(i, j)])

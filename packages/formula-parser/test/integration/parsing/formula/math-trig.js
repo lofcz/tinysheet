@@ -751,7 +751,7 @@ describe(".parse() math-trig formulas", () => {
       result: null,
     });
     expect(parser.parse("LN(1)")).toMatchObject({ error: null, result: 0 });
-    expect(parser.parse(`LN(${Math.E})`)).toMatchObject({
+    expect(parser.parse("LN(EXP(1))")).toMatchObject({
       error: null,
       result: 1,
     });

@@ -35,7 +35,7 @@ describe("math functions at the edges of a double", () => {
   it("rounding leaves whole numbers beyond 15 digits alone", () => {
     expect(evaluate("ROUND(2^53,0)")).toBe(2 ** 53);
     expect(evaluate("CEILING(2^53,1)")).toBe(2 ** 53);
-    expect(evaluate("ROUND(450359962737049.7,1)")).toBe(450359962737049.7);
+    expect(evaluate("ROUND((2^52+1)/10,1)")).toBe(450359962737049.7);
   });
 
   it("SUM and AVERAGE take a cancelled last addition for 0", () => {

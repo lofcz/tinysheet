@@ -185,6 +185,12 @@ const TAKES_ERROR = {
   BYROW: ALL_INDEXES,
   BYCOL: ALL_INDEXES,
   MAKEARRAY: list(2),
+  // an empty cell as the first argument is #VALUE! first
+  WRAPROWS: list(1),
+  WRAPCOLS: list(1),
+  SUMX2MY2: list(1),
+  SUMX2PY2: list(1),
+  SUMXMY2: list(1),
 };
 
 /**

@@ -50,7 +50,17 @@ function syntaxError(message) {
 const MIN_TYPED = 2.2250738585072e-308;
 
 function parseNumber(image) {
-  const value = Number(image);
+// Excel keeps 15 digits of a number written in a formula and cuts the rest.
+const LONG_NUMBER = /^([0.]*)([1-9]\.?(?:\d\.?){14})([\d.]+)/;
+
+function cutDigits(image) {
+  return image.replace(
+    LONG_NUMBER,
+    (match, zeros, digits, rest) => zeros + digits + rest.replace(/\d/g, "0")
+  );
+}
+
+  const value = Number(image.length > 15 ? cutDigits(image) : image);
 
   return value < MIN_TYPED ? 0 : value;
 }
