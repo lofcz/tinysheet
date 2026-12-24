@@ -277,22 +277,21 @@ export function generateAPIs(
               const name = opPatches.filter(
                 (path) => path.path[0] === "name"
               )?.[0]?.value;
-              if (specialOp.value?.id) {
-                addSheet(
-                  ctx_,
-                  settings,
-                  specialOp.value.id,
-                  false,
-                  name,
-                  specialOp.value
-                );
+              const added: Sheet = { ...specialOp.value };
+              // a copied sheet comes with its cells as a matrix; addSheet
+              // takes them as `celldata`
+              if (!added.celldata && added.data) {
+                added.row = added.data.length;
+                added.column = added.data[0]?.length;
+                added.celldata = api.dataToCelldata(added.data);
+              }
+              if (added.id) {
+                addSheet(ctx_, settings, added.id, false, name, added);
               }
 
-              const fileIndex = getSheetIndex(
-                ctx_,
-                specialOp.value.id
-              ) as number;
-              api.initSheetData(ctx_, fileIndex, specialOp.value);
+              const fileIndex = getSheetIndex(ctx_, added.id!) as number;
+              const cells = api.initSheetData(ctx_, fileIndex, added);
+              setFormulaCellInfoMap(ctx_, added.calcChain, cells ?? undefined);
             } else if (specialOp.op === "deleteSheet") {
               leaveDeletedSheet(ctx_, specialOp.value.id);
               deleteSheet(ctx_, specialOp.value.id);
