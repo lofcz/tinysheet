@@ -5,10 +5,10 @@ import {
   isProtectionActionAllowed,
 } from "./protection";
 import { mergeBorder } from "./cell";
-import { peekCell } from "./dependencyGraph";
+import { peek, peekCell } from "./dependencyGraph";
 
 import { Context, getFlowdata } from "../context";
-import { CellMatrix, GlobalCache } from "../types";
+import { CellMatrix, CommentBox, GlobalCache } from "../types";
 import { getCellRowColumn } from "./hyperlink";
 import { isAllowEdit } from "../utils";
 
@@ -194,7 +194,7 @@ export function getCommentBoxByRC(
   r: number,
   c: number
 ) {
-  const comment = flowdata[r][c]?.ps;
+  const comment = flowdata[r]?.[c]?.ps;
   const { toX, toY } = getCellTopRightPostion(ctx, flowdata, r, c);
   // let scrollLeft = $("#luckysheet-cell-main").scrollLeft();
   // let scrollTop = $("#luckysheet-cell-main").scrollTop();
@@ -400,12 +400,23 @@ export function notePlainText(value: unknown) {
 }
 
 /** Notes are objects: "Edit objects" decides, not the lock of their cell. */
-export function canEditNotes(ctx: Context) {
-  const protection = getSheetProtection(ctx);
+export function canEditNotes(
+  ctx: Context,
+  sheetId: string = ctx.currentSheetId
+) {
+  const protection = getSheetProtection(ctx, sheetId);
   return (
     ctx.allowEdit !== false &&
     (!protection || isProtectionActionAllowed(protection, "editObjects"))
   );
+}
+
+/** The sheet of an open note: it is still open when another sheet is shown. */
+const noteSheets = new WeakMap<object, string>();
+
+function openNoteEditor(ctx: Context, box: CommentBox) {
+  noteSheets.set(box, ctx.currentSheetId);
+  ctx.editingCommentBox = box;
 }
 
 export function setEditingComment(
@@ -414,11 +425,13 @@ export function setEditingComment(
   r: number,
   c: number
 ) {
-  ctx.editingCommentBox = getCommentBoxByRC(ctx, flowdata, r, c);
+  openNoteEditor(ctx, getCommentBoxByRC(ctx, flowdata, r, c));
 }
 
 export function removeEditingComment(ctx: Context, globalCache: GlobalCache) {
   const { editingCommentBoxEle } = globalCache;
+  const box = ctx.editingCommentBox && peek(ctx.editingCommentBox);
+  const sheetId = (box && noteSheets.get(box)) ?? ctx.currentSheetId;
   ctx.editingCommentBox = undefined;
   let r: any = editingCommentBoxEle?.dataset.r;
   let c: any = editingCommentBoxEle?.dataset.c;
@@ -426,9 +439,9 @@ export function removeEditingComment(ctx: Context, globalCache: GlobalCache) {
   r = parseInt(r, 10);
   c = parseInt(c, 10);
   const value = noteElementText(editingCommentBoxEle);
-  const flowdata = getFlowdata(ctx);
+  const flowdata = getFlowdata(ctx, sheetId);
   globalCache.editingCommentBoxEle = undefined;
-  if (!flowdata || !canEditNotes(ctx)) return;
+  if (!flowdata || !canEditNotes(ctx, sheetId)) return;
   if (value === notePlainText(flowdata[r]?.[c]?.ps?.value)) return;
 
   if (ctx.hooks.beforeUpdateComment?.(r, c, value) === false) {
@@ -436,12 +449,12 @@ export function removeEditingComment(ctx: Context, globalCache: GlobalCache) {
   }
 
   //  const prevCell = _.cloneDeep(flowdata?.[r][c]) || {};
-  const cell = flowdata?.[r][c];
+  const cell = flowdata[r]?.[c];
   if (!cell?.ps) return;
 
   const oldValue = cell.ps.value;
   cell.ps.value = value;
-  if (!cell.ps.isShow) {
+  if (!cell.ps.isShow && sheetId === ctx.currentSheetId) {
     ctx.commentBoxes = _.filter(ctx.commentBoxes, (v) => v.rc !== `${r}_${c}`);
   }
 
@@ -485,10 +498,10 @@ export function newComment(
     value: "",
     isShow: false,
   };
-  ctx.editingCommentBox = {
+  openNoteEditor(ctx, {
     ...getCommentBoxByRC(ctx, flowdata, r, c),
     autoFocus: true,
-  };
+  });
 
   if (ctx.hooks.afterInsertComment) {
     setTimeout(() => {
@@ -521,10 +534,10 @@ export function editComment(
     editCommentBox?.focus();
   }
   if (comment) {
-    ctx.editingCommentBox = {
+    openNoteEditor(ctx, {
       ...getCommentBoxByRC(ctx, flowdata, r, c),
       autoFocus: true,
-    };
+    });
   }
 }
 
@@ -551,6 +564,13 @@ export function deleteComment(
   const cell = flowdata[r][c];
   if (!cell) return;
   cell.ps = undefined;
+  // its box goes too, an edit in it is given up
+  const rc = `${r}_${c}`;
+  if (ctx.editingCommentBox?.rc === rc) {
+    ctx.editingCommentBox = undefined;
+    globalCache.editingCommentBoxEle = undefined;
+  }
+  if (ctx.hoveredCommentBox?.rc === rc) ctx.hoveredCommentBox = undefined;
 
   if (ctx.hooks.afterDeleteComment) {
     setTimeout(() => {
@@ -601,7 +621,8 @@ export function showHideAllComments(ctx: Context) {
 
   for (let r = 0; r < flowdata.length; r += 1) {
     for (let c = 0; c < flowdata[0].length; c += 1) {
-      const cell = flowdata[r][c];
+      // read without drafting: a draft row read makes immer copy every row
+      const cell = peekCell(flowdata, r, c);
       if (cell?.ps) {
         allComments.push({ r, c });
 

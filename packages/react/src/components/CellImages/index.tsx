@@ -179,10 +179,12 @@ export const CellImageLayer: React.FC = () => {
     area.addEventListener("mousemove", onMove);
     area.addEventListener("mouseleave", hide);
     area.addEventListener("mousedown", hide);
+    area.addEventListener("wheel", hide, { passive: true });
     return () => {
       area.removeEventListener("mousemove", onMove);
       area.removeEventListener("mouseleave", hide);
       area.removeEventListener("mousedown", hide);
+      area.removeEventListener("wheel", hide);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refs.cellArea, refs.globalCache]);

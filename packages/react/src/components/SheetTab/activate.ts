@@ -5,6 +5,7 @@ import {
   cancelNormalSelected,
   getSheetIndex,
   onSheetTabActivated,
+  removeEditingComment,
   updateCell,
 } from "@lofcz/tinysheet-core";
 
@@ -23,7 +24,7 @@ export function commitPendingEdit(
  * the group when the sheet is in it), the view of the sheet being left is
  * remembered (SheetTab restores the view of the sheet being shown) and
  * sheet-level UI state (an active image, the editor) is dropped. An entry
- * being typed in `cellInput` is committed first (Excel).
+ * being typed in `cellInput` and an edited note are committed first (Excel).
  */
 export function activateSheetTab(
   draftCtx: Context,
@@ -37,6 +38,8 @@ export function activateSheetTab(
   const index = getSheetIndex(draftCtx, sheetId);
   if (index == null) return;
   const sheet = draftCtx.luckysheetfile[index];
+  removeEditingComment(draftCtx, globalCache);
+  draftCtx.hoveredCommentBox = undefined;
   draftCtx.sheetScrollRecord[draftCtx.currentSheetId] = {
     scrollLeft: draftCtx.scrollLeft,
     scrollTop: draftCtx.scrollTop,
