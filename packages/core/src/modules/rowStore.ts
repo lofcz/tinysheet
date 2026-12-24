@@ -360,11 +360,33 @@ function setList(s: DataSession, st: MatrixState, e: Entry, list: any[]) {
   if (e.sheet.id != null) s.truth.set(e.sheet.id, st);
 }
 
+/** A chunk of `list` that rows can be stored in. */
+function writableChunk(e: Entry, ci: number): Row[] {
+  let chunk = e.list[ci];
+  if (e.owned && !isDraft(chunk) && Object.isFrozen(chunk)) {
+    // a committed chunk kept in a list made by a structural change
+    chunk = chunk.slice();
+    e.list[ci] = chunk;
+  }
+  return chunk;
+}
+
+/** Adds rows at the end; the rows before them stay as they are. */
+function appendRows(e: Entry, items: Row[]) {
+  const last = peek(e.list).length - 1;
+  const room = last < 0 ? 0 : ROW_CHUNK_SIZE - peek(e.list[last]).length;
+  if (room > 0 && items.length > 0) {
+    const chunk = writableChunk(e, last);
+    items.slice(0, room).forEach((row) => chunk.push(row));
+  }
+  chunkRows(items.slice(room)).forEach((chunk) => e.list.push(chunk));
+}
+
 /**
- * Replaces rows [start, start + deleteCount) by `items` (Array#splice), by
- * giving the sheet a new chunk list: the chunks before `start` are kept, the
- * rest is re-chunked. Rows that already are drafts stay drafts; the others
- * (like rows moved in an immer draft of a plain array) are plain values.
+ * Replaces rows [start, start + deleteCount) by `items` (Array#splice). The
+ * chunks before `start` are kept, the rest is re-chunked. As in an immer
+ * draft of a plain array, the rows before `start` can be written to after it;
+ * the moved ones are plain values unless they already are drafts.
  */
 function spliceRows(
   st: MatrixState,
@@ -372,17 +394,24 @@ function spliceRows(
   deleteCount: number,
   items: Row[]
 ): Row[] {
-  const { s, e } = writableEntry(st);
+  const { e } = writableEntry(st);
   const len = listLength(e.list);
   const from = Math.min(Math.max(start, 0), len);
   const del = Math.min(Math.max(deleteCount, 0), len - from);
+  if (from === len) {
+    appendRows(e, items);
+    return [];
+  }
   const firstChunk = from >> ROW_CHUNK_BITS;
-  const tail = latestRows(e.list, firstChunk);
   const offset = from - (firstChunk << ROW_CHUNK_BITS);
+  const before: Row[] = [];
+  const chunk = e.list[firstChunk];
+  for (let i = 0; i < offset; i += 1) before.push(chunk[i]);
+  const tail = latestRows(e.list, firstChunk);
   const removed = tail.slice(offset, offset + del);
-  const rest = tail.slice(0, offset).concat(items, tail.slice(offset + del));
-  const list = peek(e.list).slice(0, firstChunk).concat(chunkRows(rest));
-  setList(s, st, e, list);
+  const next = chunkRows(before.concat(items, tail.slice(offset + del)));
+  e.list.length = firstChunk;
+  next.forEach((c) => e.list.push(c));
   return removed;
 }
 
@@ -400,14 +429,7 @@ function setRow(st: MatrixState, r: number, value: any): boolean {
   if (!s || !e || !e.writable) return false;
   const len = listLength(e.list);
   if (r < len) {
-    const ci = r >> ROW_CHUNK_BITS;
-    let chunk = e.list[ci];
-    if (e.owned && !isDraft(chunk) && Object.isFrozen(chunk)) {
-      // a committed chunk kept in a list made by a structural change
-      chunk = chunk.slice();
-      e.list[ci] = chunk;
-    }
-    chunk[r & MASK] = value;
+    writableChunk(e, r >> ROW_CHUNK_BITS)[r & MASK] = value;
     return true;
   }
   const pad: Row[] = new Array(r - len);
@@ -1357,10 +1379,13 @@ export function publicDataPatches(
   }
   if (!relevant) return patches;
   const whole = new Set<number>();
-  patches.forEach(({ path }) => {
+  patches.forEach(({ op, path }) => {
     if (path[0] !== "luckysheetfile" || typeof path[1] !== "number") return;
     if (path[2] === CHUNK_KEY) {
-      if (path.length < 5 || !isRowIndex(path[4])) whole.add(path[1]);
+      const rowsChange = path.length === 5 && op !== "replace";
+      if (path.length < 5 || !isRowIndex(path[4]) || rowsChange) {
+        whole.add(path[1]);
+      }
     } else if (path[2] === "data" && path.length === 3) {
       whole.add(path[1]);
     }
