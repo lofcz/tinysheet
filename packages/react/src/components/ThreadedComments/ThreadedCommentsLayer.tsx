@@ -11,6 +11,7 @@ import {
   Context,
   getCellTopRightPostion,
   getFlowdata,
+  getGridPoint,
   getThreadedCommentAt,
   rowLocation,
   threadedCommentsLocale,
@@ -193,11 +194,17 @@ const ThreadedCommentsLayer: React.FC = () => {
         set(null);
         return;
       }
-      const rect = area.getBoundingClientRect();
-      const x = e.clientX - rect.left + area.scrollLeft;
-      const y = e.clientY - rect.top + area.scrollTop;
-      const r = rowLocation(y, ctx.visibledatarow)[2];
-      const c = colLocation(x, ctx.visibledatacolumn)[2];
+      const { x, y } = getGridPoint(
+        ctx,
+        refs.globalCache.freezen?.[ctx.currentSheetId],
+        e,
+        area
+      );
+      let r = rowLocation(y, ctx.visibledatarow)[2];
+      let c = colLocation(x, ctx.visibledatacolumn)[2];
+      // a merged area shows the comment of its top-left cell
+      const merge = getFlowdata(ctx)?.[r]?.[c]?.mc;
+      if (merge) ({ r, c } = merge);
       set(getThreadedCommentAt(ctx, r, c) ? { r, c } : null);
     };
     const onLeave = (e: MouseEvent) => {
@@ -212,7 +219,7 @@ const ThreadedCommentsLayer: React.FC = () => {
       area.removeEventListener("mousemove", onMove);
       area.removeEventListener("mouseleave", onLeave);
     };
-  }, [refs.cellArea]);
+  }, [refs.cellArea, refs.globalCache]);
 
   return (
     <>

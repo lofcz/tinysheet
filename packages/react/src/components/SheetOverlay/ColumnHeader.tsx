@@ -79,7 +79,7 @@ const ColumnHeader: React.FC = () => {
           isAllowEdit(context, [
             {
               row: [0, flowdata.length - 1],
-              column: col_location,
+              column: [col_index, col_index],
             },
           ]);
     },
