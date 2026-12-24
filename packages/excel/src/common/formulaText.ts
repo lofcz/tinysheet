@@ -491,6 +491,15 @@ export function toExcelFormula(formula: string): ExcelFormulaInfo {
           (out[start - 2].type === "ident" || out[start - 2].type === "sheet")
         ) {
           start -= 2;
+          // the first sheet of a 3-D reference (Sheet1:Sheet3!A1)
+          if (
+            start >= 2 &&
+            out[start - 1].text === ":" &&
+            out[start - 2].type === "ident" &&
+            !isCellRef(out[start - 2].text)
+          ) {
+            start -= 2;
+          }
         }
         const ref = out.splice(start);
         out.push(
@@ -736,6 +745,8 @@ export function formulaShifter(formula: string): Shift {
       if (prev?.type === "op" && prev.text === ".") return null;
       return movingCell(t.text);
     }
+    // the first sheet of a 3-D reference (Jan:Mar!A1)
+    if (isRangeColon(next) && tokens[i + 3]?.text === "!") return null;
     // Whole columns (A:C) and whole rows (1:3).
     if (
       (t.type === "ident" || t.type === "num") &&
