@@ -1203,7 +1203,7 @@ export function execfunction(
   }
 
   // Spill matrix results of formula cells into neighbouring cells.
-  const value = finishFormulaEvaluation(
+  let value = finishFormulaEvaluation(
     ctx,
     _.isNil(formulaError) ? result : formulaError,
     r,
@@ -1212,6 +1212,8 @@ export function execfunction(
   );
 
   if (!_.isNil(r) && !_.isNil(c)) {
+    // to be written into the cell: a formula gives no blank
+    if (!notInsertFunc) value ??= 0;diff --git a/packages/core/src/modules/formulaFunctions.ts b/packages/core/src/modules/formulaFunctions.ts
     if (isrefresh) {
       // pass the formula too, so dependents see the cell as a formula cell
       // eslint-disable-next-line no-use-before-define

@@ -1597,8 +1597,9 @@ export function finishFormulaEvaluation(
     return value;
   }
   const deps = frame.deps.slice();
+  // a formula gives no blank: the value of a blank cell is 0 (Excel)
   // eslint-disable-next-line no-use-before-define
-  const result = spillResult(ctx, state, value, r, c, id, frame.formula);
+  const result = spillResult(ctx, state, value, r, c, id, frame.formula) ?? 0;
   const key = formulaKey(r, c, id);
   if (deps.length > 0) state.dynamicDeps.set(key, deps);
   else state.dynamicDeps.delete(key);
