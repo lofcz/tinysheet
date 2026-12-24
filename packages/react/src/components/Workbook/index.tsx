@@ -17,6 +17,7 @@ import {
   getSheetIndex,
   handlePaste,
   isAllowEdit,
+  normalizeSelection,
   selectionCache,
   patchToOp,
   Op,
@@ -73,6 +74,7 @@ import SVGDefines from "../SVGDefines";
 import SheetTabContextMenu from "../ContextMenu/SheetTab";
 import DataToolsLayer from "../DataVerification/DataToolsLayer";
 import { generateAPIs } from "./api";
+import { selectionInside } from "./selection";
 import { ModalProvider } from "../../context/modal";
 import FilterMenu from "../ContextMenu/FilterMenu";
 import FormatCells from "../FormatCells";
@@ -161,6 +163,21 @@ function isOtherTextField(
     !editors.some((el) => el?.contains(target)) &&
     target.closest(TEXT_FIELD) != null
   );
+}
+
+/**
+ * Programs copy text together with a picture of it (Word, Excel). CellImages
+ * takes the pictures copied alone; the text of the others goes into the cells.
+ */
+function pastedText(e: ClipboardEvent, clipboardData: DataTransfer | null) {
+  if (!clipboardData?.files?.length || !clipboardData.getData("text/plain"))
+    return e;
+  return {
+    preventDefault: () => e.preventDefault(),
+    clipboardData: {
+      getData: (type: string) => clipboardData.getData(type),
+    },
+  } as ClipboardEvent;
 }
 
 const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
@@ -605,7 +622,10 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
             _.isEmpty(draftCtx.luckysheet_select_save) &&
             !_.isEmpty(sheet.luckysheet_select_save)
           ) {
-            draftCtx.luckysheet_select_save = sheet.luckysheet_select_save;
+            draftCtx.luckysheet_select_save = selectionInside(
+              sheet.luckysheet_select_save,
+              data
+            );
           }
           if (draftCtx.luckysheet_select_save?.length === 0) {
             if (
@@ -628,6 +648,12 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
               ];
             }
           }
+
+          // with its active cell, which a saved selection may not name
+          draftCtx.luckysheet_select_save = normalizeSelection(
+            draftCtx,
+            _.cloneDeep(draftCtx.luckysheet_select_save)
+          );
 
           draftCtx.config = _.isNil(sheet.config) ? {} : sheet.config;
           draftCtx.insertedImgs = sheet.images;
@@ -903,7 +929,7 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
               return;
             }
             try {
-              handlePaste(draftCtx, e);
+              handlePaste(draftCtx, pastedText(e, clipboardData));
             } catch (err: any) {
               console.error(err);
             }

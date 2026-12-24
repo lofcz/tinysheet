@@ -31,6 +31,7 @@ import {
 import { applyPatches } from "immer";
 import _ from "lodash";
 import { SetContextOptions } from "../../context";
+import { selectionInside } from "./selection";
 import {
   commitBeforeHide,
   followRowColChange,
@@ -508,7 +509,12 @@ export function generateAPIs(
       api.getHtmlByRange(context, range, options),
 
     setSelection: (range: Range, options: api.CommonOptions = {}) =>
-      setContext((draftCtx) => api.setSelection(draftCtx, range, options)),
+      changeSheetCells(options, (draftCtx) => {
+        const { data } = api.getSheet(draftCtx, options);
+        const inside = selectionInside(range, data);
+        if (inside.length === 0 && range.length > 0) throw api.INVALID_PARAMS;
+        api.setSelection(draftCtx, inside, options);
+      }),
 
     setCellValuesByRange: (
       data: any[][],

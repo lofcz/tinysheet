@@ -89,6 +89,7 @@ const FxEditor: React.FC = () => {
   const prevActiveSelection = usePrevious(activeSelection);
   const prevSheetId = usePrevious(context.currentSheetId);
   const prevEditOrigin = usePrevious(context.formulaEditOrigin);
+  const wasEditing = usePrevious(context.luckysheetCellUpdate.length > 0);
   const recentText = useRef("");
   const { info, formulaMore } = locale(context);
   const bar = useFormulaBarSize();
@@ -106,7 +107,11 @@ const FxEditor: React.FC = () => {
         context.currentSheetId === prevSheetId) ||
         // Point mode across sheets shows another sheet: the edit goes on
         context.formulaEditOrigin ||
-        prevEditOrigin)
+        prevEditOrigin ||
+        // rows or columns of another editor moved the cell being edited
+        (wasEditing &&
+          refs.cellInput.current?.innerText ===
+            refs.fxInput.current?.innerText))
     ) {
       // a data change (collaboration, undo) must not overwrite the text
       // being edited; outside editing the bar follows the cell

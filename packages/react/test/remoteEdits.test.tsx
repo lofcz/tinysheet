@@ -104,6 +104,20 @@ describe("while a cell is edited", () => {
     view.enter();
     expect(view.column().slice(0, 6)).toEqual([0, null, 1, 2, "mine", 4]);
   });
+  it("what is typed in the formula bar goes on after rows moved", () => {
+    const view = mount(rows);
+    view.select(3, 0);
+    const bar = view.one("#luckysheet-functionbox-cell");
+    act(() => bar.focus());
+    bar.textContent = "mine";
+    fireEvent.input(bar);
+    view.apply(insertAt(1));
+    expect(bar.textContent).toBe("mine");
+    bar.textContent = "mine too";
+    fireEvent.input(bar);
+    fireEvent.keyDown(bar, { key: "Enter", keyCode: 13 });
+    expect(view.column().slice(0, 6)).toEqual([0, null, 1, 2, "mine too", 4]);
+  });
   it("rows another editor deletes above take the entry along", () => {
     const view = mount(rows);
     view.select(3, 0);
