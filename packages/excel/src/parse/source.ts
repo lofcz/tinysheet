@@ -30,6 +30,7 @@ import type { ExcelImportResult } from "./types";
 import { restoreSheetFilter } from "../common/sheetFilter";
 import { restoreValidationLists } from "../common/validationLists";
 import { importedTableFormatter } from "../common/tableLook";
+import { ignoredErrorLookup } from "../common/ignoredErrors";
 import { checkboxXfIndexes, FEATURE_BAG_PATH } from "../ToExcel/ExcelCheckbox";
 import { formulaShifter } from "../common/formulaText";
 import { unqualifyStructuredReferences } from "../common/structuredRefs";
@@ -258,6 +259,7 @@ export function bindSourceImport(result: ExcelImportResult): ExcelImportResult {
       return cells;
     };
     const columns = columnStyles(backing.metadataXml);
+    const ignoredErrors = ignoredErrorLookup(backing.metadataXml);
     const rowStyles = new Map<number, string | undefined>();
     /** The style record of a cell the file does not have, by row and column. */
     const blankStyle = (r: number, c: number) => {
@@ -327,6 +329,8 @@ export function bindSourceImport(result: ExcelImportResult): ExcelImportResult {
           cell = format(r, c, cell ?? {});
         }
       }
+      const ignored = raw && ignoredErrors?.(r, c);
+      if (ignored) cell = { ...cell, ie: ignored };
       return cell;
     };
     let rowCount = Math.max(backing.rowCount, metadata.row ?? 0, 1);

@@ -152,7 +152,7 @@ export async function mergeViewsAndFilters(
     // a source with prefixed elements cannot be compared as text
     const original = old && /<worksheet\b/.test(old) ? old : null;
     let out = xml;
-    ["sheetViews", "autoFilter"].forEach((element) => {
+    ["sheetViews", "autoFilter", "ignoredErrors"].forEach((element) => {
       const chosen = mergedElement(element, original, base, next);
       if (chosen != null)
         out = replaceElement(out, element, chosen, (part) =>

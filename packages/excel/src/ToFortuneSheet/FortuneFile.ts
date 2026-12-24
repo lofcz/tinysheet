@@ -259,6 +259,13 @@ export class FortuneFile {
         sheet.attributeList["sheetId"];
     }
     this.sheets = [];
+    // the sheet the workbook opens on: several may be selected as a group
+    const [view] = this.readXml.getElementsByTagName(
+      "bookViews/workbookView",
+      workBookFile
+    );
+    const activeName =
+      sheets[Number(view?.attributeList.activeTab ?? 0)]?.attributeList.name;
     let order = 0;
     for (let key in sheets) {
       let sheet = sheets[key];
@@ -358,6 +365,13 @@ export class FortuneFile {
         order++;
       }
     }
+    const active = this.sheets.find(
+      (sheet) => sheet.name === escapeCharacter(activeName) && !sheet.hide
+    );
+    if (view && active)
+      this.sheets.forEach((sheet) => {
+        sheet.status = sheet === active ? "1" : "0";
+      });
     for (const feature of workbookImportFeatures) {
       feature.read({
         sheets: this.sheets,

@@ -42,6 +42,7 @@ import {
   fixInternalHyperlinks,
   showNotes,
 } from "./postProcess";
+import { placeNotes } from "../common/noteBoxes";
 import { addPivotTablesToZip } from "../common/pivotTables";
 import {
   addContentTypeOverride,
@@ -109,7 +110,13 @@ export const xlsxPostProcessors: XlsxPostProcessor[] = [
     name: "internal-hyperlinks",
     process: (ctx) => fixInternalHyperlinks(ctx.zip),
   },
-  { name: "visible-notes", process: (ctx) => showNotes(ctx.zip, ctx.post) },
+  {
+    name: "visible-notes",
+    process: async (ctx) => {
+      await showNotes(ctx.zip, ctx.post);
+      await placeNotes(ctx);
+    },
+  },
   {
     name: "sheet-xml-fixups",
     process: (ctx) => applySheetXmlFixups(ctx.zip, ctx.post),

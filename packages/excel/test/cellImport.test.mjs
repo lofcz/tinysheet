@@ -1182,3 +1182,75 @@ test("page breaks between subtotal groups are exported", async () => {
     /<rowBreaks[^>]*><brk id="4"/
   );
 });
+
+test("the workbook opens on its active sheet", async () => {
+  const view = (selected) =>
+    `<sheetViews><sheetView ${selected ? 'tabSelected="1" ' : ""}workbookViewId="0"/></sheetViews><sheetData/>`;
+  const { sheets } = await importBook({
+    sheets: [
+      ["A", view(true)],
+      ["B", view(true)],
+      ["C", view(false)],
+    ],
+    workbookPr: '<bookViews><workbookView activeTab="1"/></bookViews>',
+  });
+  assert.deepEqual(
+    sheets.map(({ status }) => status),
+    ["0", "1", "0"]
+  );
+});
+
+test("ignored errors of a cell come back", async () => {
+  const sheet = await importSheet({
+    sheet: `${row('<c r="A1" t="inlineStr"><is><t>1</t></is></c><c r="B1" t="inlineStr"><is><t>2</t></is></c><c r="C1"><f>1/0</f><v>1</v></c>')}<ignoredErrors><ignoredError sqref="A1:B1048576" numberStoredAsText="1"/><ignoredError sqref="B1 C1" evalError="1" formulaRange="1"/></ignoredErrors>`,
+  });
+  const check = (read) =>
+    assert.deepEqual(
+      ["0_0", "0_1", "0_2"].map((key) => cellMap(read).get(key).ie),
+      [
+        ["numberAsText"],
+        ["evaluationError", "omitsCells", "numberAsText"],
+        ["evaluationError", "omitsCells"],
+      ]
+    );
+  check(sheet);
+  check((await importXlsx(await exportToXlsx([sheet]))).sheets[0]);
+});
+
+test("notes keep a place and size of their own", async () => {
+  const cell = (r, box) => ({
+    r,
+    c: 1,
+    v: {
+      v: r,
+      m: String(r),
+      ct: { fa: "General", t: "n" },
+      ps: {
+        left: null,
+        top: null,
+        width: null,
+        height: null,
+        value: `n${r}`,
+        isShow: false,
+        ...box,
+      },
+    },
+  });
+  const box = { left: 400, top: 300, width: 250, height: 160 };
+  const bytes = await exportToXlsx([
+    {
+      name: "S",
+      defaultRowHeight: 20,
+      celldata: [cell(2, {}), cell(5, box), cell(9, { width: 300 })],
+    },
+  ]);
+  const cells = cellMap((await importXlsx(bytes)).sheets[0]);
+  const read = (key) => {
+    const { left, top, width, height } = cells.get(key).ps;
+    return { left, top, width, height };
+  };
+  const none = { left: null, top: null, width: null, height: null };
+  assert.deepEqual(read("2_1"), none);
+  assert.deepEqual(read("5_1"), box);
+  assert.deepEqual(read("9_1"), { ...none, width: 300 });
+});

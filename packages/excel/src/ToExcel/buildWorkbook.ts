@@ -29,6 +29,8 @@ import { setImages } from "./ExcelImage";
 import { writeCellImages } from "./ExcelCellImage";
 import { setDataValidations } from "./ExcelValidation";
 import { writeDataTables } from "../common/dataTables";
+import { writeIgnoredErrors } from "../common/ignoredErrors";
+import { writeNoteBoxes } from "../common/noteBoxes";
 import { writeTables } from "./ExcelTable";
 import { writeThreadedComments } from "./ExcelThreadedComments";
 import { writeColumnsAndRows, writeMerges } from "./ExcelConfig";
@@ -124,6 +126,8 @@ export const sheetExportFeatures: SheetExportFeature[] = [
   { name: "tables", write: writeTables },
   { name: "data-tables", write: writeDataTables },
   { name: "notes", write: writeNotes },
+  { name: "note-boxes", write: writeNoteBoxes },
+  { name: "ignored-errors", write: writeIgnoredErrors },
   // after notes: a thread's legacy note replaces a note on the same cell
   { name: "threaded-comments", write: writeThreadedComments },
   { name: "merges", write: writeMerges },

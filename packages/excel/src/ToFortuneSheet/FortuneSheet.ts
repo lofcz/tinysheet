@@ -1091,7 +1091,7 @@ export class FortuneSheet extends FortuneSheetBase {
     {};
 
   /** Distance (px) of a column/row from the start of the sheet. */
-  private getAxisStart(index: number, axis: string) {
+  getAxisStart(index: number, axis: string) {
     const column = axis == "column";
     const defaultSize = Math.round(
       (column ? this.defaultColWidth : this.defaultRowHeight) + 1

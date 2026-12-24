@@ -12,6 +12,7 @@
  */
 import { applyTableFormatting } from "@lofcz/tinysheet-core";
 import { readDataTables } from "../common/dataTables";
+import { readNoteBoxes, type NoteBox } from "../common/noteBoxes";
 import { ReadXml, Element, IStyleCollections } from "./ReadXml";
 import { IuploadfileList } from "../common/ICommon";
 import { getcellrange } from "../common/method";
@@ -179,10 +180,15 @@ export function readNotes(ctx: SheetImportContext) {
 
   // notes shown permanently (Show/Hide Note)
   const shown = new Set<string>();
+  const boxes = new Map<string, NoteBox>();
   rels
     .filter((x) => VML_REL.test(x.type) && ctx.files[x.target])
     .forEach((rel) => {
-      visibleVmlNotes(ctx.files[rel.target]).forEach((k) => shown.add(k));
+      const vml = ctx.files[rel.target];
+      visibleVmlNotes(vml).forEach((k) => shown.add(k));
+      readNoteBoxes(vml, (axis, index) =>
+        ctx.sheet.getAxisStart(index, axis)
+      ).forEach((box, key) => boxes.set(key, box));
     });
 
   if (notes.size === 0) return;
@@ -208,6 +214,7 @@ export function readNotes(ctx: SheetImportContext) {
       top: null,
       width: null,
       height: null,
+      ...boxes.get(key),
       value,
       isShow: shown.has(key),
     };
