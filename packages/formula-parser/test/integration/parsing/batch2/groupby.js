@@ -221,6 +221,61 @@ describe(".parse() PIVOTBY", () => {
     ]);
   });
 
+  // ablebits.com (PIVOTBY and GROUPBY), exceljet.net: screenshots of Excel
+  it("without row fields", () => {
+    expect(value("PIVOTBY(,B1:B6,C1:C6,SUM)")).toEqual([
+      ["A", "B", "Total"],
+      [20, 25, 45],
+    ]);
+  });
+
+  it("shows headers for several functions, the functions above the values", () => {
+    expect(
+      value("PIVOTBY(A1:A6,B1:B6,C1:C6,HSTACK(AVERAGE,COUNT),,0,,0)")
+    ).toEqual([
+      ["", "Product", "", "", ""],
+      ["", "A", "A", "B", "B"],
+      ["", "AVERAGE", "COUNT", "AVERAGE", "COUNT"],
+      ["Region", "Sales", "Sales", "Sales", "Sales"],
+      ["East", 6.5, 2, 5, 1],
+      ["West", 7, 1, 20, 1],
+    ]);
+    expect(value("GROUPBY(A1:A6,C1:C6,HSTACK(SUM,COUNT),1,0)")).toEqual([
+      ["", "SUM", "COUNT"],
+      ["East", 18, 3],
+      ["West", 27, 2],
+    ]);
+  });
+
+  it("puts a column of functions into rows", () => {
+    expect(value("GROUPBY(A2:A6,C2:C6,VSTACK(SUM,MIN),,0)")).toEqual([
+      ["East", "SUM", 18],
+      ["East", "MIN", 3],
+      ["West", "SUM", 27],
+      ["West", "MIN", 7],
+    ]);
+    expect(value("PIVOTBY(A2:A6,B2:B6,C2:C6,VSTACK(SUM,MIN),,0,,0)")).toEqual([
+      ["", "", "A", "B"],
+      ["East", "SUM", 13, 5],
+      ["East", "MIN", 3, 5],
+      ["West", "SUM", 7, 20],
+      ["West", "MIN", 7, 20],
+    ]);
+  });
+
+  it("takes a label for each function", () => {
+    expect(
+      value('GROUPBY(A2:A6,C2:C6,VSTACK(HSTACK(SUM,MIN),{"All","Least"}),,0)')
+    ).toEqual([
+      ["", "All", "Least"],
+      ["East", 18, 3],
+      ["West", 27, 7],
+    ]);
+    expect(
+      value('GROUPBY(A2:A6,C2:C6,VSTACK(HSTACK(SUM,MIN),{"a","b","c"}),,0)')
+    ).toBe("#VALUE!");
+  });
+
   it("refuses subtotals without a second field", () => {
     expect(value("PIVOTBY(A2:A6,,C2:C6,SUM,0,2)")).toBe("#VALUE!");
     expect(value("GROUPBY(A2:A6,C2:C6,SUM,0,-2)")).toBe("#VALUE!");
@@ -249,7 +304,8 @@ describe(".parse() PIVOTBY", () => {
 
   it("headers and relative_to", () => {
     expect(value('PIVOTBY(A1:A6,B1:B6,C1:C6,"SUM",3,0,,0)')).toEqual([
-      ["Product", "A", "B"],
+      ["", "Product", ""],
+      ["", "A", "B"],
       ["Region", "Sales", "Sales"],
       ["East", 13, 5],
       ["West", 7, 20],

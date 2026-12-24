@@ -9,18 +9,20 @@
 // `function` is a LAMBDA (one argument: the group's values as a column; two
 // arguments: the group's values and the values it is relative to, as
 // PERCENTOF expects), an eta-reduced function (a LAMBDA with a
-// `functionName`, see ./eta.js) or, as a fallback until the evaluator turns a
-// bare `SUM` into an eta LAMBDA, the function name as text ("SUM"). A row or
-// column vector of functions computes several aggregations; a two-row array
-// whose first row is text and second row functions supplies custom labels.
+// `functionName`, see ./eta.js) or the function name as text ("SUM"). A row of
+// functions computes several columns, a column of functions several rows with
+// the name of the function behind the row labels. A second row (column) of
+// texts holds a label for each function.
 //
 // Implemented semantics (Microsoft documentation, plus decisions where the
 // documentation is silent):
 // * field_headers: omitted = automatic (headers assumed when the first
-//   value is text and the second is a number; they are not shown), 0 no,
-//   1 yes but hidden, 2 no but generated ("Row Field 1", "Col Field 1",
-//   "Value 1"), 3 yes and shown.
-// * Several functions always add a header row with the function names.
+//   value is text and the second is a number; they are shown with several
+//   functions), 0 no, 1 yes but hidden, 2 no but generated ("Row Field 1",
+//   "Col Field 1", "Value 1"), 3 yes and shown.
+// * Several functions always add a header row with the function names, above
+//   the names of the values. The names of the column fields of PIVOTBY are
+//   the first row.
 //   Value columns are ordered function-major (f1:v1, f1:v2, f2:v1, ...).
 // * total_depth: omitted/1 grand total, 0 none, 2+ grand total and
 //   subtotals down to that depth, negative = totals above their rows.
@@ -123,31 +125,47 @@ function aggregatorFrom(item) {
   return null;
 }
 
-/** Parse the `function` argument into [{ name, call }]. */
+/** Functions with a label each: [[SUM, AVERAGE], ["Total", "Mean"]]. */
+function labelled([first, second]) {
+  const pairs = [
+    [first, second],
+    [second, first],
+  ];
+
+  for (const [fns, labels] of pairs) {
+    const aggs = fns.map(aggregatorFrom);
+    if (aggs.every(Boolean) && !labels.every((x) => aggregatorFrom(x))) {
+      return aggs.map((agg, i) => ({
+        ...agg,
+        name: isBlank(labels[i]) ? agg.name : String(labels[i]),
+      }));
+    }
+  }
+  return null;
+}
+
+/**
+ * Parse the `function` argument into { aggs: [{ name, call }], byRows }. A
+ * row of functions gives columns of results, a column of them rows.
+ */
 function aggregators(fnArg) {
   throwIfError(fnArg);
   if (!Array.isArray(fnArg)) {
     const agg = aggregatorFrom(fnArg);
     if (!agg) fail(ERROR_VALUE);
-    return [agg];
+    return { aggs: [agg], byRows: false };
   }
   const g = grid(fnArg);
-  // Two rows: labels over functions.
-  if (g.length === 2 && g[0].length === g[1].length) {
-    const fns = g[1].map(aggregatorFrom);
-    const labelsAreFunctions = g[0].every((x) => aggregatorFrom(x));
-    if (fns.every(Boolean) && !labelsAreFunctions) {
-      return fns.map((agg, i) => ({
-        ...agg,
-        name: isBlank(g[0][i]) ? agg.name : String(g[0][i]),
-      }));
-    }
+  const turned = g[0].map((_, j) => g.map((row) => row[j]));
+  const pairs =
+    (g.length === 2 && labelled(g)) ||
+    (turned.length === 2 && labelled(turned));
+  if (pairs) {
+    return { aggs: pairs, byRows: g.length !== 2 || !labelled(g) };
   }
-  const items = [];
-  g.forEach((row) => row.forEach((x) => items.push(x)));
-  const aggs = items.map(aggregatorFrom);
+  const aggs = g.flat().map(aggregatorFrom);
   if (!aggs.length || !aggs.every(Boolean)) fail(ERROR_VALUE);
-  return aggs;
+  return { aggs, byRows: g.length > 1 && turned.length === 1 };
 }
 
 /** `all` returns the values the group is relative to. */
@@ -205,13 +223,15 @@ function headerText(v) {
  * Split headers from data according to field_headers.
  * Returns { rowsData: [grids], headers: [header rows], show, dataRows }.
  */
-function prepare(gridsByKind, fieldHeaders) {
+function prepare(gridsByKind, fieldHeaders, several) {
   const valuesGrid = gridsByKind.values;
   let fh;
   if (isBlank(fieldHeaders)) fh = hasAutoHeaders(valuesGrid) ? 1 : 0;
   else fh = mode(fieldHeaders, 0, [0, 1, 2, 3]);
   const hasHeaders = fh === 1 || fh === 3;
-  const out = { hasHeaders, show: fh === 2 || fh === 3, generate: fh === 2 };
+  // several functions show the headers unless told not to
+  const show = fh > 1 || (fh === 1 && several && isBlank(fieldHeaders));
+  const out = { hasHeaders, show, generate: fh === 2 };
   Object.keys(gridsByKind).forEach((kind) => {
     const g = gridsByKind[kind];
     out[`${kind}Header`] = hasHeaders ? g[0].map(headerText) : null;
@@ -444,6 +464,11 @@ function generatedNames(prefix, count) {
   return Array.from({ length: count }, (_, i) => `${prefix} ${i + 1}`);
 }
 
+/** The cells of a header row above the labels of the rows. */
+function leftHeader(names, count) {
+  return Array.from({ length: count }, (_, i) => (names && names[i]) || "");
+}
+
 /** Value-column descriptors in function-major order. */
 function valueColumns(aggs, valueCount) {
   const cols = [];
@@ -453,10 +478,10 @@ function valueColumns(aggs, valueCount) {
   return cols;
 }
 
-function valueHeaderRows(cols, aggs, valueNames, show) {
+function valueHeaderRows(cols, named, valueNames) {
   const rows = [];
-  if (show && valueNames) rows.push(cols.map((c) => valueNames[c.v]));
-  if (aggs.length > 1) rows.push(cols.map((c) => c.agg.name));
+  if (named) rows.push(cols.map((c) => c.agg.name));
+  if (valueNames) rows.push(cols.map((c) => valueNames[c.v]));
   return rows;
 }
 
@@ -475,10 +500,11 @@ function GROUPBY(
   fieldRelationship
 ) {
   if (fn === undefined) fail(ERROR_VALUE);
-  const aggs = aggregators(fn);
+  const { aggs, byRows } = aggregators(fn);
   const input = prepare(
     { rows: grid(rowFields), values: grid(values) },
-    fieldHeaders
+    fieldHeaders,
+    aggs.length > 1
   );
   const dataRows = checkRows([input.rows, input.values]);
   const levels = input.rows.length
@@ -495,7 +521,10 @@ function GROUPBY(
   for (let r = 0; r < dataRows; r++) if (!mask || mask[r]) records.push(r);
   if (!records.length) fail(ERROR_CALC);
 
-  const cols = valueColumns(aggs, valueCount);
+  // the functions beside each other, or below each other in every group
+  const cols = valueColumns(byRows ? aggs.slice(0, 1) : aggs, valueCount);
+  const lines = byRows ? aggs : [null];
+  const labelCount = levels + (byRows ? 1 : 0);
   const allColumns = [];
   const allColumn = (v) => {
     if (!allColumns[v]) allColumns[v] = column(input.values, records, v);
@@ -524,19 +553,24 @@ function GROUPBY(
       : input.valuesHeader;
   }
   const out = [];
-  const headerRows = valueHeaderRows(cols, aggs, valueNames, input.show);
+  const headerRows = valueHeaderRows(
+    cols,
+    aggs.length > 1 && !byRows,
+    valueNames
+  );
   headerRows.forEach((row, i) => {
     const last = i === headerRows.length - 1;
-    const left =
-      last && rowNames ? rowNames.slice() : new Array(levels).fill("");
-    out.push(left.concat(row));
+    out.push(leftHeader(last && rowNames, labelCount).concat(row));
   });
   entries.forEach((entry) => {
-    out.push(
-      labelCells(entry, levels, subtotals).concat(
-        cols.map((c) => cellFor(entry.node, c))
-      )
-    );
+    lines.forEach((agg) => {
+      out.push(
+        labelCells(entry, levels, subtotals).concat(
+          agg ? [agg.name] : [],
+          cols.map((c) => cellFor(entry.node, agg ? { ...c, agg } : c))
+        )
+      );
+    });
   });
   return out;
 }
@@ -585,13 +619,14 @@ function PIVOTBY(
   relativeTo
 ) {
   if (fn === undefined) fail(ERROR_VALUE);
-  const aggs = aggregators(fn);
+  const { aggs, byRows } = aggregators(fn);
   const valueGrid = grid(values);
   const rowGrid = pivotFields(rowFields, valueGrid);
   const colGrid = pivotFields(colFields, valueGrid);
   const input = prepare(
     { rows: rowGrid, cols: colGrid, values: valueGrid },
-    fieldHeaders
+    fieldHeaders,
+    aggs.length > 1
   );
   const dataRows = checkRows([input.rows, input.cols, input.values]);
   const rowLevels = rowGrid[0].length;
@@ -603,7 +638,10 @@ function PIVOTBY(
   for (let r = 0; r < dataRows; r++) if (!mask || mask[r]) records.push(r);
   if (!records.length) fail(ERROR_CALC);
 
-  const cols = valueColumns(aggs, valueCount);
+  // the functions beside each other, or below each other in every group
+  const cols = valueColumns(byRows ? aggs.slice(0, 1) : aggs, valueCount);
+  const lines = byRows ? aggs : [null];
+  const labelCount = rowLevels + (byRows ? 1 : 0);
   const rowTree = buildTree(input.rows, records, false);
   const colTree = buildTree(input.cols, records, false);
   const contextOf = (rowNode, colNode) => {
@@ -649,7 +687,10 @@ function PIVOTBY(
   const colDepth = mode(colTotalDepth, 1);
   const rowEntries = flattenTree(rowTree, rowDepth, false);
   const colEntries = flattenTree(colTree, colDepth, false);
-  if (rowEntries.length * colEntries.length * cols.length > MAX_CELLS) {
+  if (
+    rowEntries.length * colEntries.length * cols.length * lines.length >
+    MAX_CELLS
+  ) {
     fail(ERROR_NUM);
   }
 
@@ -668,17 +709,23 @@ function PIVOTBY(
       : input.valuesHeader;
   }
 
-  // Header block: one row per column level, then value/function rows.
+  // Header block: the names of the column fields, one row per column level,
+  // then the functions and the names of the values.
   const dataColumns = [];
   colEntries.forEach((entry) => {
     cols.forEach((c) => dataColumns.push({ entry, c }));
   });
   const out = [];
-  for (let level = 0; level < colLevels; level++) {
-    const left = new Array(rowLevels).fill("");
-    if (colNames && rowLevels) left[rowLevels - 1] = colNames[level];
+  if (colNames && colLevels) {
     out.push(
-      left.concat(
+      leftHeader(null, labelCount).concat(
+        dataColumns.map((_, i) => colNames[i] ?? "")
+      )
+    );
+  }
+  for (let level = 0; level < colLevels; level++) {
+    out.push(
+      leftHeader(null, labelCount).concat(
         dataColumns.map(
           ({ entry }) =>
             labelCells(entry, colLevels, Math.abs(colDepth) > 1)[level]
@@ -686,23 +733,26 @@ function PIVOTBY(
       )
     );
   }
-  const extra = valueHeaderRows(cols, aggs, valueNames, input.show);
-  const extraRows = extra.length
-    ? extra.map((row) => dataColumns.map(({ c }) => row[cols.indexOf(c)]))
-    : [];
-  if (rowNames && !extraRows.length) extraRows.push(dataColumns.map(() => ""));
-  extraRows.forEach((row, i) => {
-    const last = i === extraRows.length - 1;
-    const left =
-      last && rowNames ? rowNames.slice() : new Array(rowLevels).fill("");
-    out.push(left.concat(row));
+  const headerRows = valueHeaderRows(
+    dataColumns.map(({ c }) => c),
+    aggs.length > 1 && !byRows,
+    valueNames
+  );
+  headerRows.forEach((row, i) => {
+    const last = i === headerRows.length - 1;
+    out.push(leftHeader(last && rowNames, labelCount).concat(row));
   });
   rowEntries.forEach((rowEntry) => {
-    out.push(
-      labelCells(rowEntry, rowLevels, Math.abs(rowDepth) > 1).concat(
-        dataColumns.map(({ entry, c }) => cellFor(rowEntry.node, entry.node, c))
-      )
-    );
+    lines.forEach((agg) => {
+      out.push(
+        labelCells(rowEntry, rowLevels, Math.abs(rowDepth) > 1).concat(
+          agg ? [agg.name] : [],
+          dataColumns.map(({ entry, c }) =>
+            cellFor(rowEntry.node, entry.node, agg ? { ...c, agg } : c)
+          )
+        )
+      );
+    });
   });
   return out;
 }

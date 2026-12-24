@@ -12,7 +12,7 @@ known to the engine (`SUPPORTED_FORMULAS`) or implemented by core.
 - **Missing**: not implemented, with the reason.
 - **Excluded**: out of scope (Cube and web-service functions).
 
-Totals: 474 supported, 31 partial,
+Totals: 497 supported, 8 partial,
 6 missing, 13 excluded (524 functions).
 
 ## Eta-reduced functions (GROUPBY, PIVOTBY, MAP, ...)
@@ -87,18 +87,18 @@ GROUPBY and PIVOTBY also still accept the name as text (`"SUM"`).
 
 | Function | Status  | Notes                                                                                         |
 | -------- | ------- | --------------------------------------------------------------------------------------------- |
-| DAVERAGE | Partial | Computed criteria are applied as constants.                                                   |
-| DCOUNT   | Partial | Computed criteria are applied as constants (formula results are not re-evaluated per record). |
-| DCOUNTA  | Partial | Computed criteria are applied as constants.                                                   |
-| DGET     | Partial | Computed criteria are applied as constants.                                                   |
-| DMAX     | Partial | Computed criteria are applied as constants.                                                   |
-| DMIN     | Partial | Computed criteria are applied as constants.                                                   |
-| DPRODUCT | Partial | Computed criteria are applied as constants.                                                   |
-| DSTDEV   | Partial | Computed criteria are applied as constants.                                                   |
-| DSTDEVP  | Partial | Computed criteria are applied as constants.                                                   |
-| DSUM     | Partial | Computed criteria are applied as constants.                                                   |
-| DVAR     | Partial | Computed criteria are applied as constants.                                                   |
-| DVARP    | Partial | Computed criteria are applied as constants.                                                   |
+| DAVERAGE | Supported |  |
+| DCOUNT | Supported |  |
+| DCOUNTA | Supported |  |
+| DGET | Supported |  |
+| DMAX | Supported |  |
+| DMIN | Supported |  |
+| DPRODUCT | Supported |  |
+| DSTDEV | Supported |  |
+| DSTDEVP | Supported |  |
+| DSUM | Supported |  |
+| DVAR | Supported |  |
+| DVARP | Supported |  |
 
 ### Date and time
 
@@ -256,7 +256,7 @@ GROUPBY and PIVOTBY also still accept the name as text (`"SUM"`).
 | ---------- | --------- | --------------------------------------------------------------- |
 | CELL       | Supported | Implemented by core (`formulaFunctions.ts`).                    |
 | ERROR.TYPE | Supported |                                                                 |
-| INFO       | Partial   | Fixed answers for a web host; memory-related types are #VALUE!. |
+| INFO | Partial | A browser has no operating system, directory or release of Excel to report: fixed answers. |
 | ISBLANK    | Supported |                                                                 |
 | ISERR      | Supported |                                                                 |
 | ISERROR    | Supported |                                                                 |
@@ -315,8 +315,8 @@ GROUPBY and PIVOTBY also still accept the name as text (`"SUM"`).
 | EXPAND       | Supported |                                                                                                                   |
 | FILTER       | Supported |                                                                                                                   |
 | FORMULATEXT  | Supported | Implemented by core (`formulaFunctions.ts`).                                                                      |
-| GETPIVOTDATA | Missing   | No PivotTable objects.                                                                                            |
-| GROUPBY      | Partial   | Bare eta-reduced names (`SUM`) need evaluator support; LAMBDAs and names as text (`"SUM"`) work.                  |
+| GETPIVOTDATA | Supported | Implemented by core (`formulaFunctions.ts`). |
+| GROUPBY | Supported |  |
 | HLOOKUP      | Supported |                                                                                                                   |
 | HSTACK       | Supported |                                                                                                                   |
 | HYPERLINK    | Supported | Implemented by core (`formulaFunctions.ts`).                                                                      |
@@ -326,7 +326,7 @@ GROUPBY and PIVOTBY also still accept the name as text (`"SUM"`).
 | LOOKUP       | Supported |                                                                                                                   |
 | MATCH        | Supported |                                                                                                                   |
 | OFFSET       | Supported | Implemented by core (`formulaFunctions.ts`); a reference everywhere (`OFFSET(A1,1,0):C5`, `ROWS(OFFSET(...))`).   |
-| PIVOTBY      | Partial   | As GROUPBY; header layout with `field_headers` 3 is a best effort.                                                |
+| PIVOTBY | Supported |  |
 | ROW          | Supported |                                                                                                                   |
 | ROWS         | Supported |                                                                                                                   |
 | RTD          | Missing   | Needs a COM automation server.                                                                                    |
@@ -561,16 +561,16 @@ GROUPBY and PIVOTBY also still accept the name as text (`"SUM"`).
 | DOLLAR         | Supported |                                                                            |
 | EXACT          | Supported |                                                                            |
 | FIND           | Supported |                                                                            |
-| FINDB          | Partial   | Single-byte semantics.                                                     |
+| FINDB | Supported | One byte per character, as Excel without a DBCS editing language. |
 | FIXED          | Supported |                                                                            |
-| JIS            | Partial   | Same as DBCS.                                                              |
+| JIS            | Missing   | The Japanese name of DBCS; English Excel answers `#NAME?`. |
 | LEFT           | Supported |                                                                            |
-| LEFTB          | Partial   | Single-byte semantics.                                                     |
+| LEFTB | Supported | One byte per character, as Excel without a DBCS editing language. |
 | LEN            | Supported |                                                                            |
-| LENB           | Partial   | Single-byte semantics (Excel's behaviour without a DBCS editing language). |
+| LENB | Supported | One byte per character, as Excel without a DBCS editing language. |
 | LOWER          | Supported |                                                                            |
 | MID            | Supported |                                                                            |
-| MIDB           | Partial   | Single-byte semantics.                                                     |
+| MIDB | Supported | One byte per character, as Excel without a DBCS editing language. |
 | NUMBERVALUE    | Supported |                                                                            |
 | PHONETIC       | Partial   | Cells carry no furigana: returns the text.                                 |
 | PROPER         | Supported |                                                                            |
@@ -578,12 +578,12 @@ GROUPBY and PIVOTBY also still accept the name as text (`"SUM"`).
 | REGEXREPLACE   | Supported |                                                                            |
 | REGEXTEST      | Supported |                                                                            |
 | REPLACE        | Supported |                                                                            |
-| REPLACEB       | Partial   | Single-byte semantics.                                                     |
+| REPLACEB | Supported | One byte per character, as Excel without a DBCS editing language. |
 | REPT           | Supported |                                                                            |
 | RIGHT          | Supported |                                                                            |
-| RIGHTB         | Partial   | Single-byte semantics.                                                     |
+| RIGHTB | Supported | One byte per character, as Excel without a DBCS editing language. |
 | SEARCH         | Supported |                                                                            |
-| SEARCHB        | Partial   | Single-byte semantics.                                                     |
+| SEARCHB | Supported | One byte per character, as Excel without a DBCS editing language. |
 | SUBSTITUTE     | Supported |                                                                            |
 | T              | Supported |                                                                            |
 | TEXT           | Supported |                                                                            |

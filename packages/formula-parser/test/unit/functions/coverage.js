@@ -15,6 +15,7 @@ const CORE_FUNCTIONS = [
   "SHEETS",
   "HYPERLINK",
   "CELL",
+  "GETPIVOTDATA",
 ];
 
 const STATUSES = ["Supported", "Partial", "Missing", "Excluded"];
