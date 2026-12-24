@@ -130,6 +130,50 @@ describe("Point mode across sheets", () => {
     t.cleanup();
   });
 
+  test("Shift+click on a tab: the references go from sheet to sheet", () => {
+    const t = setup();
+    ["Sheet3", "My Data"].forEach((name, i) =>
+      t.ctx.luckysheetfile.push({
+        ...JSON.parse(JSON.stringify(t.ctx.luckysheetfile[1])),
+        id: `id_${i + 3}`,
+        name,
+        order: i + 2,
+      })
+    );
+    const extend = (id) =>
+      switchSheetWhileEditing(t.ctx, id, t.cellInput, true);
+    t.selectCell("B2");
+    t.edit("=SUM(");
+    t.showSheet("id_2", "C3");
+    expect(extend("id_3")).toBe(true);
+    expect(t.ctx.currentSheetId).toBe("id_2");
+    t.press("ArrowDown");
+    expect(t.cellInput.textContent).toBe("=SUM(Sheet2:Sheet3!C4");
+    extend("id_4");
+    t.press("ArrowDown", { shiftKey: true });
+    expect(t.cellInput.textContent).toBe("=SUM('Sheet2:My Data'!C4:C5");
+    // the boxes on the grid show it on the sheets it spans
+    createRangeHightlight(t.ctx, t.cellInput.innerHTML);
+    expect(t.ctx.formulaRangeHighlight).toHaveLength(1);
+    t.press("Enter");
+    expect(t.ctx.currentSheetId).toBe("id_1");
+    expect(t.ctx.formulaEditOrigin).toBeUndefined();
+    expect(val(t.ctx, "B2")).toBe(36);
+
+    // from the formula's own sheet; clicking its tab again ends it
+    t.selectCell("B3");
+    t.edit("=MAX(");
+    extend("id_2");
+    t.press("ArrowDown");
+    expect(t.cellInput.textContent).toBe("=MAX(Sheet1:Sheet2!B4");
+    t.edit("=1+");
+    t.showSheet("id_1", "B3");
+    expect(t.ctx.formulaEditOrigin).toBeUndefined();
+    t.press("ArrowDown");
+    expect(t.cellInput.textContent).toBe("=1+B4");
+    t.cleanup();
+  });
+
   test("sheet names that need quotes are quoted", () => {
     const t = setup();
     t.ctx.luckysheetfile[1].name = "My Data";

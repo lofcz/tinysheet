@@ -43,7 +43,13 @@ import type { Cell, CellMatrix, FormulaDependency } from "../types";
 import { columnCharToIndex, getSheetIndex, indexToColumnChar } from "../utils";
 import { error as ERRORS, isRealNull, valueIsError } from "./validation";
 import { setCellValue } from "./cell";
-import { getSheetDataCached, peek, peekCell } from "./dependencyGraph";
+import {
+  getSheetDataCached,
+  peek,
+  peekCell,
+  sheetSpan,
+} from "./dependencyGraph";
+import { spanNames } from "./refAdjust";
 import { noteSpillAnchor } from "./spillIndex";
 import { expandFormulaNames, getNameDependencies } from "./names";
 import { cellImageFromValue, isImageValue, sameImageValue } from "./cellImage";
@@ -188,9 +194,9 @@ function orderedSheets(ctx: Context) {
 }
 
 function sheetSize(ctx: Context, id: string) {
-  const data = getFlowdata(ctx, id);
+  const data = getSheetDataCached(ctx, id);
   const rows = data?.length ?? 0;
-  const cols = data?.[0]?.length ?? 0;
+  const cols = peek(data?.[0])?.length ?? 0;
   return { rows, cols };
 }
 
@@ -392,8 +398,11 @@ type Tok = { t: TokType; s: string };
 
 const SHEET_PART = "(?:[A-Za-z0-9_.\\u00C0-\\uFFFF]+|'(?:[^']|'')+')!";
 const CELL_PART = "\\$?[A-Za-z]{1,3}\\$?\\d+";
+// the first and last sheet of a 3-D reference (a cell there starts a range)
+const SPAN_PART =
+  "(?![A-Za-z]{1,3}\\d+:)[A-Za-z0-9_.\\u00C0-\\uFFFF]+:[A-Za-z0-9_.\\u00C0-\\uFFFF]+!";
 const REF_RE = new RegExp(
-  `^(?:${SHEET_PART})?(?:${CELL_PART}(?::(?:${SHEET_PART})?${CELL_PART})?|\\$?[A-Za-z]{1,3}:\\$?[A-Za-z]{1,3}|\\$?\\d+:\\$?\\d+)(?![A-Za-z0-9_.(!$])`
+  `^(?:${SPAN_PART}|${SHEET_PART})?(?:${CELL_PART}(?::(?:${SHEET_PART})?${CELL_PART})?|\\$?[A-Za-z]{1,3}:\\$?[A-Za-z]{1,3}|\\$?\\d+:\\$?\\d+)(?![A-Za-z0-9_.(!$])`
 );
 const IDENT_RE = /^[A-Za-z_\\\u00C0-\uFFFF][A-Za-z0-9_.\\?\u00C0-\uFFFF]*/;
 const NUMBER_RE = /^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/;
@@ -651,6 +660,40 @@ export function rewriteReferenceArgs(
   return env.changed ? out : expr;
 }
 
+const SPAN_TOKEN = /^('(?:[^']|'')*'|[^'!]*)!([^!]*)$/;
+
+/**
+ * The ranges of a reference token: one, or one per sheet for a 3-D reference
+ * (`Sheet1:Sheet3!A1`, `'Jan 2026:Dec 2026'!A1`).
+ */
+function referenceAreas(
+  ctx: Context,
+  text: string,
+  sheetId: string,
+  extent?: { rows: number; cols: number }
+): RefRange[] {
+  const m = SPAN_TOKEN.exec(text);
+  if (m && m[1].indexOf(":") > 0) {
+    const quoted = m[1][0] === "'";
+    const names = spanNames(
+      quoted ? m[1].slice(1, -1).replace(/''/g, "'") : m[1]
+    );
+    const sheets = names && sheetSpan(ctx, names[0], names[1]);
+    if (sheets) {
+      return sheets.flatMap(
+        (s) => parseReference(ctx, m[2], s.id!, true, 0, 0, extent) ?? []
+      );
+    }
+    // a range from a defined name to a cell (name:Sheet1!A1)
+    if (names && !quoted) {
+      return referenceAreas(ctx, `${names[1]}!${m[2]}`, sheetId, extent);
+    }
+    return [];
+  }
+  const ref = parseReference(ctx, text, sheetId, true, 0, 0, extent);
+  return ref ? [ref] : [];
+}
+
 /**
  * All references written in a formula, as dependency ranges. Whole columns and
  * rows end with the sheet, or at `extent`.
@@ -665,8 +708,9 @@ export function extractStaticReferences(
   const deps: FormulaDependency[] = [];
   tokenizeFormula(expr).forEach((tok) => {
     if (tok.t !== "ref") return;
-    const ref = parseReference(ctx, tok.s, sheetId, true, 0, 0, extent);
-    if (ref) deps.push(refToDependency(ref));
+    referenceAreas(ctx, tok.s, sheetId, extent).forEach((ref) =>
+      deps.push(refToDependency(ref))
+    );
   });
   return deps;
 }
@@ -683,7 +727,9 @@ function readCell(
 ): SpillCell | null {
   const g = ctx.formulaCache.getGlobalCell(r, c, sheetId);
   if (g) return g;
-  return (getFlowdata(ctx, sheetId)?.[r]?.[c] as SpillCell) ?? null;
+  return (
+    (peekCell(getSheetDataCached(ctx, sheetId), r, c) as SpillCell) ?? null
+  );
 }
 
 function isEmptyCell(cell: SpillCell | null | undefined) {
@@ -705,11 +751,12 @@ export function isGhostOf(
 }
 
 function anchorOfGhost(ctx: Context, sheetId: string, r: number, c: number) {
-  const cell = getFlowdata(ctx, sheetId)?.[r]?.[c] as SpillCell | undefined;
+  const data = getSheetDataCached(ctx, sheetId);
+  const cell = peekCell(data, r, c) as SpillCell | undefined;
   if (!cell?.spillFrom) return null;
   const ar = r - cell.spillFrom.dr;
   const ac = c - cell.spillFrom.dc;
-  const anchor = getFlowdata(ctx, sheetId)?.[ar]?.[ac] as SpillCell | undefined;
+  const anchor = peekCell(data, ar, ac) as SpillCell | undefined;
   return anchor?.f ? { r: ar, c: ac, cell: anchor } : null;
 }
 
@@ -1098,7 +1145,14 @@ const allFunctions: Record<string, Fn> = {
     if (args.length === 0 || args[0] == null) {
       return frame.ctx.luckysheetfile.length;
     }
-    const ref = refArg(args[0], frame);
+    const v = args[0];
+    if (isReference(v) && v.endSheetName != null) {
+      return (
+        sheetSpan(frame.ctx, v.sheetName ?? "", v.endSheetName)?.length ??
+        errorValue(ERR_REF)
+      );
+    }
+    const ref = refArg(v, frame);
     if (ref instanceof Error) return ref;
     return 1;
   },
@@ -1394,6 +1448,7 @@ export function installWorkbookFunctions(parser: any) {
     };
     hostFn.referenceParams = REFERENCE_PARAMS[fnName];
     hostFn.returnsReference = RETURNS_REFERENCE.has(fnName);
+    hostFn.takesSheetSpan = fnName === "SHEETS";
     parser.setFunction(name, hostFn);
   };
   Object.keys(REFERENCE_PARAMS).forEach((name) => register(name, name));

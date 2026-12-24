@@ -20,6 +20,8 @@
 import type { Context } from "../context";
 import { getRangetxt } from "./cell";
 import { createRangeHightlight, handleFormulaInput } from "./formula";
+import { worksheetsInTabOrder } from "./dependencyGraph";
+import { sheetSpanPrefix } from "./refAdjust";
 import {
   applyReferenceCycle,
   formatReferenceLike,
@@ -162,7 +164,16 @@ function editorText(editor: HTMLElement) {
  * the sheet name, `Sheet2!A1`, when the formula is on another sheet).
  */
 function referenceText(ctx: Context, range: SimpleRange) {
-  return getRangetxt(ctx, ctx.currentSheetId, range, getEditingSheetId(ctx));
+  const lastId = ctx.formulaEditOrigin?.spanTo;
+  if (lastId == null) {
+    return getRangetxt(ctx, ctx.currentSheetId, range, getEditingSheetId(ctx));
+  }
+  const name = (id: string) =>
+    ctx.luckysheetfile.find((f) => f.id === id)?.name ?? "";
+  return (
+    sheetSpanPrefix(name(ctx.currentSheetId), name(lastId)) +
+    getRangetxt(ctx, ctx.currentSheetId, range, ctx.currentSheetId)
+  );
 }
 
 function stepCell(
@@ -417,13 +428,11 @@ function writePointReference(
       Math.min(anchor[1], focus[1]),
       Math.max(anchor[1], focus[1]),
     ];
-    ref = getRangetxt(
+    ref = referenceText(
       ctx,
-      ctx.currentSheetId,
       (kind === "row"
         ? { row: rows, column: [null, null] }
-        : { row: [null, null], column: cols }) as unknown as SimpleRange,
-      getEditingSheetId(ctx)
+        : { row: [null, null], column: cols }) as unknown as SimpleRange
     );
     range =
       kind === "row"
@@ -810,6 +819,16 @@ export function getEditorArrowAction(
 /*                         Point mode across sheets                           */
 /* -------------------------------------------------------------------------- */
 
+/** Whether references picked now include the sheet (Shift+clicked tabs). */
+export function isSheetInPickedSpan(ctx: Context, sheetId: string) {
+  const lastId = ctx.formulaEditOrigin?.spanTo;
+  if (lastId == null) return false;
+  const sheets = worksheetsInTabOrder(ctx);
+  const at = (id: string) => sheets.findIndex((s) => s.id === id);
+  const [a, b, i] = [ctx.currentSheetId, lastId, sheetId].map(at);
+  return i >= Math.min(a, b) && i <= Math.max(a, b);
+}
+
 /** Whether a formula is being edited (Point mode can show another sheet). */
 export function isEditingFormula(
   ctx: Context,
@@ -887,16 +906,31 @@ export function returnToEditSheet(ctx: Context, editor?: HTMLElement | null) {
  * edited shows that sheet and keeps editing; clicking or dragging cells (or
  * the arrow keys) there insert references with the sheet name
  * (`Sheet2!A1:B3`). Clicking the tab of the edited cell's sheet goes back.
- * Returns false when this is not a formula edit (the caller switches
- * normally).
+ * With `extend` (Shift+click) the shown sheet stays and the references
+ * picked go from it to the clicked one (`Sheet1:Sheet3!A1`), until another
+ * tab is clicked. Returns false when this is not a formula edit (the caller
+ * switches normally).
  */
 export function switchSheetWhileEditing(
   ctx: Context,
   sheetId: string,
-  editor: HTMLElement | null | undefined
+  editor: HTMLElement | null | undefined,
+  extend = false
 ) {
   if (!isEditingFormula(ctx, editor)) return false;
-  if (sheetId === ctx.currentSheetId) return true;
+  if (extend) {
+    if (!sessionState(ctx)) setEditMode(ctx, "enter");
+    ctx.formulaEditOrigin = {
+      sheetId: getEditingSheetId(ctx),
+      ...(sheetId === ctx.currentSheetId ? {} : { spanTo: sheetId }),
+    };
+    return true;
+  }
+  if (sheetId === ctx.currentSheetId) {
+    if (sheetId === getEditingSheetId(ctx)) ctx.formulaEditOrigin = undefined;
+    else delete ctx.formulaEditOrigin?.spanTo;
+    return true;
+  }
   const home = getEditingSheetId(ctx);
   if (sheetId === home) return returnToEditSheet(ctx, editor);
   if (!sessionState(ctx)) setEditMode(ctx, "enter");

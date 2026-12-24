@@ -26,8 +26,10 @@
  * formulas, and everything registered through
  * {@link registerReferenceAdjuster} (defined names, charts, ...).
  */
+import _ from "lodash";
 import type { Context } from "../context";
-import type { Cell } from "../types";
+import type { Cell, Sheet } from "../types";
+import { peek } from "./dependencyGraph";
 import { tokenizeFormula } from "./formulaEditor";
 import { execFunctionGroup } from "./formula";
 
@@ -77,7 +79,14 @@ export type ReferenceChange =
       toRow: number;
       toColumn: number;
     }
-  | { type: "renameSheet"; sheetId: string; oldName: string; newName: string }
+  | {
+      type: "renameSheet";
+      sheetId: string;
+      oldName: string;
+      newName: string;
+      /** leave the ends of 3-D references alone (formulas of a copied sheet) */
+      keepSpans?: boolean;
+    }
   | { type: "deleteSheet"; sheetId: string; name: string };
 
 /* -------------------------------------------------------------------------- */
@@ -263,6 +272,35 @@ export function sheetPrefix(name: string) {
     : `${name}!`;
 }
 
+/** `Sheet1:Sheet3!` or `'Jan 2026:Dec 2026'!`; one sheet's own prefix. */
+export function sheetSpanPrefix(first: string, last: string) {
+  if (first.toLowerCase() === last.toLowerCase()) return sheetPrefix(first);
+  const names = `${first}:${last}`;
+  return sheetNameNeedsQuotes(first) || sheetNameNeedsQuotes(last)
+    ? `'${names.replace(/'/g, "''")}'!`
+    : `${names}!`;
+}
+
+/**
+ * The ends of a 3-D reference without the sheets `gone`: an end that is gone
+ * gives way to the next sheet inside the span. Null when no sheet is left.
+ * `order` is the tab order in which the span was whole.
+ */
+function shrinkSpan(
+  order: string[],
+  first: string,
+  last: string,
+  gone: Set<string>
+): [string, string] | null {
+  let a = order.indexOf(first);
+  let b = order.indexOf(last);
+  if (a < 0 || b < 0) return [first, last];
+  const step = a <= b ? 1 : -1;
+  while (gone.has(order[a]) && a !== b) a += step;
+  while (gone.has(order[b]) && b !== a) b -= step;
+  return gone.has(order[a]) ? null : [order[a], order[b]];
+}
+
 /** Serialises the body (without sheet prefix) of a parsed reference. */
 export function formatRefBody(ref: ParsedRef) {
   const cell = (r: number, c: number, ar: boolean, ac: boolean) =>
@@ -342,14 +380,11 @@ function maskBrackets(text: string) {
  * Splits a formula into segments; reference segments carry the parsed
  * reference. Concatenating every `text` gives back the input.
  *
- * With `isSheet`, a 3-D reference between two of those sheets
- * (`Sheet1:Sheet3!A1`) is one segment whose `sheet` is `Sheet1:Sheet3`, as
- * it is when written in quotes.
+ * A 3-D reference (`Sheet1:Sheet3!A1`) has the `sheet` `Sheet1:Sheet3`,
+ * quoted or not. So has a range starting with a defined name
+ * (`name:Sheet1!A1`): only the names of the sheets tell them apart.
  */
-export function scanFormula(
-  formula: string,
-  isSheet?: (name: string) => boolean
-): FormulaSegment[] {
+export function scanFormula(formula: string): FormulaSegment[] {
   const masked = maskBrackets(formula);
   const tokens = tokenizeFormula(masked);
   const segs: FormulaSegment[] = [];
@@ -364,21 +399,6 @@ export function scanFormula(
       const ref = parseRef(text);
       if (ref) seg.ref = ref;
     }
-    const first = tokens[i - 2];
-    if (
-      isSheet &&
-      seg.ref?.sheet != null &&
-      tokens[i - 1]?.text === ":" &&
-      (first?.type === "name" || first?.type === "number") &&
-      isSheet(first.text) &&
-      isSheet(seg.ref.sheet)
-    ) {
-      segs.length -= 2;
-      seg.start = first.start;
-      seg.text = formula.slice(first.start, t.end);
-      seg.ref.sheet = `${first.text}:${seg.ref.sheet}`;
-      seg.ref.prefix = `${first.text}:${seg.ref.prefix}`;
-    }
     segs.push(seg);
   }
   return segs;
@@ -387,15 +407,14 @@ export function scanFormula(
 /**
  * Low-level rewriter: calls `fn` for every A1 reference in `formula` and
  * splices in its result (a replacement reference, the string "#REF!", or
- * null/undefined to keep the original text). `isSheet`: see scanFormula.
+ * null/undefined to keep the original text).
  */
 export function transformReferences(
   formula: string,
-  fn: (ref: ParsedRef) => ParsedRef | "#REF!" | null | undefined,
-  isSheet?: (name: string) => boolean
+  fn: (ref: ParsedRef) => ParsedRef | "#REF!" | null | undefined
 ): string {
   if (!formula) return formula;
-  const segs = scanFormula(formula, isSheet);
+  const segs = scanFormula(formula);
   let changed = false;
   let out = "";
   for (let i = 0; i < segs.length; i += 1) {
@@ -686,11 +705,18 @@ export type SheetLookup = {
   idOf: (name: string) => string | undefined;
   /** display name of a sheet id (after the change, e.g. the new name) */
   nameOf: (id: string) => string | undefined;
+  /** ids of the worksheets in tab order, before the change */
+  tabOrder?: () => string[];
 };
 
 /** Sheet lookup over `sheets`, aware of renames/deletes in `change`. */
 export function createSheetLookup(
-  sheets: { id?: string; name: string }[],
+  sheets: {
+    id?: string;
+    name: string;
+    order?: number;
+    chartSheet?: unknown;
+  }[],
   change?: ReferenceChange
 ): SheetLookup {
   const byName = new Map<string, string>();
@@ -712,7 +738,72 @@ export function createSheetLookup(
   return {
     idOf: (name) => byName.get(name.toLowerCase()),
     nameOf: (id) => byId.get(id),
+    tabOrder: () => tabOrderOf(sheets),
   };
+}
+
+/** Ids of the worksheets (no chart sheets) in tab order. */
+function tabOrderOf(
+  sheets: { id?: string; order?: number; chartSheet?: unknown }[]
+) {
+  return sheets
+    .map((s, i) => ({ s, i, order: Number(s.order ?? i) }))
+    .sort((a, b) => a.order - b.order || a.i - b.i)
+    .filter(({ s }) => s.id != null && !s.chartSheet)
+    .map(({ s }) => s.id!);
+}
+
+/**
+ * A 3-D reference after `change`. It is about the same cells of several
+ * sheets, so cells moving on one of them leave it alone (Excel); its ends
+ * follow the names and the deletion of their sheets.
+ */
+function rewriteSpan(
+  ref: ParsedRef,
+  first: string,
+  last: string,
+  change: ReferenceChange,
+  lookup: SheetLookup
+): ParsedRef | "#REF!" | null {
+  const ids: [string, string] = [lookup.idOf(first)!, lookup.idOf(last)!];
+  if (change.type === "renameSheet") {
+    if (change.keepSpans || !ids.includes(change.sheetId)) return null;
+    const [a, b] = ids.map((id, i) =>
+      id === change.sheetId ? change.newName : [first, last][i]
+    );
+    return { ...ref, prefix: sheetSpanPrefix(a, b), sheet: `${a}:${b}` };
+  }
+  if (change.type !== "deleteSheet" || !ids.includes(change.sheetId)) {
+    return null;
+  }
+  const left = shrinkSpan(
+    lookup.tabOrder?.() ?? ids,
+    ...ids,
+    new Set([change.sheetId])
+  );
+  return left ? spanBetween(ref, left, lookup.nameOf) : "#REF!";
+}
+
+/** `ref` over the sheets `ids` (first and last). */
+function spanBetween(
+  ref: ParsedRef,
+  ids: [string, string],
+  nameOf: (id: string) => string | undefined
+): ParsedRef {
+  const [a, b] = ids.map((id) => nameOf(id) ?? "");
+  return {
+    ...ref,
+    prefix: sheetSpanPrefix(a, b),
+    sheet: a === b ? a : `${a}:${b}`,
+  };
+}
+
+/** The two names in the sheet part of a 3-D reference, else null. */
+export function spanNames(sheet: string | null): [string, string] | null {
+  const at = sheet?.indexOf(":") ?? -1;
+  // ('C:\\[Book.xlsx]Sheet1'!A1 is another workbook)
+  if (at < 0 || sheet!.indexOf("[") >= 0) return null;
+  return [sheet!.slice(0, at), sheet!.slice(at + 1)];
 }
 
 function refToArea(ref: ParsedRef): Area {
@@ -743,20 +834,20 @@ export function rewriteFormula(
     let sheetId: string | undefined;
     if (ref.sheet == null) sheetId = hostSheetId;
     else if (ref.sheet.indexOf(":") >= 0) {
-      // 3-D reference: only its sheet names can change
-      if (change.type !== "renameSheet") return null;
-      const ends = ref.sheet.split(":");
-      const named = ends.map((name) =>
-        lookup.idOf(name) === change.sheetId ? change.newName : name
-      );
-      if (named.join(":") === ref.sheet) return null;
-      const body = named.map((name) => name.replace(/'/g, "''")).join(":");
-      const quote = named.some(sheetNameNeedsQuotes) ? "'" : "";
-      return {
+      const ends = spanNames(ref.sheet);
+      if (!ends || lookup.idOf(ends[1]) == null) return null;
+      if (lookup.idOf(ends[0]) != null) {
+        return rewriteSpan(ref, ends[0], ends[1], change, lookup);
+      }
+      if (ref.prefix.startsWith("'")) return null;
+      // a range from a defined name to a cell (name:Sheet1!A1)
+      const cell = rewrite({
         ...ref,
-        prefix: `${quote}${body}${quote}!`,
-        sheet: named.join(":"),
-      };
+        prefix: ref.prefix.slice(ends[0].length + 1),
+        sheet: ends[1],
+      });
+      if (!cell || cell === "#REF!") return cell;
+      return { ...cell, prefix: `${ends[0]}:${cell.prefix}` };
     } else {
       sheetId = lookup.idOf(ref.sheet);
       // unknown sheet or external reference: leave as written
@@ -790,11 +881,33 @@ export function rewriteFormula(
     if (name == null) return "#REF!";
     return { ...next, prefix: sheetPrefix(name), sheet: name };
   };
-  return transformReferences(
-    formula,
-    rewrite,
-    (name) => lookup.idOf(name) != null
-  );
+  const out = transformReferences(formula, rewrite);
+  return change.type === "renameSheet"
+    ? renameQualifiedNames(out, change.oldName, change.newName)
+    : out;
+}
+
+const QUALIFIER_RE =
+  /"(?:[^"]|"")*(?:"|$)|('(?:[^']|'')*(?:'!?|$)|[A-Za-z0-9_.\u00C0-\uFFFF]+!?)([A-Za-z_\\\u00C0-\uFFFF][A-Za-z0-9_.\\?\u00C0-\uFFFF]*(?![:(!]))?/g;
+
+/** Renames the sheet of defined names written with it (`Sheet1!Rate`). */
+export function renameQualifiedNames(
+  formula: string,
+  oldName: string,
+  newName: string
+): string {
+  if (formula.indexOf("!") < 0) return formula;
+  const old = oldName.toLowerCase();
+  let out = "";
+  let end = 0;
+  Array.from(maskBrackets(formula).matchAll(QUALIFIER_RE)).forEach((m) => {
+    const [, prefix, name] = m;
+    if (!prefix?.endsWith("!") || !name || CELL_RE.test(name)) return;
+    if (unquoteSheet(prefix)?.toLowerCase() !== old) return;
+    out += formula.slice(end, m.index) + sheetPrefix(newName);
+    end = m.index! + prefix.length;
+  });
+  return end > 0 ? out + formula.slice(end) : formula;
 }
 
 /**
@@ -1226,6 +1339,97 @@ export function rewriteWorkbookFormulas(
     ctx.formulaCache.formulaCellInfoMap = null;
   }
   return count;
+}
+
+/** Formulas whose result depends on the order or the number of the tabs. */
+const TAB_ORDER_RE = /:[^:!"]*!|(?:^|[^A-Za-z0-9_.]|_xlfn\.)SHEETS?\s*\(/i;
+
+/**
+ * Follows a change of the tab order (Excel, "Create a 3-D reference"): the
+ * ends of a 3-D reference stay its ends wherever they are, unless they
+ * changed places. Then the end that was moved gives way to its neighbour
+ * inside the span. `before` and `after` are worksheet ids in tab order,
+ * `moved` the ids that were moved. Formulas depending on the order are
+ * recalculated.
+ */
+export function adjustForTabOrder(
+  ctx: Context,
+  before: string[],
+  after: string[],
+  moved: Set<string>
+) {
+  if (_.isEqual(before, after) || !dependsOnTabs(ctx)) return;
+  const lookup = createSheetLookup(ctx.luckysheetfile);
+  const follow = (formula: string) => {
+    if (!TAB_ORDER_RE.test(formula)) return formula;
+    return transformReferences(formula, (ref) => {
+      const ends = spanNames(ref.sheet)?.map((name) => lookup.idOf(name));
+      if (!ends || ends[0] == null || ends[1] == null) return null;
+      const [a, b] = ends as [string, string];
+      const forward = (order: string[]) => order.indexOf(a) <= order.indexOf(b);
+      if (forward(before) === forward(after)) return null;
+      const left = shrinkSpan(before, a, b, moved);
+      return left && spanBetween(ref, left, lookup.nameOf);
+    });
+  };
+  rewriteWorkbookFormulas(ctx, follow);
+  // the formulas tables keep for the rows to come
+  ctx.luckysheetfile.forEach((sheet) =>
+    sheet.tables?.forEach((table) =>
+      table.columns.forEach((col) => {
+        const { calculatedFormula, totalFormula } = col;
+        if (calculatedFormula) {
+          const next = follow(calculatedFormula);
+          if (next !== calculatedFormula) col.calculatedFormula = next;
+        }
+        if (totalFormula) {
+          const next = follow(totalFormula);
+          if (next !== totalFormula) col.totalFormula = next;
+        }
+      })
+    )
+  );
+  recalcAfterStructuralChange(ctx);
+}
+
+/** Whether a formula depends on the order or number of the tabs (no drafts). */
+function dependsOnTabs(ctx: Context) {
+  const depends = (text: unknown) =>
+    typeof text === "string" && TAB_ORDER_RE.test(text);
+  const cellDepends = (cell: unknown) => depends((peek(cell) as Cell)?.f);
+  const files = peek(peek(ctx).luckysheetfile) as Sheet[];
+  return files.some((file) => {
+    const sheet = peek(file);
+    const data = peek(sheet.data);
+    if (
+      data?.length
+        ? data.some((row) => (peek(row) as unknown[])?.some(cellDepends))
+        : peek(sheet.celldata)?.some((item) => cellDepends(peek(item)?.v))
+    ) {
+      return true;
+    }
+    return (
+      sheet.definedNames?.some((d) => depends(d.refersTo)) ||
+      sheet.tables?.some((t) =>
+        t.columns.some(
+          (col) => depends(col.calculatedFormula) || depends(col.totalFormula)
+        )
+      ) ||
+      Object.values(sheet.dataVerification ?? {}).some(
+        (item: any) => depends(item?.value1) || depends(item?.value2)
+      ) ||
+      sheet.luckysheet_conditionformat_save?.some((rule: any) =>
+        (Array.isArray(rule?.conditionValue) ? rule.conditionValue : []).some(
+          depends
+        )
+      )
+    );
+  });
+}
+
+/** Recalculates when a formula depends on the order or number of the tabs. */
+export function recalcTabDependents(ctx: Context) {
+  if (dependsOnTabs(ctx)) recalcAfterStructuralChange(ctx);
 }
 
 /** Whether any sheet of the workbook holds a formula. */

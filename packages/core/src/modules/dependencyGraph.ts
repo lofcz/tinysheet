@@ -2,10 +2,14 @@
 import { produce } from "immer";
 import type { Context } from "../context";
 import type {
+  CellMatrix,
   FormulaCellInfo,
   FormulaCellInfoMap,
   FormulaDependency,
+  Sheet,
 } from "../types";
+// eslint-disable-next-line import/no-cycle
+import { expandCellData } from "./sheetLoad";
 
 /**
  * Incremental dependency graph used by the recalculation engine.
@@ -135,6 +139,38 @@ export function getSheetIdByNameCached(ctx: Context, name: string) {
   return null;
 }
 
+/** READ-ONLY worksheets (no chart sheets) in tab order, hidden ones included. */
+export function worksheetsInTabOrder(ctx: Context): Sheet[] {
+  const files = (peek(peek(ctx).luckysheetfile) as Sheet[]) ?? [];
+  const sheets = files.map((f, i) => {
+    const sheet = peek(f);
+    return { sheet, i, order: Number(sheet?.order ?? i) };
+  });
+  sheets.sort((a, b) => a.order - b.order || a.i - b.i);
+  return sheets.map((s) => s.sheet).filter((s) => s && !s.chartSheet);
+}
+
+/**
+ * The worksheets of the 3-D reference `first:last!`: every one between the
+ * two in tab order, both included, whichever of them comes first. Null when
+ * one of them is no worksheet.
+ */
+export function sheetSpan(
+  ctx: Context,
+  first: string,
+  last: string
+): Sheet[] | null {
+  const sheets = worksheetsInTabOrder(ctx);
+  const at = (name: string) => {
+    const lower = name.toLowerCase();
+    return sheets.findIndex((s) => s.name?.toLowerCase() === lower);
+  };
+  const a = at(first);
+  const b = at(last);
+  if (a < 0 || b < 0) return null;
+  return sheets.slice(Math.min(a, b), Math.max(a, b) + 1);
+}
+
 /** READ-ONLY view of a sheet (see `peek`). */
 export function peekSheet(ctx: Context, id: string | undefined) {
   const idx = getSheetIndexCached(ctx, id);
@@ -142,9 +178,27 @@ export function peekSheet(ctx: Context, id: string | undefined) {
   return peek(peek(peek(ctx).luckysheetfile)[idx]);
 }
 
-/** READ-ONLY view of a sheet's cell matrix (see `peek`). */
+const pendingMatrices = new WeakMap<
+  object,
+  { count: number; data: CellMatrix }
+>();
+
+/**
+ * READ-ONLY view of a sheet's cell matrix (see `peek`). A sheet that was not
+ * opened yet has its cells in `celldata` only; formulas read them all the
+ * same.
+ */
 export function getSheetDataCached(ctx: Context, id: string | undefined) {
-  return peek(peekSheet(ctx, id)?.data);
+  const sheet = peekSheet(ctx, id);
+  const data = peek(sheet?.data);
+  if (!sheet || (data?.length ?? 0) > 0) return data;
+  const celldata = peek(sheet.celldata);
+  if (!celldata?.length) return data;
+  const known = pendingMatrices.get(celldata);
+  if (known?.count === celldata.length) return known.data;
+  const matrix = expandCellData(sheet, ctx.defaultrowNum, ctx.defaultcolumnNum);
+  pendingMatrices.set(celldata, { count: celldata.length, data: matrix });
+  return matrix;
 }
 
 /** Column stride of the numeric cell index (`r * COL_STRIDE + c`). */

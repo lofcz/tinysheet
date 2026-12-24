@@ -10,14 +10,21 @@ import { Cell, CellMatrix, Sheet } from "../types";
 import { generateRandomSheetName, getSheetIndex } from "../utils";
 import { recalculate, setFormulaCellInfo } from "./formulaHelper";
 import {
+  adjustForTabOrder,
   adjustReferences,
   recalcAfterStructuralChange,
+  recalcTabDependents,
+  renameQualifiedNames,
   sheetPrefix,
 } from "./refAdjust";
 import { moveWorkbookNamesBeforeSheetDelete } from "./names";
 import { prepareDuplicatedSheet } from "./modelSync";
 import { updateCell } from "./cell";
-import { peek } from "./dependencyGraph";
+import {
+  getSheetIdByNameCached,
+  peek,
+  worksheetsInTabOrder,
+} from "./dependencyGraph";
 import {
   cloneWithMatrices,
   committedMatrix,
@@ -145,6 +152,7 @@ export function addSheet(
   }
 
   ctx.luckysheetfile.push(sheetconfig);
+  recalcTabDependents(ctx);
 
   //   server.saveParam("sha", null, $.extend(true, {}, sheetconfig));
 
@@ -370,6 +378,7 @@ export function sheetNameErrorMessage(ctx: Context, error: SheetNameError) {
   return map[error];
 }
 
+const SHEET_SPAN = /^([^':!]+):[^':!]+!/;
 const SHEET_PREFIX = /^(?:'((?:[^']|'')+)'|([^'!:]+))!/;
 
 /**
@@ -382,7 +391,9 @@ const SHEET_PREFIX = /^(?:'((?:[^']|'')+)'|([^'!:]+))!/;
 export function rewriteSheetReferences(
   formula: string,
   fromName: string,
-  toName: string
+  toName: string,
+  /** tells a 3-D reference from a range starting with a defined name */
+  isSheet: (name: string) => boolean = () => true
 ): string {
   if (!formula || fromName === toName) return formula;
   const hasEq = formula.startsWith("=");
@@ -402,6 +413,9 @@ export function rewriteSheetReferences(
     .map((tok) => {
       if (tok.t !== "ref" || tok.s.indexOf("!") < 0) return tok.s;
       // a range may repeat the sheet on its second part (Sheet1!A1:Sheet1!B2)
+      const sheets = tok.s.match(SHEET_SPAN);
+      // the copy keeps the 3-D references of its original
+      if (sheets && isSheet(sheets[1])) return tok.s;
       const m = tok.s.match(SHEET_PREFIX);
       const headLength = m ? m[0].length : 0;
       const colon = tok.s.indexOf(":", headLength);
@@ -411,8 +425,8 @@ export function rewriteSheetReferences(
       )}`;
     })
     .join("");
-  if (!changed) return formula;
-  return hasEq ? `=${out}` : out;
+  const next = changed ? (hasEq ? `=${out}` : out) : formula;
+  return renameQualifiedNames(next, fromName, toName);
 }
 
 function forEachFormulaCell(
@@ -441,7 +455,12 @@ function renameReferencesInSheet(
   register = true
 ) {
   forEachFormulaCell(sheet, (cell, r, c) => {
-    const next = rewriteSheetReferences(cell.f!, fromName, toName);
+    const next = rewriteSheetReferences(
+      cell.f!,
+      fromName,
+      toName,
+      (name) => getSheetIdByNameCached(ctx, name) != null
+    );
     if (next !== cell.f) {
       cell.f = next;
       if (register && sheet.data && sheet.id) {
@@ -543,9 +562,53 @@ export function moveSheets(
     if (next) at = list.indexOf(next);
   }
   list.splice(at, 0, ...moving);
+  const before = tabOrder(ctx);
   list.forEach((s, i) => {
     if (s.order !== i) s.order = i;
   });
+  // 3-D references follow (Excel)
+  adjustForTabOrder(ctx, before, tabOrder(ctx), ids);
+}
+
+function tabOrder(ctx: Context) {
+  return worksheetsInTabOrder(ctx).map((s) => s.id!);
+}
+
+/** The ids of `after` that have to move to make it from `before`: the fewest. */
+function movedIds(before: string[], after: string[]) {
+  // the longest run that keeps its order stays
+  const position = new Map(before.map((id, i) => [id, i]));
+  const at = after.map((id) => position.get(id) ?? -1);
+  const length: number[] = [];
+  const previous: number[] = [];
+  let end = -1;
+  at.forEach((p, i) => {
+    length[i] = 1;
+    previous[i] = -1;
+    for (let j = 0; j < i; j += 1) {
+      if (at[j] < p && length[j] >= length[i]) {
+        length[i] = length[j] + 1;
+        previous[i] = j;
+      }
+    }
+    if (end < 0 || length[i] > length[end]) end = i;
+  });
+  const moved = new Set(after);
+  for (let i = end; i >= 0; i = previous[i]) moved.delete(after[i]);
+  return moved;
+}
+
+/** Gives the sheets new positions; `order` holds the place of each sheet id. */
+export function reorderSheets(ctx: Context, order: Record<string, number>) {
+  const before = tabOrder(ctx);
+  ctx.luckysheetfile.forEach((sheet) => {
+    if (sheet.id! in order) sheet.order = order[sheet.id!];
+  });
+  _.sortBy(ctx.luckysheetfile, ["order"]).forEach((sheet, i) => {
+    sheet.order = i;
+  });
+  const after = tabOrder(ctx);
+  adjustForTabOrder(ctx, before, after, movedIds(before, after));
 }
 
 /**
@@ -612,6 +675,7 @@ export function duplicateSheet(
     before = rest[i + 1]?.id ?? null;
   }
   moveSheet(ctx, newId, before);
+  recalcTabDependents(ctx);
 
   const added = ctx.luckysheetfile[ctx.luckysheetfile.length - 1];
   if (added.data) {

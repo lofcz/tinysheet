@@ -332,6 +332,11 @@ const REF_END = "(?![A-Za-z0-9_.(!\\[\\u00C0-\\uFFFF])";
 const REF_AT = new RegExp(REF_BODY + REF_END, "y");
 const BARE_REF_AT = new RegExp(BARE_REF + REF_END, "y");
 const WORD_AT = /[A-Za-z0-9_.À-￿]+/y;
+/** `Sheet1:Sheet3!A1`; between other names it is a range (name:Sheet1!A1) */
+const SPAN_AT = new RegExp(
+  `([A-Za-z0-9_.\\u00C0-\\uFFFF]+):([A-Za-z0-9_.\\u00C0-\\uFFFF]+)!${BARE_REF}${REF_END}`,
+  "y"
+);
 const PURE_REF = new RegExp(`^${REF_BODY}$`);
 const NUMBER_AT = /(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
 const ERROR_AT = /#[A-Za-z0-9/]+[!?]?/y;
@@ -348,13 +353,31 @@ function matchSticky(re: RegExp, s: string, i: number) {
  * Matches references of `s` at positions asked for in ascending order. The
  * word a sheet prefix could be is measured once, not from each character.
  */
-function referenceReader(s: string) {
+function referenceReader(ctx: Context, s: string) {
   let wordEnd = 0;
   return (i: number) => {
     if (s[i] === "'") return matchSticky(REF_AT, s, i);
-    if (i >= wordEnd) wordEnd = i + (matchSticky(WORD_AT, s, i)?.length ?? 1);
+    if (i >= wordEnd) {
+      wordEnd = i + (matchSticky(WORD_AT, s, i)?.length ?? 1);
+      if (s[wordEnd] === ":") {
+        const span = spanAt(ctx, s, i);
+        if (span) return span;
+      }
+    }
     return matchSticky(s[wordEnd] === "!" ? REF_AT : BARE_REF_AT, s, i);
   };
+}
+
+/** The unquoted 3-D reference between two sheets at `i`, if any. */
+function spanAt(ctx: Context, s: string, i: number) {
+  SPAN_AT.lastIndex = i;
+  const m = SPAN_AT.exec(s);
+  return m &&
+    !looksLikeCellReference(m[1]) &&
+    sheetIdByName(ctx, m[1]) != null &&
+    sheetIdByName(ctx, m[2]) != null
+    ? m[0]
+    : null;
 }
 
 /** End index (exclusive) of a quoted run starting at i. */
@@ -443,7 +466,7 @@ function expandEntry(entry: DefinedNameEntry, env: ScanEnv): string {
     body = offsetRelativeReferences(body, env.r ?? 0, env.c ?? 0);
   }
   env.budget.left -= body.length;
-  if (isPureReference(body)) return body;
+  if (isPureReference(body) || spanAt(env.ctx, body, 0) === body) return body;
   env.stack.add(entry);
   try {
     // eslint-disable-next-line no-use-before-define
@@ -471,7 +494,7 @@ function scan(s: string, env: ScanEnv): string {
   const frames: Frame[] = [];
   const shadowed = new Set<string>();
   let lastIdent: string | null = null;
-  const readReference = referenceReader(s);
+  const readReference = referenceReader(env.ctx, s);
   while (i < s.length) {
     const ch = s[i];
     const identBefore = lastIdent;
@@ -859,7 +882,7 @@ export function normalizeRefersTo(
   const sheetName = sheetNameById(ctx, sheetId);
   let out = "";
   let i = 0;
-  const readReference = referenceReader(t);
+  const readReference = referenceReader(ctx, t);
   while (i < t.length) {
     const ch = t[i];
     if (ch === '"' || ch === "'") {
@@ -1288,6 +1311,7 @@ export function rewriteNameDefinition(
   change: ReferenceChange,
   rewrite: (formula: string, host: string) => string
 ): string {
+  if (change.type === "renameSheet") return rewrite(refersTo, hostSheetId);
   return transformReferences(refersTo, (ref) => {
     if (!followsChange(ref, change)) return null;
     const text = `=${formatRef(ref)}`;

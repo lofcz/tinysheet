@@ -2,6 +2,7 @@ import {
   Sheet,
   locale,
   getGroupedSheetIds,
+  isSheetInPickedSpan,
   renameSheet,
   selectSheetRange,
   sheetNameErrorMessage,
@@ -43,7 +44,9 @@ const SheetItem: React.FC<Props> = ({ sheet, dragging }) => {
   const editable = useRef<HTMLSpanElement>(null);
   const { showAlert } = useAlert();
   const { info } = locale(context);
-  const isGrouped = getGroupedSheetIds(context).includes(sheet.id!);
+  const isGrouped =
+    getGroupedSheetIds(context).includes(sheet.id!) ||
+    isSheetInPickedSpan(context, sheet.id!);
   const isActive = context.currentSheetId === sheet.id;
   /** The editor with the formula being edited (cell editor or formula bar). */
   const formulaEditor = useCallback(
@@ -179,7 +182,7 @@ const SheetItem: React.FC<Props> = ({ sheet, dragging }) => {
         const editor = formulaEditor();
         if (isEditingFormula(context, editor)) {
           setContext((draftCtx) => {
-            switchSheetWhileEditing(draftCtx, sheet.id!, editor);
+            switchSheetWhileEditing(draftCtx, sheet.id!, editor, e.shiftKey);
           });
           return;
         }

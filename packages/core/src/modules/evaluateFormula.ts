@@ -18,14 +18,14 @@
 import _ from "lodash";
 import type { Context } from "../context";
 import { getSheetIndex } from "../utils";
-import { indexToColumn } from "./refAdjust";
+import { indexToColumn, sheetSpanPrefix } from "./refAdjust";
 import {
   finishFormulaEvaluation,
   prepareFormulaEvaluation,
   quoteSheetName,
   toErrorString,
 } from "./formulaFunctions";
-import { getSheetIdByNameCached } from "./dependencyGraph";
+import { getSheetIdByNameCached, peekSheet } from "./dependencyGraph";
 import { qualifiedCellAddress } from "./formulaAudit";
 
 type Ast = any;
@@ -259,6 +259,10 @@ function leafText(ast: Ast): string {
         ast.startAbsolute
       )}:${label(ast.end, ast.endAbsolute)}`;
     }
+    case "sheetSpan":
+      return (
+        sheetSpanPrefix(ast.sheetName, ast.endSheetName) + leafText(ast.target)
+      );
     case "refError":
       return "#REF!";
     default:
@@ -419,6 +423,7 @@ export function evaluateFormulaText(
     const expression = prepareFormulaEvaluation(ctx, txt, r, c, sheetId);
     const { result, error } = parser.parse(expression, {
       sheetId,
+      sheetName: peekSheet(ctx, sheetId)?.name,
       row: r,
       column: c,
     });

@@ -225,6 +225,7 @@ export function prepareDuplicatedSheet(
     sheetId: source.id,
     oldName: source.name,
     newName: copy.name,
+    keepSpans: true,
   };
   const lookup = createSheetLookup(ctx.luckysheetfile, retarget);
   const rewrite = (formula: string) =>

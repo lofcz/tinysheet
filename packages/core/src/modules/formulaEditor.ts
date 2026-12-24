@@ -47,7 +47,9 @@ export type FormulaToken = {
   end: number;
 };
 
-const SHEET_PREFIX = "(?:'(?:[^']|'')*'|[A-Za-z0-9_.\\u00C0-\\uFFFF]+)!";
+const SHEET_WORD = "[A-Za-z0-9_.\\u00C0-\\uFFFF]+";
+// one sheet, or the first and the last of a 3-D reference (Sheet1:Sheet3!A1)
+const SHEET_PREFIX = `(?:'(?:[^']|'')*'|${SHEET_WORD}(?::${SHEET_WORD})?)!`;
 const CELL = "\\$?[A-Za-z]{1,3}\\$?[0-9]+";
 const COL = "\\$?[A-Za-z]{1,3}";
 const ROW = "\\$?[0-9]+";
@@ -77,13 +79,19 @@ const MATCHERS: [FormulaTokenType | "ident", RegExp][] = [
 ];
 
 /**
- * Tells whether a sheet prefix (`Sheet1!`, `'My sheet'!`) starts at a
- * position, looking at every character of the text once however often it is
+ * Tells whether a sheet prefix (`Sheet1!`, `'My sheet'!`, `Sheet1:Sheet3!`)
+ * starts at a position, looking at every character of the text once however often it is
  * asked: a long run of digits or quotes is not searched again from each of
  * its characters.
  */
 function sheetPrefixFinder(text: string) {
   let wordEnd = 0;
+  let prefixed = false;
+  const endOfWord = (pos: number) => {
+    WORD_RE.lastIndex = pos;
+    const m = WORD_RE.exec(text);
+    return m ? pos + m[0].length : pos;
+  };
   /** where the quoted run opened at a position ends, by position */
   let quotedEnds: Map<number, number> | null = null;
   const findQuotedEnds = () => {
@@ -111,12 +119,20 @@ function sheetPrefixFinder(text: string) {
       return end >= 0 && text[end] === "!";
     }
     if (pos >= wordEnd) {
-      WORD_RE.lastIndex = pos;
-      const m = WORD_RE.exec(text);
-      if (!m) return false;
-      wordEnd = pos + m[0].length;
+      const end = endOfWord(pos);
+      if (end === pos) return false;
+      wordEnd = end;
+      prefixed = text[end] === "!";
+      // the first name of a 3-D reference; a cell there starts a range
+      if (
+        text[end] === ":" &&
+        !/^[A-Za-z]{1,3}[0-9]+$/.test(text.slice(pos, Math.min(end, pos + 12)))
+      ) {
+        const second = endOfWord(end + 1);
+        prefixed = second > end + 1 && text[second] === "!";
+      }
     }
-    return text[wordEnd] === "!";
+    return prefixed;
   };
 }
 

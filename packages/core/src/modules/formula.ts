@@ -53,7 +53,7 @@ import {
 } from "./formulaHelper";
 import type { DependencyGraph } from "./dependencyGraph";
 import type { ReferenceDrag } from "./editMode";
-import { COL_STRIDE } from "./dependencyGraph";
+import { COL_STRIDE, peekSheet, sheetSpan } from "./dependencyGraph";
 import { registerFormatFunctions } from "./formatFunctions";
 import {
   applySpillRefreshItem,
@@ -275,6 +275,14 @@ export class FormulaCache {
     this.cellTextToIndexList = {};
     this.parser = new Parser();
     registerFormatFunctions(this.parser);
+    // the sheets of a 3-D reference (Sheet1:Sheet3!A1), in tab order
+    this.parser.on(
+      "resolveSheetSpan",
+      (first: string, last: string, _options: any, done: any) => {
+        const sheets = sheetSpan(that.parser.context as Context, first, last);
+        done(sheets && sheets.map((s) => s.name));
+      }
+    );
     this.parser.on(
       "callCellValue",
       (cellCoord: any, options: any, done: any) => {
@@ -1265,6 +1273,7 @@ export function execfunction(
   const expression = prepareFormulaEvaluation(ctx, txt, r, c, id, isrefresh);
   const parsedResponse = ctx.formulaCache.parser.parse(expression, {
     sheetId: id || ctx.currentSheetId,
+    sheetName: peekSheet(ctx, id || ctx.currentSheetId)?.name,
     // position of the formula cell, for the implicit-intersection operator @
     row: r,
     column: c,
@@ -1542,7 +1551,15 @@ export function createRangeHightlight(
     let sheetId: string | undefined | null =
       ctx.formulaEditOrigin?.sheetId ?? ctx.currentSheetId;
     if (ref.sheetName != null) {
-      sheetId = getSheetIdByNameCached(ctx, ref.sheetName);
+      const [first, last] = ref.sheetName.split(":");
+      if (last == null) sheetId = getSheetIdByNameCached(ctx, first);
+      else {
+        // a 3-D reference is marked on each of its sheets
+        const shown = sheetSpan(ctx, first, last)?.some(
+          (s) => s.id === ctx.currentSheetId
+        );
+        sheetId = shown ? ctx.currentSheetId : null;
+      }
     }
     if (sheetId !== ctx.currentSheetId) return;
     const row = ref.row ?? [0, ctx.visibledatarow.length - 1];

@@ -10,6 +10,7 @@ import {
   finishFormulaEvaluation,
   prepareFormulaEvaluation,
 } from "./formulaFunctions";
+import { peekSheet } from "./dependencyGraph";
 
 /**
  * Formulas of conditional-formatting rules are written for the top-left cell
@@ -254,6 +255,7 @@ export function evaluateCFFormula(
     const expression = prepareFormulaEvaluation(ctx, txt, r, c, sheetId);
     const { result, error } = parser.parse(expression, {
       sheetId,
+      sheetName: peekSheet(ctx, sheetId)?.name,
       row: r,
       column: c,
     });

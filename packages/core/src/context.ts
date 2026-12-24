@@ -273,8 +273,10 @@ export type Context = {
   /**
    * Point mode across sheets: while a formula is edited, another sheet is
    * shown to pick references on; this is the sheet of the edited cell.
+   * With `spanTo` (a Shift+clicked tab) the references picked go from the
+   * shown sheet to that one (`Sheet1:Sheet3!A1`).
    */
-  formulaEditOrigin?: { sheetId: string };
+  formulaEditOrigin?: { sheetId: string; spanTo?: string };
   /** the sheet whose selection and scroll were already restored on switch */
   sheetScrollRestoredFor?: string;
 

@@ -14,6 +14,7 @@ import {
   escapeHtml,
   isAllowEdit,
   isComposingKey,
+  getEditingSheetId,
   getEditorArrowAction,
   returnToEditSheet,
   fixRowStyleOverflowInFreeze,
@@ -326,7 +327,7 @@ const InputBox: React.FC = () => {
         // in the formula bar only, like Excel
         firstSelection &&
         !context.rangeDialog?.show &&
-        !context.formulaEditOrigin
+        getEditingSheetId(context) === context.currentSheetId
           ? {
               left: firstSelection.left,
               top: firstSelection.top,

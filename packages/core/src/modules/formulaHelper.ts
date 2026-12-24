@@ -37,6 +37,7 @@ import {
   peek,
   peekCell,
   peekSheet,
+  sheetSpan,
   SHEET_CROSS,
   SHEET_FULL,
   SheetState,
@@ -48,6 +49,7 @@ import {
   takeSpillChanges,
 } from "./formulaFunctions";
 import { formulaUsesNames } from "./names";
+import { expandCellData } from "./sheetLoad";
 import {
   deferRecalculation,
   getCalcSettings,
@@ -158,7 +160,8 @@ function sheetSignature(ctx: Context) {
   let sig = "";
   for (let i = 0; i < files.length; i += 1) {
     const file = peek(files[i]);
-    sig += `${file?.id}\u0001${file?.name}\u0002`;
+    // the tab order decides which sheets a 3-D reference spans
+    sig += `${file?.id}\u0001${file?.name}\u0001${file?.order}\u0002`;
   }
   return sig;
 }
@@ -166,7 +169,7 @@ function sheetSignature(ctx: Context) {
 /**
  * Returns the dependency graph, (re)creating it when it was invalidated:
  * `formulaCellInfoMap` set to null / replaced (row/column insert & delete,
- * undo of structural changes) or a sheet was added, removed or renamed.
+ * undo of structural changes) or a sheet was added, removed, renamed or moved.
  * Creating it is O(1); sheets are indexed lazily on first use.
  */
 export function getDependencyGraph(ctx: Context): DependencyGraph {
@@ -321,11 +324,7 @@ function referencesFromParser(ctx: Context, f: string, id: string) {
   } catch {
     return out; // syntax error: the formula evaluates to an error anyway
   }
-  (refs || []).forEach((ref) => {
-    const sheetId =
-      ref.sheetName == null
-        ? id
-        : getSheetIdByNameCached(ctx, String(ref.sheetName));
+  const add = (ref: any, sheetId: string | null | undefined) => {
     if (sheetId == null) return;
     const d = getSheetDataCached(ctx, sheetId);
     const rows = d?.length ?? 0;
@@ -337,6 +336,14 @@ function referencesFromParser(ctx: Context, f: string, id: string) {
     if (row[0] <= row[1] && column[0] <= column[1]) {
       out.push({ row, column, sheetId });
     }
+  };
+  (refs || []).forEach((ref) => {
+    if (ref.endSheetName != null) {
+      sheetSpan(ctx, ref.sheetName, ref.endSheetName)?.forEach((sheet) =>
+        add(ref, sheet.id)
+      );
+    } else if (ref.sheetName == null) add(ref, id);
+    else add(ref, getSheetIdByNameCached(ctx, String(ref.sheetName)));
   });
   return out;
 }
@@ -485,9 +492,9 @@ function ensureSheetIndexed(
   const file = peekSheet(ctx, id);
   if (file == null) return;
   graph.sheetState.set(id, target);
-  const d = sheetData(ctx, id, data);
   const chain = peek(file.calcChain);
   const length = chain?.length ?? 0;
+  const d = length > 0 ? sheetData(ctx, id, data) : null;
   const cells = new Set<number>();
   for (let i = 0; i < length; i += 1) {
     const item = peek(chain![i]);
@@ -645,6 +652,18 @@ function currentFormula(
   return f;
 }
 
+/** Opens a sheet whose cells are still in `celldata`: results go into it. */
+function openPendingSheet(ctx: Context, id: string) {
+  const idx = getSheetIndexCached(ctx, id);
+  const view = peekSheet(ctx, id);
+  if (idx == null || !view?.celldata?.length || view.data?.length) return;
+  const sheet = ctx.luckysheetfile[idx];
+  sheet.data = expandCellData(sheet, ctx.defaultrowNum, ctx.defaultcolumnNum, {
+    mutable: true,
+  });
+  delete sheet.celldata;
+}
+
 /**
  * Evaluates the formulas of `order` in turn. With a `deadline`
  * (performance.now()) it stops once that has passed and returns how many
@@ -659,6 +678,7 @@ export function executeAffectedFormulas(
   from = 0
 ): number {
   const fc = ctx.formulaCache;
+  let openId: string | undefined;
   for (let i = from; i < order.length; i += 1) {
     // checked every 16 formulas: reading the clock costs too
     if (
@@ -670,6 +690,10 @@ export function executeAffectedFormulas(
       return i;
     }
     let info: FormulaCellInfo | undefined = graph.nodes.get(order[i]);
+    if (info && info.id !== openId) {
+      openId = info.id;
+      openPendingSheet(ctx, openId);
+    }
     if (info) {
       // self-healing: the cell may have been overwritten without the graph
       // being told (e.g. API writes); never resurrect a removed formula

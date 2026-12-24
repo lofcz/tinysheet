@@ -7,6 +7,7 @@ import {
   updateSheet as updateSheetInternal,
 } from "../modules";
 import { adjustReferences } from "../modules/refAdjust";
+import { reorderSheets } from "../modules/sheet";
 import { Settings } from "../settings";
 import { CommonOptions, getSheet } from "./common";
 import { INVALID_PARAMS } from "./errors";
@@ -64,15 +65,7 @@ export function setSheetName(
 
 export function setSheetOrder(ctx: Context, orderList: Record<string, number>) {
   if (!checkWorkbookStructure(ctx)) return;
-  ctx.luckysheetfile?.forEach((sheet) => {
-    if (sheet.id! in orderList) {
-      sheet.order = orderList[sheet.id!];
-    }
-  });
-  // re-order starting from 0
-  _.sortBy(ctx.luckysheetfile, ["order"]).forEach((sheet, i) => {
-    sheet.order = i;
-  });
+  if (ctx.luckysheetfile) reorderSheets(ctx, orderList);
 }
 
 export function scroll(
