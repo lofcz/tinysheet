@@ -5,10 +5,12 @@ import { setTagAttr } from "./xlsxParts";
  */
 import type * as Xlsx from "@lofcz/ts-xlsx/core";
 import type { SheetExportContext } from "./buildWorkbook";
-import { pxToExcelWidth, pxToPoints } from "../common/units";
+import { excelWidthToPx, pxToExcelWidth, pxToPoints } from "../common/units";
 import { cellAddress } from "../common/formulaText";
 
 const DEFAULT_COLUMN_WIDTH_PX = 73;
+/** 8.43 characters and their padding, as the importer measures them. */
+const EXCEL_COLUMN_WIDTH_PX = excelWidthToPx(9.140625);
 
 /** Excel's grid and size limits ("Excel specifications and limits"). */
 const MAX_ROW = 1048576;
@@ -33,10 +35,18 @@ function eachIndex(
 export function writeColumnsAndRows(ctx: SheetExportContext) {
   const { sheet, worksheet, options } = ctx;
   const config = sheet.config || {};
-  // TinySheet draws columns without a width at the workbook default (73px),
-  // whatever width the sheet was imported with.
-  const defaultWidth = options.defaultColumnWidth ?? DEFAULT_COLUMN_WIDTH_PX;
-  worksheet.properties.defaultColWidth = pxToExcelWidth(defaultWidth);
+  // the editor draws columns without a width at the sheet's own default
+  const defaultWidth =
+    options.defaultColumnWidth ??
+    (Number(sheet.defaultColWidth) > 0
+      ? Number(sheet.defaultColWidth)
+      : DEFAULT_COLUMN_WIDTH_PX);
+  // Excel's standard width is the one a file does not name
+  if (defaultWidth !== EXCEL_COLUMN_WIDTH_PX)
+    worksheet.properties.defaultColWidth = clamp(
+      pxToExcelWidth(defaultWidth),
+      MAX_COLUMN_WIDTH
+    );
 
   eachIndex(config.columnlen, MAX_COLUMN, (index, value) => {
     const px = Number(value);
