@@ -5,16 +5,13 @@ import { locale } from "../locale";
 import { Cell } from "../types";
 import { normalizedCellAttr } from "./cell";
 import { isInlineStringCell } from "./inline-string";
+import { breakLines, splitCharacters } from "./lineBreak";
 import {
   DEFAULT_FONT_FAMILY,
   FALLBACK_FONT_FAMILY,
   defaultFontFamily,
   fontDisplayName,
 } from "./fonts";
-
-function checkWordByteLength(value: string) {
-  return Math.ceil(value.charCodeAt(0).toString(2).length / 8);
-}
 
 export function hasChinaword(s: string) {
   const patrn = /[\u4E00-\u9FA5]|[\uFE30-\uFFA0]/gi;
@@ -182,7 +179,7 @@ export function getFontSet(
     if (!format.fs) {
       fontAttr.push(`${defaultFontSize}pt`);
     } else {
-      fontAttr.push(`${Math.ceil(format.fs)}pt`);
+      fontAttr.push(`${format.fs}pt`);
     }
 
     let fontSet = FALLBACK_FONT_FAMILY;
@@ -423,6 +420,16 @@ export function drawLineInfo(
   }
 }
 
+/** A part of a cell's text in one format; the colours and lines of rich text. */
+type TextStyle = {
+  v: string;
+  fontset: string;
+  fs: number;
+  fc?: string;
+  cl?: number;
+  un?: number;
+};
+
 function computeCellTextInfo(
   cell: Cell,
   renderCtx: CanvasRenderingContext2D,
@@ -492,92 +499,25 @@ function computeCellTextInfo(
   const textContent: any = {};
   textContent.values = [];
 
-  let fontset;
+  let fontset = "";
   let cancelLine = "0";
   let underLine = "0";
   let fontSize = 11;
   let isInline = false;
   let value: any;
-  const inlineStringArr: {
-    fontset: string;
-    fc: string;
-    cl: number;
-    un: number;
-    wrap?: boolean;
-    fs: number;
-    v?: any;
-    si?: number;
-    measureText?: any;
-  }[] = [];
+  const inlineRuns: TextStyle[] = [];
   if (isInlineStringCell(cell)) {
-    const sharedStrings = cell.ct!.s;
-    let similarIndex = 0;
-    for (let i = 0; i < sharedStrings.length; i += 1) {
-      const shareCell = sharedStrings[i];
-      const scfontset = getFontSet(shareCell, sheetCtx.defaultFontSize, ctx);
-      const { fc } = shareCell;
-      const { cl } = shareCell;
-      const { un } = shareCell;
-      let { v } = shareCell;
-      const { fs } = shareCell;
-      v = v
-        .replace(/\r\n/g, "_x000D_")
-        .replace(/&#13;&#10;/g, "_x000D_")
-        .replace(/\r/g, "_x000D_")
-        .replace(/\n/g, "_x000D_");
-      const splitArr = v.split("_x000D_");
-      for (let x = 0; x < splitArr.length; x += 1) {
-        const newValue = splitArr[x];
-
-        // incase the value is empty
-        // if (newValue === "" && splitArr.length === 1) {
-        //   inlineStringArr.push({
-        //     fontset: scfontset,
-        //     fc: !fc ? "#000" : fc,
-        //     cl: !cl ? 0 : cl,
-        //     un: !un ? 0 : un,
-        //     v: "",
-        //     si: similarIndex,
-        //     fs: !fs ? 11 : fs,
-        //   });
-        // } else
-        if (newValue === "" && x !== splitArr.length - 1) {
-          inlineStringArr.push({
-            fontset: scfontset,
-            fc: !fc ? "#000" : fc,
-            cl: !cl ? 0 : cl,
-            un: !un ? 0 : un,
-            wrap: true,
-            fs: !fs ? 11 : fs,
-          });
-          similarIndex += 1;
-        } else {
-          inlineStringArr.push({
-            fontset: scfontset,
-            fc: !fc ? "#000" : fc,
-            cl: !cl ? 0 : cl,
-            un: !un ? 0 : un,
-            v: newValue,
-            si: similarIndex,
-            fs: !fs ? 11 : fs,
-          });
-
-          if (x !== splitArr.length - 1) {
-            inlineStringArr.push({
-              fontset: scfontset,
-              fc: !fc ? "#000" : fc,
-              cl: !cl ? 0 : cl,
-              un: !un ? 0 : un,
-              wrap: true,
-              fs: !fs ? 11 : fs,
-            });
-            similarIndex += 1;
-          }
-        }
-      }
-
-      similarIndex += 1;
-    }
+    cell.ct!.s.forEach((shareCell: any) => {
+      const { fc, cl, un, fs, v } = shareCell;
+      inlineRuns.push({
+        fontset: getFontSet(shareCell, sheetCtx.defaultFontSize, ctx),
+        fc: !fc ? "#000" : fc,
+        cl: !cl ? 0 : cl,
+        un: !un ? 0 : un,
+        fs: !fs ? 11 : fs,
+        v: String(v ?? "").replace(/&#13;&#10;|_x000D_/g, "\n"),
+      });
+    });
     isInline = true;
   } else {
     fontset = getFontSet(cell, sheetCtx.defaultFontSize, ctx);
@@ -596,10 +536,17 @@ function computeCellTextInfo(
       value = cell;
     }
 
-    if (_.isEmpty(value)) {
+    if (_.isNil(value) || value === "") {
       return null;
     }
+    if (typeof value === "boolean") value = String(value).toUpperCase();
+    value = String(value);
   }
+
+  const runs: TextStyle[] = isInline
+    ? inlineRuns
+    : [{ v: value, fontset, fs: fontSize }];
+  if (runs.length === 0) return null;
 
   if (tr === "3") {
     // vertical text
@@ -607,156 +554,52 @@ function computeCellTextInfo(
 
     let textW_all = 0;
     let textH_all = 0;
-    let colIndex = 0;
-    let textH_all_cache = 0;
-    const textH_all_Column: any = {};
-    const textH_all_ColumnHeight = [];
-    if (isInline) {
-      let preShareCell = null;
-      for (let i = 0; i < inlineStringArr.length; i += 1) {
-        const shareCell = inlineStringArr[i];
-        let value1 = shareCell.v;
-        let showValue = shareCell.v;
-        if (shareCell.wrap === true) {
-          value1 = "M";
-          showValue = "";
-
-          if (
-            !_.isNil(preShareCell) &&
-            preShareCell.wrap !== true &&
-            i < inlineStringArr.length - 1
-          ) {
-            // console.log("wrap",i,colIndex,preShareCell.wrap);
-            textH_all_ColumnHeight.push(textH_all_cache);
-            textH_all_cache = 0;
-            colIndex += 1;
-
-            preShareCell = shareCell;
-            continue;
-          }
-        }
-
-        const measureText = getMeasureText(
-          value1,
-          renderCtx,
-          sheetCtx,
-          shareCell.fontset
-        );
-
-        const textW = measureText.width + space_width;
-        const textH =
-          measureText.actualBoundingBoxAscent +
-          measureText.actualBoundingBoxDescent +
-          space_height;
-
-        // textW_all += textW;
-        textH_all_cache += textH;
-
-        if (tb === "2" && !shareCell.wrap) {
-          if (
-            textH_all_cache > cellHeight &&
-            !_.isNil(textH_all_Column[colIndex])
-          ) {
-            // textW_all += textW;
-            // textH_all = Math.max(textH_all,textH_all_cache);
-            // console.log(">",i,colIndex);
-            textH_all_ColumnHeight.push(textH_all_cache - textH);
-            textH_all_cache = textH;
-            colIndex += 1;
-          }
-        }
-
-        if (i === inlineStringArr.length - 1) {
-          textH_all_ColumnHeight.push(textH_all_cache);
-        }
-
-        if (_.isNil(textH_all_Column[colIndex])) {
-          textH_all_Column[colIndex] = [];
-        }
-
-        const item = {
-          content: showValue,
-          style: shareCell,
-          width: textW,
-          height: textH,
-          left: 0,
-          top: 0,
-          colIndex,
-          asc: measureText.actualBoundingBoxAscent,
-          desc: measureText.actualBoundingBoxDescent,
-          inline: true,
-          wrap: false,
-        };
-
-        if (shareCell.wrap === true) {
-          item.wrap = true;
-        }
-
-        textH_all_Column[colIndex].push(item);
-        preShareCell = shareCell;
-      }
-    } else {
-      const measureText = getMeasureText(value, renderCtx, sheetCtx, fontset);
-      const textHeight =
-        measureText.actualBoundingBoxDescent +
-        measureText.actualBoundingBoxAscent;
-
-      value = value.toString();
-
-      let vArr = [];
-      if (value.length > 1) {
-        vArr = value.split("");
-      } else {
-        vArr.push(value);
-      }
-      const oneWordWidth = getMeasureText(
-        vArr[0],
-        renderCtx,
-        sheetCtx,
-        fontset
-      ).width;
-
-      for (let i = 0; i < vArr.length; i += 1) {
-        const textW = oneWordWidth + space_width;
-        const textH = textHeight + space_height;
-
-        // textW_all += textW;
-        textH_all_cache += textH;
-
-        if (tb === "2") {
-          if (
-            textH_all_cache > cellHeight &&
-            !_.isNil(textH_all_Column[colIndex])
-          ) {
-            // textW_all += textW;
-            // textH_all = Math.max(textH_all,textH_all_cache);
-            textH_all_ColumnHeight.push(textH_all_cache - textH);
-            textH_all_cache = textH;
-            colIndex += 1;
-          }
-        }
-
-        if (i === vArr.length - 1) {
-          textH_all_ColumnHeight.push(textH_all_cache);
-        }
-
-        if (_.isNil(textH_all_Column[colIndex])) {
-          textH_all_Column[colIndex] = [];
-        }
-
-        textH_all_Column[colIndex].push({
-          content: vArr[i],
-          style: fontset,
-          width: textW,
-          height: textH,
-          left: 0,
-          top: 0,
-          colIndex,
-          asc: measureText.actualBoundingBoxAscent,
-          desc: measureText.actualBoundingBoxDescent,
-        });
-      }
-    }
+    const textH_all_Column: any[][] = [];
+    const textH_all_ColumnHeight: number[] = [];
+    let column: any[] = [];
+    let columnHeight = 0;
+    const addItem = (run: TextStyle, content: string, shown: string) => {
+      const size = getMeasureText(run.v, renderCtx, sheetCtx, run.fontset);
+      const { width } = getMeasureText(shown, renderCtx, sheetCtx, run.fontset);
+      const height =
+        size.actualBoundingBoxAscent +
+        size.actualBoundingBoxDescent +
+        space_height;
+      if (tb === "2" && column.length > 0 && columnHeight + height > cellHeight)
+        endColumn();
+      columnHeight += height;
+      column.push({
+        content,
+        style: isInline ? run : fontset,
+        width: width + space_width,
+        height,
+        left: 0,
+        top: 0,
+        colIndex: textH_all_Column.length,
+        asc: size.actualBoundingBoxAscent,
+        desc: size.actualBoundingBoxDescent,
+        inline: isInline,
+        wrap: content === "",
+      });
+    };
+    const endColumn = () => {
+      textH_all_Column.push(column);
+      textH_all_ColumnHeight.push(columnHeight);
+      column = [];
+      columnHeight = 0;
+    };
+    let lastRun = runs[0];
+    runs.forEach((run) => {
+      lastRun = run;
+      splitCharacters(run.v).forEach((character) => {
+        if (/[\r\n]/.test(character)) {
+          if (column.length === 0) addItem(run, "", "M");
+          endColumn();
+        } else addItem(run, character, character);
+      });
+    });
+    if (column.length === 0) addItem(lastRun, "", "M");
+    endColumn();
 
     const textH_all_ColumWidth = [];
     for (let i = 0; i < textH_all_ColumnHeight.length; i += 1) {
@@ -844,508 +687,56 @@ function computeCellTextInfo(
       let textH_all = 0;
       let textW_all_inner = 0;
 
-      // let oneWordWidth =  getMeasureText(vArr[0], ctx).width;
-      let splitIndex = 0;
-      const text_all_split: any = {};
-
       textContent.rotate = rt;
       rt = Math.abs(rt);
 
-      let anchor = 0;
-      let preStr;
-      let preTextHeight;
-      let preTextWidth;
-      let preMeasureText;
-      let i = 1;
-      let spaceOrTwoByte = null;
-      let spaceOrTwoByteIndex = null;
-      if (isInline) {
-        let lineFirst = -1;
-        let lineCount = 0;
-        let lineWidth = 0;
-        while (i <= inlineStringArr.length) {
-          // the runs of the current line so far: first .. first + count - 1
-          const first = anchor;
-          const count = i - anchor;
-          const lastRun = inlineStringArr[i - 1];
-          if (lastRun.wrap === true) {
-            anchor = i;
-
-            if (count > 1) {
-              for (let s = 0; s < count - 1; s += 1) {
-                const sc = inlineStringArr[first + s];
-                const item = {
-                  content: sc.v,
-                  style: sc,
-                  width: sc.measureText.width,
-                  height:
-                    sc.measureText.actualBoundingBoxAscent +
-                    sc.measureText.actualBoundingBoxDescent,
-                  left: 0,
-                  top: 0,
-                  splitIndex,
-                  asc: sc.measureText.actualBoundingBoxAscent,
-                  desc: sc.measureText.actualBoundingBoxDescent,
-                  inline: true,
-                  fs: sc.fs,
-                };
-
-                // if(rt!=0){//rotate
-                //     item.textHeight = sc.textHeight;
-                //     item.textWidth = sc.textWidth;
-                // }
-
-                text_all_split[splitIndex].push(item);
-              }
-            }
-
-            if (count === 1) {
-              const sc = inlineStringArr[first + 0];
-              const measureText = getMeasureText(
-                "M",
-                renderCtx,
-                sheetCtx,
-                sc.fontset
-              );
-              if (_.isNil(text_all_split[splitIndex])) {
-                text_all_split[splitIndex] = [];
-              }
-              text_all_split[splitIndex].push({
-                content: "",
-                style: sc,
-                width: measureText.width,
-                height:
-                  measureText.actualBoundingBoxAscent +
-                  measureText.actualBoundingBoxDescent,
-                left: 0,
-                top: 0,
-                splitIndex,
-                asc: measureText.actualBoundingBoxAscent,
-                desc: measureText.actualBoundingBoxDescent,
-                inline: true,
-                wrap: true,
-                fs: sc.fs,
-              });
-            }
-
-            splitIndex += 1;
-
-            i += 1;
-
-            continue;
-          }
-
-          // the width grows run by run and starts over with the line
-          if (lineFirst !== first || lineCount !== count - 1) {
-            lineWidth = 0;
-            lineCount = 0;
-          }
-          lineFirst = first;
-          while (lineCount < count) {
-            const sc = inlineStringArr[first + lineCount];
-            if (_.isNil(sc.measureText)) {
-              sc.measureText = getMeasureText(
-                sc.v,
-                renderCtx,
-                sheetCtx,
-                sc.fontset
-              );
-            }
-            lineWidth += sc.measureText.width;
-            lineCount += 1;
-          }
-          const textWidth = lineWidth;
-          const textHeight =
-            lastRun.measureText.actualBoundingBoxAscent +
-            lastRun.measureText.actualBoundingBoxDescent;
-
-          const width =
-            textWidth * Math.cos((rt * Math.PI) / 180) +
-            textHeight * Math.sin((rt * Math.PI) / 180); // consider text box wdith and line height
-
-          const height =
-            textWidth * Math.sin((rt * Math.PI) / 180) +
-            textHeight * Math.cos((rt * Math.PI) / 180); // consider text box wdith and line height
-
-          // textW_all += textW;
-
-          if (lastRun.v === " " || checkWordByteLength(lastRun.v) === 2) {
-            spaceOrTwoByteIndex = i;
-          }
-
-          if (rt !== 0) {
-            // rotate
-            // console.log("all",anchor, i , str);
-            if (
-              height + space_height > cellHeight &&
-              !_.isNil(text_all_split[splitIndex]) &&
-              tb === "2"
-            ) {
-              // console.log("cut",anchor, i , str);
-
-              if (!_.isNil(spaceOrTwoByteIndex) && spaceOrTwoByteIndex < i) {
-                for (let s = 0; s < spaceOrTwoByteIndex - anchor; s += 1) {
-                  const sc = inlineStringArr[first + s];
-                  text_all_split[splitIndex].push({
-                    content: sc.v,
-                    style: sc,
-                    width: sc.measureText.width,
-                    height:
-                      sc.measureText.actualBoundingBoxAscent +
-                      sc.measureText.actualBoundingBoxDescent,
-                    left: 0,
-                    top: 0,
-                    splitIndex,
-                    asc: sc.measureText.actualBoundingBoxAscent,
-                    desc: sc.measureText.actualBoundingBoxDescent,
-                    inline: true,
-                    fs: sc.fs,
-                  });
-                }
-                anchor = spaceOrTwoByteIndex;
-
-                i = spaceOrTwoByteIndex + 1;
-
-                splitIndex += 1;
-
-                spaceOrTwoByteIndex = null;
-              } else {
-                anchor = i - 1;
-
-                for (let s = 0; s < count - 1; s += 1) {
-                  const sc = inlineStringArr[first + s];
-                  text_all_split[splitIndex].push({
-                    content: sc.v,
-                    style: sc,
-                    width: sc.measureText.width,
-                    height:
-                      sc.measureText.actualBoundingBoxAscent +
-                      sc.measureText.actualBoundingBoxDescent,
-                    left: 0,
-                    top: 0,
-                    splitIndex,
-                    asc: sc.measureText.actualBoundingBoxAscent,
-                    desc: sc.measureText.actualBoundingBoxDescent,
-                    inline: true,
-                    fs: sc.fs,
-                  });
-                }
-
-                splitIndex += 1;
-              }
-            } else if (i === inlineStringArr.length) {
-              // console.log("last",anchor, i , str);
-              if (_.isNil(text_all_split[splitIndex])) {
-                text_all_split[splitIndex] = [];
-              }
-              for (let s = 0; s < count; s += 1) {
-                const sc = inlineStringArr[first + s];
-                text_all_split[splitIndex].push({
-                  content: sc.v,
-                  style: sc,
-                  width: sc.measureText.width,
-                  height:
-                    sc.measureText.actualBoundingBoxAscent +
-                    sc.measureText.actualBoundingBoxDescent,
-                  left: 0,
-                  top: 0,
-                  splitIndex,
-                  asc: sc.measureText.actualBoundingBoxAscent,
-                  desc: sc.measureText.actualBoundingBoxDescent,
-                  inline: true,
-                  fs: sc.fs,
-                });
-              }
-              break;
-            } else {
-              if (_.isNil(text_all_split[splitIndex])) {
-                text_all_split[splitIndex] = [];
-              }
-              i += 1;
-            }
-          } else {
-            // plain
-            if (
-              width + space_width > cellWidth &&
-              !_.isNil(text_all_split[splitIndex]) &&
-              tb === "2"
-            ) {
-              if (!_.isNil(spaceOrTwoByteIndex) && spaceOrTwoByteIndex < i) {
-                for (let s = 0; s < spaceOrTwoByteIndex - anchor; s += 1) {
-                  const sc = inlineStringArr[first + s];
-                  text_all_split[splitIndex].push({
-                    content: sc.v,
-                    style: sc,
-                    width: sc.measureText.width,
-                    height:
-                      sc.measureText.actualBoundingBoxAscent +
-                      sc.measureText.actualBoundingBoxDescent,
-                    left: 0,
-                    top: 0,
-                    splitIndex,
-                    asc: sc.measureText.actualBoundingBoxAscent,
-                    desc: sc.measureText.actualBoundingBoxDescent,
-                    inline: true,
-                    fs: sc.fs,
-                  });
-                }
-                anchor = spaceOrTwoByteIndex;
-
-                i = spaceOrTwoByteIndex + 1;
-
-                splitIndex += 1;
-
-                spaceOrTwoByteIndex = null;
-              } else {
-                anchor = i - 1;
-
-                for (let s = 0; s < count - 1; s += 1) {
-                  const sc = inlineStringArr[first + s];
-                  text_all_split[splitIndex].push({
-                    content: sc.v,
-                    style: sc,
-                    width: sc.measureText.width,
-                    height:
-                      sc.measureText.actualBoundingBoxAscent +
-                      sc.measureText.actualBoundingBoxDescent,
-                    left: 0,
-                    top: 0,
-                    splitIndex,
-                    asc: sc.measureText.actualBoundingBoxAscent,
-                    desc: sc.measureText.actualBoundingBoxDescent,
-                    inline: true,
-                    fs: sc.fs,
-                  });
-                }
-
-                splitIndex += 1;
-              }
-            } else if (i === inlineStringArr.length) {
-              if (_.isNil(text_all_split[splitIndex])) {
-                text_all_split[splitIndex] = [];
-              }
-
-              for (let s = 0; s < count; s += 1) {
-                const sc = inlineStringArr[first + s];
-                text_all_split[splitIndex].push({
-                  content: sc.v,
-                  style: sc,
-                  width: sc.measureText.width,
-                  height:
-                    sc.measureText.actualBoundingBoxAscent +
-                    sc.measureText.actualBoundingBoxDescent,
-                  left: 0,
-                  top: 0,
-                  splitIndex,
-                  asc: sc.measureText.actualBoundingBoxAscent,
-                  desc: sc.measureText.actualBoundingBoxDescent,
-                  inline: true,
-                  fs: sc.fs,
-                });
-              }
-
-              break;
-            } else {
-              if (_.isNil(text_all_split[splitIndex])) {
-                text_all_split[splitIndex] = [];
-              }
-              i += 1;
-            }
-          }
-        }
-      } else {
-        value = value.toString();
-        let parsedTextHeight = 0;
-        // without a size to break at, the text is one line: measure it once
-        if ((rt !== 0 ? cellHeight : cellWidth) == null && value.length > 0)
-          i = value.length;
-        while (i <= value.length) {
-          const str = value.substring(anchor, i);
-          const measureText = getMeasureText(str, renderCtx, sheetCtx, fontset);
-          const textWidth = measureText.width;
-          const textHeight =
-            measureText.actualBoundingBoxAscent +
-            measureText.actualBoundingBoxDescent;
-
-          const width =
-            textWidth * Math.cos((rt * Math.PI) / 180) +
-            textHeight * Math.sin((rt * Math.PI) / 180); // consider text box wdith and line height
-
-          const height =
-            textWidth * Math.sin((rt * Math.PI) / 180) +
-            textHeight * Math.cos((rt * Math.PI) / 180); // consider text box wdith and line height
-          const lastWord = str.substr(str.length - 1, 1);
-          if (lastWord === " " || checkWordByteLength(lastWord) === 2) {
-            spaceOrTwoByte = {
-              index: i,
-              str,
-              width,
-              height,
-              asc: measureText.actualBoundingBoxAscent,
-              desc: measureText.actualBoundingBoxDescent,
+      const sin = Math.sin((rt * Math.PI) / 180);
+      const cos = Math.cos((rt * Math.PI) / 180);
+      const measure = (run: TextStyle, text: string) =>
+        getMeasureText(text, renderCtx, sheetCtx, run.fontset);
+      const heightOf = (size: any) =>
+        size.actualBoundingBoxAscent + size.actualBoundingBoxDescent;
+      const limit = rt !== 0 ? cellHeight : cellWidth;
+      const slant =
+        rt !== 0 ? heightOf(measure(runs[0], "Mg")) * cos + space_height : 0;
+      const fits = (width: number) =>
+        rt !== 0 ? width * sin + slant <= limit : width + space_width <= limit;
+      const text_all_split: any[][] = [];
+      let shownHeight = 0;
+      breakLines(
+        runs.map((run) => ({
+          text: run.v,
+          measure: (text) => measure(run, text).width,
+        })),
+        tb === "2" && limit != null ? fits : null,
+        (pieces) => {
+          const splitIndex = text_all_split.length;
+          const line = pieces.map(({ run: index, start, end }) => {
+            const run = runs[index];
+            const content = run.v.slice(start, end);
+            const size = measure(run, content || "M");
+            return {
+              content,
+              style: isInline ? run : fontset,
+              width: size.width,
+              height: heightOf(size),
+              left: 0,
+              top: 0,
+              splitIndex,
+              asc: size.actualBoundingBoxAscent,
+              desc: size.actualBoundingBoxDescent,
+              inline: isInline,
+              wrap: content === "",
+              fs: run.fs,
             };
-          }
-          // textW_all += textW;
-          // console.log(str,anchor,i);
-          if (rt !== 0) {
-            // rotate
-            // console.log("all",anchor, i , str);
-            if (
-              height + space_height > cellHeight &&
-              !_.isNil(text_all_split[splitIndex])
-            ) {
-              // console.log("cut",anchor, i , str);
-
-              if (!_.isNil(spaceOrTwoByte) && spaceOrTwoByte.index < i) {
-                anchor = spaceOrTwoByte.index;
-
-                i = spaceOrTwoByte.index + 1;
-
-                text_all_split[splitIndex].push({
-                  content: spaceOrTwoByte.str,
-                  style: fontset,
-                  width: spaceOrTwoByte.width,
-                  height: spaceOrTwoByte.height,
-                  left: 0,
-                  top: 0,
-                  splitIndex,
-                  asc: spaceOrTwoByte.asc,
-                  desc: spaceOrTwoByte.desc,
-                  fs: fontSize,
-                });
-
-                // console.log(1,anchor,i,splitIndex , spaceOrTwoByte.str);
-
-                splitIndex += 1;
-
-                spaceOrTwoByte = null;
-              } else {
-                anchor = i - 1;
-
-                text_all_split[splitIndex].push({
-                  content: preStr,
-                  style: fontset,
-                  left: 0,
-                  top: 0,
-                  splitIndex,
-                  height: preTextHeight,
-                  width: preTextWidth,
-                  asc: measureText.actualBoundingBoxAscent,
-                  desc: measureText.actualBoundingBoxDescent,
-                  fs: fontSize,
-                });
-
-                // console.log(2,anchor,i, splitIndex, preStr);
-
-                splitIndex += 1;
-              }
-            } else if (i === value.length) {
-              // console.log("last",anchor, i , str);
-              if (_.isNil(text_all_split[splitIndex])) {
-                text_all_split[splitIndex] = [];
-              }
-              text_all_split[splitIndex].push({
-                content: str,
-                style: fontset,
-                left: 0,
-                top: 0,
-                splitIndex,
-                height: textHeight,
-                width: textWidth,
-                asc: measureText.actualBoundingBoxAscent,
-                desc: measureText.actualBoundingBoxDescent,
-                fs: fontSize,
-              });
-              break;
-            } else {
-              if (_.isNil(text_all_split[splitIndex])) {
-                text_all_split[splitIndex] = [];
-              }
-              i += 1;
-            }
-          } else {
-            // plain
-            if (
-              width + space_width > cellWidth &&
-              !_.isNil(text_all_split[splitIndex])
-            ) {
-              // console.log(spaceOrTwoByte, i, anchor);
-              if (!_.isNil(spaceOrTwoByte) && spaceOrTwoByte.index < i) {
-                anchor = spaceOrTwoByte.index;
-
-                i = spaceOrTwoByte.index + 1;
-
-                text_all_split[splitIndex].push({
-                  content: spaceOrTwoByte.str,
-                  style: fontset,
-                  width: spaceOrTwoByte.width,
-                  height: spaceOrTwoByte.height,
-                  left: 0,
-                  top: 0,
-                  splitIndex,
-                  asc: spaceOrTwoByte.asc,
-                  desc: spaceOrTwoByte.desc,
-                  fs: fontSize,
-                });
-
-                splitIndex += 1;
-                spaceOrTwoByte = null;
-
-                parsedTextHeight += preTextHeight;
-                if (parsedTextHeight >= cellHeight) break;
-              } else {
-                spaceOrTwoByte = null;
-                anchor = i - 1;
-
-                text_all_split[splitIndex].push({
-                  content: preStr,
-                  style: fontset,
-                  width: preTextWidth,
-                  height: preTextHeight,
-                  left: 0,
-                  top: 0,
-                  splitIndex,
-                  asc: preMeasureText.actualBoundingBoxAscent,
-                  desc: preMeasureText.actualBoundingBoxDescent,
-                  fs: fontSize,
-                });
-                splitIndex += 1;
-
-                parsedTextHeight += preTextHeight;
-                if (parsedTextHeight >= cellHeight) break;
-              }
-            } else if (i === value.length) {
-              if (_.isNil(text_all_split[splitIndex])) {
-                text_all_split[splitIndex] = [];
-              }
-              text_all_split[splitIndex].push({
-                content: str,
-                style: fontset,
-                width: textWidth,
-                height: textHeight,
-                left: 0,
-                top: 0,
-                splitIndex,
-                asc: measureText.actualBoundingBoxAscent,
-                desc: measureText.actualBoundingBoxDescent,
-                fs: fontSize,
-              });
-
-              break;
-            } else {
-              if (_.isNil(text_all_split[splitIndex])) {
-                text_all_split[splitIndex] = [];
-              }
-              i += 1;
-            }
-          }
-
-          preStr = str;
-          preTextHeight = textHeight;
-          preTextWidth = textWidth;
-          preMeasureText = measureText;
+          });
+          text_all_split.push(line);
+          // the lines below the cell are not seen
+          if (isInline || rt !== 0 || cellHeight == null) return false;
+          shownHeight += line[0].height;
+          return shownHeight >= cellHeight;
         }
-      }
+      );
 
       const split_all_size = [];
       let oneLinemaxWordCount = 0;
@@ -1962,7 +1353,7 @@ function cellTextInfoKey(
     option.space_height,
     sheetCtx.zoomRatio,
     sheetCtx.defaultFontSize,
-    ctx ? `L${ctx.lang}` : "",
+    ctx ? `L${ctx.lang}${SEP}${defaultFontFamily(ctx)}` : "",
   ].join(SEP);
 }
 
