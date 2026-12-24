@@ -22,6 +22,7 @@ import WorkbookContext from "../../context";
 import { useDialog } from "../../hooks/useDialog";
 import "../DataVerification/dataTools.css";
 import DtCheck from "../DataVerification/DtCheck";
+import { moveRowFocus } from "../NameManager/listRows";
 import "./index.css";
 import { Button, DialogShell } from "../ui";
 
@@ -80,32 +81,37 @@ const Buttons: React.FC<{
   </>
 );
 
-function onEnter(fn: () => void) {
-  return (e: React.KeyboardEvent) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      fn();
-    }
-    e.stopPropagation();
-  };
+/** Whether the component is still shown, for what an `await` returns to. */
+function useMounted() {
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  return mounted;
 }
 
 /**
  * A password prompt (Unprotect Sheet / Workbook, Unlock Range):
- * `check` resolves true when the password is right, the dialog then closes.
+ * `check` resolves true when the password is right; unless the user has
+ * cancelled meanwhile, `onSuccess` runs then and the dialog closes.
  */
 export const PasswordPrompt: React.FC<{
   title: string;
   prompt: string;
   check: (password: string) => Promise<boolean>;
+  onSuccess?: () => void;
   onCancel?: () => void;
-}> = ({ title, prompt, check, onCancel }) => {
+}> = ({ title, prompt, check, onSuccess, onCancel }) => {
   const { context } = useContext(WorkbookContext);
   const { hideDialog } = useDialog();
   const t = protectionLocale(context);
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const mounted = useMounted();
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => inputRef.current?.focus(), []);
 
@@ -114,9 +120,12 @@ export const PasswordPrompt: React.FC<{
     setBusy(true);
     setError("");
     const ok = await check(password);
+    if (!mounted.current) return;
     setBusy(false);
-    if (ok) hideDialog();
-    else {
+    if (ok) {
+      hideDialog();
+      onSuccess?.();
+    } else {
       setError(t.wrongPassword);
       inputRef.current?.select();
     }
@@ -152,7 +161,6 @@ export const PasswordPrompt: React.FC<{
             value={password}
             data-testid="protection-password"
             onChange={(e) => setPassword(e.target.value)}
-            onKeyDown={onEnter(submit)}
           />
         )}
       </Field>
@@ -177,6 +185,7 @@ const ConfirmPassword: React.FC<{
   const [again, setAgain] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const mounted = useMounted();
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => inputRef.current?.focus(), []);
   const submit = async () => {
@@ -187,6 +196,7 @@ const ConfirmPassword: React.FC<{
     }
     setBusy(true);
     const hash = await hashProtectionPassword(password);
+    if (!mounted.current) return;
     setBusy(false);
     onDone(hash);
   };
@@ -219,7 +229,6 @@ const ConfirmPassword: React.FC<{
               setAgain(e.target.value);
               setError("");
             }}
-            onKeyDown={onEnter(submit)}
           />
         )}
       </Field>
@@ -258,7 +267,8 @@ export const ProtectSheetDialog: React.FC = () => {
     }
   );
   const inputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => inputRef.current?.focus(), []);
+  // (also when Confirm Password goes back)
+  useEffect(() => inputRef.current?.focus(), [confirming]);
 
   const apply = (hash: ProtectionPasswordHash) => {
     setContext((ctx: Context) => {
@@ -317,7 +327,6 @@ export const ProtectSheetDialog: React.FC = () => {
             disabled={!protect}
             data-testid="protection-password"
             onChange={(e) => setPassword(e.target.value)}
-            onKeyDown={onEnter(ok)}
           />
         )}
       </Field>
@@ -348,7 +357,8 @@ export const ProtectWorkbookDialog: React.FC = () => {
   const [password, setPassword] = useState("");
   const [confirming, setConfirming] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => inputRef.current?.focus(), []);
+  // (also when Confirm Password goes back)
+  useEffect(() => inputRef.current?.focus(), [confirming]);
 
   const apply = (hash: ProtectionPasswordHash) => {
     setContext((ctx: Context) => {
@@ -403,7 +413,6 @@ export const ProtectWorkbookDialog: React.FC = () => {
             value={password}
             data-testid="protection-password"
             onChange={(e) => setPassword(e.target.value)}
-            onKeyDown={onEnter(ok)}
           />
         )}
       </Field>
@@ -434,17 +443,39 @@ export const AllowEditRangesDialog: React.FC<{
   const t = protectionLocale(context);
   const sheetId = context.currentSheetId;
   const locked = isSheetProtected(context, sheetId);
-  const [ranges, setRanges] = useState<AllowEditRange[]>(
+  const [stored] = useState<AllowEditRange[]>(
     () => getSheetProtectionSettings(context, sheetId)?.allowRangeList ?? []
   );
+  const [ranges, setRanges] = useState(stored);
   const [selected, setSelected] = useState(0);
   const [edit, setEdit] = useState<EditState | null>(null);
   const [busy, setBusy] = useState(false);
+  /** The range form shown; another one (or none) drops what it waits for. */
+  const form = useRef(0);
+  const mounted = useMounted();
+  const rowRef = useRef<HTMLTableRowElement>(null);
+  const buttonsRef = useRef<HTMLDivElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (!refocus.current || edit) return;
+    refocus.current = false;
+    (
+      rowRef.current ?? buttonsRef.current?.querySelector<HTMLElement>("button")
+    )?.focus();
+  });
 
-  const save = (list: AllowEditRange[]) => {
+  /** The ranges change with OK (and before Protect Sheet), as in Excel. */
+  const save = () => {
+    if (ranges === stored) return;
     setContext((ctx: Context) => {
-      setAllowEditRanges(ctx, sheetId, list);
+      setAllowEditRanges(ctx, sheetId, ranges);
     });
+  };
+  const closeEditor = () => {
+    form.current += 1;
+    refocus.current = true;
+    setBusy(false);
+    setEdit(null);
   };
 
   const openEditor = (index: number | null) => {
@@ -503,8 +534,9 @@ export const AllowEditRangesDialog: React.FC<{
     let hash: ProtectionPasswordHash = {};
     if (edit.password) {
       setBusy(true);
+      const id = form.current;
       hash = await hashProtectionPassword(edit.password);
-      setBusy(false);
+      if (!mounted.current || id !== form.current) return;
     } else if (prev) {
       // keep the old password unless a new one is typed
       const { algorithmName, hashValue, saltValue, spinCount, legacyHash } =
@@ -525,8 +557,7 @@ export const AllowEditRangesDialog: React.FC<{
         : ranges.map((r, i) => (i === edit.index ? item : r));
     setRanges(next);
     setSelected(edit.index ?? next.length - 1);
-    setEdit(null);
-    save(next);
+    closeEditor();
   };
 
   if (edit) {
@@ -535,10 +566,11 @@ export const AllowEditRangesDialog: React.FC<{
         title={edit.index == null ? t.newRangeTitle : t.modifyRangeTitle}
         className="fortune-dt-dialog fortune-protection-dialog"
         data-testid="edit-range-dialog"
+        onClose={closeEditor}
         footer={
           <Buttons
             onOk={commitEdit}
-            onCancel={() => setEdit(null)}
+            onCancel={closeEditor}
             okText={t.ok}
             cancelText={t.cancel}
             busy={busy}
@@ -550,12 +582,13 @@ export const AllowEditRangesDialog: React.FC<{
             <input
               id={id}
               className="fortune-dt-input"
+              // eslint-disable-next-line jsx-a11y/no-autofocus
+              autoFocus
               value={edit.name}
               data-testid="range-title"
               onChange={(e) =>
                 setEdit({ ...edit, name: e.target.value, error: "" })
               }
-              onKeyDown={onEnter(commitEdit)}
             />
           )}
         </Field>
@@ -569,7 +602,6 @@ export const AllowEditRangesDialog: React.FC<{
               onChange={(e) =>
                 setEdit({ ...edit, sqref: e.target.value, error: "" })
               }
-              onKeyDown={onEnter(commitEdit)}
             />
           )}
         </Field>
@@ -583,7 +615,6 @@ export const AllowEditRangesDialog: React.FC<{
               value={edit.password}
               data-testid="range-password"
               onChange={(e) => setEdit({ ...edit, password: e.target.value })}
-              onKeyDown={onEnter(commitEdit)}
             />
           )}
         </Field>
@@ -600,8 +631,8 @@ export const AllowEditRangesDialog: React.FC<{
     if (locked || !ranges[selected]) return;
     const next = ranges.filter((_r, i) => i !== selected);
     setRanges(next);
-    setSelected(Math.max(0, selected - 1));
-    save(next);
+    setSelected(Math.max(0, Math.min(selected, next.length - 1)));
+    refocus.current = true;
   };
 
   return (
@@ -612,13 +643,22 @@ export const AllowEditRangesDialog: React.FC<{
       data-testid="allow-edit-ranges-dialog"
       footer={
         <Buttons
-          onOk={hideDialog}
+          onOk={() => {
+            save();
+            hideDialog();
+          }}
           onCancel={hideDialog}
           okText={t.ok}
           cancelText={t.cancel}
           extra={
             !locked && onProtectSheet ? (
-              <Button variant="ghost" onClick={onProtectSheet}>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  save();
+                  onProtectSheet();
+                }}
+              >
                 {t.protectSheet}
               </Button>
             ) : undefined
@@ -641,9 +681,23 @@ export const AllowEditRangesDialog: React.FC<{
               {ranges.map((r, i) => (
                 <tr
                   key={r.name}
+                  ref={i === selected ? rowRef : undefined}
                   className={i === selected ? "selected" : undefined}
+                  aria-selected={i === selected}
+                  tabIndex={i === selected ? 0 : -1}
                   onClick={() => setSelected(i)}
+                  onFocus={() => setSelected(i)}
                   onDoubleClick={() => openEditor(i)}
+                  onKeyDown={(e) => {
+                    if (moveRowFocus(e)) return;
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      openEditor(i);
+                    } else if (e.key === "Delete") {
+                      e.preventDefault();
+                      remove();
+                    }
+                  }}
                 >
                   <td>{r.name}</td>
                   <td>{r.sqref}</td>
@@ -660,7 +714,7 @@ export const AllowEditRangesDialog: React.FC<{
             </tbody>
           </table>
         </div>
-        <div className="fortune-protection-range-buttons">
+        <div ref={buttonsRef} className="fortune-protection-range-buttons">
           {[
             { text: t.newRange, run: () => openEditor(null), off: locked },
             {

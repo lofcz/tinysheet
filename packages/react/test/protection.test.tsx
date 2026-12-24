@@ -150,6 +150,9 @@ describe("protection UI", () => {
       "=$B$2:$C$3"
     );
     fireEvent.click(getByTestId("protection-ok"));
+    // back in the list, whose OK applies it
+    getByTestId("allow-edit-ranges-dialog");
+    fireEvent.click(getByTestId("protection-ok"));
     await waitFor(() =>
       expect(ref.current!.getSheet().config?.authority?.allowRangeList).toEqual(
         [{ name: "Range1", sqref: "$B$2:$C$3" }]

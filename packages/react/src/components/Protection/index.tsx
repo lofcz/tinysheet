@@ -14,15 +14,17 @@ import {
   getSheetProtection,
   getWorkbookProtection,
   hasProtectionPassword,
+  nextUnlockedCell,
   protectionLocale,
   registerShortcut,
-  selectNextUnlockedCell,
+  scrollToHighlightCell,
   sheetShowsHeadings,
   unlockEditRange,
   unprotectSheet,
   unprotectWorkbook,
   verifyProtectionPassword,
 } from "@lofcz/tinysheet-core";
+import { original } from "immer";
 import React, { useCallback, useContext, useEffect } from "react";
 import WorkbookContext from "../../context";
 import { useDialog } from "../../hooks/useDialog";
@@ -71,11 +73,8 @@ export function useUnprotect() {
             kind === "sheet" ? t.unprotectSheetTitle : t.unprotectWorkbookTitle
           }
           prompt={t.password}
-          check={async (password) => {
-            const ok = await verifyProtectionPassword(stored, password);
-            if (ok) run();
-            return ok;
-          }}
+          check={(password) => verifyProtectionPassword(stored, password)}
+          onSuccess={run}
         />
       );
     },
@@ -131,18 +130,15 @@ export const ProtectionLayer: React.FC = () => {
         title={t.unlockRangeTitle}
         prompt={t.unlockRangePrompt}
         onCancel={clear}
-        check={async (password) => {
-          const ok = await verifyProtectionPassword(item, password);
-          if (ok) {
-            setContext(
-              (ctx: Context) => {
-                unlockEditRange(ctx, sheetId, name);
-              },
-              { noHistory: true }
-            );
-          }
-          return ok;
-        }}
+        check={(password) => verifyProtectionPassword(item, password)}
+        onSuccess={() =>
+          setContext(
+            (ctx: Context) => {
+              unlockEditRange(ctx, sheetId, name);
+            },
+            { noHistory: true }
+          )
+        }
       />
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -193,6 +189,38 @@ export const ProtectionLayer: React.FC = () => {
   return null;
 };
 
+/** Protected sheets without an unlocked cell: Tab does not look again. */
+const allLocked = new WeakSet<object>();
+
+/** Tab on a protected sheet: false when it has no unlocked cell to go to. */
+function tabToUnlockedCell(ctx: Context, backwards: boolean) {
+  // read without drafts: the whole sheet may have to be searched
+  const base = original(ctx) ?? ctx;
+  const index = getSheetIndex(base, ctx.currentSheetId);
+  if (index == null) return false;
+  const sheet = base.luckysheetfile[index];
+  if (allLocked.has(sheet)) return false;
+  const sel = ctx.luckysheet_select_save?.at(-1);
+  const next = nextUnlockedCell(
+    base,
+    sel?.row_focus ?? sel?.row[0] ?? 0,
+    sel?.column_focus ?? sel?.column[0] ?? 0,
+    backwards
+  );
+  if (!next) {
+    // (a password can still unlock ranges, without a change of the sheet)
+    const protection = getSheetProtection(base, ctx.currentSheetId);
+    if (protection && !protection.allowRangeList?.length) allLocked.add(sheet);
+    return false;
+  }
+  const { r, c } = next;
+  ctx.luckysheet_select_save = [
+    { row: [r, r], column: [c, c], row_focus: r, column_focus: c },
+  ];
+  scrollToHighlightCell(ctx, r, c);
+  return true;
+}
+
 let registered = false;
 
 /**
@@ -205,12 +233,12 @@ export function registerProtectionFeatures() {
   registerSheetOverlay("protection", ProtectionLayer);
   registerShortcut("protection-tab", {
     key: "Tab",
-    handler: (ctx) => selectNextUnlockedCell(ctx, false),
+    handler: (ctx) => tabToUnlockedCell(ctx, false),
   });
   registerShortcut("protection-shift-tab", {
     key: "Tab",
     shift: true,
-    handler: (ctx) => selectNextUnlockedCell(ctx, true),
+    handler: (ctx) => tabToUnlockedCell(ctx, true),
   });
 }
 
