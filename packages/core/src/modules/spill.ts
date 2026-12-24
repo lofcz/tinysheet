@@ -36,6 +36,7 @@ import {
   isGhostOf,
   isGrowingSheet,
   isRecalculating,
+  pivotReportAreas,
   SpillCell,
   takeSpillGrowthRequests,
   withoutSpillGrowth,
@@ -700,17 +701,27 @@ export function getSpillObstructingCells(
   if (!range?.blocked || range.r !== r || range.c !== c) return [];
   const view = getSheetDataCached(ctx, id);
   const out: { r: number; c: number }[] = [];
+  const reports = pivotReportAreas(ctx, id);
+  const inReport = (row: number, column: number) =>
+    reports.some(
+      (area) =>
+        row >= area.row[0] &&
+        row <= area.row[1] &&
+        column >= area.column[0] &&
+        column <= area.column[1]
+    );
   for (let i = 0; i < range.rs; i += 1) {
     for (let j = 0; j < range.cs; j += 1) {
       if (i === 0 && j === 0) continue;
       const cell = peekCell(view, r + i, c + j) as SpillCell | null;
       if (
-        cell &&
-        (cell.f != null ||
-          cell.mc != null ||
-          cell.spillFrom != null ||
-          (cell.v != null && cell.v !== "") ||
-          (cell.ct?.t === "inlineStr" && !_.isEmpty(cell.ct.s)))
+        inReport(r + i, c + j) ||
+        (cell &&
+          (cell.f != null ||
+            cell.mc != null ||
+            cell.spillFrom != null ||
+            (cell.v != null && cell.v !== "") ||
+            (cell.ct?.t === "inlineStr" && !_.isEmpty(cell.ct.s))))
       ) {
         out.push({ r: r + i, c: c + j });
       }

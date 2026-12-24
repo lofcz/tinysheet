@@ -19,6 +19,7 @@ import { deleteRowCol, insertRowCol } from "../../src/modules/rowcol";
 import { moveCellRange } from "../../src/modules/moveCells";
 import { copySheet } from "../../src/api/sheet";
 import { checkProtection } from "../../src/modules/protection";
+import { getSpillObstructingCells } from "../../src/modules/spill";
 import { deleteCells, insertCells } from "../../src/modules/shiftCells";
 import { applySubtotals } from "../../src/modules/subtotal";
 
@@ -327,6 +328,30 @@ describe("the cells of a report", () => {
         ).error
       ).toBe("protected")
     );
+  });
+  test("a formula does not spill into them, empty or not", () => {
+    const { ctx, id } = setup([
+      ["Region", "Product", "Sales"],
+      ["East", "Pen", 10],
+      ["West", "Cup", 30],
+    ]);
+    updatePivotTable(ctx, "id_2", id, {
+      rows: ["Region"],
+      columns: ["Product"],
+      values: [SUM],
+    });
+    // East has no cups and West no pens: C5 and D6 are empty
+    ctx.currentSheetId = "id_2";
+    expect(values(ctx, "B5", "D6", "id_2")).toEqual([
+      ["East", undefined, 10],
+      ["West", 30, undefined],
+    ]);
+    input(ctx, "D1", "=ROW(A1:A6)", "id_2");
+    expect(value(ctx, "D1", "id_2")).toBe("#SPILL!");
+    expect(value(ctx, "D6", "id_2")).toBeUndefined();
+    expect(getSpillObstructingCells(ctx, 0, 3, "id_2")).toHaveLength(4);
+    input(ctx, "G1", "=ROW(A1:A6)", "id_2");
+    expect(value(ctx, "G6", "id_2")).toBe(6);
   });
   test("the copy of a sheet has reports of its own", () => {
     const { ctx, id } = report();

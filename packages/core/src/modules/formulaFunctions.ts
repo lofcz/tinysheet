@@ -46,6 +46,7 @@ import { setSpilledValue } from "./cell";
 import {
   getSheetDataCached,
   peek,
+  peekSheet,
   peekCell,
   sheetSpan,
 } from "./dependencyGraph";
@@ -1972,6 +1973,14 @@ function clearGhosts(
   }
 }
 
+/** The PivotTable reports of a sheet; their empty cells are taken as well. */
+export function pivotReportAreas(ctx: Context, id: string) {
+  return (peek(peekSheet(ctx, id)?.pivotTables) ?? []).flatMap((pivot) => {
+    const output = peek(peek(pivot).output);
+    return output ? [output] : [];
+  });
+}
+
 function spillResult(
   ctx: Context,
   state: EngineState,
@@ -2037,6 +2046,10 @@ function spillResult(
       cols: c + cs,
     });
   }
+  blocked ||= pivotReportAreas(ctx, id).some(
+    ({ row, column }) =>
+      row[0] < r + rs && row[1] >= r && column[0] < c + cs && column[1] >= c
+  );
   // The spill area is a dependency of the anchor (see spillAreaDependencies):
   // editing any of its cells re-evaluates the anchor.
   for (let i = 0; i < rs && !blocked; i += 1) {
