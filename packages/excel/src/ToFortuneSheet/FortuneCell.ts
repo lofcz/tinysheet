@@ -1,6 +1,10 @@
 import { IfortuneSheetborderInfoCellForImp } from "./IFortune";
 import { ReadXml, Element, IStyleCollections, getColor } from "./ReadXml";
-import { formatValue } from "@lofcz/tinysheet-core";
+import {
+  formatHasDate,
+  formatHasTime,
+  formatValue,
+} from "@lofcz/tinysheet-core";
 import { getcellrange, escapeCharacter } from "../common/method";
 import { fromExcelFormula } from "../common/formulaText";
 import { ST_CellType, borderTypes } from "../common/constant";
@@ -68,31 +72,6 @@ function displayNumber(format: string, num: number) {
     return String(num);
   }
   return formatValue(format, num);
-}
-
-function formatHasDate(fa: string) {
-  const f = stripFormatLiterals(fa.split(";")[0])
-    .toLowerCase()
-    .replace(/am\/pm|a\/p/g, "");
-  if (/[yd]/.test(f) || /(^|[^a-z])e+([^a-z]|$)/.test(f)) return true;
-  const mm = f.replace(/h+[^a-z0-9]*m+/g, "").replace(/m+[^a-z0-9]*s/g, "");
-  return /m/.test(mm);
-}
-
-function formatHasTime(fa: string) {
-  const raw = fa.split(";")[0];
-  if (/\[(h+|m+|s+)\]/i.test(raw)) return true;
-  const f = stripFormatLiterals(raw).toLowerCase();
-  return /[hs]/.test(f) || /am\/pm|a\/p/.test(f);
-}
-
-function stripFormatLiterals(fa: string) {
-  return fa
-    .replace(/"[^"]*"/g, "")
-    .replace(/\\./g, "")
-    .replace(/_./g, "")
-    .replace(/\*./g, "")
-    .replace(/\[[^\]]*\]/g, "");
 }
 
 /** "AB12" -> { r: 11, c: 27 }, or null. */
