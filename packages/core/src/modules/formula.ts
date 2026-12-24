@@ -54,6 +54,7 @@ import {
 import type { DependencyGraph } from "./dependencyGraph";
 import type { ReferenceDrag } from "./editMode";
 import { COL_STRIDE, peekSheet, sheetSpan } from "./dependencyGraph";
+import { CellRect, RangeCache } from "./rangeCache";
 import { registerFormatFunctions } from "./formatFunctions";
 import {
   applySpillRefreshItem,
@@ -180,6 +181,29 @@ export class FormulaCache {
   /** > 0 while recalculate() runs (sheet data is not written meanwhile) */
   recalcDepth = 0;
 
+  /** ranges read in this recalculation (used while recalcDepth > 0) */
+  private rangeCache = new RangeCache();
+
+  /**
+   * Runs `calculate`, during which no sheet data is written: what it reads
+   * more than once is kept until it is done.
+   */
+  whileSheetsAreStable<T>(calculate: () => T): T {
+    if (this.recalcDepth === 0) this.forgetRanges();
+    this.recalcDepth += 1;
+    try {
+      return calculate();
+    } finally {
+      this.recalcDepth -= 1;
+      if (this.recalcDepth === 0) this.forgetRanges();
+    }
+  }
+
+  private forgetRanges() {
+    this.usedExtentCache.clear();
+    this.rangeCache.clear();
+  }
+
   /**
    * Manual calculation: cells whose dependents wait for F9 (see
    * calculation.ts). `full` means everything must be recalculated; `token`
@@ -199,6 +223,7 @@ export class FormulaCache {
     this.globalData = value;
     this.globalIndex = null;
     this.globalExtent.clear();
+    this.rangeCache.clear();
   }
 
   getGlobalCell(r: number, c: number, id: string) {
@@ -214,6 +239,7 @@ export class FormulaCache {
       index.set(id, sheet);
     }
     sheet.set(r * COL_STRIDE + c, cell);
+    this.rangeCache.written(id, r, c);
     this.noteGlobalExtent(id, r, c);
   }
 
@@ -307,70 +333,116 @@ export class FormulaCache {
       "callRangeValue",
       (startCellCoord: any, endCellCoord: any, options: any, done: any) => {
         const context = that.parser.context as Context;
-        const id =
-          startCellCoord.sheetName == null
-            ? options.sheetId
-            : getSheetIdByNameCached(context, startCellCoord.sheetName);
-        if (id == null) throw Error(ERROR_REF);
-        const flowdata = getSheetDataCached(context, id);
-        let startRow = startCellCoord.row.index;
-        let endRow = endCellCoord.row.index;
-        let startCol = startCellCoord.column.index;
-        let endCol = endCellCoord.column.index;
-        const emptyRow = startRow === -1 || endRow === -1;
-        const emptyCol = startCol === -1 || endCol === -1;
-        if (emptyRow && emptyCol) throw Error(ERROR_REF);
-        // whole-column / whole-row references (A:A, 1:3) are bounded to the
-        // used extent of the sheet (trailing empty rows/columns dropped)
-        if (emptyRow || emptyCol) {
-          const used = getUsedExtent(context, id, flowdata, emptyCol);
-          if (emptyRow) {
-            startRow = 0;
-            endRow = used.rows - 1;
-          }
-          if (emptyCol) {
-            startCol = 0;
-            endCol = used.cols - 1;
-          }
-        }
-
-        // more cells than can be handed over (A1:XFD1048576): the cells after
-        // the used extent are empty
-        if (
-          (endRow - startRow + 1) * (endCol - startCol + 1) >
-          MAX_RANGE_CELLS
-        ) {
-          const used = getUsedExtent(context, id, flowdata, true);
-          endRow = Math.max(startRow, Math.min(endRow, used.rows - 1));
-          endCol = Math.max(startCol, Math.min(endCol, used.cols - 1));
-        }
-
-        const overlay = that.getGlobalSheet(id);
-        const fragment = new Array(Math.max(endRow - startRow + 1, 0));
-        const width = Math.max(endCol - startCol + 1, 0);
-        for (let row = startRow; row <= endRow; row += 1) {
-          const colFragment = new Array(width);
-          // read-only peeks: no immer drafts are created for the range
-          const rowData = peek(flowdata?.[row]);
-          if (overlay) {
-            const base = row * COL_STRIDE;
-            for (let col = startCol; col <= endCol; col += 1) {
-              const cell = overlay.get(base + col) || peek(rowData?.[col]);
-              colFragment[col - startCol] = that.tryGetCellAsNumber(cell);
-            }
-          } else {
-            for (let col = startCol; col <= endCol; col += 1) {
-              colFragment[col - startCol] = that.tryGetCellAsNumber(
-                peek(rowData?.[col])
-              );
-            }
-          }
-          fragment[row - startRow] = colFragment;
-        }
-
-        done(fragment);
+        const { rect, flowdata } = that.rangeToRead(
+          context,
+          startCellCoord.sheetName,
+          [
+            startCellCoord.row.index,
+            startCellCoord.column.index,
+            endCellCoord.row.index,
+            endCellCoord.column.index,
+          ],
+          options.sheetId
+        );
+        const read = () => that.readRange(rect, flowdata);
+        done(
+          that.recalcDepth > 0 ? that.rangeCache.values(rect, read) : read()
+        );
       }
     );
+
+    // aggregates of a range (SUM, COUNT, MAX...), kept while recalculating
+    this.parser.on("foldRange", (reference: any, options: any, done: any) => {
+      if (that.recalcDepth === 0) return;
+      const { rect, flowdata } = that.rangeToRead(
+        that.parser.context as Context,
+        reference.sheetName,
+        [
+          reference.startRow,
+          reference.startColumn,
+          reference.endRow,
+          reference.endColumn,
+        ],
+        options.sheetId
+      );
+      const overlay = that.getGlobalSheet(rect.id);
+      let row = -1;
+      let rowData: any;
+      done(
+        that.rangeCache.fold(rect, (r, c) => {
+          if (r !== row) {
+            row = r;
+            rowData = peek(flowdata?.[r]);
+          }
+          return that.tryGetCellAsNumber(
+            overlay?.get(r * COL_STRIDE + c) || peek(rowData?.[c])
+          );
+        })
+      );
+    });
+  }
+
+  /** The cells a range reference reads (-1: whole columns or rows). */
+  private rangeToRead(
+    context: Context,
+    sheetName: string | null | undefined,
+    bounds: [number, number, number, number],
+    ownSheetId: string
+  ): { rect: CellRect; flowdata: any } {
+    const id =
+      sheetName == null
+        ? ownSheetId
+        : getSheetIdByNameCached(context, sheetName);
+    if (id == null) throw Error(ERROR_REF);
+    const flowdata = getSheetDataCached(context, id);
+    let [startRow, startCol, endRow, endCol] = bounds;
+    const emptyRow = startRow === -1 || endRow === -1;
+    const emptyCol = startCol === -1 || endCol === -1;
+    if (emptyRow && emptyCol) throw Error(ERROR_REF);
+    // whole-column / whole-row references (A:A, 1:3) are bounded to the
+    // used extent of the sheet (trailing empty rows/columns dropped)
+    if (emptyRow || emptyCol) {
+      const used = getUsedExtent(context, id, flowdata, emptyCol);
+      if (emptyRow) {
+        startRow = 0;
+        endRow = used.rows - 1;
+      }
+      if (emptyCol) {
+        startCol = 0;
+        endCol = used.cols - 1;
+      }
+    }
+
+    // more cells than can be handed over (A1:XFD1048576): the cells after
+    // the used extent are empty
+    if ((endRow - startRow + 1) * (endCol - startCol + 1) > MAX_RANGE_CELLS) {
+      const used = getUsedExtent(context, id, flowdata, true);
+      endRow = Math.max(startRow, Math.min(endRow, used.rows - 1));
+      endCol = Math.max(startCol, Math.min(endCol, used.cols - 1));
+    }
+    return {
+      rect: { id, r1: startRow, c1: startCol, r2: endRow, c2: endCol },
+      flowdata,
+    };
+  }
+
+  private readRange({ id, r1, c1, r2, c2 }: CellRect, flowdata: any) {
+    const overlay = this.getGlobalSheet(id);
+    const fragment = new Array(Math.max(r2 - r1 + 1, 0));
+    const width = Math.max(c2 - c1 + 1, 0);
+    for (let row = r1; row <= r2; row += 1) {
+      const colFragment = new Array(width);
+      // read-only peeks: no immer drafts are created for the range
+      const rowData = peek(flowdata?.[row]);
+      const base = row * COL_STRIDE;
+      for (let col = c1; col <= c2; col += 1) {
+        colFragment[col - c1] = this.tryGetCellAsNumber(
+          overlay?.get(base + col) || peek(rowData?.[col])
+        );
+      }
+      fragment[row - r1] = colFragment;
+    }
+    return fragment;
   }
 
   tryGetCellAsNumber(cell: Cell | null | undefined) {

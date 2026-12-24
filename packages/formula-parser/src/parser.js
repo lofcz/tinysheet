@@ -6,6 +6,7 @@ import {
 } from "./grammar-parser/grammar-parser";
 import { collectReferences } from "./grammar-parser/references";
 import { isLambda } from "./functions/lambda";
+import { callShared } from "./helper/shared-range";
 import { isReference } from "./helper/reference";
 import { trimEdges } from "./helper/string";
 import { toNumber, invertNumber } from "./helper/number";
@@ -53,6 +54,7 @@ class Parser extends Emitter {
       hasFunction: (name) => this.getFunction(name) !== void 0,
       getFunction: (name) => this.getFunction(name),
       resolveReference: (value) => this._resolveReference(value),
+      foldRange: (reference) => this._foldRange(reference),
       sameSheet: (a, b) => this._isSameSheet(a, b),
       sheetSpan: (first, last) => this._resolveSheetSpan(first, last),
       getLambdaVariable: (name) => this._getLambdaVariable(name),
@@ -284,7 +286,28 @@ class Parser extends Emitter {
       refs
     );
 
-    return value === void 0 ? evaluateByOperator(name, params) : value;
+    return value === void 0
+      ? callShared(name, params, () => evaluateByOperator(name, params))
+      : value;
+  }
+
+  /**
+   * The aggregates of a range (`RangeFold`) through the `foldRange` event,
+   * `(reference, options, done(fold))`, for a host that keeps them; null
+   * when it does not.
+   *
+   * @param {Object} reference As in `getReferences`.
+   * @returns {Object|null}
+   * @private
+   */
+  _foldRange(reference) {
+    let fold = null;
+
+    this.emit("foldRange", reference, this.options, (value) => {
+      fold = value ?? null;
+    });
+
+    return fold;
   }
 
   /**

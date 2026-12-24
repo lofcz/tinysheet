@@ -164,13 +164,31 @@ export type CustomFunction = ((
 };
 
 /**
+ * Declares that an array answered to `callRangeValue` will not change. The
+ * host may answer with it again while the cells keep their values; results of
+ * built-in functions on it are then computed once.
+ */
+export declare function shareRange<T extends unknown[]>(array: T): T;
+
+/**
+ * What SUM, COUNT, COUNTA, AVERAGE, MIN and MAX need to know of the cells of
+ * a range, added row by row. A copy continues from the cells added so far.
+ */
+export declare class RangeFold {
+  constructor(from?: RangeFold);
+  /** False when the value needs the function itself (a Date). */
+  add(value: unknown): boolean;
+}
+
+/**
  * Parser events: `callCellValue`, `callRangeValue`, `callVariable`,
  * `callFunction`, `resolveReference` and `resolveSheetSpan`, called as
  * `(firstSheetName, lastSheetName, options, done)` for a 3-D reference:
  * answer `done(names)` with every sheet from one to the other in tab order,
  * hidden ones included, whichever is written first, or `done(null)` when one
  * does not exist (#REF!). Each sheet is then read through `callCellValue` or
- * `callRangeValue`.
+ * `callRangeValue`. `foldRange`, called as `(reference, options, done)`,
+ * may answer a `RangeFold` of the range instead of having it read.
  */
 export declare class Parser {
   constructor();

@@ -68,6 +68,7 @@ import {
 } from "../helper/array";
 import { toLabel } from "../helper/cell";
 import { createReference, isReference } from "../helper/reference";
+import { deriveShared, FOLD_RESULTS } from "../helper/shared-range";
 import {
   MISSING,
   MAX_COLUMN_INDEX,
@@ -181,6 +182,11 @@ function normalizeRange(value) {
   if (!Array.isArray(value)) {
     return isErrorString(value) ? toErrorValue(value) : value;
   }
+
+  return deriveShared(value, "errors", withErrorValues);
+}
+
+function withErrorValues(value) {
   let copy = null;
 
   for (let i = 0; i < value.length; i++) {
@@ -898,6 +904,11 @@ export default class Evaluator {
       );
     }
     const key = node.key;
+    const folded = this.foldedCall(node);
+
+    if (folded) {
+      return checkResult(FOLD_RESULTS.get(key)(folded));
+    }
     const tolerant = isTolerant(key);
     const missing = this.hasCustomFunction(node.name)
       ? void 0
@@ -943,6 +954,23 @@ export default class Evaluator {
     }
 
     return this.finishCall(node, params, hasRefs ? refs : []);
+  }
+
+  /**
+   * The aggregates of the range of a call like `SUM(A$1:A9)`, if the host
+   * keeps them; null: the range is read.
+   */
+  foldedCall({ name, key, args }) {
+    if (
+      args.length !== 1 ||
+      (args[0].type !== "range" && args[0].type !== "wholeRange") ||
+      !FOLD_RESULTS.has(key) ||
+      this.hasCustomFunction(name)
+    ) {
+      return null;
+    }
+
+    return this.yy.foldRange(referenceInfo(args[0].rect));
   }
 
   /**

@@ -22,6 +22,7 @@ import {
 } from "./helper/cell";
 import { isLambda } from "./functions/lambda";
 import { createReference, isReference } from "./helper/reference";
+import { RangeFold, shareRange } from "./helper/shared-range";
 import {
   createImageValue,
   imageValueText,
@@ -52,6 +53,8 @@ export {
   isLambda,
   createReference,
   isReference,
+  RangeFold,
+  shareRange,
   createImageValue,
   imageValueText,
   isAllowedImageSource,

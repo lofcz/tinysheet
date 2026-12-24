@@ -8,6 +8,7 @@
  */
 import { ERROR_VALUE } from "../error";
 import formulajs from "../formulajs";
+import { deriveShared } from "../helper/shared-range";
 import { requiredArguments } from "../grammar-parser/function-traits";
 import {
   fail,
@@ -65,9 +66,26 @@ function mapErrors(value, convert) {
   return result;
 }
 
+function toFormulajsArgument(value) {
+  return Array.isArray(value)
+    ? deriveShared(value, "formulajs", (array) =>
+        mapErrors(array, toFormulajsError)
+      )
+    : mapErrors(value, toFormulajsError);
+}
+
 function singleElement(value) {
   return Array.isArray(value) && value.length === 1 && value[0].length === 1
     ? value[0][0]
+    : value;
+}
+
+// formulajs 5.0 puts zeros into the blanks of the array it is given.
+const CHANGES_ARGUMENTS = new Set(["TRANSPOSE"]);
+
+function copyRows(value) {
+  return Array.isArray(value)
+    ? value.map((row) => (Array.isArray(row) ? row.slice() : row))
     : value;
 }
 
@@ -79,8 +97,9 @@ function adapt(name, fn) {
     if (params.length < required) {
       fail(ERROR_VALUE);
     }
+    const args = params.map(toFormulajsArgument);
     const result = mapErrors(
-      fn(...params.map((param) => mapErrors(param, toFormulajsError))),
+      fn(...(CHANGES_ARGUMENTS.has(name) ? args.map(copyRows) : args)),
       toErrorValue
     );
 

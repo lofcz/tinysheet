@@ -946,10 +946,8 @@ export function recalculate(
   // a top-level recalculation may stop at the slice deadline and queue the
   // rest (recalcScheduler.ts)
   const deadline = fc.recalcDepth === 0 ? recalcDeadline(ctx) : null;
-  if (fc.recalcDepth === 0) fc.usedExtentCache.clear();
-  fc.recalcDepth += 1;
   let done = order.length;
-  try {
+  fc.whileSheetsAreStable(() => {
     const calc = cyclic.size > 0 ? getCalcSettings(ctx) : null;
     const iterate = !!calc?.iterate && calc.maxIterations > 1;
     // iterative calculation needs every formula evaluated first: no slicing
@@ -979,9 +977,7 @@ export function recalculate(
         calc.maxChange
       );
     }
-  } finally {
-    fc.recalcDepth -= 1;
-  }
+  });
   if (done < order.length) deferRecalc(ctx, order.slice(done));
 }
 
@@ -1015,21 +1011,16 @@ export function runRecalcSlice(ctx: Context, unlimited = false) {
   if (!ctx.groupValuesRefreshData) ctx.groupValuesRefreshData = [];
   fc.execFunctionGlobalData = null;
   const deadline = unlimited ? null : recalcNow() + getRecalcBudget();
-  if (fc.recalcDepth === 0) fc.usedExtentCache.clear();
-  fc.recalcDepth += 1;
-  let reached = queue.keys.length;
-  try {
-    reached = executeAffectedFormulas(
+  const reached = fc.whileSheetsAreStable(() =>
+    executeAffectedFormulas(
       ctx,
       graph,
       queue.keys,
       undefined,
       deadline,
       queue.from
-    );
-  } finally {
-    fc.recalcDepth -= 1;
-  }
+    )
+  );
   advanceRecalc(ctx, reached - queue.from);
   // cells whose spilled value changed, spills past the sheet edge
   const spillChanges = takeSpillChanges(ctx);
