@@ -101,6 +101,25 @@ test("the cache of a chart has the cells with a value, zero included", async () 
   );
 });
 
+test("a chart shows cells of a saved sheet, whatever is in them", async () => {
+  const value = (v, extra) => ({ v, m: String(v), ct: { t: "n" }, ...extra });
+  const bytes = await exportToXlsx(
+    workbook({
+      celldata: [
+        { r: 1, c: 0, v: value("a\u0001b", { ct: { t: "g", fa: "General" } }) },
+        { r: 1, c: 1, v: value(1, { ct: { t: "n", fa: 5 } }) },
+        { r: 2, c: 1, v: value(2, { ct: { t: "n", fa: '0"\u0001"' } }) },
+      ],
+      charts: [chart("column", { values: column(1), categories: column(0) })],
+    })
+  );
+  const xml = await zipText(bytes, "xl/charts/chart1.xml");
+  // eslint-disable-next-line no-control-regex
+  assert.doesNotMatch(xml, /\u0001/);
+  assert.match(xml, /<c:v>ab<\/c:v>/);
+  assert.match(xml, /<c:v>1<\/c:v>.*<c:v>2<\/c:v>/s);
+});
+
 test("a setting DrawingML does not have leaves the chart its default", async () => {
   const junk = ["", -1, 1e9, "a<b", null, {}, []];
   const base = { name: "S", values: column(1), categories: column(0) };

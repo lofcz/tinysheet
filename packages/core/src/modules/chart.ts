@@ -652,7 +652,7 @@ const EMPTY_CELL: ChartCell = {
 function isDateFormat(cell: Cell) {
   if (cell.ct?.t === "d") return true;
   const fa = cell.ct?.fa;
-  if (!fa || fa === "General" || fa === "@") return false;
+  if (typeof fa !== "string" || fa === "General" || fa === "@") return false;
   const cleaned = fa.replace(/"[^"]*"|\[[^\]]*\]|\\./g, "");
   return /[dy]/i.test(cleaned) || /h+:m/i.test(cleaned);
 }
@@ -666,7 +666,8 @@ export function readChartCell(cell: Cell | null | undefined): ChartCell {
   if (v == null || v === "") return EMPTY_CELL;
   const display = cell.m != null && cell.m !== "" ? String(cell.m) : String(v);
   const fa = cell.ct?.fa;
-  const format = fa && fa !== "General" ? { format: fa } : {};
+  const format =
+    fa && typeof fa === "string" && fa !== "General" ? { format: fa } : {};
   if (typeof v === "number") {
     return {
       display,
@@ -681,7 +682,7 @@ export function readChartCell(cell: Cell | null | undefined): ChartCell {
   }
   if (cell.ct?.t === "n" || cell.ct?.t === "d") {
     const parsed = Number(v);
-    if (v.trim() !== "" && Number.isFinite(parsed)) {
+    if (String(v).trim() !== "" && Number.isFinite(parsed)) {
       return {
         display,
         numeric: parsed,

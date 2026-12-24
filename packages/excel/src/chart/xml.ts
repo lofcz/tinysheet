@@ -4,6 +4,7 @@ import {
   startTagEnds,
   stripXmlSections,
 } from "../ToFortuneSheet/xmlScan";
+import { xmlText } from "../ToExcel/xlsxParts";
 
 /**
  * Minimal XML tree parser for DrawingML chart parts. Namespace prefixes are
@@ -151,7 +152,7 @@ export function val(node: XmlNode | undefined, ...path: string[]) {
 }
 
 export function escapeXmlText(value: string) {
-  return value
+  return xmlText(value)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
