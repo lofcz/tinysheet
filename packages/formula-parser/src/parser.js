@@ -1,4 +1,5 @@
 import Emitter from "tiny-emitter";
+import { utils } from "@lofcz/formulajs";
 import evaluateByOperator from "./evaluate-by-operator/evaluate-by-operator";
 import {
   Parser as GrammarParser,
@@ -60,6 +61,12 @@ class Parser extends Emitter {
     this.variableNames = Object.create(null);
     this.functions = Object.create(null);
     this.options = Object.create(null);
+    /**
+     * Regional settings of the formulas, see `utils.locale.withLocale` of
+     * formulajs; without them those of the United States. To change them set
+     * another object.
+     */
+    this.locale = null;
     this.parseDepth = 0;
 
     this.setVariable("TRUE", true)
@@ -88,7 +95,10 @@ class Parser extends Emitter {
       if (expression === "") {
         result = "";
       } else {
-        result = this.parser.parse(expression);
+        // for this formula only: other parsers have settings of their own
+        result = utils.locale.withLocale(this.locale, () =>
+          this.parser.parse(expression)
+        );
       }
     } catch (ex) {
       const message = errorParser(ex.message);

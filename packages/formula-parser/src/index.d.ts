@@ -208,8 +208,29 @@ export declare class RangeFold {
  * `foldRange`, called as `(reference, options, done)`,
  * may answer a `RangeFold` of the range instead of having it read.
  */
+/**
+ * How the functions of a parser write and read numbers and dates in texts,
+ * like the regional settings Excel takes from Windows. An object must not
+ * change once it is set.
+ */
+export type FormulaLocale = {
+  separators?: { decimal: string; group: string };
+  /** BCP 47 tag: names in dates, system date formats, numerals. */
+  locale?: string;
+  /** [initial, short, long] of the twelve months, instead of the locale's. */
+  months?: string[][];
+  /** [short, long] of the days from Sunday, instead of the locale's. */
+  days?: string[][];
+  /** Reads a number, date or time in a text; a date as its serial number. */
+  readText?: (
+    text: string
+  ) => { type: "number" | "date"; value: number } | undefined;
+};
+
 export declare class Parser {
   constructor();
+  /** Regional settings of the formulas (default: United States). */
+  locale: FormulaLocale | null;
   parse(expression: string, options?: ParseOptions): ParseResult;
   /** Parse to the cached AST without evaluating; throws on syntax errors. */
   getAst(expression: string): unknown;

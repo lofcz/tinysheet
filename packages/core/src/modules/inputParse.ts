@@ -130,6 +130,12 @@ export function getInputSeparators(): InputSeparators {
   return { ...separators };
 }
 
+/** Whether numbers and dates are typed as in the United States. */
+export function readsLikeUnitedStates() {
+  const { decimal, group } = separators;
+  return decimal === "." && group === "," && !dayFirst() && !pointsInDates();
+}
+
 function dayFirst() {
   return separators.dayFirst ?? separators.decimal === ",";
 }

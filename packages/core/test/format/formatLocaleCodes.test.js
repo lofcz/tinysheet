@@ -5,7 +5,7 @@ import {
   normalizeFormatCode,
   setFormatLocale,
 } from "../../src/modules/format";
-import { TEXT } from "../../src/modules/formatFunctions";
+import { Parser } from "@lofcz/tinysheet-formula-parser";
 
 const ENGLISH = {
   months:
@@ -41,7 +41,7 @@ test.each([
 test("a date that does not exist", () => {
   expect(formatValue("yyyy-mm-dd", -1)).toBe("#####");
   expect(formatValue("yyyy-mm-dd", 2958466)).toBe("#####");
-  expect(() => TEXT(-1, "yyyy")).toThrow("VALUE");
+  expect(new Parser().parse('TEXT(-1,"yyyy")').error).toBe("#VALUE!");
 });
 
 test("the system date format follows the locale of the workbook", () => {

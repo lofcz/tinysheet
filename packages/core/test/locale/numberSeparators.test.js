@@ -21,7 +21,9 @@ describe("Czech number separators", () => {
 
   test("leaves dates and text alone", () => {
     expect(formatValue('d"."m"."yyyy', 45000)).toBe("15.3.2023");
-    expect(formatValue("h:mm:ss.0", 0.5)).toBe("12:00:00.0");
+    // fractions of a second are decimals, typed 12:00:00,0 there too (recorded
+    // for Icelandic settings in the tables of numfmt)
+    expect(formatValue("h:mm:ss.0", 0.5)).toBe("12:00:00,0");
     expect(formatValue("@", "1.5")).toBe("1.5");
   });
 

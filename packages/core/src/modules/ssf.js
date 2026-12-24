@@ -21,12 +21,10 @@ const NUMERIC_TEXT = /^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*$/;
 /** What Excel shows for a date the calendar does not have. */
 const NO_DATE = "#####";
 
-const settings = {
-  separators: { decimal: ".", group: "," },
-  months: undefined,
-  days: undefined,
-  locale: undefined,
-};
+const DEFAULT_SEPARATORS = { decimal: ".", group: "," };
+
+/** Replaced and not changed, so that a formula parser can keep it. */
+let settings = { separators: DEFAULT_SEPARATORS };
 
 function serialOf(date, date1904) {
   const day = Date.UTC(
@@ -127,16 +125,21 @@ export default {
   },
   /** Months [initial, short, long] and days [short, long] of the workbook. */
   set_names(names) {
+    settings = { ...settings };
     if (names?.months?.length === 12) settings.months = names.months;
     if (names?.days?.length === 7) settings.days = names.days;
     if (names?.locale !== undefined)
       settings.locale = names.locale || undefined;
   },
   set_separators(separators) {
-    settings.separators = {
-      decimal: separators?.decimal || ".",
-      group: separators?.group ?? ",",
+    settings = {
+      ...settings,
+      separators: {
+        decimal: separators?.decimal || DEFAULT_SEPARATORS.decimal,
+        group: separators?.group ?? DEFAULT_SEPARATORS.group,
+      },
     };
   },
   get_separators: () => ({ ...settings.separators }),
+  settings: () => settings,
 };

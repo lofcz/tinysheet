@@ -4,8 +4,8 @@ export function isWanFormat(code) {
 }
 
 /**
- * A number in Chinese groups of four digits: 123450006 is 1亿2345万0006.
- * The zeros behind the "w" are the decimals; without them all are shown.
+ * A number in Chinese groups of four digits, each followed by the sign for a
+ * hundred million or ten thousand; a group of zeros is left out. The zeros behind the "w" are the decimals; without them all are shown.
  */
 export function formatWan(code, value) {
   const number = Number(value);

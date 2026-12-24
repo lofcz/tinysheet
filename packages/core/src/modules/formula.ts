@@ -13,7 +13,7 @@ import type {
 } from "../types";
 import { Context, getFlowdata } from "../context";
 import { cellImageValue } from "./cellImage";
-import { columnCharToIndex, escapeHtml, getSheetIndex } from "../utils";
+import { escapeHtml, getSheetIndex } from "../utils";
 import { getRangetxt, mergeMoveMain, setCellValue } from "./cell";
 import { error } from "./validation";
 import { moveToEnd } from "./cursor";
@@ -52,11 +52,12 @@ import { COL_STRIDE, peekSheet, sheetSpan } from "./dependencyGraph";
 import {
   adjustArea,
   offsetFormula,
+  parseRef,
   ReferenceChange,
   transformReferences,
 } from "./refAdjust";
 import { CellRect, RangeCache } from "./rangeCache";
-import { registerFormatFunctions } from "./formatFunctions";
+import { getFormulaLocale } from "./format";
 import {
   applySpillRefreshItem,
   beforeRecalculation,
@@ -92,15 +93,6 @@ const operatorjson: Record<string, number> = {};
 for (let i = 0; i < operatorArr.length; i += 1) {
   operatorjson[operatorArr[i].toString()] = 1;
 }
-const simpleSheetName = "[A-Za-z0-9_\u00C0-\u02AF]+";
-const quotedSheetName = "'(?:(?!').|'')*'";
-const sheetNameRegexp = `(${simpleSheetName}|${quotedSheetName})!`;
-const rowColumnRegexp = `[$]?[A-Za-z]+[$]?[0-9]+`;
-const rowColumnWithSheetName = `(?:${sheetNameRegexp})?(${rowColumnRegexp})`;
-const LABEL_EXTRACT_REGEXP = new RegExp(
-  `^${rowColumnWithSheetName}(?:[:]${rowColumnWithSheetName})?$`
-);
-
 export function isFormula(value: any) {
   return _.isString(value) && value.slice(0, 1) === "=" && value.length > 1;
 }
@@ -302,7 +294,8 @@ export class FormulaCache {
     this.formulaCellInfoMap = null;
     this.cellTextToIndexList = {};
     this.parser = new Parser();
-    registerFormatFunctions(this.parser);
+    // set for the whole page, also after the workbook was opened
+    Object.defineProperty(this.parser, "locale", { get: getFormulaLocale });
     // the sheets of a 3-D reference (Sheet1:Sheet3!A1), in tab order
     this.parser.on(
       "resolveSheetSpan",
@@ -545,201 +538,38 @@ function parseElement(eleString: string) {
     .childNodes[0];
 }
 
+/** Whether a text is a reference to one sheet: A1, $A$1:B2, A:C, 'My sheet'!1:3. */
 export function iscelldata(txt: string) {
-  const val = txt.split("!");
-  let rangetxt: string;
-
-  if (val.length > 1) {
-    [, rangetxt] = val;
-  } else {
-    [rangetxt] = val;
-  }
-
-  const reg_cell = /^(([a-zA-Z]+)|([$][a-zA-Z]+))(([0-9]+)|([$][0-9]+))$/g;
-  let reg_cellRange =
-    /^(((([a-zA-Z]+)|([$][a-zA-Z]+))(([0-9]+)|([$][0-9]+)))|((([a-zA-Z]+)|([$][a-zA-Z]+))))$/g;
-
-  if (rangetxt.indexOf(":") === -1) {
-    const row = parseInt(rangetxt.replace(/[^0-9]/g, ""), 10) - 1;
-    const col = columnCharToIndex(rangetxt.replace(/[^A-Za-z]/g, ""));
-
-    if (
-      !Number.isNaN(row) &&
-      !Number.isNaN(col) &&
-      rangetxt.toString().match(reg_cell)
-    ) {
-      return true;
-    }
-    if (!Number.isNaN(row)) {
-      return false;
-    }
-    if (!Number.isNaN(col)) {
-      return false;
-    }
-
-    return false;
-  }
-
-  reg_cellRange =
-    /^(((([a-zA-Z]+)|([$][a-zA-Z]+))(([0-9]+)|([$][0-9]+)))|((([a-zA-Z]+)|([$][a-zA-Z]+)))|((([0-9]+)|([$][0-9]+s))))$/g;
-
-  const rangetxtArr = rangetxt.split(":");
-
-  const row = [];
-  const col = [];
-  row[0] = parseInt(rangetxtArr[0].replace(/[^0-9]/g, ""), 10) - 1;
-  row[1] = parseInt(rangetxtArr[1].replace(/[^0-9]/g, ""), 10) - 1;
-  if (row[0] > row[1]) {
-    return false;
-  }
-
-  col[0] = columnCharToIndex(rangetxtArr[0].replace(/[^A-Za-z]/g, ""));
-  col[1] = columnCharToIndex(rangetxtArr[1].replace(/[^A-Za-z]/g, ""));
-  if (col[0] > col[1]) {
-    return false;
-  }
-
-  if (
-    rangetxtArr[0].toString().match(reg_cellRange) &&
-    rangetxtArr[1].toString().match(reg_cellRange)
-  ) {
-    return true;
-  }
-
-  return false;
+  const ref = parseRef(txt);
+  return ref != null && !ref.sheet?.includes(":");
 }
 
-function addToCellIndexList(ctx: Context, txt: string, infoObj: any) {
-  if (_.isNil(txt) || txt.length === 0 || _.isNil(infoObj)) {
-    return;
-  }
-  if (_.isNil(ctx.formulaCache.cellTextToIndexList)) {
-    ctx.formulaCache.cellTextToIndexList = {};
-  }
-
-  if (txt.indexOf("!") > -1) {
-    txt = txt.replace(/\\'/g, "'").replace(/''/g, "'");
-    ctx.formulaCache.cellTextToIndexList[txt] = infoObj;
-  } else {
-    ctx.formulaCache.cellTextToIndexList[`${txt}_${infoObj.sheetId}`] = infoObj;
-  }
-}
-
+/**
+ * The cells a reference stands for, those of whole columns and rows up to the
+ * end of the sheet; null for other texts and sheets that do not exist.
+ */
 export function getcellrange(
   ctx: Context,
   txt: string,
   formulaId?: string,
   data?: CellMatrix
 ): FormulaDependency | null {
-  if (_.isNil(txt) || txt.length === 0) {
-    return null;
-  }
-
-  let sheettxt = "";
-  let rangetxt = "";
-  let sheetId;
-  let sheetdata = null;
-
-  const { luckysheetfile } = ctx;
-
-  if (txt.indexOf("!") > -1) {
-    if (txt in ctx.formulaCache.cellTextToIndexList) {
-      return ctx.formulaCache.cellTextToIndexList[txt];
-    }
-
-    const matchRes = txt.match(LABEL_EXTRACT_REGEXP);
-    if (matchRes == null) {
-      return null;
-    }
-    const [, sheettxt1, starttxt1, sheettxt2, starttxt2] = matchRes;
-    if (sheettxt2 != null && sheettxt1 !== sheettxt2) {
-      return null;
-    }
-    rangetxt = starttxt2 ? `${starttxt1}:${starttxt2}` : starttxt1;
-    sheettxt = sheettxt1
-      .replace(/^'|'$/g, "")
-      .replace(/\\'/g, "'")
-      .replace(/''/g, "'");
-
-    _.forEach(luckysheetfile, (f) => {
-      if (sheettxt.toLowerCase() === f.name?.toLowerCase()) {
-        sheetId = f.id;
-        sheetdata = getSheetDataCached(ctx, f.id);
-        return false;
-      }
-      return true;
-    });
-  } else {
-    let i = formulaId;
-    if (_.isNil(i)) {
-      i = ctx.currentSheetId;
-    }
-    const cacheKey = `${txt}_${i}`;
-    if (cacheKey in ctx.formulaCache.cellTextToIndexList) {
-      return ctx.formulaCache.cellTextToIndexList[cacheKey];
-    }
-    const index = getSheetIndexCached(ctx, i);
-    if (_.isNil(index)) {
-      return null;
-    }
-    sheettxt = luckysheetfile[index].name;
-    sheetId = luckysheetfile[index].id;
-    sheetdata = data || luckysheetfile[index].data;
-    rangetxt = txt;
-  }
-
-  if (_.isNil(sheetdata)) {
-    return null;
-  }
-
-  if (rangetxt.indexOf(":") === -1) {
-    const row = parseInt(rangetxt.replace(/[^0-9]/g, ""), 10) - 1;
-    const col = columnCharToIndex(rangetxt.replace(/[^A-Za-z]/g, ""));
-
-    if (!Number.isNaN(row) && !Number.isNaN(col)) {
-      const item: FormulaDependency = {
-        row: [row, row],
-        column: [col, col],
-        sheetId,
-      };
-      addToCellIndexList(ctx, txt, item);
-      return item;
-    }
-    return null;
-  }
-  const rangetxtArr = rangetxt.split(":");
-  const row: [number, number] = [-1, -1];
-  const col: [number, number] = [-1, -1];
-  row[0] = parseInt(rangetxtArr[0].replace(/[^0-9]/g, ""), 10) - 1;
-  row[1] = parseInt(rangetxtArr[1].replace(/[^0-9]/g, ""), 10) - 1;
-  if (Number.isNaN(row[0])) {
-    row[0] = 0;
-  }
-  if (Number.isNaN(row[1])) {
-    row[1] = sheetdata.length - 1;
-  }
-  if (row[0] > row[1]) {
-    return null;
-  }
-  col[0] = columnCharToIndex(rangetxtArr[0].replace(/[^A-Za-z]/g, ""));
-  col[1] = columnCharToIndex(rangetxtArr[1].replace(/[^A-Za-z]/g, ""));
-  if (Number.isNaN(col[0])) {
-    col[0] = 0;
-  }
-  if (Number.isNaN(col[1])) {
-    col[1] = sheetdata[0].length - 1;
-  }
-  if (col[0] > col[1]) {
-    return null;
-  }
-
-  const item: FormulaDependency = {
-    row,
-    column: col,
+  const ref = _.isNil(txt) ? null : parseRef(txt);
+  if (!ref || ref.sheet?.includes(":")) return null;
+  const sheetId =
+    ref.sheet == null
+      ? (formulaId ?? ctx.currentSheetId)
+      : getSheetIdByNameCached(ctx, ref.sheet);
+  if (sheetId == null) return null;
+  const sheetdata =
+    (ref.sheet == null ? data : null) ?? getSheetDataCached(ctx, sheetId);
+  if (_.isNil(sheetdata)) return null;
+  return {
+    row: ref.kind === "cols" ? [0, sheetdata.length - 1] : [ref.r1, ref.r2],
+    column:
+      ref.kind === "rows" ? [0, sheetdata[0].length - 1] : [ref.c1, ref.c2],
     sheetId,
   };
-  addToCellIndexList(ctx, txt, item);
-  return item;
 }
 
 function calPostfixExpression(cal: any[]) {
@@ -1172,7 +1002,7 @@ export function getAllFunctionGroup(ctx: Context) {
     ret = ret.concat(calcChain);
 
     for (let j = 0; j < dynamicArray_compute.length; j += 1) {
-      const d = dynamicArray_compute[0];
+      const d = dynamicArray_compute[j];
       ret.push({
         r: d.r,
         c: d.c,
@@ -1254,10 +1084,10 @@ export function delFunctionGroup(
 }
 
 /**
- * Whether a formula has as many opening as closing parentheses, not counting
- * those in strings, quoted sheet names and table column names.
+ * How many closing parentheses a formula lacks, not counting those in
+ * strings, quoted sheet names and table column names.
  */
-function checkBracketNum(fp: string) {
+function missingBrackets(fp: string) {
   let open = 0;
   let i = 0;
   while (i < fp.length) {
@@ -1274,7 +1104,7 @@ function checkBracketNum(fp: string) {
     else if (ch === ")") open -= 1;
     i += 1;
   }
-  return open === 0;
+  return Math.max(0, open);
 }
 
 export function insertUpdateFunctionGroup(
@@ -1339,9 +1169,7 @@ export function execfunction(
   isrefresh?: boolean,
   notInsertFunc?: boolean
 ) {
-  if (!checkBracketNum(txt)) {
-    txt += ")";
-  }
+  txt += ")".repeat(missingBrackets(txt));
 
   if (_.isNil(id)) {
     id = ctx.currentSheetId;
@@ -2011,7 +1839,12 @@ export function rangeSetValue(
   let range = "";
   const rf = selected.row[0];
   const cf = selected.column[0];
-  if (ctx.config.merge != null && `${rf}_${cf}` in ctx.config.merge) {
+  const merged = ctx.config.merge?.[`${rf}_${cf}`];
+  if (
+    merged &&
+    selected.row[1] <= rf + merged.rs - 1 &&
+    selected.column[1] <= cf + merged.cs - 1
+  ) {
     range = getRangetxt(
       ctx,
       ctx.currentSheetId,
@@ -2228,6 +2061,18 @@ function setRangeSelect(
   rangeElement.style.width = `${width}px`;
 }
 
+const dragAnchors = new WeakMap<object, Pick<Selection, "row" | "column">>();
+
+/** The cells a range was dragged from: `row` and `column` follow the mouse. */
+function dragAnchor(range: Selection) {
+  let anchor = dragAnchors.get(range);
+  if (!anchor) {
+    anchor = { row: [...range.row], column: [...range.column] };
+    dragAnchors.set(range, anchor);
+  }
+  return anchor;
+}
+
 export function rangeDrag(
   ctx: Context,
   e: MouseEvent,
@@ -2246,6 +2091,7 @@ export function rangeDrag(
     func_selectedrange.width == null
   )
     return;
+  const anchor = dragAnchor(func_selectedrange);
   const rect = container.getBoundingClientRect();
   const x = e.pageX - rect.left - ctx.rowHeaderWidth + scrollLeft;
   const y = e.pageY - rect.top - ctx.columnHeaderHeight + scrollTop;
@@ -2261,15 +2107,15 @@ export function rangeDrag(
   if (func_selectedrange.top > row_pre) {
     top = row_pre;
     height = func_selectedrange.top + func_selectedrange.height - row_pre;
-    rowseleted = [row_index, func_selectedrange.row[1]];
+    rowseleted = [row_index, anchor.row[1]];
   } else if (func_selectedrange.top === row_pre) {
     top = row_pre;
     height = func_selectedrange.top + func_selectedrange.height - row_pre;
-    rowseleted = [row_index, func_selectedrange.row[0]];
+    rowseleted = [row_index, anchor.row[0]];
   } else {
     top = func_selectedrange.top;
     height = row - func_selectedrange.top - 1;
-    rowseleted = [func_selectedrange.row[0], row_index];
+    rowseleted = [anchor.row[0], row_index];
   }
 
   let left = 0;
@@ -2279,15 +2125,15 @@ export function rangeDrag(
   if (func_selectedrange.left > col_pre) {
     left = col_pre;
     width = func_selectedrange.left + func_selectedrange.width - col_pre;
-    columnseleted = [col_index, func_selectedrange.column[1]];
+    columnseleted = [col_index, anchor.column[1]];
   } else if (func_selectedrange.left === col_pre) {
     left = col_pre;
     width = func_selectedrange.left + func_selectedrange.width - col_pre;
-    columnseleted = [col_index, func_selectedrange.column[0]];
+    columnseleted = [col_index, anchor.column[0]];
   } else {
     left = func_selectedrange.left;
     width = col - func_selectedrange.left - 1;
-    columnseleted = [func_selectedrange.column[0], col_index];
+    columnseleted = [anchor.column[0], col_index];
   }
 
   // rowseleted[0] = luckysheetFreezen.changeFreezenIndex(rowseleted[0], "h");
@@ -2371,6 +2217,7 @@ export function rangeDragColumn(
     func_selectedrange.width == null
   )
     return;
+  const anchor = dragAnchor(func_selectedrange);
   const mouse = mousePosition(e.pageX, e.pageY, ctx);
   const x = mouse[0] + scrollLeft;
 
@@ -2388,15 +2235,15 @@ export function rangeDragColumn(
   if (func_selectedrange.left > col_pre) {
     left = col_pre;
     width = func_selectedrange.left + func_selectedrange.width - col_pre;
-    columnseleted = [col_index, func_selectedrange.column[1]];
+    columnseleted = [col_index, anchor.column[1]];
   } else if (func_selectedrange.left === col_pre) {
     left = col_pre;
     width = func_selectedrange.left + func_selectedrange.width - col_pre;
-    columnseleted = [col_index, func_selectedrange.column[0]];
+    columnseleted = [col_index, anchor.column[0]];
   } else {
     left = func_selectedrange.left;
     width = col - func_selectedrange.left - 1;
-    columnseleted = [func_selectedrange.column[0], col_index];
+    columnseleted = [anchor.column[0], col_index];
   }
 
   // // rowseleted[0] = luckysheetFreezen.changeFreezenIndex(rowseleted[0], "h");
@@ -2476,6 +2323,7 @@ export function rangeDragRow(
     func_selectedrange.width == null
   )
     return;
+  const anchor = dragAnchor(func_selectedrange);
 
   const mouse = mousePosition(e.pageX, e.pageY, ctx);
   const y = mouse[1] + scrollTop;
@@ -2494,15 +2342,15 @@ export function rangeDragRow(
   if (func_selectedrange.top > row_pre) {
     top = row_pre;
     height = func_selectedrange.top + func_selectedrange.height - row_pre;
-    rowseleted = [row_index, func_selectedrange.row[1]];
+    rowseleted = [row_index, anchor.row[1]];
   } else if (func_selectedrange.top === row_pre) {
     top = row_pre;
     height = func_selectedrange.top + func_selectedrange.height - row_pre;
-    rowseleted = [row_index, func_selectedrange.row[0]];
+    rowseleted = [row_index, anchor.row[0]];
   } else {
     top = func_selectedrange.top;
     height = row - func_selectedrange.top - 1;
-    rowseleted = [func_selectedrange.row[0], row_index];
+    rowseleted = [anchor.row[0], row_index];
   }
 
   // rowseleted[0] = luckysheetFreezen.changeFreezenIndex(rowseleted[0], "h");

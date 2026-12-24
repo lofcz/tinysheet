@@ -1,11 +1,13 @@
 import _ from "lodash";
 // @ts-ignore
 import SSF from "./ssf";
+import type { FormulaLocale } from "@lofcz/tinysheet-formula-parser";
 import { Cell, CellMatrix } from "../types";
 import { getCellValue } from "./cell";
 import {
   type InputSeparators,
   parseInput,
+  readsLikeUnitedStates,
   setInputMonthNames,
   setInputSeparators,
 } from "./inputParse";
@@ -430,6 +432,39 @@ export function setNumberSeparators(seps?: Partial<InputSeparators>) {
   const next = { decimal: seps?.decimal || ".", group: seps?.group ?? "," };
   SSF.set_separators(next);
   setInputSeparators({ ...next, date: seps?.date, dayFirst: seps?.dayFirst });
+}
+
+let formulaLocale: { of: unknown; locale: FormulaLocale } | null = null;
+
+/**
+ * How TEXT, VALUE and the other functions write and read texts: as cells
+ * show them and typed input is read. Null for the American settings, which
+ * formulas have of their own.
+ */
+export function getFormulaLocale(): FormulaLocale | null {
+  const settings = SSF.settings();
+  if (
+    readsLikeUnitedStates() &&
+    !settings.months &&
+    !settings.days &&
+    !settings.locale
+  )
+    return null;
+  if (formulaLocale?.of !== settings) {
+    formulaLocale = {
+      of: settings,
+      locale: {
+        ...settings,
+        readText: (text) => {
+          const { type, v } = parseInput(text);
+          return type === "number" || type === "date"
+            ? { type, value: v }
+            : undefined;
+        },
+      },
+    };
+  }
+  return formulaLocale!.locale;
 }
 
 export function getNumberSeparators(): { decimal: string; group: string } {
