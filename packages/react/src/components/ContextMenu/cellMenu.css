@@ -148,6 +148,9 @@
 }
 
 .fortune-pick-list-item {
+  height: 24px;
+  line-height: 18px;
+  box-sizing: border-box;
   padding: 3px var(--fortune-space-3);
   white-space: nowrap;
   cursor: pointer;

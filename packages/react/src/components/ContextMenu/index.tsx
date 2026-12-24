@@ -168,6 +168,7 @@ function activeCellAnchor(ctx: Context, refs: RefValues) {
     c + (merge?.cs ?? 1) - 1,
     ctx.visibledatacolumn
   );
+  const [rowStart] = rowLocationByIndex(r, ctx.visibledatarow);
   const [, rowEnd] = rowLocationByIndex(
     r + (merge?.rs ?? 1) - 1,
     ctx.visibledatarow
@@ -180,6 +181,7 @@ function activeCellAnchor(ctx: Context, refs: RefValues) {
   );
   const x0 = colStart + offset.left;
   const x1 = colEnd + offset.left;
+  const y0 = rowStart + offset.top;
   const y1 = rowEnd + offset.top;
   const area = cellArea.getBoundingClientRect();
   const wb = workbook.getBoundingClientRect();
@@ -194,6 +196,7 @@ function activeCellAnchor(ctx: Context, refs: RefValues) {
       area.left -
       wb.left +
       clamp((x0 + x1) / 2 - ctx.scrollLeft, 0, area.width),
+    cellTop: area.top - wb.top + clamp(y0 - ctx.scrollTop, 0, area.height),
     y: area.top - wb.top + clamp(y1 - ctx.scrollTop, 0, area.height),
   };
 }
@@ -741,6 +744,7 @@ const ContextMenu: React.FC = () => {
               c: activeC,
               left: anchor.cellLeft,
               top: anchor.y,
+              cellTop: anchor.cellTop,
               minWidth: anchor.cellWidth,
               values,
             });
@@ -1072,6 +1076,7 @@ const ContextMenu: React.FC = () => {
             c: anchor.c,
             left: anchor.cellLeft,
             top: anchor.y,
+            cellTop: anchor.cellTop,
             minWidth: anchor.cellWidth,
             values,
           });
