@@ -17,7 +17,7 @@ import {
 import { checkCF, getComputeMap } from "./ConditionFormat";
 import { checkDataVerificationInput } from "./dataVerification";
 import { checkEditGuards } from "./extensions";
-import { formatValue, is_date, resolveTypedInput } from "./format";
+import { formatValue, is_date, resolveTypedInput, valueShowEs } from "./format";
 import {
   delFunctionGroup,
   execfunction,
@@ -672,7 +672,23 @@ export function cancelNormalSelected(ctx: Context) {
   ctx.formulaCache.rangedrag_row_start = false;
 }
 
-// formula.updatecell
+/**
+ * The text an editor opens with for a cell without rich text: its formula, or
+ * its value (with the apostrophe that makes it text).
+ */
+export function getCellEditText(r: number, c: number, data: CellMatrix) {
+  const cell = data[r]?.[c];
+  if (cell == null) return "";
+  if (cell.f) return cell.f;
+  const text = valueShowEs(r, c, data);
+  if (text == null) return "";
+  return cell.qp === 1 ? `'${text}` : `${text}`;
+}
+
+/**
+ * Enters the text of `$input` (or `value`) into a cell. Returns false when
+ * the entry is refused.
+ */
 export function updateCell(
   ctx: Context,
   r: number,
@@ -680,11 +696,11 @@ export function updateCell(
   $input?: HTMLDivElement | null,
   value?: any,
   canvas?: CanvasRenderingContext2D
-) {
+): boolean {
   let inputText = $input?.innerText;
   const inputHtml = $input?.innerHTML;
   const flowdata = getFlowdata(ctx);
-  if (!flowdata) return;
+  if (!flowdata) return false;
 
   // if (!_.isNil(rangetosheet) && rangetosheet !== ctx.currentSheetId) {
   //   sheetmanage.changeSheetExec(rangetosheet);
@@ -696,7 +712,7 @@ export function updateCell(
 
   if (!checkDataVerificationInput(ctx, r, c, inputText ?? value)) {
     cancelNormalSelected(ctx);
-    return;
+    return false;
   }
   // read-only regions registered by features (data table bodies, ...)
   const refused = checkEditGuards(
@@ -707,14 +723,14 @@ export function updateCell(
   if (refused) {
     ctx.warnDialog = refused;
     cancelNormalSelected(ctx);
-    return;
+    return false;
   }
 
   // a formula hidden on a protected sheet is not in the editor either:
   // leaving it untouched must not erase the cell
   if ($input && !inputText?.trim() && isCellContentHidden(ctx, r, c)) {
     cancelNormalSelected(ctx);
-    return;
+    return false;
   }
 
   let curv = flowdata[r][c];
@@ -748,12 +764,41 @@ export function updateCell(
     }
   }
 
+  const entered = value || $input?.innerText;
+
+  if (ctx.hooks.beforeUpdateCell?.(r, c, entered) === false) {
+    cancelNormalSelected(ctx);
+    return false;
+  }
+
+  if (!isCurInline && !isPrevInline) {
+    let unchanged;
+    if (isRealNull(entered)) {
+      unchanged = !curv || (isRealNull(curv.v) && !curv.f);
+    } else if (curv && !_.isObject(entered)) {
+      // digits stored as text become a number once they are entered again
+      const reentered =
+        curv.ct?.t === "s" &&
+        curv.ct.fa !== "@" &&
+        curv.qp !== 1 &&
+        !curv.f &&
+        isRealNum(entered);
+      unchanged =
+        !reentered && `${entered}` === getCellEditText(r, c, flowdata);
+    }
+    if (unchanged) {
+      cancelNormalSelected(ctx);
+      return true;
+    }
+  }
+
   if (curv?.ct && !value && !isCurInline && isPrevInline) {
     delete curv.ct.s;
     curv.ct.t = "g";
     curv.ct.fa = "General";
-    value = "";
   } else if (isCurInline) {
+    // the cell's formula goes, with the values it spilled
+    delFunctionGroup(ctx, r, c);
     if (!_.isPlainObject(curv)) {
       curv = {};
     }
@@ -785,39 +830,9 @@ export function updateCell(
     }
   }
 
-  // API, we get value from user
-  value = value || $input?.innerText;
-
-  // Hook function
-  if (ctx.hooks.beforeUpdateCell?.(r, c, value) === false) {
-    cancelNormalSelected(ctx);
-    return;
-  }
+  value = entered;
 
   if (!isCurInline) {
-    if (isRealNull(value) && !isPrevInline) {
-      if (!curv || (isRealNull(curv.v) && !curv.f)) {
-        cancelNormalSelected(ctx);
-        return;
-      }
-    } else if (curv && curv.qp !== 1) {
-      // digits stored as text become a number once they are entered again
-      const reentered =
-        curv.ct?.t === "s" && curv.ct.fa !== "@" && !curv.f && isRealNum(value);
-      if (
-        _.isPlainObject(curv) &&
-        !reentered &&
-        (value === curv.f || value === curv.v || value === curv.m)
-      ) {
-        cancelNormalSelected(ctx);
-        return;
-      }
-      if (value === curv) {
-        cancelNormalSelected(ctx);
-        return;
-      }
-    }
-
     if (_.isString(value) && value.slice(0, 1) === "=" && value.length > 1) {
     } else if (
       _.isPlainObject(curv) &&
@@ -963,6 +978,7 @@ export function updateCell(
 
   // value maybe an object
   setCellValue(ctx, r, c, d, value);
+  if (isCurInline) execFunctionGroup(ctx, r, c, null);
   cancelNormalSelected(ctx);
 
   /*
@@ -1016,6 +1032,7 @@ export function updateCell(
   ctx.formulaCache.execFunctionGlobalData = null;
   // typing next to a table extends it; header edits rename its columns
   onTableCellEdited(ctx, ctx.currentSheetId, r, c);
+  return true;
 }
 
 export function getOrigincell(ctx: Context, r: number, c: number, i: string) {

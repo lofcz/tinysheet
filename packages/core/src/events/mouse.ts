@@ -25,6 +25,7 @@ import {
   clearEditMode,
   dropdownArrowPressed,
   dragPointWithMouse,
+  canPointAt,
   dragReference,
   endReferenceDrag,
   pointCellWithMouse,
@@ -60,7 +61,10 @@ import {
   checkProtectionAllSelected,
   checkProtectionSelectLockedOrUnLockedCells,
 } from "../modules/protection";
+import { activeCellRange, canSelectRange } from "../modules/navigation";
+import { rowsHiddenByFilter } from "../modules/filteredRows";
 import {
+  dropLostWholeFlags,
   normalizeSelection,
   pasteHandlerOfPaintModel,
 } from "../modules/selection";
@@ -368,6 +372,86 @@ export function handleReferenceBoxMouseDown(
   );
 }
 
+/**
+ * The rows (columns) from the active one, drawn at `start` with `size`, to
+ * the one a pointer is on, which runs from `pre` to `end`.
+ */
+function spanTo(
+  focus: number,
+  start: number,
+  size: number,
+  [index, pre, end]: number[]
+) {
+  const from = Math.min(start, pre);
+  return {
+    range: [Math.min(focus, index), Math.max(focus, index)],
+    from,
+    size: Math.max(start + size, end - 1) - from,
+  };
+}
+
+/**
+ * Extends `sel` from its active cell to the row and column a pointer is on
+ * (index, start and end of each). Entire rows and columns stay entire when
+ * `keepWhole` is set. Returns false, with `sel` as it was, when protection
+ * keeps cells of the range from being selected.
+ */
+function extendToCell(
+  ctx: Context,
+  sel: Selection,
+  row: number[],
+  column: number[],
+  keepWhole = false
+) {
+  const rows = spanTo(sel.row_focus!, sel.top!, sel.height!, row);
+  const columns = spanTo(sel.column_focus!, sel.left!, sel.width!, column);
+  const lastRow = ctx.visibledatarow.length - 1;
+  const lastColumn = ctx.visibledatacolumn.length - 1;
+  if (keepWhole && sel.column_select) {
+    rows.range = [0, lastRow];
+    rows.from = 0;
+    rows.size = ctx.visibledatarow[lastRow] - 1;
+  }
+  if (keepWhole && sel.row_select) {
+    columns.range = [0, lastColumn];
+    columns.from = 0;
+    columns.size = ctx.visibledatacolumn[lastColumn] - 1;
+  }
+  const [columnRange, rowRange, top, height, left, width] = (mergeMoveMain(
+    ctx,
+    columns.range,
+    rows.range,
+    sel,
+    rows.from,
+    rows.size,
+    columns.from,
+    columns.size
+  ) ?? [
+    columns.range,
+    rows.range,
+    rows.from,
+    rows.size,
+    columns.from,
+    columns.size,
+  ]) as [number[], number[], number, number, number, number];
+  if (
+    !canSelectRange(ctx, {
+      row: [rowRange[0], rowRange[1]],
+      column: [columnRange[0], columnRange[1]],
+    })
+  ) {
+    return false;
+  }
+  sel.row = rowRange;
+  sel.column = columnRange;
+  sel.left_move = left;
+  sel.width_move = width;
+  sel.top_move = top;
+  sel.height_move = height;
+  dropLostWholeFlags(ctx, sel);
+  return true;
+}
+
 export function handleCellAreaMouseDown(
   ctx: Context,
   globalCache: GlobalCache,
@@ -432,8 +516,6 @@ export function handleCellAreaMouseDown(
   ) {
     return;
   }
-  showLinkCard(ctx, row_index, col_index, false, true);
-
   if (
     ctx.hooks.beforeCellMouseDown?.(flowdata[row_index]?.[col_index], {
       row: row_index,
@@ -447,6 +529,57 @@ export function handleCellAreaMouseDown(
     return;
   }
 
+  const scrollIntoView = () => {
+    if (inHorizontalFreeze || inVerticalFreeze) return;
+    if (col_pre < ctx.scrollLeft) ctx.scrollLeft = col_pre;
+    if (row_pre < ctx.scrollTop) ctx.scrollTop = row_pre;
+  };
+
+  if (ctx.luckysheetCellUpdate.length > 0) {
+    // Point mode: clicking a cell puts its reference into the formula
+    const [editor, copyTo] = activeEditors(cellInput, fxInput);
+    if (
+      pointCellWithMouse(ctx, editor, copyTo, [row_index, col_index], {
+        add: e.ctrlKey || e.metaKey,
+        extend: e.shiftKey,
+      })
+    ) {
+      scrollIntoView();
+      ctx.luckysheet_scroll_status = true;
+      // keep the focus and caret in the editor; dragging extends the range
+      e.preventDefault();
+      return; // skip ctx.luckysheet_select_save to prevent clearing cellInput
+    }
+    // Point mode across sheets: a click that inserts no reference keeps
+    // editing (the cell is on another sheet)
+    if (ctx.formulaEditOrigin) {
+      e.preventDefault();
+      return;
+    }
+    // like Excel: missing closing parentheses added, names in upper case
+    finishFormulaEdit(ctx, cellInput);
+    updateCell(
+      ctx,
+      ctx.luckysheetCellUpdate[0],
+      ctx.luckysheetCellUpdate[1],
+      cellInput,
+      undefined,
+      canvas
+    );
+    clearEditMode(ctx);
+    if (
+      !checkProtectionSelectLockedOrUnLockedCells(
+        ctx,
+        row_index,
+        col_index,
+        ctx.currentSheetId
+      )
+    ) {
+      return;
+    }
+  }
+
+  showLinkCard(ctx, row_index, col_index, false, true);
   cellFocus(ctx, row_index, col_index, true);
   // A press on the chevron of a list cell opens its list with this click.
   if (
@@ -481,15 +614,7 @@ export function handleCellAreaMouseDown(
     return;
   }
 
-  if (!inHorizontalFreeze && !inVerticalFreeze) {
-    if (col_pre < ctx.scrollLeft) {
-      ctx.scrollLeft = col_pre;
-    }
-
-    if (row_pre < ctx.scrollTop) {
-      ctx.scrollTop = row_pre;
-    }
-  }
+  scrollIntoView();
 
   if (e.button === 2) {
     // $("#luckysheet-dataVerification-showHintBox").hide();
@@ -533,52 +658,7 @@ export function handleCellAreaMouseDown(
 
   ctx.luckysheet_scroll_status = true;
 
-  if (ctx.luckysheetCellUpdate.length > 0) {
-    // Point mode: clicking a cell puts its reference into the formula
-    const [editor, copyTo] = activeEditors(cellInput, fxInput);
-    if (
-      pointCellWithMouse(ctx, editor, copyTo, [row_index, col_index], {
-        add: e.ctrlKey || e.metaKey,
-        extend: e.shiftKey,
-      })
-    ) {
-      // keep the focus and caret in the editor; dragging extends the range
-      e.preventDefault();
-      return; // skip ctx.luckysheet_select_save to prevent clearing cellInput
-    }
-    // Point mode across sheets: a click that inserts no reference keeps
-    // editing (the cell is on another sheet)
-    if (ctx.formulaEditOrigin) {
-      e.preventDefault();
-      return;
-    }
-    // like Excel: missing closing parentheses added, names in upper case
-    finishFormulaEdit(ctx, cellInput);
-    updateCell(
-      ctx,
-      ctx.luckysheetCellUpdate[0],
-      ctx.luckysheetCellUpdate[1],
-      cellInput,
-      undefined,
-      canvas
-    );
-    clearEditMode(ctx);
-    ctx.luckysheet_select_status = true;
-
-    //     if ($("#luckysheet-info").is(":visible")) {
-    //       ctx.luckysheet_select_status = false;
-    //     }
-  }
-  if (
-    checkProtectionSelectLockedOrUnLockedCells(
-      ctx,
-      row_index,
-      col_index,
-      ctx.currentSheetId
-    )
-  ) {
-    ctx.luckysheet_select_status = true;
-  }
+  ctx.luckysheet_select_status = true;
 
   // if ($("#luckysheet-multiRange-dialog").is(":visible")) {
   //   conditionformat.selectStatus = true;
@@ -947,72 +1027,12 @@ export function handleCellAreaMouseDown(
         last.row_focus != null &&
         last.column_focus != null
       ) {
-        let top = 0;
-        let height = 0;
-        let rowseleted = [];
-        if (last.top > row_pre) {
-          top = row_pre;
-          height = last.top + last.height - row_pre;
-          if (last.row[1] > last.row_focus) {
-            last.row[1] = last.row_focus;
-          }
-          rowseleted = [row_index, last.row[1]];
-        } else if (last.top === row_pre) {
-          top = row_pre;
-          height = last.top + last.height - row_pre;
-          rowseleted = [row_index, last.row[0]];
-        } else {
-          top = last.top;
-          height = row - last.top - 1;
-          if (last.row[0] < last.row_focus) {
-            last.row[0] = last.row_focus;
-          }
-          rowseleted = [last.row[0], row_index];
-        }
-        let left = 0;
-        let width = 0;
-        let columnseleted = [];
-        if (last.left > col_pre) {
-          left = col_pre;
-          width = last.left + last.width - col_pre;
-          if (last.column[1] > last.column_focus) {
-            last.column[1] = last.column_focus;
-          }
-          columnseleted = [col_index, last.column[1]];
-        } else if (last.left === col_pre) {
-          left = col_pre;
-          width = last.left + last.width - col_pre;
-          columnseleted = [col_index, last.column[0]];
-        } else {
-          left = last.left;
-          width = col - last.left - 1;
-          if (last.column[0] < last.column_focus) {
-            last.column[0] = last.column_focus;
-          }
-          columnseleted = [last.column[0], col_index];
-        }
-        const changeparam = mergeMoveMain(
+        extendToCell(
           ctx,
-          columnseleted,
-          rowseleted,
           last,
-          top,
-          height,
-          left,
-          width
+          [row_index, row_pre, row],
+          [col_index, col_pre, col]
         );
-        if (changeparam != null) {
-          // @ts-ignore
-          [columnseleted, rowseleted, top, height, left, width] = changeparam;
-        }
-        last.row = rowseleted;
-        last.column = columnseleted;
-        last.left_move = left;
-        last.width_move = width;
-        last.top_move = top;
-        last.height_move = height;
-        ctx.luckysheet_select_save![ctx.luckysheet_select_save!.length - 1] =
-          last;
 
         // if ($("#luckysheet-alternateformat-rangeDialog").is(":visible")) {
         //   $("#luckysheet-alternateformat-rangeDialog input").val(
@@ -1158,9 +1178,8 @@ export function handleCellAreaDoubleClick(
     return;
   }
 
-  const allowEdit = isAllowEdit(ctx);
-  if (!allowEdit) {
-    checkProtection(ctx, "editCells");
+  if (!isAllowEdit(ctx, activeCellRange(ctx))) {
+    checkProtection(ctx, "editCells", activeCellRange(ctx));
     return;
   }
 
@@ -1250,11 +1269,30 @@ export function handleContextMenu(
     return;
   }
 
+  if (ctx.luckysheetCellUpdate.length > 0) {
+    const { cellInput, fxInput } = ctx.getRefs();
+    // in the text being edited: the browser's menu of a text field
+    if (e.target instanceof Node && cellInput.current?.contains(e.target)) {
+      return;
+    }
+    // like Excel: no menu while a formula waits for a reference, any other
+    // edit is entered first
+    e.preventDefault();
+    const [editor] = activeEditors(cellInput.current!, fxInput?.current);
+    if (editor && canPointAt(ctx, editor)) return;
+    commitOpenEdit(ctx);
+    if (ctx.dataVerificationAlert) return;
+  }
+  if (area !== "cell" && !checkProtectionAllSelected(ctx, ctx.currentSheetId)) {
+    e.preventDefault();
+    return;
+  }
+
   // relative to the workbook container
   const x = e.pageX - workbookRect.left - window.scrollX;
   const y = e.pageY - workbookRect.top - window.scrollY;
   // showrightclickmenu($("#luckysheet-rightclick-menu"), x, y);
-  ctx.contextMenu = {
+  const menu = {
     x,
     y,
     pageX: e.pageX,
@@ -1263,141 +1301,44 @@ export function handleContextMenu(
   // select current cell when clicking the right button
   e.preventDefault();
   if (area === "cell") {
-    _.set(ctx.contextMenu, "headerMenu", undefined);
-    const rect = container.getBoundingClientRect();
-    const mouseX = e.pageX - rect.left - window.scrollX;
-    const mouseY = e.pageY - rect.top - window.scrollY;
-    const _selected_x = mouseX + ctx.scrollLeft;
-    const _selected_y = mouseY + ctx.scrollTop;
-    const { x: selected_x, y: selected_y } = fixPositionOnFrozenCells(
+    const { x: cellX, y: cellY } = getGridPoint(
+      ctx,
       ctx.getRefs().globalCache.freezen?.[ctx.currentSheetId],
-      _selected_x,
-      _selected_y,
-      mouseX,
-      mouseY
+      e,
+      container
     );
-    const row_location = rowLocation(selected_y, ctx.visibledatarow);
-    const row = row_location[1];
-    const row_pre = row_location[0];
-    const row_index = row_location[2];
-
-    const col_location = colLocation(selected_x, ctx.visibledatacolumn);
-    const col = col_location[1];
-    const col_pre = col_location[0];
-    const col_index = col_location[2];
-
-    const isInSelection = _.some(
-      ctx.luckysheet_select_save,
-      (obj_s) =>
-        obj_s.row != null &&
-        row_index >= obj_s.row[0] &&
-        row_index <= obj_s.row[1] &&
-        col_index >= obj_s.column[0] &&
-        col_index <= obj_s.column[1]
-    );
-    if (!isInSelection && (e.metaKey || e.ctrlKey)) {
-      if (flowdata[row_index][col_index]?.mc) {
-        const changeparam = mergeMoveMain(
-          ctx,
-          [col_index, col_index],
-          [row_index, row_index],
-          { row_focus: row_index, column_focus: col_index },
-          row_pre,
-          row,
-          col_pre,
-          col
-        );
-        if (changeparam != null) {
-          // @ts-ignore
-          const [columnseleted, rowseleted, top, height, left, width] =
-            changeparam;
-          ctx.luckysheet_select_save?.push({
-            left: left as number,
-            width: (width as number) - 1,
-            top: top as number,
-            height: (height as number) - 1,
-            left_move: left as number,
-            width_move: width as number,
-            top_move: top as number,
-            height_move: height as number,
-            row: rowseleted as number[],
-            column: columnseleted as number[],
-            row_focus: (rowseleted as number[])[0],
-            column_focus: (columnseleted as number[])[0],
-          });
-          return;
-        }
-      }
-      ctx.luckysheet_select_save?.push({
-        left: col_pre,
-        width: col - col_pre - 1,
-        top: row_pre,
-        height: row - row_pre - 1,
-        left_move: col_pre,
-        width_move: col - col_pre - 1,
-        top_move: row_pre,
-        height_move: row - row_pre - 1,
-        row: [row_index, row_index],
-        column: [col_index, col_index],
-        row_focus: row_index,
-        column_focus: col_index,
-      });
+    const r = rowLocation(cellY, ctx.visibledatarow)[2];
+    const c = colLocation(cellX, ctx.visibledatacolumn)[2];
+    const merge = mergeBorder(ctx, flowdata, r, c);
+    const row = merge ? merge.row.slice(2) : [r, r];
+    const column = merge ? merge.column.slice(2) : [c, c];
+    if (
+      !checkProtectionSelectLockedOrUnLockedCells(
+        ctx,
+        row[0],
+        column[0],
+        ctx.currentSheetId
+      )
+    ) {
       return;
     }
+    ctx.contextMenu = menu;
+    const selection = ctx.luckysheet_select_save ?? [];
+    const isInSelection = selection.some(
+      (range) =>
+        r >= range.row[0] &&
+        r <= range.row[1] &&
+        c >= range.column[0] &&
+        c <= range.column[1]
+    );
     if (isInSelection) return;
-    const row_index_ed = row_index;
-    const col_index_ed = col_index;
-    if (flowdata[row_index][col_index]?.mc) {
-      const changeparam = mergeMoveMain(
-        ctx,
-        [col_index, col_index],
-        [row_index, row_index],
-        { row_focus: row_index, column_focus: col_index },
-        row_pre,
-        row,
-        col_pre,
-        col
-      );
-      if (changeparam != null) {
-        // @ts-ignore
-        const [columnseleted, rowseleted, top, height, left, width] =
-          changeparam;
-        ctx.luckysheet_select_save = [
-          {
-            left: left as number,
-            width: (width as number) - 1,
-            top: top as number,
-            height: (height as number) - 1,
-            left_move: left as number,
-            width_move: width as number,
-            top_move: top as number,
-            height_move: height as number,
-            row: rowseleted as number[],
-            column: columnseleted as number[],
-            row_focus: (rowseleted as number[])[0],
-            column_focus: (columnseleted as number[])[0],
-          },
-        ];
-        return;
-      }
-    }
-    ctx.luckysheet_select_save = [
-      {
-        left: col_pre,
-        width: col - col_pre - 1,
-        top: row_pre,
-        height: row - row_pre - 1,
-        left_move: col_pre,
-        width_move: col - col_pre - 1,
-        top_move: row_pre,
-        height_move: row - row_pre - 1,
-        row: [row_index, row_index_ed],
-        column: [col_index, col_index_ed],
-        row_focus: row_index,
-        column_focus: col_index,
-      },
-    ];
+    const cell = { row, column, row_focus: row[0], column_focus: column[0] };
+    ctx.luckysheet_select_save = normalizeSelection(
+      ctx,
+      e.metaKey || e.ctrlKey ? [...selection, cell] : [cell]
+    );
   } else if (area === "rowHeader") {
+    ctx.contextMenu = menu;
     _.set(ctx.contextMenu, "headerMenu", "row");
     const rect = container.getBoundingClientRect();
     const mouseY = e.pageY - rect.top - window.scrollY;
@@ -1450,6 +1391,7 @@ export function handleContextMenu(
       row_select: true,
     });
   } else if (area === "columnHeader") {
+    ctx.contextMenu = menu;
     _.set(ctx.contextMenu, "headerMenu", "column");
     const rect = container.getBoundingClientRect();
     const mouseX = e.pageX - rect.left - window.scrollX;
@@ -1502,6 +1444,25 @@ export function handleContextMenu(
       column_select: true,
     });
   }
+}
+
+/**
+ * The drag of a freeze handle. Panes are frozen from the sheet's start, so
+ * once the pointer moves the sheet scrolls back there: the rows or columns
+ * next to the handle are then the ones a longer pane gets. A press without a
+ * move changes nothing.
+ */
+const freezeDrag = { x: 0, y: 0, moved: false };
+
+function startFreezeDrag(e: MouseEvent) {
+  Object.assign(freezeDrag, { x: e.clientX, y: e.clientY, moved: false });
+}
+
+function isFreezeDragged(e: MouseEvent) {
+  freezeDrag.moved ||=
+    Math.abs(e.clientX - freezeDrag.x) > 2 ||
+    Math.abs(e.clientY - freezeDrag.y) > 2;
+  return freezeDrag.moved;
 }
 
 function mouseRender(
@@ -1574,104 +1535,17 @@ function mouseRender(
       return;
     }
 
-    let top = 0;
-    let height = 0;
-    let rowseleted = [];
-    if (last.top > row_pre) {
-      top = row_pre;
-      height = last.top + last.height - row_pre;
-
-      if (last.row[1] > last.row_focus) {
-        last.row[1] = last.row_focus;
-      }
-
-      rowseleted = [row_index, last.row[1]];
-    } else if (last.top === row_pre) {
-      top = row_pre;
-      height = last.top + last.height - row_pre;
-      rowseleted = [row_index, last.row[0]];
-    } else {
-      top = last.top;
-      height = row - last.top - 1;
-
-      if (last.row[0] < last.row_focus) {
-        last.row[0] = last.row_focus;
-      }
-
-      rowseleted = [last.row[0], row_index];
-    }
-
-    let left = 0;
-    let width = 0;
-    let columnseleted = [];
-    if (last.left > col_pre) {
-      left = col_pre;
-      width = last.left + last.width - col_pre;
-
-      if (last.column[1] > last.column_focus) {
-        last.column[1] = last.column_focus;
-      }
-
-      columnseleted = [col_index, last.column[1]];
-    } else if (last.left === col_pre) {
-      left = col_pre;
-      width = last.left + last.width - col_pre;
-      columnseleted = [col_index, last.column[0]];
-    } else {
-      left = last.left;
-      width = col - last.left - 1;
-
-      if (last.column[0] < last.column_focus) {
-        last.column[0] = last.column_focus;
-      }
-
-      columnseleted = [last.column[0], col_index];
-    }
-
-    const changeparam = mergeMoveMain(
-      ctx,
-      columnseleted,
-      rowseleted,
-      last,
-      top,
-      height,
-      left,
-      width
-    );
-    if (changeparam != null) {
-      // @ts-ignore
-      [columnseleted, rowseleted, top, height, left, width] = changeparam;
-    }
-
-    last.row = rowseleted;
-    last.column = columnseleted;
-
-    last.left_move = left;
-    last.width_move = width;
-    last.top_move = top;
-    last.height_move = height;
-
-    const isMaxColumn =
-      ctx.luckysheet_select_save![ctx.luckysheet_select_save!.length - 1]
-        .column;
-    const colMax = ctx.visibledatacolumn.length - 1;
     if (
-      last.row_select &&
-      isMaxColumn![0] === 0 &&
-      isMaxColumn![1] === colMax
+      !extendToCell(
+        ctx,
+        last,
+        [row_index, row_pre, row],
+        [col_index, col_pre, col],
+        true
+      )
     ) {
-      last.column[1] = colMax;
-      last.width_move = ctx.visibledatacolumn[colMax] - 1;
+      return;
     }
-
-    const isMaxRow =
-      ctx.luckysheet_select_save![ctx.luckysheet_select_save!.length - 1].row;
-    const rowMax = ctx.visibledatarow.length - 1;
-    if (last.column_select && isMaxRow![0] === 0 && isMaxRow![1] === rowMax) {
-      last.row[1] = rowMax;
-      last.height_move = ctx.visibledatarow[rowMax] - 1;
-    }
-
     ctx.luckysheet_select_save![ctx.luckysheet_select_save!.length - 1] = last;
 
     // Reaching into the frozen panes scrolls the scrolling pane back
@@ -2175,6 +2049,8 @@ function mouseRender(
       (changeSizeRow as HTMLDivElement).style.top = `${edge - 2}px`;
     }
   } else if (ctx.luckysheet_cols_freeze_drag) {
+    if (!isFreezeDragged(e)) return;
+    ctx.scrollLeft = frozenScrollMin(ctx).left;
     const x =
       e.pageX -
       rect.left -
@@ -2205,6 +2081,8 @@ function mouseRender(
       }
     }
   } else if (ctx.luckysheet_rows_freeze_drag) {
+    if (!isFreezeDragged(e)) return;
+    ctx.scrollTop = frozenScrollMin(ctx).top;
     const y =
       e.pageY -
       rect.top -
@@ -2630,12 +2508,18 @@ function deselectLastRange(ctx: Context) {
     if (parts.length === 1 && _.isEqual(parts[0].row, range.row)) {
       if (_.isEqual(parts[0].column, range.column)) return [range];
     }
-    return parts.map(({ row, column }) => ({
-      row,
-      column,
-      row_focus: row[0],
-      column_focus: column[0],
-    }));
+    return parts.map(({ row, column }) => {
+      const part: Selection = {
+        row,
+        column,
+        row_focus: row[0],
+        column_focus: column[0],
+        row_select: range.row_select,
+        column_select: range.column_select,
+      };
+      dropLostWholeFlags(ctx, part);
+      return part;
+    });
   });
   ctx.luckysheet_select_save =
     left.length > 0 ? normalizeSelection(ctx, left) : [last];
@@ -2814,10 +2698,12 @@ export function handleOverlayMouseUp(
         (select) =>
           changeRowIndex >= select.row[0] && changeRowIndex <= select.row[1]
       );
+      // but for those a filter hides (Excel)
+      const isFiltered = rowsHiddenByFilter(ctx);
       const rows = changeRowSelected
-        ? rowSelections.flatMap((select) =>
-            _.range(select.row[0], select.row[1] + 1)
-          )
+        ? rowSelections
+            .flatMap((select) => _.range(select.row[0], select.row[1] + 1))
+            .filter((r) => r === changeRowIndex || !isFiltered(r))
         : [changeRowIndex];
       // dragged up to its top: hidden; a hidden row dragged open: shown
       const hide = resizeHides(ctx.visibledatarow, changeRowIndex, dy);
@@ -2885,6 +2771,13 @@ export function handleOverlayMouseUp(
     }
   }
 
+  if (ctx.luckysheet_cols_freeze_drag && !isFreezeDragged(e)) {
+    ctx.luckysheet_cols_freeze_drag = false;
+  }
+  if (ctx.luckysheet_rows_freeze_drag && !isFreezeDragged(e)) {
+    ctx.luckysheet_rows_freeze_drag = false;
+  }
+
   if (ctx.luckysheet_cols_freeze_drag) {
     ctx.luckysheet_cols_freeze_drag = false;
 
@@ -2899,11 +2792,12 @@ export function handleOverlayMouseUp(
       x > (col_curr + col_pre) / 2 ? col_index_curr : col_index_curr - 1;
     const idx = getSheetIndex(ctx, ctx.currentSheetId);
     if (idx == null) return;
-    if (col_index < 0) {
+    if (col_index < (ctx.luckysheetfile[idx].frozen?.left ?? 0)) {
       const { frozen } = ctx.luckysheetfile[idx];
       if (frozen) {
         if (frozen.type === "rangeBoth" || frozen.type === "both") {
           frozen.type = "rangeRow";
+          delete frozen.left;
         } else if (frozen.type === "column" || frozen.type === "rangeColumn") {
           delete ctx.luckysheetfile[idx].frozen;
         }
@@ -2952,11 +2846,12 @@ export function handleOverlayMouseUp(
       y > (row_curr + row_pre) / 2 ? row_index_curr : row_index_curr - 1;
     const idx = getSheetIndex(ctx, ctx.currentSheetId);
     if (idx == null) return;
-    if (row_index < 0) {
+    if (row_index < (ctx.luckysheetfile[idx].frozen?.top ?? 0)) {
       const { frozen } = ctx.luckysheetfile[idx];
       if (frozen) {
         if (frozen.type === "rangeBoth" || frozen.type === "both") {
           frozen.type = "rangeColumn";
+          delete frozen.top;
         } else if (frozen.type === "row" || frozen.type === "rangeRow") {
           delete ctx.luckysheetfile[idx].frozen;
         }
@@ -3091,53 +2986,28 @@ export function handleRowHeaderMouseDown(
 
   if (ctx.luckysheet_rows_selected_status) {
     if (e.shiftKey) {
-      const last = _.cloneDeep(
-        ctx.luckysheet_select_save?.[ctx.luckysheet_select_save.length - 1]
-      );
-      if (
-        !last ||
-        _.isNil(last.top) ||
-        _.isNil(last.height) ||
-        _.isNil(last.row_focus)
-      ) {
-        return;
-      }
-
-      let _top = 0;
-      let _height = 0;
-      let _rowseleted = [];
-      if (last.top > row_pre) {
-        _top = row_pre;
-        _height = last.top + last.height - row_pre;
-
-        if (last.row[1] > last.row_focus) {
-          last.row[1] = last.row_focus;
-        }
-
-        _rowseleted = [row_index, last.row[1]];
-      } else if (last.top === row_pre) {
-        _top = row_pre;
-        _height = last.top + last.height - row_pre;
-        _rowseleted = [row_index, last.row[0]];
-      } else {
-        _top = last.top;
-        _height = row - last.top - 1;
-
-        if (last.row[0] < last.row_focus) {
-          last.row[0] = last.row_focus;
-        }
-
-        _rowseleted = [last.row[0], row_index];
-      }
-
-      last.row = _rowseleted;
-
-      last.top_move = _top;
-      last.height_move = _height;
-
-      ctx.luckysheet_select_save![ctx.luckysheet_select_save!.length - 1] =
-        last;
+      const last = _.last(ctx.luckysheet_select_save);
+      if (last?.row_focus == null || last.top == null) return;
+      const rows = spanTo(last.row_focus, last.top, last.height ?? 0, [
+        row_index,
+        row_pre,
+        row,
+      ]);
+      last.row = rows.range;
+      last.top_move = rows.from;
+      last.height_move = rows.size;
+      last.column = [0, col_index];
+      last.left_move = col_pre;
+      last.width_move = col - col_pre - 1;
+      last.row_select = true;
+      delete last.column_select;
     } else if (e.ctrlKey || e.metaKey) {
+      globalCache.deselecting = ctx.luckysheet_select_save?.some(
+        (range) =>
+          range.row_select &&
+          row_index >= range.row[0] &&
+          row_index <= range.row[1]
+      );
       ctx.luckysheet_select_save?.push({
         left: colLocationByIndex(0, ctx.visibledatacolumn)[0],
         width:
@@ -3176,10 +3046,10 @@ export function handleRowHeaderMouseDown(
         column_focus: 0,
         row_select: true,
       });
-
-      ctx.luckysheet_select_status = true;
-      ctx.luckysheet_scroll_status = true;
     }
+
+    ctx.luckysheet_select_status = true;
+    ctx.luckysheet_scroll_status = true;
     // selectHightlightShow();
 
     // server.saveParam("mv", ctx.currentSheetId, ctx.luckysheet_select_save);
@@ -3280,55 +3150,28 @@ export function handleColumnHeaderMouseDown(
 
   if (ctx.luckysheet_cols_selected_status) {
     if (e.shiftKey) {
-      const last = _.cloneDeep(
-        ctx.luckysheet_select_save?.[ctx.luckysheet_select_save.length - 1]
-      );
-
-      let _left = 0;
-      let _width = 0;
-      let _columnseleted = [];
-
-      if (
-        !last ||
-        _.isNil(last.left) ||
-        _.isNil(last.width) ||
-        _.isNil(last.column_focus)
-      ) {
-        return;
-      }
-
-      if (last.left > col_pre) {
-        _left = col_pre;
-        _width = last.left + last.width - col_pre;
-
-        if (last.column[1] > last.column_focus) {
-          last.column[1] = last.column_focus;
-        }
-
-        _columnseleted = [col_index, last.column[1]];
-      } else if (last.left === col_pre) {
-        _left = col_pre;
-        _width = last.left + last.width - col_pre;
-        _columnseleted = [col_index, last.column[0]];
-      } else {
-        _left = last.left;
-        _width = col - last.left - 1;
-
-        if (last.column[0] < last.column_focus) {
-          last.column[0] = last.column_focus;
-        }
-
-        _columnseleted = [last.column[0], col_index];
-      }
-
-      last.column = _columnseleted;
-
-      last.left_move = _left;
-      last.width_move = _width;
-
-      ctx.luckysheet_select_save![ctx.luckysheet_select_save!.length - 1] =
-        last;
+      const last = _.last(ctx.luckysheet_select_save);
+      if (last?.column_focus == null || last.left == null) return;
+      const columns = spanTo(last.column_focus, last.left, last.width ?? 0, [
+        col_index,
+        col_pre,
+        col,
+      ]);
+      last.column = columns.range;
+      last.left_move = columns.from;
+      last.width_move = columns.size;
+      last.row = [0, row_index];
+      last.top_move = row_pre;
+      last.height_move = row - row_pre - 1;
+      last.column_select = true;
+      delete last.row_select;
     } else if (e.ctrlKey || e.metaKey) {
+      globalCache.deselecting = ctx.luckysheet_select_save?.some(
+        (range) =>
+          range.column_select &&
+          col_index >= range.column[0] &&
+          col_index <= range.column[1]
+      );
       ctx.luckysheet_select_save?.push({
         left,
         width,
@@ -3367,10 +3210,10 @@ export function handleColumnHeaderMouseDown(
         column_focus: col_index,
         column_select: true,
       });
-
-      ctx.luckysheet_select_status = true;
-      ctx.luckysheet_scroll_status = true;
     }
+
+    ctx.luckysheet_select_status = true;
+    ctx.luckysheet_scroll_status = true;
 
     // selectHightlightShow();
 
@@ -3514,14 +3357,9 @@ export function handleColFreezeHandleMouseDown(
 
   if (!finishEditForHeaderDrag(ctx)) return;
 
-  // let mouse = mouseposition(event.pageX, event.pageY);
-  const { scrollLeft } = ctx;
   const { scrollTop } = ctx;
-
-  const x = e.pageX - headerContainer.getBoundingClientRect().left + scrollLeft;
-
-  const col_location = colLocation(x, ctx.visibledatacolumn);
-  const col = col_location[1];
+  const edge = Math.max(0, getFrozenHandleLeft(ctx) - 1);
+  startFreezeDrag(e);
 
   ctx.luckysheet_cols_freeze_drag = true;
   ctx.luckysheet_scroll_status = true;
@@ -3535,7 +3373,7 @@ export function handleColFreezeHandleMouseDown(
     }px`;
     ele.style.borderWidth = "0 3px 0 0";
     ele.style.top = "0";
-    ele.style.left = `${col - 3}px`;
+    ele.style.left = `${edge}px`;
     ele.style.width = "1px";
   }
   // reuse change-size-line
@@ -3549,7 +3387,7 @@ export function handleColFreezeHandleMouseDown(
     }px`;
     ele.style.borderWidth = "0 1px 0 0";
     ele.style.top = "0";
-    ele.style.left = `${col - 3}px`;
+    ele.style.left = `${edge}px`;
     ele.style.width = "1px";
   }
   e.stopPropagation();
@@ -3568,14 +3406,9 @@ export function handleRowFreezeHandleMouseDown(
 
   if (!finishEditForHeaderDrag(ctx)) return;
 
-  // let mouse = mouseposition(event.pageX, event.pageY);
   const { scrollLeft } = ctx;
-  const { scrollTop } = ctx;
-
-  const y = e.pageY - headerContainer.getBoundingClientRect().top + scrollTop;
-
-  const row_location = rowLocation(y, ctx.visibledatarow);
-  const row = row_location[1];
+  const edge = Math.max(0, getFrozenHandleTop(ctx) - 3);
+  startFreezeDrag(e);
 
   ctx.luckysheet_rows_freeze_drag = true;
   ctx.luckysheet_scroll_status = true;
@@ -3588,7 +3421,7 @@ export function handleRowFreezeHandleMouseDown(
       cellArea.getBoundingClientRect().width + scrollLeft
     }px`;
     ele.style.borderWidth = "0 0 3px 0";
-    ele.style.top = `${row - 3}px`;
+    ele.style.top = `${edge}px`;
     ele.style.left = "0";
     ele.style.height = "1px";
   }
@@ -3602,7 +3435,7 @@ export function handleRowFreezeHandleMouseDown(
       cellArea.getBoundingClientRect().width + scrollLeft
     }px`;
     ele.style.borderWidth = "0 0 1px 0";
-    ele.style.top = `${row - 3}px`;
+    ele.style.top = `${edge}px`;
     ele.style.left = "0";
     ele.style.height = "1px";
   }

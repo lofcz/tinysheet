@@ -858,6 +858,7 @@ function showSheet(ctx: Context, sheetId: string) {
   if (!file) return false;
   recordSheetView(ctx);
   ctx.currentSheetId = sheetId;
+  ctx.config = file.config ?? {};
   ctx.zoomRatio = file.zoomRatio || 1;
   ctx.dataVerificationDropDownList = false;
   // the reference boxes of the other sheet

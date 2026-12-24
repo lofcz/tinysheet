@@ -2,11 +2,14 @@ import _ from "lodash";
 import { removeActiveImage } from "..";
 import { Context, getFlowdata } from "../context";
 import { updateCell, cancelNormalSelected } from "../modules/cell";
-import { functionCopy, handleFormulaInput } from "../modules/formula";
+import {
+  functionCopy,
+  handleFormulaInput,
+  isFormula,
+} from "../modules/formula";
 import {
   copy,
   deleteSelectedCellText,
-  moveHighlightCell,
   normalizeSelection,
   selectionCache,
 } from "../modules/selection";
@@ -26,6 +29,7 @@ import { handleCopy } from "./copy";
 import { openPasteSpecial } from "./paste";
 import { jfrefreshgrid } from "../modules/refresh";
 import { fillSelectionFromEdge } from "../modules/dropCell";
+import { rowsHiddenByFilter } from "../modules/filteredRows";
 import {
   deleteRowCol,
   hideSelected,
@@ -48,6 +52,8 @@ import {
 import { finishFormulaEdit } from "../modules/formulaEditor";
 import { clearGroupedSheetsContents } from "../modules/sheet";
 import { checkProtection } from "../modules/protection";
+
+export { activeCellRange, scrollToActiveCell } from "../modules/navigation";
 
 const MODIFIER_KEYS = new Set([
   "Shift",
@@ -187,10 +193,22 @@ function isMultiCell(selection: Selection[] | undefined) {
   );
 }
 
+/** Typing needs the active cell only, whatever else is selected (Excel). */
+function canEditActiveCell(ctx: Context) {
+  return isAllowEdit(ctx, nav.activeCellRange(ctx));
+}
+
+/** {@link canEditActiveCell}, telling why a protected cell refuses. */
+function checkActiveCellEdit(ctx: Context) {
+  if (canEditActiveCell(ctx)) return true;
+  checkProtection(ctx, "editCells", nav.activeCellRange(ctx));
+  return false;
+}
+
 /**
  * Ctrl+Enter while editing: writes the entered value into every cell of the
- * selection (formulas get their relative references adjusted per cell) and
- * keeps the selection.
+ * selection but the rows a filter hides (formulas get their relative
+ * references adjusted per cell) and keeps the selection.
  */
 function commitToSelection(
   ctx: Context,
@@ -200,20 +218,22 @@ function commitToSelection(
   canvas?: CanvasRenderingContext2D
 ) {
   const [r0, c0] = origin;
-  const text = cellInput.innerText;
-  updateCell(ctx, r0, c0, cellInput, undefined, canvas);
+  const entered = updateCell(ctx, r0, c0, cellInput, undefined, canvas);
 
   const d = getFlowdata(ctx);
-  if (!d || !selection || selection.length === 0) return;
-  const originFormula = d[r0]?.[c0]?.f;
+  if (!entered || !d || !selection || selection.length === 0) return;
+  const originFormula = isFormula(cellInput.innerText)
+    ? d[r0]?.[c0]?.f
+    : undefined;
+  const isFiltered = rowsHiddenByFilter(ctx);
 
   selection.forEach((range) => {
     for (let r = range.row[0]; r <= range.row[1]; r += 1) {
+      if (isFiltered(r)) continue;
       for (let c = range.column[0]; c <= range.column[1]; c += 1) {
         if (r === r0 && c === c0) continue;
         const cell = d[r]?.[c];
         if (cell?.mc && (cell.mc.r !== r || cell.mc.c !== c)) continue;
-        let value: string = text;
         if (originFormula) {
           let f = originFormula;
           const dr = r - r0;
@@ -232,9 +252,10 @@ function commitToSelection(
               dc > 0 ? "right" : "left",
               Math.abs(dc)
             )}`;
-          value = f;
+          updateCell(ctx, r, c, null, f, canvas);
+        } else {
+          updateCell(ctx, r, c, cellInput, undefined, canvas);
         }
-        updateCell(ctx, r, c, null, value, canvas);
       }
     }
   });
@@ -252,10 +273,10 @@ function commitToSelection(
  * the formula bar) and moves the active cell.
  *
  * - `how: "enter"` (Enter, Shift+Enter, Tab, Shift+Tab): inside a
- *   multi-cell selection that contains the edited cell the selection is
- *   kept and the active cell wraps within it; otherwise the selection
- *   collapses and the active cell moves (Enter after a run of Tabs returns
- *   to the column where the run started).
+ *   selection of several cells or ranges that contains the edited cell the
+ *   selection is kept and the active cell wraps within it; otherwise the
+ *   selection collapses and the active cell moves (Enter after a run of Tabs
+ *   returns to the column where the run started).
  * - `how: "arrow"` (arrow keys in Enter mode): collapses the selection and
  *   moves one cell.
  */
@@ -274,7 +295,7 @@ export function commitEditAndMove(
   clearEditMode(ctx);
   if (
     how === "enter" &&
-    isMultiCell(prevSelection) &&
+    (prevSelection!.length > 1 || isMultiCell(prevSelection)) &&
     selectionContains(prevSelection, cell[0], cell[1])
   ) {
     const last = prevSelection![prevSelection!.length - 1];
@@ -318,6 +339,11 @@ export function handleGlobalEnter(
   } else if (ctx.luckysheetCellUpdate.length > 0) {
     if (e.ctrlKey) {
       // Ctrl+Enter: fill the whole selection with the entered value
+      e.preventDefault();
+      if (!isAllowEdit(ctx)) {
+        checkProtection(ctx, "editCells");
+        return;
+      }
       const lastCellUpdate = _.clone(ctx.luckysheetCellUpdate) as [
         number,
         number,
@@ -326,7 +352,6 @@ export function handleGlobalEnter(
       finishFormulaEdit(ctx, cellInput);
       commitToSelection(ctx, cellInput, lastCellUpdate, prevSelection, canvas);
       clearEditMode(ctx);
-      e.preventDefault();
       return;
     }
 
@@ -427,7 +452,7 @@ export function handleWithCtrlOrMetaKey(
       nav.selectCurrentRegionOrAll(ctx);
     } else if (isSemicolonKey(e)) {
       // Ctrl + Shift + ; insert the current time
-      if (!isAllowEdit(ctx)) return;
+      if (!checkActiveCellEdit(ctx)) return;
       startEditingWith(
         ctx,
         cache,
@@ -577,7 +602,7 @@ export function handleWithCtrlOrMetaKey(
     return;
   } else if (isSemicolonKey(e)) {
     // Ctrl + ; insert today's date
-    if (!isAllowEdit(ctx)) return;
+    if (!checkActiveCellEdit(ctx)) return;
     startEditingWith(
       ctx,
       cache,
@@ -847,7 +872,6 @@ export function handleEditingKeyDown(
     !!fxInput && !!target && (target === fxInput || fxInput.contains(target));
   const editor = fromFx ? fxInput! : cellInput;
   const mirror = fromFx ? cellInput : fxInput;
-  const allowEdit = isAllowEdit(ctx);
   const arrow = ARROW_DIRECTIONS[key];
 
   const memo = eventMemo(e);
@@ -873,7 +897,7 @@ export function handleEditingKeyDown(
         e.preventDefault();
         e.stopPropagation();
       }
-    } else if (memo.action === "commit" && allowEdit) {
+    } else if (memo.action === "commit" && canEditActiveCell(ctx)) {
       commitEditAndMove(
         ctx,
         editorSnapshot(ctx, e, editor),
@@ -899,13 +923,13 @@ export function handleEditingKeyDown(
   }
 
   if (key === "Enter") {
-    if (!allowEdit) return;
+    if (!canEditActiveCell(ctx)) return;
     handleGlobalEnter(ctx, editorSnapshot(ctx, e, editor), e, canvas);
     e.stopPropagation();
     // after committing from the formula bar the grid takes the keys again
     if (fromFx && ctx.luckysheetCellUpdate.length === 0) cellInput.focus();
   } else if (key === "Tab") {
-    if (!allowEdit) return;
+    if (!canEditActiveCell(ctx)) return;
     commitEditAndMove(
       ctx,
       editorSnapshot(ctx, e, editor),
@@ -925,7 +949,7 @@ export function handleEditingKeyDown(
   } else if (key === "Escape") {
     cancelNormalSelected(ctx);
     clearEditMode(ctx);
-    moveHighlightCell(ctx, "down", 0, "rangeOfSelect");
+    nav.scrollToActiveCell(ctx);
     e.preventDefault();
     e.stopPropagation();
   }
@@ -950,11 +974,13 @@ export function handleGlobalKeyDown(
   }
 
   if (kstr === "Escape" && !!ctx.luckysheet_selection_range) {
+    // a cancelled cut moves nothing any more
+    if (ctx.luckysheet_selection_range.length > 0) {
+      ctx.luckysheet_paste_iscut = false;
+    }
     ctx.luckysheet_selection_range = [];
   }
   if (kstr === "Escape" && ctx.luckysheetPaintModelOn) cancelPaintModel(ctx);
-
-  const allowEdit = isAllowEdit(ctx);
 
   if (
     ctx.luckysheetCellUpdate.length > 0 &&
@@ -1024,33 +1050,16 @@ export function handleGlobalKeyDown(
     return;
   }
   if (kstr === "Enter") {
-    if (!allowEdit && ctx.luckysheetCellUpdate.length > 0) return;
     handleGlobalEnter(ctx, cellInput, e, canvas);
   } else if (kstr === "Tab") {
-    if (ctx.luckysheetCellUpdate.length > 0) {
-      return;
-    }
-
     // Tab / Shift+Tab: move right / left, wrapping inside a selection
     nav.moveAfterEnter(ctx, e.shiftKey ? "left" : "right");
     e.preventDefault();
   } else if (kstr === "F2") {
-    if (!allowEdit) {
-      checkProtection(ctx, "editCells");
-      return;
-    }
-    if (ctx.luckysheetCellUpdate.length > 0) {
-      return;
-    }
+    const active = nav.getActiveCell(ctx);
+    if (!active || !checkActiveCellEdit(ctx)) return;
 
-    const last =
-      ctx.luckysheet_select_save?.[ctx.luckysheet_select_save.length - 1];
-    if (!last) return;
-
-    const row_index = last.row_focus;
-    const col_index = last.column_focus;
-
-    ctx.luckysheetCellUpdate = [row_index, col_index];
+    ctx.luckysheetCellUpdate = [active[0], active[1]];
     // F2 edits in Edit mode: arrows move the caret
     setEditMode(ctx, "edit");
     e.preventDefault();
@@ -1101,7 +1110,7 @@ export function handleGlobalKeyDown(
       // selectHightlightShow();
     } else if (kstr === "Delete") {
       // Delete: clear the contents of the selection (formats are kept)
-      if (!allowEdit) {
+      if (!isAllowEdit(ctx)) {
         checkProtection(ctx, "editCells");
         return;
       }
@@ -1116,10 +1125,7 @@ export function handleGlobalKeyDown(
       e.preventDefault();
     } else if (kstr === "Backspace") {
       // Backspace: clear the active cell and start editing it (Esc restores)
-      if (!allowEdit) {
-        checkProtection(ctx, "editCells");
-        return;
-      }
+      if (!checkActiveCellEdit(ctx)) return;
       if (ctx.activeImg != null) {
         removeActiveImage(ctx);
         jfrefreshgrid(ctx, null, undefined);
@@ -1164,8 +1170,7 @@ export function handleGlobalKeyDown(
       kcode === 0 ||
       (e.ctrlKey && kcode === 86)
     ) {
-      if (!allowEdit) {
-        checkProtection(ctx, "editCells");
+      if (!checkActiveCellEdit(ctx)) {
         // the refused key must not stay in the (hidden) cell editor, where
         // the next edit would pick it up
         if (!e.ctrlKey && !e.metaKey) e.preventDefault();

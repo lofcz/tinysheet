@@ -22,6 +22,7 @@ import { delFunctionGroup } from "./formula";
 import { escapeHtml, getSheetIndex, isAllowEdit, replaceHtml } from "../utils";
 import { hasPartMC } from "./validation";
 import { getViewportFrozenCells } from "./freeze";
+import { rowsHiddenByFilter, skippedRanges } from "./filteredRows";
 // @ts-ignore
 import SSF from "./ssf";
 import { pasteSpecial } from "./pasteSpecial";
@@ -111,6 +112,23 @@ export function seletedHighlistByindex(
     };
   }
   return null;
+}
+
+/**
+ * Takes the whole-row / whole-column mark off a selection that no longer
+ * spans the sheet: commands on entire rows and columns go by it.
+ */
+export function dropLostWholeFlags(ctx: Context, sel: Selection) {
+  const data = getFlowdata(ctx);
+  if (!data) return;
+  const spans = (range: number[], length: number) =>
+    range[0] === 0 && range[1] >= length - 1;
+  if (sel.row_select && !spans(sel.column, data[0]?.length ?? 0)) {
+    delete sel.row_select;
+  }
+  if (sel.column_select && !spans(sel.row, data.length)) {
+    delete sel.column_select;
+  }
 }
 
 export function normalizeSelection(
@@ -597,6 +615,7 @@ export function moveHighlightCell(
     last.row_focus = row_index;
     last.column_focus = col_index;
     last.moveXY = { x: moveX, y: moveY };
+    dropLostWholeFlags(ctx, last);
 
     normalizeSelection(ctx, ctx.luckysheet_select_save);
     // TODO pivotTable.pivotclick(row_index, col_index);
@@ -961,6 +980,7 @@ export function moveHighlightRange(
     }
     last.row = rowseleted;
     last.column = columnseleted;
+    dropLostWholeFlags(ctx, last);
     normalizeSelection(ctx, ctx.luckysheet_select_save);
 
     if (postion === "down") {
@@ -1759,17 +1779,23 @@ export function deleteSelectedCellText(ctx: Context): string {
       ctx.warnDialog = refused;
       return "guarded";
     }
+    // rows that a filter hides keep their contents (Excel)
+    const isFiltered = rowsHiddenByFilter(ctx);
+    const cleared = selection.flatMap(({ row, column }) =>
+      skippedRanges(
+        { row: [row[0], row[1]], column: [column[0], column[1]] },
+        (r) => !isFiltered(r)
+      )
+    );
     // Delete unchecks checkboxes, or removes them when all are unchecked
-    const checkboxMode = checkboxClearMode(d, selection);
+    const checkboxMode = checkboxClearMode(d, cleared);
 
     const hyperlinkMap =
       ctx.luckysheetfile[getSheetIndex(ctx, ctx.currentSheetId)!].hyperlink;
 
-    for (let s = 0; s < selection.length; s += 1) {
-      const r1 = selection[s].row[0];
-      const r2 = selection[s].row[1];
-      const c1 = selection[s].column[0];
-      const c2 = selection[s].column[1];
+    for (let s = 0; s < cleared.length; s += 1) {
+      const [r1, r2] = cleared[s].row;
+      const [c1, c2] = cleared[s].column;
       const sheetIndex = getSheetIndex(ctx, ctx.currentSheetId);
       if (sheetIndex !== null && ctx.luckysheetfile[sheetIndex].data) {
         const { data = [] } = ctx.luckysheetfile[sheetIndex] ?? {};

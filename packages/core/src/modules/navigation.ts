@@ -12,7 +12,15 @@ import { Context, getFlowdata } from "../context";
 import type { Cell, CellMatrix, Selection } from "../types";
 import { getSheetIndex } from "../utils";
 import { cellFocus } from "./dataVerification";
-import { normalizeSelection, scrollToHighlightCell } from "./selection";
+import {
+  checkProtectionAllSelected,
+  checkProtectionSelectLockedOrUnLockedCells,
+} from "./protection";
+import {
+  dropLostWholeFlags,
+  normalizeSelection,
+  scrollToHighlightCell,
+} from "./selection";
 import { getViewportFrozenCells } from "./freeze";
 
 export type NavDirection = "up" | "down" | "left" | "right";
@@ -381,14 +389,45 @@ export function getActiveCell(ctx: Context): [number, number] | null {
   return [r, c];
 }
 
+/** The active cell as a range, for the checks of an edit. */
+export function activeCellRange(ctx: Context): Selection[] {
+  const active = getActiveCell(ctx);
+  if (!active) return [];
+  const [r, c] = active;
+  return [{ row: [r, r], column: [c, c], row_focus: r, column_focus: c }];
+}
+
+/**
+ * Whether every cell of `range` can be selected: a protected sheet may keep
+ * its locked or its unlocked cells from being selected.
+ */
+export function canSelectRange(ctx: Context, range: SimpleRange) {
+  if (checkProtectionAllSelected(ctx, ctx.currentSheetId)) return true;
+  for (let r = range.row[0]; r <= range.row[1]; r += 1) {
+    for (let c = range.column[0]; c <= range.column[1]; c += 1) {
+      if (
+        !checkProtectionSelectLockedOrUnLockedCells(
+          ctx,
+          r,
+          c,
+          ctx.currentSheetId
+        )
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 function clamp(v: number, min: number, max: number) {
   return Math.max(min, Math.min(max, v));
 }
 
 /**
- * Replaces the selection with `range` (expanded to cover merges) and makes
- * (focusR, focusC) the active cell; scrolls `scrollTo` (default: the active
- * cell) into view.
+ * Replaces the selection (with `extend` its last range only) with `range`,
+ * expanded to cover merges, and makes (focusR, focusC) the active cell;
+ * scrolls `scrollTo` (default: the active cell) into view.
  */
 export function setSelectionRange(
   ctx: Context,
@@ -399,6 +438,7 @@ export function setSelectionRange(
     scrollTo?: [number, number];
     rowSelect?: boolean;
     columnSelect?: boolean;
+    extend?: boolean;
   } = {}
 ) {
   const info = getSheetNavInfo(ctx);
@@ -425,19 +465,39 @@ export function setSelectionRange(
   };
   if (options.rowSelect) sel.row_select = true;
   if (options.columnSelect) sel.column_select = true;
+  dropLostWholeFlags(ctx, sel);
+  const others = options.extend
+    ? (ctx.luckysheet_select_save ?? []).slice(0, -1)
+    : [];
   ctx.luckysheet_select_status = false;
-  ctx.luckysheet_select_save = normalizeSelection(ctx, [sel]);
+  ctx.luckysheet_select_save = normalizeSelection(ctx, [...others, sel]);
   const [sr, sc] = options.scrollTo ?? [block.row[0], block.column[0]];
   scrollToHighlightCell(ctx, sr, sc);
 }
 
-/** Makes (r, c) the only selected cell (the whole merge when merged). */
+/**
+ * {@link setSelectionRange}, unless protection keeps cells of the range from
+ * being selected.
+ */
+function selectRange(...args: Parameters<typeof setSelectionRange>) {
+  const [ctx, range] = args;
+  const merges = getSheetNavInfo(ctx)?.merges;
+  if (canSelectRange(ctx, expandRangeForMerges(range, merges))) {
+    setSelectionRange(...args);
+  }
+}
+
+/**
+ * Makes (r, c) the only selected cell (the whole merge when merged), unless
+ * protection keeps it from being selected.
+ */
 export function setActiveCell(ctx: Context, r: number, c: number) {
   const info = getSheetNavInfo(ctx);
   if (!info) return;
   const row = clamp(r, 0, info.rows - 1);
   const col = clamp(c, 0, info.cols - 1);
   const block = info.blockAt(row, col);
+  if (!canSelectRange(ctx, block)) return;
   setSelectionRange(ctx, block, block.row[0], block.column[0]);
   cellFocus(ctx, block.row[0], block.column[0], false);
 }
@@ -449,7 +509,21 @@ const DIRS: Record<NavDirection, { axis: "row" | "col"; dir: 1 | -1 }> = {
   right: { axis: "col", dir: 1 },
 };
 
-/** Arrow key: moves the active cell one visible cell, stepping over merges. */
+/** Whether the active cell can be moved to (r, c) (its merge when merged). */
+function canActivate(ctx: Context, info: SheetNavInfo, r: number, c: number) {
+  const { row, column } = info.blockAt(r, c);
+  return checkProtectionSelectLockedOrUnLockedCells(
+    ctx,
+    row[0],
+    column[0],
+    ctx.currentSheetId
+  );
+}
+
+/**
+ * Arrow key: moves the active cell one visible cell, stepping over merges
+ * and over cells that protection keeps from being selected.
+ */
 export function moveActiveCell(ctx: Context, direction: NavDirection) {
   const info = getSheetNavInfo(ctx);
   const active = getActiveCell(ctx);
@@ -458,11 +532,21 @@ export function moveActiveCell(ctx: Context, direction: NavDirection) {
   const block = info.blockAt(active[0], active[1]);
   if (axis === "row") {
     const from = dir > 0 ? block.row[1] : block.row[0];
-    const next = nextVisibleIndex(from, dir, info.rows, info.isRowHidden);
+    const next = nextVisibleIndex(
+      from,
+      dir,
+      info.rows,
+      (r) => info.isRowHidden(r) || !canActivate(ctx, info, r, active[1])
+    );
     setActiveCell(ctx, next ?? active[0], active[1]);
   } else {
     const from = dir > 0 ? block.column[1] : block.column[0];
-    const next = nextVisibleIndex(from, dir, info.cols, info.isColHidden);
+    const next = nextVisibleIndex(
+      from,
+      dir,
+      info.cols,
+      (c) => info.isColHidden(c) || !canActivate(ctx, info, active[0], c)
+    );
     setActiveCell(ctx, active[0], next ?? active[1]);
   }
 }
@@ -490,16 +574,51 @@ function getMovingEdge(
   return { anchor, edge, rf, cf };
 }
 
+/**
+ * The edge a selection shrinks to: `to`, or past the merged cells that reach
+ * over it, no further than the anchor. (Kept there, the selection would grow
+ * back over them.)
+ */
+function shrunkEdge(
+  info: SheetNavInfo,
+  sel: Selection,
+  axis: "row" | "col",
+  to: number,
+  anchor: SimpleRange
+) {
+  const [lo, hi] = axis === "row" ? sel.row : sel.column;
+  const [alo, ahi] = axis === "row" ? anchor.row : anchor.column;
+  const cross = axis === "row" ? sel.column : sel.row;
+  const upwards = to >= ahi && to < hi;
+  if (!upwards && !(to <= alo && to > lo)) return to;
+  // the merges inside the selection as [start, end] along the axis
+  const spans = Object.values(info.merges)
+    .map((m) => ({
+      along: axis === "row" ? [m.r, m.r + m.rs - 1] : [m.c, m.c + m.cs - 1],
+      across: axis === "row" ? [m.c, m.c + m.cs - 1] : [m.r, m.r + m.rs - 1],
+    }))
+    .filter(({ across }) => across[0] <= cross[1] && across[1] >= cross[0])
+    .map(({ along }) => along)
+    .sort((a, b) => (upwards ? b[1] - a[1] : a[0] - b[0]));
+  let edge = to;
+  spans.forEach(([start, end]) => {
+    if (upwards && start <= edge && end > edge) edge = start - 1;
+    if (!upwards && end >= edge && start < edge) edge = end + 1;
+  });
+  return upwards ? Math.max(edge, ahi) : Math.min(edge, alo);
+}
+
 function extendSelectionTo(
   ctx: Context,
   info: SheetNavInfo,
   sel: Selection,
   axis: "row" | "col",
-  newEdge: number,
+  target: number,
   anchor: SimpleRange,
   rf: number,
   cf: number
 ) {
+  const newEdge = shrunkEdge(info, sel, axis, target, anchor);
   const range: SimpleRange =
     axis === "row"
       ? {
@@ -518,10 +637,11 @@ function extendSelectionTo(
         };
   const scrollTo: [number, number] =
     axis === "row" ? [newEdge, -1] : [-1, newEdge];
-  setSelectionRange(ctx, range, rf, cf, {
+  selectRange(ctx, range, rf, cf, {
     scrollTo,
     rowSelect: sel.row_select,
     columnSelect: sel.column_select,
+    extend: true,
   });
 }
 
@@ -574,6 +694,13 @@ export function moveToDataEdge(
 
   const [r, c] = active;
   const block = info.blockAt(r, c);
+  // back from the edge to a cell that protection lets be selected
+  const reachable = (edge: number, isOpen: (i: number) => boolean) => {
+    let i = edge;
+    const end = axis === "row" ? r : c;
+    while (i !== end && (isHidden(i) || !isOpen(i))) i -= dir;
+    return i;
+  };
   if (axis === "row") {
     const from = dir > 0 ? block.row[1] : block.row[0];
     const target = findDataEdge(
@@ -583,7 +710,11 @@ export function moveToDataEdge(
       (i) => info.isFilled(i, c),
       isHidden
     );
-    setActiveCell(ctx, target, c);
+    setActiveCell(
+      ctx,
+      reachable(target, (i) => canActivate(ctx, info, i, c)),
+      c
+    );
   } else {
     const from = dir > 0 ? block.column[1] : block.column[0];
     const target = findDataEdge(
@@ -593,7 +724,11 @@ export function moveToDataEdge(
       (i) => info.isFilled(r, i),
       isHidden
     );
-    setActiveCell(ctx, r, target);
+    setActiveCell(
+      ctx,
+      r,
+      reachable(target, (i) => canActivate(ctx, info, r, i))
+    );
   }
 }
 
@@ -626,7 +761,11 @@ export function moveHome(ctx: Context, extend = false) {
     const { anchor, rf, cf } = getMovingEdge(info, sel, "col", -1);
     extendSelectionTo(ctx, info, sel, "col", col, anchor, rf, cf);
   } else {
-    setActiveCell(ctx, active[0], col);
+    const open = firstVisible(
+      info.cols,
+      (c) => info.isColHidden(c) || !canActivate(ctx, info, active[0], c)
+    );
+    setActiveCell(ctx, active[0], open);
   }
 }
 
@@ -644,7 +783,7 @@ export function moveToSheetStart(ctx: Context, extend = false) {
     const rf = sel.row_focus ?? sel.row[0];
     const cf = sel.column_focus ?? sel.column[0];
     const anchor = info.blockAt(rf, cf);
-    setSelectionRange(
+    selectRange(
       ctx,
       {
         row: [Math.min(r, anchor.row[0]), Math.max(r, anchor.row[1])],
@@ -652,7 +791,7 @@ export function moveToSheetStart(ctx: Context, extend = false) {
       },
       rf,
       cf,
-      { scrollTo: [r, c] }
+      { scrollTo: [r, c], extend: true }
     );
   } else {
     setActiveCell(ctx, r, c);
@@ -671,7 +810,7 @@ export function moveToLastUsedCell(ctx: Context, extend = false) {
     const rf = sel.row_focus ?? sel.row[0];
     const cf = sel.column_focus ?? sel.column[0];
     const anchor = info.blockAt(rf, cf);
-    setSelectionRange(
+    selectRange(
       ctx,
       {
         row: [Math.min(r, anchor.row[0]), Math.max(r, anchor.row[1])],
@@ -679,7 +818,7 @@ export function moveToLastUsedCell(ctx: Context, extend = false) {
       },
       rf,
       cf,
-      { scrollTo: [r, c] }
+      { scrollTo: [r, c], extend: true }
     );
   } else {
     setActiveCell(ctx, r, c);
@@ -780,9 +919,11 @@ export function moveByPage(
 }
 
 /**
- * Enter / Tab inside a multi-cell selection: moves the active cell within the
- * selection (wrapping) and keeps the selection. Returns false when the
- * selection is a single cell (or merge), so the caller moves normally.
+ * Enter / Tab inside a selection of several cells or ranges: moves the active
+ * cell through all of it, range after range (wrapping), and keeps the
+ * selection. Returns false when the selection is a single cell (or merge), so
+ * the caller moves normally. The range entered becomes the last one, which
+ * holds the active cell.
  */
 export function moveWithinSelection(
   ctx: Context,
@@ -792,16 +933,14 @@ export function moveWithinSelection(
   const sel = lastSelection(ctx);
   const active = getActiveCell(ctx);
   if (!info || !sel || !active) return false;
-  const range: SimpleRange = {
-    row: [sel.row[0], sel.row[1]],
-    column: [sel.column[0], sel.column[1]],
-  };
+  const ranges = ctx.luckysheet_select_save!;
   const block = info.blockAt(active[0], active[1]);
   if (
-    block.row[0] <= range.row[0] &&
-    block.row[1] >= range.row[1] &&
-    block.column[0] <= range.column[0] &&
-    block.column[1] >= range.column[1]
+    ranges.length === 1 &&
+    block.row[0] <= sel.row[0] &&
+    block.row[1] >= sel.row[1] &&
+    block.column[0] <= sel.column[0] &&
+    block.column[1] >= sel.column[1]
   ) {
     return false;
   }
@@ -810,17 +949,46 @@ export function moveWithinSelection(
     const b = info.blockAt(r, c);
     return b.row[0] !== r || b.column[0] !== c;
   };
-  const [nr, nc] = nextCellInRange(
-    range,
+  const forward = direction === "down" || direction === "right";
+  const byColumn = direction === "down" || direction === "up";
+  const isAhead = (from: [number, number], to: [number, number]) => {
+    const [major, minor] = byColumn ? [1, 0] : [0, 1];
+    const d = to[major] - from[major] || to[minor] - from[minor];
+    return forward ? d > 0 : d < 0;
+  };
+
+  let next = nextCellInRange(
+    { row: [sel.row[0], sel.row[1]], column: [sel.column[0], sel.column[1]] },
     active[0],
     active[1],
     direction,
     skip
   );
-  sel.row_focus = nr;
-  sel.column_focus = nc;
-  normalizeSelection(ctx, ctx.luckysheet_select_save);
-  scrollToHighlightCell(ctx, nr, nc);
+  if (ranges.length > 1 && !isAhead(active, next)) {
+    // past the end of the range: on in the next one that shows a cell
+    for (let i = 0; i < ranges.length; i += 1) {
+      if (forward) ranges.push(ranges.shift()!);
+      else ranges.unshift(ranges.pop()!);
+      const { row, column } = lastSelection(ctx)!;
+      // the step before its first (last) cell
+      const start = forward ? 1 : 0;
+      const cell = nextCellInRange(
+        { row: [row[0], row[1]], column: [column[0], column[1]] },
+        row[start],
+        column[start],
+        direction,
+        skip
+      );
+      if (!skip(cell[0], cell[1])) {
+        next = cell;
+        break;
+      }
+    }
+  }
+  const last = lastSelection(ctx)!;
+  [last.row_focus, last.column_focus] = next;
+  normalizeSelection(ctx, ranges);
+  scrollToHighlightCell(ctx, next[0], next[1]);
   return true;
 }
 
@@ -895,6 +1063,7 @@ export function selectCurrentRegionOrAll(ctx: Context) {
   const active = getActiveCell(ctx);
   if (!info || !sel || !active) return;
   const selectAllCells = () => {
+    if (!checkProtectionAllSelected(ctx, ctx.currentSheetId)) return;
     ctx.luckysheet_select_status = false;
     ctx.luckysheet_select_save = normalizeSelection(ctx, [
       {
@@ -934,39 +1103,54 @@ export function selectCurrentRegionOrAll(ctx: Context) {
     selectAllCells();
     return;
   }
-  setSelectionRange(ctx, expanded, active[0], active[1], {
+  selectRange(ctx, expanded, active[0], active[1], {
     scrollTo: active,
   });
 }
 
+/**
+ * Grows every selected range to entire rows or columns; ranges in the same
+ * rows (columns) become one.
+ */
+function selectEntire(ctx: Context, axis: "row" | "column") {
+  const info = getSheetNavInfo(ctx);
+  const active = getActiveCell(ctx);
+  if (!info || !active) return;
+  if (!checkProtectionAllSelected(ctx, ctx.currentSheetId)) return;
+  const [r, c] = active;
+  const whole = ctx.luckysheet_select_save!.map((sel, i, all): Selection => {
+    const range = expandRangeForMerges(
+      axis === "row"
+        ? { row: [sel.row[0], sel.row[1]], column: [0, info.cols - 1] }
+        : { row: [0, info.rows - 1], column: [sel.column[0], sel.column[1]] },
+      info.merges
+    );
+    const isActive = i === all.length - 1;
+    return {
+      ...range,
+      row_focus: isActive ? r : (sel.row_focus ?? sel.row[0]),
+      column_focus: isActive ? c : (sel.column_focus ?? sel.column[0]),
+      ...(axis === "row" ? { row_select: true } : { column_select: true }),
+    };
+  });
+  ctx.luckysheet_select_status = false;
+  ctx.luckysheet_select_save = normalizeSelection(
+    ctx,
+    _.reverse(
+      _.uniqWith(_.reverse(whole), (x, y) => _.isEqual(x[axis], y[axis]))
+    )
+  );
+  scrollToHighlightCell(ctx, axis === "row" ? r : -1, axis === "row" ? -1 : c);
+}
+
 /** Shift+Space: select the entire rows of the current selection. */
 export function selectEntireRows(ctx: Context) {
-  const info = getSheetNavInfo(ctx);
-  const sel = lastSelection(ctx);
-  const active = getActiveCell(ctx);
-  if (!info || !sel || !active) return;
-  setSelectionRange(
-    ctx,
-    { row: [sel.row[0], sel.row[1]], column: [0, info.cols - 1] },
-    active[0],
-    active[1],
-    { scrollTo: [active[0], -1], rowSelect: true }
-  );
+  selectEntire(ctx, "row");
 }
 
 /** Ctrl+Space: select the entire columns of the current selection. */
 export function selectEntireColumns(ctx: Context) {
-  const info = getSheetNavInfo(ctx);
-  const sel = lastSelection(ctx);
-  const active = getActiveCell(ctx);
-  if (!info || !sel || !active) return;
-  setSelectionRange(
-    ctx,
-    { row: [0, info.rows - 1], column: [sel.column[0], sel.column[1]] },
-    active[0],
-    active[1],
-    { scrollTo: [-1, active[1]], columnSelect: true }
-  );
+  selectEntire(ctx, "column");
 }
 
 /** Ctrl+Backspace: bring the active cell back into view. */
@@ -997,6 +1181,7 @@ export function switchSheet(ctx: Context, dir: 1 | -1): boolean {
   }
   ctx.dataVerificationDropDownList = false;
   ctx.currentSheetId = next.id;
+  ctx.config = next.config ?? {};
   ctx.zoomRatio = next.zoomRatio || 1;
   return true;
 }
