@@ -4,7 +4,14 @@
  * bubble): plot-area layout, gridlines, tick labels, axis titles and the
  * value → pixel mappings.
  */
-import { computeAxisScale, formatAxisTick, AxisScale } from "./axis";
+import {
+  axisFraction,
+  AxisScale,
+  buildAxisTicks,
+  computeAxisScale,
+  formatAxisTick,
+  minorTicks,
+} from "./axis";
 import { effectsAttr, legacyShadowEffects } from "./effects";
 import {
   AXIS_TITLE_SIZE,
@@ -51,14 +58,18 @@ export function makeValueAxis(
       options?.sourceLinked === false && realFormat(options.numberFormat)
         ? options.numberFormat
         : undefined;
-    const lo = min < -1e-9 ? -1 : 0;
-    const hi = max > 1e-9 || lo === 0 ? 1 : 0;
-    const ticks: number[] = [];
-    for (let v = lo; v <= hi + 1e-9; v += 0.1) {
-      ticks.push(Math.round(v * 10) / 10);
-    }
+    const own = (v: number | undefined, auto: number) =>
+      v != null && Number.isFinite(v) ? v : auto;
+    const lo = own(options?.min, min < -1e-9 ? -1 : 0);
+    let hi = own(options?.max, max > 1e-9 || lo >= 0 ? 1 : 0);
+    if (hi <= lo) hi = lo + 1;
+    const unit = own(options?.majorUnit, 0.1);
+    const step = unit > (hi - lo) / 1000 ? unit : 0.1;
+    const ticks = buildAxisTicks(lo, hi, step, { min: lo, max: hi }).filter(
+      (v) => v <= hi + step * 1e-9
+    );
     return {
-      scale: { min: lo, max: hi, step: 0.1, ticks },
+      scale: { min: lo, max: hi, step, ticks },
       format: explicit
         ? (v) => formatWithCode(explicit, v)
         : (v) => `${Math.round(v * 100)}%`,
@@ -79,6 +90,12 @@ export function makeValueAxis(
 function snapTick(v: number, scale: AxisScale) {
   const digits = Math.max(0, -Math.floor(Math.log10(scale.step || 1)) + 2);
   return Number(v.toFixed(Math.min(15, digits)));
+}
+
+/** Whether a tick lies past the ends of its scale. */
+function offScale({ min, max }: AxisScale, tick: number) {
+  const slack = (max - min) * 1e-9;
+  return tick < min - slack || tick > max + slack;
 }
 
 export function pushAxisTitles(
@@ -300,11 +317,10 @@ export function layoutCategoryFrame(
     secondary && sScale ? sScale : pScale;
   const vPos = (v: number, secondary?: boolean) => {
     const s = scaleFor(secondary);
-    const span = s.max - s.min || 1;
-    const c = Math.min(s.max, Math.max(s.min, v));
+    const at = axisFraction(s, v);
     return horizontal
-      ? plot.x + ((c - s.min) / span) * plot.width
-      : plot.y + plot.height - ((c - s.min) / span) * plot.height;
+      ? plot.x + at * plot.width
+      : plot.y + plot.height - at * plot.height;
   };
   const baseline = (secondary?: boolean) => {
     const s = scaleFor(secondary);
@@ -343,12 +359,13 @@ export function layoutCategoryFrame(
         : line(plot.x, p, plot.x + plot.width, p, color, 1, dash)
     );
   pScale.ticks.forEach((t, i) => {
-    if (t < pScale.min - 1e-9 || t > pScale.max + 1e-9) return;
+    if (offScale(pScale, t)) return;
     const p = vPos(t);
     if (o.gridlines !== false) valueLine(p, gridColor, grid);
     if (o.minorGridlines) {
-      const half = t + pScale.step / 2;
-      if (half < pScale.max - 1e-9) valueLine(vPos(half), gridColor, minor);
+      minorTicks(pScale, i).forEach((v) =>
+        valueLine(vPos(v), gridColor, minor)
+      );
     }
     if (o.hideValueAxis) return;
     valueText.push(
@@ -386,7 +403,7 @@ export function layoutCategoryFrame(
   pre.push(tagged("majorGridlines", grid));
   if (sScale) {
     sScale.ticks.forEach((t, i) => {
-      if (t < sScale.min - 1e-9 || t > sScale.max + 1e-9) return;
+      if (offScale(sScale, t)) return;
       valueText.push(
         svgText(plot.x + plot.width + 5, vPos(t, true), secondaryLabels[i], {
           size: LABEL_SIZE,
@@ -532,17 +549,9 @@ export function layoutXYFrame(
   );
   const xs = o.x.scale;
   const ys = o.y.scale;
-  const xPos = (x: number) =>
-    plot.x +
-    ((Math.min(xs.max, Math.max(xs.min, x)) - xs.min) /
-      (xs.max - xs.min || 1)) *
-      plot.width;
+  const xPos = (x: number) => plot.x + axisFraction(xs, x) * plot.width;
   const yPos = (y: number) =>
-    plot.y +
-    plot.height -
-    ((Math.min(ys.max, Math.max(ys.min, y)) - ys.min) /
-      (ys.max - ys.min || 1)) *
-      plot.height;
+    plot.y + plot.height - axisFraction(ys, y) * plot.height;
   const pre: string[] = [];
   const post: string[] = [];
   pre.push(plotAreaRect(plot, o.style, o.formats));
@@ -555,13 +564,15 @@ export function layoutXYFrame(
   const yFill = axisText(theme, o.formats, "valueAxis");
   const xFill = axisText(theme, o.formats, "categoryAxis");
   ys.ticks.forEach((t, i) => {
-    if (t < ys.min - 1e-9 || t > ys.max + 1e-9) return;
+    if (offScale(ys, t)) return;
     const p = yPos(t);
     if (o.gridlines !== false)
       grid.push(line(plot.x, p, plot.x + plot.width, p, gridColor, 1, dash));
-    if (o.minorGridlines && t + ys.step / 2 < ys.max - 1e-9) {
-      const m = yPos(t + ys.step / 2);
-      minor.push(line(plot.x, m, plot.x + plot.width, m, gridColor, 1, dash));
+    if (o.minorGridlines) {
+      minorTicks(ys, i).forEach((v) => {
+        const m = yPos(v);
+        minor.push(line(plot.x, m, plot.x + plot.width, m, gridColor, 1, dash));
+      });
     }
     if (o.hideYAxis) return;
     yText.push(
@@ -575,13 +586,17 @@ export function layoutXYFrame(
     );
   });
   xs.ticks.forEach((t, i) => {
-    if (t < xs.min - 1e-9 || t > xs.max + 1e-9) return;
+    if (offScale(xs, t)) return;
     const p = xPos(t);
     if (o.xGridlines)
       grid.push(line(p, plot.y, p, plot.y + plot.height, gridColor, 1, dash));
-    if (o.minorXGridlines && t + xs.step / 2 < xs.max - 1e-9) {
-      const m = xPos(t + xs.step / 2);
-      minor.push(line(m, plot.y, m, plot.y + plot.height, gridColor, 1, dash));
+    if (o.minorXGridlines) {
+      minorTicks(xs, i).forEach((v) => {
+        const m = xPos(v);
+        minor.push(
+          line(m, plot.y, m, plot.y + plot.height, gridColor, 1, dash)
+        );
+      });
     }
     if (o.hideXAxis) return;
     xText.push(

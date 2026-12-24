@@ -42,6 +42,7 @@ import {
   ChartType,
   ChartValueAxisOptions,
   ChartAxisNumberFormat,
+  ChartAxisScale,
   ChartEffects,
   formatWithCode,
 } from "./chartRender";
@@ -202,6 +203,8 @@ export type Chart = {
   scatterLines?: boolean;
   varyColors?: boolean;
   valueAxis?: ChartValueAxisOptions;
+  /** Scatter and bubble charts: bounds and scale of the X axis. */
+  categoryAxisScale?: ChartAxisScale;
   /**
    * Format Axis › Number of the category (horizontal / X) axis; linked to
    * the category cells' formats by default.
@@ -1518,6 +1521,9 @@ export function resolveChartModel(
     scatterLines: chart.scatterLines,
     varyColors: vary,
     valueAxis: chart.valueAxis,
+    ...(chart.categoryAxisScale && isXYType(chart.type)
+      ? { categoryAxisScale: chart.categoryAxisScale }
+      : {}),
     secondaryValueAxis: chart.secondaryValueAxis,
     secondaryValueAxisTitle: chart.secondaryValueAxisTitle,
     dataLabelOptions: chart.dataLabelOptions,

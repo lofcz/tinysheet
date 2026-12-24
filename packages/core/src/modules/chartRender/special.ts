@@ -2,6 +2,7 @@
  * Renderers for the chart families with their own geometry: radar,
  * waterfall, histogram / Pareto, funnel and stock.
  */
+import { axisFraction } from "./axis";
 import { layoutCategoryFrame, makeValueAxis } from "./frame";
 import { barLabelPlace, pointLabelPlace } from "./marks";
 import { computeHistogramBins } from "./stats";
@@ -83,9 +84,7 @@ export function renderRadar(
     Math.min(area.width / 2 - labelW - 8, area.height / 2 - LABEL_SIZE - 6)
   );
   const angle = (i: number) => -Math.PI / 2 + (i * Math.PI * 2) / count;
-  const span = scale.max - scale.min || 1;
-  const radius = (v: number) =>
-    ((Math.min(scale.max, Math.max(scale.min, v)) - scale.min) / span) * R;
+  const radius = (v: number) => axisFraction(scale, v) * R;
   const at = (i: number, v: number): [number, number] => [
     cx + radius(v) * Math.cos(angle(i)),
     cy + radius(v) * Math.sin(angle(i)),

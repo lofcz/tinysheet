@@ -151,6 +151,8 @@ export type ChartValueAxisOptions = {
   min?: number;
   max?: number;
   majorUnit?: number;
+  /** Logarithmic scale with this base, 2–1000 (c:logBase). */
+  logBase?: number;
   /**
    * Format Axis › Number › Format Code, used when `sourceLinked` is false
    * (c:numFmt formatCode).
@@ -162,6 +164,12 @@ export type ChartValueAxisOptions = {
    */
   sourceLinked?: boolean;
 };
+
+/** Bounds and scale of the X axis of scatter and bubble charts. */
+export type ChartAxisScale = Pick<
+  ChartValueAxisOptions,
+  "min" | "max" | "majorUnit" | "logBase"
+>;
 
 /** Number format of the category (X) axis: Format Axis › Number. */
 export type ChartAxisNumberFormat = Pick<
@@ -274,6 +282,8 @@ export type ChartRenderModel = {
   /** Each point of a single-series chart gets its own colour. */
   varyColors?: boolean;
   valueAxis?: ChartValueAxisOptions;
+  /** X axis bounds and scale (scatter, bubble). */
+  categoryAxisScale?: ChartAxisScale;
   /** Secondary value axis bounds (combo charts). */
   secondaryValueAxis?: ChartValueAxisOptions;
   /**

@@ -1087,7 +1087,13 @@ function renderXY(
     ymax = 1;
   }
   const frame = layoutXYFrame(area, theme, {
-    x: makeValueAxis(xmin, xmax, undefined, false, model.axisFormats?.category),
+    x: makeValueAxis(
+      xmin,
+      xmax,
+      model.categoryAxisScale,
+      false,
+      model.axisFormats?.category
+    ),
     y: makeValueAxis(
       ymin,
       ymax,

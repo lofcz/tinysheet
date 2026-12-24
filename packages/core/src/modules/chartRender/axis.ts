@@ -5,6 +5,8 @@ export type AxisScale = {
   max: number;
   step: number;
   ticks: number[];
+  /** Logarithmic scales: the base (`step` is the first tick then). */
+  logBase?: number;
 };
 
 /** Explicit value-axis bounds / major unit from chart XML (c:scaling / c:majorUnit). */
@@ -12,6 +14,7 @@ export type AxisScaleOverrides = {
   min?: number;
   max?: number;
   majorUnit?: number;
+  logBase?: number;
 };
 
 const CLUSTER_RATIO = 1 / 6;
@@ -195,6 +198,61 @@ export function formatAxisTick(value: number, step: number): string {
     .replace(/\.0+$/, "");
 }
 
+/** Where a value lies between the ends of a scale, 0–1. */
+export function axisFraction(scale: AxisScale, value: number): number {
+  const { min, max } = scale;
+  const v = Math.min(max, Math.max(min, value));
+  if (scale.logBase) return Math.log(v / min) / (Math.log(max / min) || 1);
+  return (v - min) / (max - min || 1);
+}
+
+/** The values of the minor gridlines after tick `i`. */
+export function minorTicks(scale: AxisScale, i: number): number[] {
+  const { ticks, max, logBase } = scale;
+  const tick = ticks[i];
+  const out: number[] = [];
+  if (logBase) {
+    for (let k = 2; k < Math.min(logBase, 11); k += 1) out.push(tick * k);
+  } else out.push(tick + scale.step / 2);
+  return out.filter((v) => v < max - (max - tick) * 1e-9);
+}
+
+/**
+ * A logarithmic scale (c:logBase): ticks at the powers of the base, from the
+ * power at or below the data to the one at or above it. Only positive values
+ * have a place; an axis over zero or less starts at 1.
+ */
+function computeLogScale(
+  dataMin: number,
+  dataMax: number,
+  logBase: number,
+  overrides: AxisScaleOverrides
+): AxisScale {
+  const positive = (v: number | undefined) =>
+    v != null && Number.isFinite(v) && v > 0 ? v : undefined;
+  // 1000 is 10³ although log(1000) / log(10) is a little less than 3
+  const exponent = (v: number, round: (e: number) => number) => {
+    const e = Math.log(v) / Math.log(logBase);
+    return Math.abs(e - Math.round(e)) < 1e-9 ? Math.round(e) : round(e);
+  };
+  const high = positive(dataMax) ?? logBase;
+  const low = positive(dataMin) ?? Math.min(1, high);
+  const from = exponent(positive(overrides.min) ?? low, Math.floor);
+  const to = Math.max(
+    from + 1,
+    exponent(positive(overrides.max) ?? high, Math.ceil)
+  );
+  const every = Math.ceil((to - from) / 20);
+  const ticks: number[] = [];
+  for (let e = from; e < to + every; e += every) {
+    ticks.push(Number((logBase ** e).toPrecision(12)));
+  }
+  const min = positive(overrides.min) ?? ticks[0];
+  let max = positive(overrides.max) ?? ticks[ticks.length - 1];
+  if (max <= min) max = min * logBase;
+  return { min, max, step: ticks[0], ticks, logBase };
+}
+
 /** Full Excel-like scale from raw data extents, with optional chart XML overrides. */
 export function computeAxisScale(
   dataMin: number,
@@ -210,6 +268,11 @@ export function computeAxisScale(
     const tmp = min;
     min = max;
     max = tmp;
+  }
+
+  const logBase = finiteOverride(overrides?.logBase);
+  if (logBase != null && logBase >= 2 && logBase <= 1000) {
+    return computeLogScale(min, max, logBase, overrides!);
   }
 
   const manualMin = finiteOverride(overrides?.min);
