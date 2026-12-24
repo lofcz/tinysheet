@@ -25,6 +25,7 @@ import {
 import {
   applyFormatCells,
   cellRotation,
+  Context,
   handleHorizontalAlign,
   handleMerge,
   handleVerticalAlign,
@@ -177,6 +178,32 @@ export const WrapTextCommand: React.FC<RibbonCommandProps> = () => {
   );
 };
 
+/** Whether a selected range holds a merge (or a part of one). */
+function selectionHasMerge(ctx: Context) {
+  const merges = Object.values(ctx.config?.merge ?? {});
+  return (ctx.luckysheet_select_save ?? []).some((s) =>
+    merges.some(
+      (m) =>
+        m.r <= s.row[1] &&
+        m.r + m.rs > s.row[0] &&
+        m.c <= s.column[1] &&
+        m.c + m.cs > s.column[0]
+    )
+  );
+}
+
+/** Merges the ranges; merges inside them become part of the new ones. */
+function mergeSelection(ctx: Context, type: "merge-all" | "merge-horizontal") {
+  if (selectionHasMerge(ctx)) handleMerge(ctx, "merge-cancel");
+  if (selectionHasMerge(ctx)) return false;
+  handleMerge(ctx, type);
+  return (ctx.luckysheet_select_save ?? []).every(
+    ({ row, column }) =>
+      (row[0] === row[1] && column[0] === column[1]) ||
+      !!ctx.config?.merge?.[`${row[0]}_${column[0]}`]
+  );
+}
+
 export const MergeCommand: React.FC<RibbonCommandProps> = () => {
   const home = useHome();
   const { t, cell } = home;
@@ -187,8 +214,7 @@ export const MergeCommand: React.FC<RibbonCommandProps> = () => {
         handleMerge(ctx, "merge-cancel");
         return;
       }
-      handleMerge(ctx, "merge-all");
-      applyFormatCells(ctx, { ht: "0" });
+      if (mergeSelection(ctx, "merge-all")) applyFormatCells(ctx, { ht: "0" });
     });
   const menu: MenuItem[] = [
     {
@@ -201,19 +227,25 @@ export const MergeCommand: React.FC<RibbonCommandProps> = () => {
       id: "merge-across",
       label: t.mergeAcross,
       icon: MergeAcross,
-      onSelect: () => home.run((ctx) => handleMerge(ctx, "merge-horizontal")),
+      onSelect: () =>
+        home.run((ctx) => {
+          mergeSelection(ctx, "merge-horizontal");
+        }),
     },
     {
       id: "merge-cells",
       label: t.mergeCells,
       icon: MergeCells,
-      onSelect: () => home.run((ctx) => handleMerge(ctx, "merge-all")),
+      onSelect: () =>
+        home.run((ctx) => {
+          mergeSelection(ctx, "merge-all");
+        }),
     },
     {
       id: "merge-cancel",
       label: t.unmergeCells,
       icon: TableCellsSplit,
-      disabled: !merged,
+      disabled: !merged && !selectionHasMerge(home.context),
       onSelect: () => home.run((ctx) => handleMerge(ctx, "merge-cancel")),
     },
   ];

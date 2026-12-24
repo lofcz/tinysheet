@@ -99,6 +99,7 @@ export function stepFontSize(size: number, dir: 1 | -1) {
     const next = FONT_SIZES.find((s) => s > size);
     return next ?? Math.min(409, Math.floor(size / 10) * 10 + 10);
   }
+  if (size > 80) return Math.ceil(size / 10) * 10 - 10;
   const prev = [...FONT_SIZES].reverse().find((s) => s < size);
   if (prev != null) return prev;
   return Math.max(1, Math.ceil(size) - 1);
@@ -164,7 +165,7 @@ export const FontSizeCommand: React.FC<RibbonCommandProps> = () => {
       disabled={!home.editable}
       onCommit={(typed) => {
         // Excel takes 1 to 409 points, in halves
-        const num = Math.round(Number(typed.trim()) * 2) / 2;
+        const num = Math.round(Number(typed.trim().replace(",", ".")) * 2) / 2;
         if (Number.isFinite(num) && num >= 1 && num <= 409) {
           applySize(home, num);
         }
