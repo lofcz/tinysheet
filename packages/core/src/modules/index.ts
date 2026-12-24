@@ -7,6 +7,7 @@ export * from "./format";
 export * from "./formula";
 export * from "./formulaEditor";
 export * from "./editMode";
+export * from "./openEdit";
 export * from "./freeze";
 export * from "./geometry";
 export * from "./sheetLoad";

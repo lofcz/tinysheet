@@ -13,6 +13,8 @@ import {
   applyRowColShortcutOp,
   getSheetIndex,
   handlePaste,
+  isAllowEdit,
+  selectionCache,
   patchToOp,
   Op,
   ensureSheetIndex,
@@ -139,6 +141,21 @@ function shallowEqualProps(
   if (ka.length !== Object.keys(b).length) return false;
   return ka.every(
     (k) => Object.prototype.hasOwnProperty.call(b, k) && Object.is(a[k], b[k])
+  );
+}
+
+const TEXT_FIELD =
+  'textarea, [contenteditable="true"], input:not([type="button"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"])';
+
+/** A field with a text of its own (a dialog, the ribbon) to undo in. */
+function isOtherTextField(
+  target: EventTarget | null,
+  ...editors: (HTMLElement | null)[]
+) {
+  return (
+    target instanceof Element &&
+    !editors.some((el) => el?.contains(target)) &&
+    target.closest(TEXT_FIELD) != null
   );
 }
 
@@ -301,7 +318,7 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
     // recalculation evaluates what fits in a frame's budget and queues the
     // rest, which runs here one slice per animation frame. Slices change
     // formula values only: no undo step, but collaborators get the ops.
-    const sliceFrame = useRef<number | null>(null);
+    const slicePosted = useRef(false);
     const runRecalcSliceUpdate = useCallback(
       (unlimited = false) => {
         setContext((ctx_) => {
@@ -325,33 +342,41 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
       },
       [emitOp]
     );
+    // on a ref: a queued slice survives a new `onOp`
+    const runRecalcSliceRef = useRef(runRecalcSliceUpdate);
+    runRecalcSliceRef.current = runRecalcSliceUpdate;
     useEffect(() => {
       // A macrotask per slice: input events and paints get in between
       // slices (a slice is ~8 ms), without waiting a frame for each.
       let channel: MessageChannel | null = null;
       let cancelled = false;
       const run = () => {
-        sliceFrame.current = null;
-        if (!cancelled) runRecalcSliceUpdate();
+        if (cancelled) return;
+        slicePosted.current = false;
+        runRecalcSliceRef.current();
       };
       if (typeof MessageChannel !== "undefined") {
         channel = new MessageChannel();
         channel.port1.onmessage = run;
       }
-      setRecalcScheduler(context, () => {
-        if (sliceFrame.current != null) return;
-        sliceFrame.current = 1;
+      const post = () => {
+        if (slicePosted.current) return;
+        slicePosted.current = true;
         if (channel) channel.port2.postMessage(null);
         else setTimeout(run, 0);
-      });
+      };
+      setRecalcScheduler(context, post);
+      // queued before an effect re-run (StrictMode): nobody asks again
+      if (hasPendingRecalc(context)) post();
       return () => {
         cancelled = true;
+        slicePosted.current = false;
         setRecalcScheduler(context, null);
         if (channel) channel.port1.onmessage = null;
       };
       // the formula cache lives as long as the workbook
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [context.formulaCache, runRecalcSliceUpdate]);
+    }, [context.formulaCache]);
 
     // Latest committed context, for API calls that must see the result of a
     // synchronous flush (getCellValue while a recalculation is queued).
@@ -685,7 +710,9 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
         // themselves are calling setContext, and should not be nested
         // in setContextWithProduce. While a cell is being edited the editor
         // undoes its own typing, like Excel.
-        const editing = context.luckysheetCellUpdate.length > 0;
+        const editing =
+          context.luckysheetCellUpdate.length > 0 ||
+          isOtherTextField(e.target, cellInput.current, fxInput.current);
         const letter = shortcutLetter(nativeEvent);
         if (!editing && (e.ctrlKey || e.metaKey) && letter === "z") {
           if (e.shiftKey) {
@@ -739,7 +766,8 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
         // deal with multi instance case, only the focused sheet handles the paste
         if (
           cellInput.current === document.activeElement ||
-          document.activeElement?.className === "fortune-sheet-overlay"
+          (document.activeElement?.className === "fortune-sheet-overlay" &&
+            workbookContainer.current?.contains(document.activeElement))
         ) {
           let { clipboardData } = e;
           if (!clipboardData) {
@@ -751,7 +779,9 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
           const range = context.luckysheet_select_save;
           // a table pasted into the text of a cell stays text
           const pastedRows =
-            range?.length &&
+            range?.length === 1 &&
+            selectionCache.isPasteAction &&
+            isAllowEdit(context) &&
             context.luckysheetCellUpdate.length === 0 &&
             html.toLowerCase().includes("<table")
               ? (new DOMParser()
@@ -771,6 +801,7 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
                 ].data!.length;
           // growing the sheet and pasting are one undo step
           const endUndoGroup = beginUndoGroup(globalCache.current);
+          let fits = true;
           if (rowToBeAdded > 0) {
             const insertRowColOp: SetContextOptions["insertRowColOp"] = {
               type: "row",
@@ -787,8 +818,17 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
             };
             setContextWithProduce(
               (draftCtx) => {
-                insertRowCol(draftCtx, insertRowColOp);
-                draftCtx.luckysheet_select_save = range;
+                try {
+                  insertRowCol(draftCtx, insertRowColOp);
+                  draftCtx.luckysheet_select_save = range;
+                } catch (err: any) {
+                  fits = false;
+                  const { rightclick } = locale(draftCtx);
+                  draftCtx.warnDialog =
+                    err.message === "readOnly"
+                      ? rightclick.cannotInsertOnRowReadOnly
+                      : rightclick.rowOverLimit;
+                }
               },
               {
                 insertRowColOp,
@@ -796,6 +836,10 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
             );
           }
           setContextWithProduce((draftCtx) => {
+            if (!fits) {
+              selectionCache.isPasteAction = false;
+              return;
+            }
             try {
               handlePaste(draftCtx, e);
             } catch (err: any) {

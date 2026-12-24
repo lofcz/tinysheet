@@ -13,7 +13,7 @@ import {
   getGridPoint,
   borderIndexAt,
   isHiddenAt,
-  isAllowEdit,
+  checkProtection,
   autofitRows,
   getAutofitTargets,
 } from "@lofcz/tinysheet-core";
@@ -140,7 +140,8 @@ const RowHeader: React.FC = () => {
       const { index } = border;
       if (index < 0) return;
       setContext((draftCtx) => {
-        if (!isAllowEdit(draftCtx)) return;
+        if (draftCtx.allowEdit === false) return;
+        if (!checkProtection(draftCtx, "formatRows")) return;
         // on the double line of a hidden row: unhide it and fit it
         if (isHiddenAt(draftCtx.visibledatarow, index)) {
           delete draftCtx.config.rowhidden?.[index];

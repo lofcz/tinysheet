@@ -9,6 +9,7 @@ import React, {
 import _ from "lodash";
 import { ChevronDown, EllipsisVertical, Table2, Tag } from "lucide-react";
 import {
+  commitOpenEdit,
   defineNameForSelection,
   getDefinedNames,
   getRangetxt,
@@ -93,18 +94,29 @@ const NameBox: React.FC = () => {
   const goTo = useCallback(
     (value: string) => {
       const res = resolveNameBoxInput(context, value);
-      if (res.kind === "error") {
+      const hidden =
+        res.kind === "goto" &&
+        context.luckysheetfile.some(
+          (f) => f.id === res.range.sheetId && f.hide === 1
+        );
+      if (
+        res.kind === "error" ||
+        hidden ||
+        (res.kind === "define" && context.allowEdit === false)
+      ) {
         showDialog(t.invalidReference, "ok");
         return;
       }
       if (res.kind === "define") {
         setContext((ctx) => {
+          commitOpenEdit(ctx);
           defineNameForSelection(ctx, res.name);
         });
         return;
       }
       const { range } = res;
       setContext((ctx) => {
+        commitOpenEdit(ctx);
         goToNameRange(ctx, range);
       });
       if (range.sheetId !== context.currentSheetId) {

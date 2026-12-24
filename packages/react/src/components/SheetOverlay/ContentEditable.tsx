@@ -39,7 +39,8 @@ const ContentEditable: React.FC<ContentEditableProps> = ({ ...props }) => {
       if (root.current != null) {
         html = root.current.innerHTML;
       }
-      if (onChange && html !== lastHtml.current) {
+      // the text may have been replaced from outside since the last input
+      if (onChange && (!isBlur || html !== lastHtml.current)) {
         onChange(html || "", isBlur);
       }
       lastHtml.current = html || "";

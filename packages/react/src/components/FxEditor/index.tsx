@@ -81,8 +81,9 @@ const FxEditor: React.FC = () => {
   const [isHidenRC, setIsHidenRC] = useState<boolean>(false);
   // a spilled cell shows its anchor's formula, greyed out (like Excel)
   const [spilledFormula, setSpilledFormula] = useState<string | null>(null);
-  const firstSelection = context.luckysheet_select_save?.[0];
-  const prevFirstSelection = usePrevious(firstSelection);
+  // the range holding the active cell: the last one (Ctrl+click adds ranges)
+  const activeSelection = _.last(context.luckysheet_select_save);
+  const prevActiveSelection = usePrevious(activeSelection);
   const prevSheetId = usePrevious(context.currentSheetId);
   const prevEditOrigin = usePrevious(context.formulaEditOrigin);
   const recentText = useRef("");
@@ -98,7 +99,7 @@ const FxEditor: React.FC = () => {
     setIsHidenRC(isShowHidenCR(context));
     if (
       context.luckysheetCellUpdate.length > 0 &&
-      ((_.isEqual(prevFirstSelection, firstSelection) &&
+      ((_.isEqual(prevActiveSelection, activeSelection) &&
         context.currentSheetId === prevSheetId) ||
         // Point mode across sheets shows another sheet: the edit goes on
         context.formulaEditOrigin ||
@@ -114,9 +115,9 @@ const FxEditor: React.FC = () => {
       // a selected chart or shape: Excel's formula bar shows no cell
       refs.fxInput.current!.innerHTML = "";
       setSpilledFormula(null);
-    } else if (firstSelection) {
-      const r = firstSelection.row_focus;
-      const c = firstSelection.column_focus;
+    } else if (activeSelection) {
+      const r = activeSelection.row_focus;
+      const c = activeSelection.column_focus;
       if (_.isNil(r) || _.isNil(c)) return;
 
       const cell = d?.[r]?.[c];
@@ -185,6 +186,7 @@ const FxEditor: React.FC = () => {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    context.allowEdit,
     context.config,
     context.luckysheet_select_save,
     context.luckysheetfile,
@@ -300,6 +302,7 @@ const FxEditor: React.FC = () => {
     return true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    context.allowEdit,
     context.config,
     context.luckysheet_select_save,
     context.luckysheetfile,

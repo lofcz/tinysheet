@@ -1,5 +1,9 @@
 import _ from "lodash";
-import { checkProtection } from "./protection";
+import {
+  checkProtection,
+  getSheetProtection,
+  isProtectionActionAllowed,
+} from "./protection";
 import { mergeBorder } from "./cell";
 import { peekCell } from "./dependencyGraph";
 
@@ -395,6 +399,15 @@ export function notePlainText(value: unknown) {
     : text;
 }
 
+/** Notes are objects: "Edit objects" decides, not the lock of their cell. */
+export function canEditNotes(ctx: Context) {
+  const protection = getSheetProtection(ctx);
+  return (
+    ctx.allowEdit !== false &&
+    (!protection || isProtectionActionAllowed(protection, "editObjects"))
+  );
+}
+
 export function setEditingComment(
   ctx: Context,
   flowdata: CellMatrix,
@@ -415,7 +428,8 @@ export function removeEditingComment(ctx: Context, globalCache: GlobalCache) {
   const value = noteElementText(editingCommentBoxEle);
   const flowdata = getFlowdata(ctx);
   globalCache.editingCommentBoxEle = undefined;
-  if (!flowdata) return;
+  if (!flowdata || !canEditNotes(ctx)) return;
+  if (value === notePlainText(flowdata[r]?.[c]?.ps?.value)) return;
 
   if (ctx.hooks.beforeUpdateComment?.(r, c, value) === false) {
     return;
@@ -743,7 +757,7 @@ export function onCommentBoxResizeStart(
   resizingId: string,
   resizingSide: string
 ) {
-  const position = getCommentBoxPosition(resizingId);
+  const position = canEditNotes(ctx) && getCommentBoxPosition(resizingId);
   if (position) {
     _.set(globalCache, "commentBox", {
       cursorMoveStartPosition: {
@@ -763,7 +777,6 @@ export function onCommentBoxResize(
   globalCache: GlobalCache,
   e: MouseEvent
 ) {
-  if (ctx.allowEdit === false) return false;
   const commentBox = globalCache?.commentBox;
   if (commentBox?.resizingId && commentBox.resizingSide) {
     const box = document.getElementById(commentBox.resizingId);
@@ -813,10 +826,11 @@ export function onCommentBoxResizeEnd(ctx: Context, globalCache: GlobalCache) {
     const {
       resizingId,
       commentRC: { r, c },
+      boxInitialPosition,
     } = globalCache.commentBox;
     globalCache.commentBox.resizingId = undefined;
     const position = getCommentBoxPosition(resizingId);
-    if (position) {
+    if (position && !_.isEqual(position, boxInitialPosition)) {
       const { top, left, width, height } = position;
       const flowdata = getFlowdata(ctx);
       const cell = flowdata?.[r][c];
@@ -837,7 +851,7 @@ export function onCommentBoxMoveStart(
   { r, c, rc }: { r: number; c: number; rc: string },
   movingId: string
 ) {
-  const position = getCommentBoxPosition(movingId);
+  const position = canEditNotes(ctx) && getCommentBoxPosition(movingId);
   if (position) {
     const { top, left } = position;
     _.set(globalCache, "commentBox", {
@@ -857,8 +871,6 @@ export function onCommentBoxMove(
   globalCache: GlobalCache,
   e: MouseEvent
 ) {
-  const allowEdit = isAllowEdit(ctx);
-  if (!allowEdit) return false;
   const commentBox = globalCache?.commentBox;
   if (commentBox?.movingId) {
     const box = document.getElementById(commentBox.movingId);
@@ -879,10 +891,15 @@ export function onCommentBoxMoveEnd(ctx: Context, globalCache: GlobalCache) {
     const {
       movingId,
       commentRC: { r, c },
+      boxInitialPosition,
     } = globalCache.commentBox;
     globalCache.commentBox.movingId = undefined;
     const position = getCommentBoxPosition(movingId);
-    if (position) {
+    if (
+      position &&
+      (position.left !== boxInitialPosition?.left ||
+        position.top !== boxInitialPosition.top)
+    ) {
       const { top, left } = position;
       const flowdata = getFlowdata(ctx);
       const cell = flowdata?.[r][c];

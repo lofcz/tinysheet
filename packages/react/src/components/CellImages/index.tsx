@@ -198,7 +198,8 @@ export const CellImageLayer: React.FC = () => {
       const active = document.activeElement;
       if (
         active !== refs.cellInput.current &&
-        active?.className !== "fortune-sheet-overlay"
+        (active?.className !== "fortune-sheet-overlay" ||
+          !refs.workbookContainer.current?.contains(active))
       ) {
         return;
       }
@@ -220,6 +221,8 @@ export const CellImageLayer: React.FC = () => {
       selectionCache.isPasteAction = false;
       const place = (src: string, alt?: string) =>
         setContext((draftCtx) => {
+          // a big picture is read for a while: the sheet may be another one
+          if (draftCtx.currentSheetId !== ctx.currentSheetId) return;
           placeImageInCell(draftCtx, at.r, at.c, {
             src,
             alt: alt || undefined,
@@ -235,7 +238,7 @@ export const CellImageLayer: React.FC = () => {
     window.addEventListener("paste", onPaste, true);
     return () => window.removeEventListener("paste", onPaste, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refs.cellInput, setContext]);
+  }, [refs.cellInput, refs.workbookContainer, setContext]);
 
   if (!tip) return null;
   return (

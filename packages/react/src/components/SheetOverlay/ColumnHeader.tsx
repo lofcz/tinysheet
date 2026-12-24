@@ -6,6 +6,7 @@ import {
   handleColSizeHandleMouseDown,
   handleColumnHeaderMouseDown,
   handleContextMenu,
+  checkProtection,
   isAllowEdit,
   getFlowdata,
   fixColumnStyleOverflowInFreeze,
@@ -152,7 +153,8 @@ const ColumnHeader: React.FC = () => {
       const { index } = border;
       if (index < 0) return;
       setContext((draftCtx) => {
-        if (!isAllowEdit(draftCtx)) return;
+        if (draftCtx.allowEdit === false) return;
+        if (!checkProtection(draftCtx, "formatColumns")) return;
         // on the double line of a hidden column: unhide it and fit it
         if (isHiddenAt(draftCtx.visibledatacolumn, index)) {
           delete draftCtx.config.colhidden?.[index];

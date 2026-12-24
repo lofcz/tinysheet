@@ -1,10 +1,12 @@
 import React, { useContext, useEffect, useState, useRef } from "react";
 import {
+  clearEditMode,
   collectColumnValues,
   getFlowdata,
   getSheetIndex,
   isComposingKey,
   matchColumnValues,
+  normalizeSelection,
   setCaretOffset,
   updateCell,
 } from "@lofcz/tinysheet-core";
@@ -101,7 +103,9 @@ const AutocompleteList: React.FC = () => {
       const matches = matchColumnValues(cacheRef.current.values, text);
       setTyped(text);
       setSuggestions(matches);
-      setActiveIndex(matches.length === 1 ? 0 : -1);
+      // deleting text rejects the completion: Enter enters what is left
+      const deleting = (e as InputEvent).inputType?.startsWith("delete");
+      setActiveIndex(matches.length === 1 && !deleting ? 0 : -1);
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -170,9 +174,10 @@ const AutocompleteList: React.FC = () => {
       const [r, c] = ctx.luckysheetCellUpdate;
       if (r == null || c == null) return;
       updateCell(ctx, r, c, input);
-      ctx.luckysheet_select_save = [
+      clearEditMode(ctx);
+      ctx.luckysheet_select_save = normalizeSelection(ctx, [
         { row: [r, r], column: [c, c], row_focus: r, column_focus: c },
-      ];
+      ]);
     });
   };
 

@@ -18,6 +18,8 @@ import {
   handleOverlayMouseMove,
   handleOverlayMouseUp,
   selectAll,
+  israngeseleciton,
+  commitOpenEdit,
   handleOverlayTouchEnd,
   handleOverlayTouchMove,
   handleOverlayTouchStart,
@@ -218,6 +220,8 @@ const SheetOverlay: React.FC = () => {
 
   const onLeftTopClick = useCallback(() => {
     setContext((draftCtx) => {
+      if (israngeseleciton(draftCtx)) return;
+      commitOpenEdit(draftCtx);
       selectAll(draftCtx);
     });
     // keyboard (typing, Delete, Ctrl+V) goes on to the grid, as after a
@@ -416,17 +420,22 @@ const SheetOverlay: React.FC = () => {
 
   const onKeyDownForZoom = useCallback(
     (ev: KeyboardEvent) => {
+      // the shortcut of the page (or of another workbook on it) otherwise
+      if (!refs.workbookContainer.current?.contains(ev.target as Node)) return;
       const newZoom = handleKeydownForZoom(ev, context.zoomRatio);
       if (newZoom !== context.zoomRatio) {
-        setContext((ctx) => {
-          ctx.zoomRatio = newZoom;
-          ctx.luckysheetfile[
-            getSheetIndex(ctx, ctx.currentSheetId)!
-          ].zoomRatio = newZoom;
-        });
+        setContext(
+          (ctx) => {
+            ctx.zoomRatio = newZoom;
+            ctx.luckysheetfile[
+              getSheetIndex(ctx, ctx.currentSheetId)!
+            ].zoomRatio = newZoom;
+          },
+          { noHistory: true }
+        );
       }
     },
-    [context.zoomRatio, setContext]
+    [context.zoomRatio, refs.workbookContainer, setContext]
   );
 
   const onTouchStart = useCallback(
@@ -508,9 +517,17 @@ const SheetOverlay: React.FC = () => {
   }, [context.currentSheetId, setContext]);
 
   useEffect(() => {
-    if (context.warnDialog) {
+    const { warnDialog } = context;
+    if (warnDialog) {
+      // taken: the same warning is shown again the next time
+      setContext(
+        (ctx) => {
+          ctx.warnDialog = undefined;
+        },
+        { noHistory: true }
+      );
       setTimeout(() => {
-        showDialog(context.warnDialog, "ok");
+        showDialog(warnDialog, "ok");
       }, 240);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1072,7 +1089,7 @@ const SheetOverlay: React.FC = () => {
               );
             })}
           {context.linkCard?.sheetId === context.currentSheetId && (
-            <LinkEditCard {...context.linkCard} />
+            <LinkEditCard key={context.linkCard.rc} {...context.linkCard} />
           )}
           {context.rangeDialog?.show && <RangeDialog />}
           <TrackedScope>{FILTER_OPTIONS}</TrackedScope>

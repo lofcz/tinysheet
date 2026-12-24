@@ -714,16 +714,19 @@ const Sheet: React.FC<Props> = ({ sheet }) => {
   /**
    * Update data on window resize
    */
+  const dataRef = useRef(data);
+  dataRef.current = data;
   useEffect(() => {
     function resize() {
-      if (!data) return;
+      const { current } = dataRef;
+      if (!current) return;
       setContext((draftCtx) => {
         if (settings.devicePixelRatio === 0) {
           draftCtx.devicePixelRatio = (
             typeof globalThis !== "undefined" ? globalThis : window
           ).devicePixelRatio;
         }
-        updateContextWithSheetData(draftCtx, data);
+        updateContextWithSheetData(draftCtx, current);
         updateContextWithCanvas(
           draftCtx,
           refs.canvas.current!,
@@ -756,7 +759,7 @@ const Sheet: React.FC<Props> = ({ sheet }) => {
       observer?.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [data, refs.canvas, setContext, settings.devicePixelRatio]);
+  }, [refs.canvas, setContext, settings.devicePixelRatio]);
 
   /**
    * Recalculate row/col info when the sheet's dimensions or row/column
@@ -764,8 +767,6 @@ const Sheet: React.FC<Props> = ({ sheet }) => {
    * must not rebuild visibledatarow/visibledatacolumn (and with them the
    * freeze cache and every consumer of those arrays).
    */
-  const dataRef = useRef(data);
-  dataRef.current = data;
   const rowCount = data?.length ?? 0;
   const colCount = data?.[0]?.length ?? 0;
   // The zoom and scroll the geometry was last computed for: a zoom keeps

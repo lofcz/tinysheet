@@ -131,9 +131,10 @@ export function generateAPIs(
               patches.length = 0;
             }
           }
-          if (ops[0]?.path?.[0] === "filter_select")
-            ctx_.luckysheet_filter_save = ops[0].value;
-          else if (ops[0]?.path?.[0] === "hide") {
+          if (ops[0]?.path?.[0] === "filter_select") {
+            if (ops[0].id === ctx_.currentSheetId)
+              ctx_.luckysheet_filter_save = ops[0].value;
+          } else if (ops[0]?.path?.[0] === "hide") {
             //  hide sheet
             if (ctx_.currentSheetId === ops[0].id) {
               const shownSheets = ctx_.luckysheetfile.filter(
@@ -141,10 +142,9 @@ export function generateAPIs(
                   (_.isUndefined(sheet.hide) || sheet?.hide !== 1) &&
                   sheet.id !== ops[0].id
               );
-              ctx_.currentSheetId = _.sortBy(
-                shownSheets,
-                (sheet) => sheet.order
-              )[0].id as string;
+              const next = _.sortBy(shownSheets, (sheet) => sheet.order)[0];
+              // two users may each hide one of the last two sheets
+              if (next) ctx_.currentSheetId = next.id as string;
             }
           }
           createFilterOptions(ctx_, ctx_.luckysheet_filter_save, ops[0]?.id);

@@ -32,6 +32,7 @@ import {
   startReferenceDrag,
 } from "../modules";
 import { finishFormulaEdit } from "../modules/formulaEditor";
+import { commitOpenEdit } from "../modules/openEdit";
 import {
   frozenScrollMin,
   getFrozenHandleLeft,
@@ -3345,20 +3346,7 @@ function finishEditForHeaderDrag(ctx: Context) {
   ) {
     return false;
   }
-  if (ctx.luckysheetCellUpdate.length > 0) {
-    const cellInput = ctx.getRefs().cellInput.current;
-    if (cellInput) {
-      finishFormulaEdit(ctx, cellInput);
-      updateCell(
-        ctx,
-        ctx.luckysheetCellUpdate[0],
-        ctx.luckysheetCellUpdate[1],
-        cellInput
-      );
-    }
-    clearEditMode(ctx);
-    ctx.luckysheetCellUpdate = [];
-  }
+  commitOpenEdit(ctx);
   return true;
 }
 

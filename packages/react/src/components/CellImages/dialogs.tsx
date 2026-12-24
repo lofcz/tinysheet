@@ -1,5 +1,6 @@
 import {
   isAllowedImageSource,
+  isComposingKey,
   locale,
   placeImageInCell,
   setCellImageAltText,
@@ -24,6 +25,7 @@ function useClose() {
 function fieldKeys(submit: () => void, close: () => void) {
   return (e: React.KeyboardEvent) => {
     e.stopPropagation();
+    if (isComposingKey(e.nativeEvent)) return;
     if (e.key === "Enter" && !(e.target instanceof HTMLTextAreaElement)) {
       e.preventDefault();
       submit();
@@ -196,7 +198,11 @@ export const AltTextDialog: React.FC<{
             rows={3}
             onChange={(e) => setAlt(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !isComposingKey(e.nativeEvent)
+              ) {
                 e.stopPropagation();
                 e.preventDefault();
                 submit();

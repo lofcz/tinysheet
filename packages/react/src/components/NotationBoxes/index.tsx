@@ -1,12 +1,15 @@
 import React, { useContext, useEffect, useRef } from "react";
 import {
+  canEditNotes,
   CellMatrix,
   forEachChangedRow,
   sourceCommentRows,
   getFlowdata,
+  isComposingKey,
   notePlainText,
   onCommentBoxMoveStart,
   onCommentBoxResizeStart,
+  removeEditingComment,
   setEditingComment,
   showComments,
 } from "@lofcz/tinysheet-core";
@@ -20,6 +23,7 @@ const NO_COLS: number[] = [];
 const NotationBoxes: React.FC = () => {
   const { context, setContext, refs } = useContext(WorkbookContext);
   const flowdata = getFlowdata(context);
+  const editable = canEditNotes(context);
 
   // Columns of shown comments per row (rows without any are left out). Rows
   // are immutable (immer), so after an edit only rows whose identity changed
@@ -161,7 +165,7 @@ const NotationBoxes: React.FC = () => {
                   />
                 ))}
               </div>
-              {isEditing && (
+              {isEditing && editable && (
                 <div className="luckysheet-postil-dialog-resize">
                   {["lt", "mt", "lm", "rm", "rt", "lb", "mb", "rb"].map((v) => (
                     <div
@@ -190,13 +194,22 @@ const NotationBoxes: React.FC = () => {
                   id={`comment-editor-${rc}`}
                   className="fortune-note-editor"
                   autoFocus={autoFocus}
-                  allowEdit={context.allowEdit}
+                  allowEdit={editable}
                   spellCheck={false}
                   data-r={r}
                   data-c={c}
-                  onKeyDown={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key !== "Escape" || isComposingKey(e.nativeEvent)) {
+                      return;
+                    }
+                    setContext((ctx) => {
+                      removeEditingComment(ctx, refs.globalCache);
+                    });
+                    refs.cellInput.current?.focus({ preventScroll: true });
+                  }}
                   onFocus={(e) => {
-                    if (context.allowEdit === false) return;
+                    if (!editable) return;
                     refs.globalCache.editingCommentBoxEle =
                       e.target as HTMLDivElement;
                   }}

@@ -15,6 +15,7 @@ import {
   replaceHtml,
   getRangetxt,
   goToLink,
+  isComposingKey,
   isLinkValid,
   normalizeSelection,
   onRangeSelectionModalMoveStart,
@@ -60,12 +61,26 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
     <div className="validation-input-tip">{isLinkAddressValid.tooltip}</div>
   );
 
-  const hideLinkCard = useCallback(() => {
+  /** The card goes away: the grid gets the keys back. */
+  const leaveCard = useCallback(() => {
     _.set(refs.globalCache, "linkCard.mouseEnter", false);
+    refs.cellInput.current?.focus({ preventScroll: true });
+  }, [refs.cellInput, refs.globalCache]);
+
+  const hideLinkCard = useCallback(() => {
+    leaveCard();
     setContext((draftCtx) => {
       draftCtx.linkCard = undefined;
     });
-  }, [refs.globalCache, setContext]);
+  }, [leaveCard, setContext]);
+
+  const saveLink = () => {
+    if (!isLinkAddressValid.isValid) return;
+    leaveCard();
+    setContext((draftCtx) =>
+      saveHyperlink(draftCtx, r, c, linkText, linkType, linkAddress)
+    );
+  };
 
   const setRangeModalVisible = useCallback(
     (visible: boolean) =>
@@ -162,6 +177,7 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
         <div
           className="link-content"
           onClick={() => {
+            leaveCard();
             setContext((draftCtx) =>
               goToLink(
                 draftCtx,
@@ -197,12 +213,12 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
           )}
         {context.allowEdit === true && <div className="divider" />}
         {context.allowEdit === true &&
-          renderToolbarButton(Unlink, cardText.remove, () =>
+          renderToolbarButton(Unlink, cardText.remove, () => {
+            leaveCard();
             setContext((draftCtx) => {
-              _.set(refs.globalCache, "linkCard.mouseEnter", false);
               removeHyperlink(draftCtx, r, c);
-            })
-          )}
+            });
+          })}
       </div>
     );
   }
@@ -268,9 +284,13 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
       {...containerEvent}
       onKeyDown={(e) => {
         e.stopPropagation();
+        if (isComposingKey(e.nativeEvent)) return;
         if (e.key === "Escape") {
           e.preventDefault();
           hideLinkCard();
+        } else if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
+          e.preventDefault();
+          saveLink();
         }
       }}
     >
@@ -394,13 +414,7 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
         )}
       </div>
       <div className="modal-footer">
-        {renderBottomButton(() => {
-          if (!isLinkAddressValid.isValid) return;
-          _.set(refs.globalCache, "linkCard.mouseEnter", false);
-          setContext((draftCtx) =>
-            saveHyperlink(draftCtx, r, c, linkText, linkType, linkAddress)
-          );
-        }, hideLinkCard)}
+        {renderBottomButton(saveLink, hideLinkCard)}
       </div>
     </div>
   );

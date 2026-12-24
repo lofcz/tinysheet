@@ -181,6 +181,11 @@ function webLinkUrl(address: string): string | null {
   return host.test(parsed.hostname) ? url : null;
 }
 
+/** A hidden sheet is shown by Unhide only, not by a link to it. */
+function isSheetHidden(ctx: Context, sheetId: string) {
+  return ctx.luckysheetfile.some((f) => f.id === sheetId && f.hide === 1);
+}
+
 export function goToLink(
   ctx: Context,
   r: number,
@@ -205,10 +210,12 @@ export function goToLink(
         sheetId = f.id;
       }
     });
-    if (sheetId != null) changeSheet(ctx, sheetId);
+    if (sheetId == null || isSheetHidden(ctx, sheetId)) return;
+    changeSheet(ctx, sheetId);
   } else {
     const range = _.cloneDeep(getcellrange(ctx, linkAddress));
     if (range == null) return;
+    if (range.sheetId && isSheetHidden(ctx, range.sheetId)) return;
     selectRangesOnSheet(ctx, range.sheetId || ctx.currentSheetId, [
       range as SimpleRange,
     ]);

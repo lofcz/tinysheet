@@ -13,6 +13,7 @@ import {
   isShowHidenCR,
   escapeHtml,
   isAllowEdit,
+  isCellContentHidden,
   isComposingKey,
   getEditingSheetId,
   getEditorArrowAction,
@@ -75,14 +76,15 @@ const InputBox: React.FC = () => {
         firstSelection.column_focus!
       ] as { ff?: string | number; fs?: number | string; bg?: string } | null;
       const family = defaultFontFamily(context);
-      const fill = style.background ?? cell?.bg;
+      const { background, ...text } = style;
+      const fill = background ?? cell?.bg;
       return {
         fontFamily: cell?.ff
           ? `"${cellFontName(context, cell)}", ${family}`
           : family,
         fontSize: `${Number(cell?.fs) || context.defaultFontSize}pt`,
-        ...style,
-        ...(fill ? { background: resolveCellFill(context, fill) } : null),
+        ...text,
+        ...(fill ? { backgroundColor: resolveCellFill(context, fill) } : null),
         ...(style.color || fill
           ? { color: resolveCellTextColor(context, style.color, fill) }
           : null),
@@ -126,7 +128,10 @@ const InputBox: React.FC = () => {
       const cell = flowdata?.[row_index]?.[col_index];
       let html = "";
       if (cell && !refs.globalCache.overwriteCell) {
-        if (isInlineStringCell(cell)) {
+        if (isCellContentHidden(context, row_index, col_index)) {
+          // Format Cells > Protection > Hidden on a protected sheet
+          html = "";
+        } else if (isInlineStringCell(cell)) {
           html = getInlineStringHTML(row_index, col_index, flowdata);
         } else if (cell.f) {
           html = cell.f.startsWith("=")
@@ -144,7 +149,7 @@ const InputBox: React.FC = () => {
       refs.globalCache.ignoreWriteCell = false;
       if (!refs.globalCache.doNotFocus) {
         setTimeout(() => {
-          moveToEnd(inputRef.current!);
+          if (inputRef.current) moveToEnd(inputRef.current);
         });
       }
       delete refs.globalCache.doNotFocus;
