@@ -204,6 +204,24 @@ export function autofitRows(
 }
 
 /**
+ * Fits rows after their font size changed. Rows whose height was set by hand
+ * keep it (Excel).
+ */
+export function autofitAutoRows(
+  ctx: Context,
+  rows: number[],
+  options: Parameters<typeof autofitRows>[2] = {}
+) {
+  const sheet = getSheet(ctx, options.sheetId);
+  const auto = rows.filter(
+    (r) =>
+      !sheet?.config?.customHeight?.[r] &&
+      sheet?.data?.[r]?.some((cell) => hasContent(cell) && !cell.mc)
+  );
+  if (auto.length > 0) autofitRows(ctx, auto, options);
+}
+
+/**
  * The rows / columns an autofit started on header `index` applies to: every
  * selected entire row / column when `index` is part of that selection
  * (Excel's multi-column autofit), otherwise just `index`.

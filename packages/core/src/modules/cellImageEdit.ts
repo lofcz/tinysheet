@@ -20,6 +20,8 @@ import { delFunctionGroup, execFunctionGroup } from "./formula";
 import { setFormulaCellInfo } from "./formulaHelper";
 import { generateRandomId, saveImage } from "./image";
 import { colLocation, rowLocation } from "./location";
+import { checkEditGuards } from "./extensions";
+import { checkProtection } from "./protection";
 
 /** The active cell of the selection (the merge's master cell), or null. */
 function activePictureCell(ctx: Context) {
@@ -38,8 +40,12 @@ function activePictureCell(ctx: Context) {
 }
 
 function canEdit(ctx: Context, r: number, c: number) {
-  if (ctx.allowEdit === false) return false;
-  return isAllowEdit(ctx, [{ row: [r, r], column: [c, c] }]);
+  const cell = [{ row: [r, r], column: [c, c] }];
+  if (!checkProtection(ctx, "editCells", cell)) return false;
+  if (!isAllowEdit(ctx, cell)) return false;
+  const refused = checkEditGuards(ctx, cell, "edit");
+  if (refused) ctx.warnDialog = refused;
+  return !refused;
 }
 
 /** Recalculate the dependents of (r, c) after its value changed. */
@@ -70,7 +76,8 @@ export function placeImageInCell(
   }
   if (!canEdit(ctx, r, c)) return false;
   const old = d[r][c];
-  if (old?.f) delFunctionGroup(ctx, r, c);
+  // also takes a cell out of the array that spills into it
+  if (old) delFunctionGroup(ctx, r, c);
   const next: Cell = old ? _.omit(old, ["f", "qp", "hl"]) : {};
   if (next.ct?.t === "inlineStr") next.ct = { fa: "General", t: "g" };
   const clean: CellImage = { src: img.src.trim() };
@@ -129,7 +136,8 @@ export function convertCellImageToFloating(
   const d = getFlowdata(ctx);
   const cell = d?.[r]?.[c];
   const img = cell?.img;
-  if (!cell || !img || !canEdit(ctx, r, c)) return null;
+  if (!cell || !img || !checkProtection(ctx, "editObjects")) return null;
+  if (!canEdit(ctx, r, c)) return null;
   const zoom = ctx.zoomRatio || 1;
   const left = (c === 0 ? 0 : (ctx.visibledatacolumn[c - 1] ?? 0)) / zoom;
   const top = (r === 0 ? 0 : (ctx.visibledatarow[r - 1] ?? 0)) / zoom;
@@ -175,6 +183,7 @@ export function convertFloatingImageToCell(
   const images = ctx.insertedImgs || [];
   const image = images.find((i) => i.id === imageId);
   if (!image || !isAllowedImageSource(image.src)) return null;
+  if (!checkProtection(ctx, "editObjects")) return null;
   const zoom = ctx.zoomRatio || 1;
   // the centre of the picture's top-left corner area picks the cell
   let r = rowLocation(image.top * zoom + 1, ctx.visibledatarow)[2];

@@ -10,7 +10,7 @@ import type {
   CFStyle,
 } from "./cfTypes";
 import { cfFormulaCell, cleanCFRanges, cfRangesIntersect } from "./cfRules";
-import { checkProtectionFormatCells } from "./protection";
+import { checkProtection } from "./protection";
 import { shiftCFFormula } from "./cfFormula";
 
 /*
@@ -26,6 +26,11 @@ function sheetIndexOf(ctx: Context, sheetId?: string) {
   return getSheetIndex(ctx, sheetId ?? ctx.currentSheetId);
 }
 
+function canFormatSheet(ctx: Context, sheetId = ctx.currentSheetId) {
+  if (ctx.allowEdit === false) return false;
+  return checkProtection(ctx, "formatCells", null, sheetId);
+}
+
 export function getCFRules(ctx: Context, sheetId?: string): CFRule[] {
   const i = sheetIndexOf(ctx, sheetId);
   if (i == null) return [];
@@ -35,7 +40,7 @@ export function getCFRules(ctx: Context, sheetId?: string): CFRule[] {
 
 /** Replace the rule list of a sheet (the Manage Rules dialog's OK). */
 export function setCFRules(ctx: Context, rules: CFRule[], sheetId?: string) {
-  if (!checkProtectionFormatCells(ctx)) return false;
+  if (!canFormatSheet(ctx, sheetId)) return false;
   const i = sheetIndexOf(ctx, sheetId);
   if (i == null) return false;
   ctx.luckysheetfile[i].luckysheet_conditionformat_save = _.cloneDeep(rules);
@@ -44,7 +49,7 @@ export function setCFRules(ctx: Context, rules: CFRule[], sheetId?: string) {
 
 /** Add a rule with the highest priority. Returns its index or -1. */
 export function addCFRule(ctx: Context, rule: CFRule, sheetId?: string) {
-  if (!checkProtectionFormatCells(ctx)) return -1;
+  if (!canFormatSheet(ctx, sheetId)) return -1;
   const i = sheetIndexOf(ctx, sheetId);
   if (i == null) return -1;
   const file = ctx.luckysheetfile[i];
@@ -63,7 +68,7 @@ export function updateCFRule(
   rule: CFRule,
   sheetId?: string
 ) {
-  if (!checkProtectionFormatCells(ctx)) return false;
+  if (!canFormatSheet(ctx, sheetId)) return false;
   const rules = getCFRules(ctx, sheetId);
   if (index < 0 || index >= rules.length) return false;
   const copy = _.cloneDeep(rule);
@@ -73,7 +78,7 @@ export function updateCFRule(
 }
 
 export function deleteCFRule(ctx: Context, index: number, sheetId?: string) {
-  if (!checkProtectionFormatCells(ctx)) return false;
+  if (!canFormatSheet(ctx, sheetId)) return false;
   const rules = getCFRules(ctx, sheetId);
   if (index < 0 || index >= rules.length) return false;
   rules.splice(index, 1);
@@ -90,7 +95,7 @@ export function moveCFRule(
   delta: number,
   sheetId?: string
 ) {
-  if (!checkProtectionFormatCells(ctx)) return index;
+  if (!canFormatSheet(ctx, sheetId)) return index;
   const rules = getCFRules(ctx, sheetId);
   const to = Math.max(0, Math.min(rules.length - 1, index + delta));
   if (index < 0 || index >= rules.length || to === index) return index;
@@ -203,7 +208,7 @@ export function clearCFRules(
   scope: "selection" | "sheet",
   sheetId?: string
 ) {
-  if (!checkProtectionFormatCells(ctx)) return false;
+  if (!canFormatSheet(ctx, sheetId)) return false;
   const i = sheetIndexOf(ctx, sheetId);
   if (i == null) return false;
   const file = ctx.luckysheetfile[i];

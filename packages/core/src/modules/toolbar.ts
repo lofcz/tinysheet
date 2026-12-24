@@ -1,5 +1,5 @@
 import _ from "lodash";
-import { checkProtection } from "./protection";
+import { checkProtection, isSheetProtected } from "./protection";
 import { mergeCells } from "./merge";
 import { Context, getFlowdata } from "../context";
 // import { locale } from "../locale";
@@ -8,6 +8,8 @@ import { getSheetIndex, isAllowEdit } from "../utils";
 import { getRangetxt, isAllSelectedCellsInStatus, setCellValue } from "./cell";
 import { clearRangeFormats } from "./clearFormat";
 import { referenceColors as colors } from "./color";
+import { autofitAutoRows } from "./autofit";
+import { checkEditGuards } from "./extensions";
 import { rowsHiddenByFilter, skippedRanges } from "./filteredRows";
 import { BORDER_TYPE_EDGES } from "./border";
 import { adjustDecimals, buildFormatCode, is_date, update } from "./format";
@@ -38,8 +40,8 @@ import {
   isRealNull,
   isRealNum,
 } from "./validation";
-import { showLinkCard } from "./hyperlink";
-import { getCellTextInfo } from "./text";
+import { canChangeLink, showLinkCard } from "./hyperlink";
+import { cellHasValue } from "./navigation";
 import { setFormulaCellInfo } from "./formulaHelper";
 import { FreezeMode, freezePanes, toggleSplitPanes } from "./freeze";
 
@@ -123,6 +125,9 @@ export function updateFormatCell(
         }
 
         if (text) type = "s";
+        // TRUE, FALSE and errors stay what they are, as does their alignment
+        const kept = cell?.ct?.t;
+        if (type === "g" && (kept === "b" || kept === "e")) type = kept;
 
         if (cell && _.isPlainObject(cell)) {
           cell.m = `${mask}`;
@@ -181,10 +186,6 @@ export function updateFormatCell(
       }
     }
 
-    const sheetIndex = getSheetIndex(ctx, ctx.currentSheetId);
-    if (sheetIndex == null) {
-      return;
-    }
     for (let r = row_st; r <= row_ed; r += 1) {
       if (skipped(r)) continue;
 
@@ -199,32 +200,6 @@ export function updateFormatCell(
           // @ts-ignore
           value[attr] = foucsStatus;
           // }
-          ctx.luckysheetfile[sheetIndex].config ||= {};
-          const cfg = ctx.luckysheetfile[sheetIndex].config!;
-          const cellWidth =
-            cfg.columnlen?.[c] ||
-            ctx.luckysheetfile[sheetIndex].defaultColWidth;
-          if (attr === "fs" && canvas) {
-            const textInfo = getCellTextInfo(d[r][c]!, canvas, ctx, {
-              r,
-              c,
-              cellWidth,
-            });
-            if (!textInfo) continue;
-            const rowHeight = _.round(textInfo.textHeightAll);
-            const currentRowHeight =
-              cfg.rowlen?.[r] ||
-              ctx.luckysheetfile[sheetIndex].defaultRowHeight ||
-              19;
-            if (
-              !_.isUndefined(rowHeight) &&
-              rowHeight > currentRowHeight &&
-              (!cfg.customHeight || cfg.customHeight[r] !== 1)
-            ) {
-              if (_.isUndefined(cfg.rowlen)) cfg.rowlen = {};
-              _.set(cfg, `rowlen.${r}`, rowHeight);
-            }
-          }
         } else {
           // @ts-ignore
           d[r][c] = { v: value };
@@ -236,6 +211,9 @@ export function updateFormatCell(
         //     d[r][c].tb = "0";
         // }
       }
+    }
+    if (attr === "fs" && canvas) {
+      autofitAutoRows(ctx, _.range(row_st, row_ed + 1), { renderCtx: canvas });
     }
   }
 }
@@ -351,52 +329,34 @@ function checkNoNullValue(cell) {
 
   return false;
 }
-// @ts-ignore
-function checkNoNullValueAll(cell) {
-  let v = cell;
-  if (_.isPlainObject(v)) {
-    v = v.v;
-  }
+/**
+ * The first cell of the numbers that end next to index `before` of a row
+ * ("c") or a column ("r"). Blank cells may lie between them and `before`; a
+ * blank among the numbers ends them, as in Excel.
+ */
+function getNoNullValue(
+  d: CellMatrix,
+  st_x: number,
+  before: number,
+  type: string
+) {
+  let start: number | null = null;
+  let blanks = 0;
 
-  if (!isRealNull(v)) {
-    return true;
-  }
-
-  return false;
-}
-function getNoNullValue(d: CellMatrix, st_x: number, ed: number, type: string) {
-  // let hasValueSum = 0;
-  let hasValueStart = null;
-  let nullNum = 0;
-  let nullTime = 0;
-
-  for (let r = ed - 1; r >= 0; r -= 1) {
-    let cell;
-    if (type === "c") {
-      cell = d[st_x][r];
-    } else {
-      cell = d[r][st_x];
-    }
+  for (let i = before - 1; i >= 0; i -= 1) {
+    const cell = type === "c" ? d[st_x][i] : d[i][st_x];
 
     if (checkNoNullValue(cell)) {
-      // hasValueSum += 1;
-      hasValueStart = r;
-    } else if (cell == null || cell.v == null || cell.v === "") {
-      nullNum += 1;
-
-      if (nullNum >= 40) {
-        if (nullTime <= 0) {
-          nullTime = 1;
-        } else {
-          break;
-        }
-      }
-    } else {
+      start = i;
+    } else if (start != null || cellHasValue(cell)) {
       break;
+    } else {
+      blanks += 1;
+      if (blanks > 40) break;
     }
   }
 
-  return hasValueStart;
+  return start;
 }
 
 function activeFormulaInput(
@@ -481,253 +441,118 @@ function activeFormulaInput(
   // $("#luckysheet-formula-help-c").hide();
 }
 
-function backFormulaInput(
-  d: CellMatrix,
-  r: number,
-  c: number,
-  rowh: any,
-  columnh: any,
-  formula: string,
-  ctx: Context
-) {
-  const f = `=${formula.toUpperCase()}(${getRangetxt(
-    ctx,
-    ctx.currentSheetId,
-    { row: rowh, column: columnh },
-    ctx.currentSheetId
-  )})`;
-  const v = execfunction(ctx, f, r, c);
-  const value = { v: v[1], f: v[2] };
-  setCellValue(ctx, r, c, d, value);
-  ctx.formulaCache.execFunctionExist ||= [];
-  ctx.formulaCache.execFunctionExist.push({
-    r,
-    c,
-    i: ctx.currentSheetId,
-  });
+type Total = { r: number; c: number; row: number[]; column: number[] };
 
-  // server.historyParam(d, ctx.currentSheetId, {
-  //   row: [r, r],
-  //   column: [c, c],
+/** Whether AutoSum has to pass a cell: it holds something or lies in a merge. */
+function isTaken(d: CellMatrix, r: number, c: number) {
+  const cell = d[r]?.[c];
+  const mc = cell?.mc;
+  return cellHasValue(cell) || (!!mc && (mc.r !== r || mc.c !== c));
 }
 
-function singleFormulaInput(
-  cellInput: HTMLDivElement,
-  fxInput: HTMLDivElement | null | undefined,
-  ctx: Context,
-  d: CellMatrix,
-  _index: number,
-  fix: number,
-  st_m: number,
-  ed_m: number,
-  formula: string,
-  type: string,
-  cache: GlobalCache,
-  noNum?: boolean,
-  noNull?: boolean
-) {
-  if (type == null) {
-    type = "r";
-  }
-
-  if (noNum == null) {
-    noNum = true;
-  }
-
-  if (noNull == null) {
-    noNull = true;
-  }
-
-  let isNull = true;
-  let isNum = false;
-
-  for (let c = st_m; c <= ed_m; c += 1) {
-    let cell = null;
-
-    if (type === "c") {
-      cell = d[c][fix];
-    } else {
-      cell = d[fix][c];
-    }
-
-    if (checkNoNullValue(cell)) {
-      isNull = false;
-      isNum = true;
-    } else if (checkNoNullValueAll(cell)) {
-      isNull = false;
-    }
-  }
-
-  if (isNull && noNull) {
-    let st_r_r = getNoNullValue(d, _index, fix, type);
-
-    if (st_r_r == null) {
-      if (type === "c") {
-        activeFormulaInput(
-          cellInput,
-          fxInput,
-          ctx,
-          _index,
-          fix,
-          null,
-          null,
-          formula,
-          cache,
-          true
-        );
-      } else {
-        activeFormulaInput(
-          cellInput,
-          fxInput,
-          ctx,
-          fix,
-          _index,
-          null,
-          null,
-          formula,
-          cache,
-          true
-        );
-      }
-    } else {
-      if (_index === st_m) {
-        for (let c = st_m; c <= ed_m; c += 1) {
-          st_r_r = getNoNullValue(d, c, fix, type);
-
-          if (st_r_r == null) {
-            break;
-          }
-
-          if (type === "c") {
-            backFormulaInput(
-              d,
-              c,
-              fix,
-              [c, c],
-              [st_r_r, fix - 1],
-              formula,
-              ctx
-            );
-          } else {
-            backFormulaInput(
-              d,
-              fix,
-              c,
-              [st_r_r, fix - 1],
-              [c, c],
-              formula,
-              ctx
-            );
-          }
-        }
-      } else {
-        for (let c = ed_m; c >= st_m; c -= 1) {
-          st_r_r = getNoNullValue(d, c, fix, type);
-
-          if (st_r_r == null) {
-            break;
-          }
-
-          if (type === "c") {
-            backFormulaInput(
-              d,
-              c,
-              fix,
-              [c, c],
-              [st_r_r, fix - 1],
-              formula,
-              ctx
-            );
-          } else {
-            backFormulaInput(
-              d,
-              fix,
-              c,
-              [st_r_r, fix - 1],
-              [c, c],
-              formula,
-              ctx
-            );
-          }
-        }
-      }
-    }
-    return false;
-  }
-  if (isNum && noNum) {
-    // no room for the result after the last row / column
-    if (ed_m + 1 >= (type === "c" ? d.length : d[0].length)) return false;
-    let cell = null;
-
-    if (type === "c") {
-      cell = d[ed_m + 1][fix];
-    } else {
-      cell = d[fix][ed_m + 1];
-    }
-
-    if (cell != null && cell.v != null && cell.v.toString().length > 0) {
-      let c = ed_m + 1;
-
-      if (type === "c") {
-        cell = d[ed_m + 1][fix];
-      } else {
-        cell = d[fix][ed_m + 1];
-      }
-
-      while (cell != null && cell.v != null && cell.v.toString().length > 0) {
-        c += 1;
-        let len = null;
-
-        if (type === "c") {
-          len = d.length;
-        } else {
-          len = d[0].length;
-        }
-
-        if (c >= len) {
-          return false;
-        }
-
-        if (type === "c") {
-          cell = d[c][fix];
-        } else {
-          cell = d[fix][c];
-        }
-      }
-
-      if (type === "c") {
-        backFormulaInput(d, c, fix, [st_m, ed_m], [fix, fix], formula, ctx);
-      } else {
-        backFormulaInput(d, fix, c, [fix, fix], [st_m, ed_m], formula, ctx);
-      }
-    } else {
-      if (type === "c") {
-        backFormulaInput(
-          d,
-          ed_m + 1,
-          fix,
-          [st_m, ed_m],
-          [fix, fix],
-          formula,
-          ctx
-        );
-      } else {
-        backFormulaInput(
-          d,
-          fix,
-          ed_m + 1,
-          [fix, fix],
-          [st_m, ed_m],
-          formula,
-          ctx
-        );
-      }
-    }
-    return false;
-  }
-  return true;
+/** The numbers above a cell, else left of it, as AutoSum proposes them. */
+function numbersNextTo(d: CellMatrix, r: number, c: number) {
+  const left = () => {
+    const from = getNoNullValue(d, r, c, "c");
+    return from == null ? null : { row: [r, r], column: [from, c - 1] };
+  };
+  const above = () => {
+    const from = getNoNullValue(d, c, r, "r");
+    return from == null ? null : { row: [from, r - 1], column: [c, c] };
+  };
+  const numberAbove = r > 0 && checkNoNullValue(d[r - 1][c]);
+  const numberLeft = c > 0 && checkNoNullValue(d[r][c - 1]);
+  return !numberAbove && numberLeft ? left() : (above() ?? left());
 }
 
+/**
+ * The totals AutoSum adds for a selected range: in its last row and column
+ * where these are blank, else in the next free cells after it.
+ */
+function totalsOfRange(
+  d: CellMatrix,
+  row: number[],
+  column: number[]
+): Total[] {
+  const [r1, c1] = [row[0], column[0]];
+  let [r2, c2] = [row[1], column[1]];
+  const blankLine = (line: (Cell | null)[] | undefined) =>
+    !line?.slice(c1, c2 + 1).some(cellHasValue);
+  // entire columns and rows: up to their last value
+  if (r2 === d.length - 1) while (r2 > r1 && blankLine(d[r2])) r2 -= 1;
+  if (c2 === d[0].length - 1) {
+    const used = (c: number) => d.some((x, r) => r >= r1 && cellHasValue(x[c]));
+    while (c2 > c1 && !used(c2)) c2 -= 1;
+  }
+  const rows = _.range(r1, r2 + 1);
+  const cols = _.range(c1, c2 + 1);
+  if (!rows.some((r) => cols.some((c) => cellHasValue(d[r]?.[c])))) {
+    // nothing selected but room for totals: of the numbers next to it
+    if (r1 !== r2 && c1 !== c2) return [];
+    return rows.flatMap((r) =>
+      cols.flatMap((c) => {
+        const from = getNoNullValue(
+          d,
+          r1 === r2 ? c : r,
+          r1 === r2 ? r1 : c1,
+          r1 === r2 ? "r" : "c"
+        );
+        if (from == null || isTaken(d, r, c)) return [];
+        return r1 === r2
+          ? [{ r, c, row: [from, r1 - 1], column: [c, c] }]
+          : [{ r, c, row: [r, r], column: [from, c1 - 1] }];
+      })
+    );
+  }
+  const blankRow = r2 > r1 && cols.every((c) => !isTaken(d, r2, c));
+  const blankColumn = c2 > c1 && rows.every((r) => !isTaken(d, r, c2));
+  const lastRow = blankRow ? r2 - 1 : r2;
+  const lastColumn = blankColumn ? c2 - 1 : c2;
+  const totals: Total[] = [];
+  if (blankColumn || (!blankRow && c2 > c1)) {
+    for (let r = r1; r <= lastRow; r += 1) {
+      if (!cols.some((c) => c <= lastColumn && checkNoNullValue(d[r][c]))) {
+        continue;
+      }
+      let c = blankColumn ? c2 : c2 + 1;
+      while (c < d[0].length && isTaken(d, r, c)) c += 1;
+      if (c < d[0].length) {
+        totals.push({ r, c, row: [r, r], column: [c1, lastColumn] });
+      }
+    }
+  }
+  if (blankRow || (!blankColumn && r2 > r1)) {
+    cols.forEach((c) => {
+      const numbers = rows.some(
+        (r) => r <= lastRow && checkNoNullValue(d[r][c])
+      );
+      // with both blank, the corner is the total of the totals
+      const corner = blankColumn && c === c2 && totals.length > 0;
+      if (!numbers && !corner) return;
+      let r = blankRow ? r2 : r2 + 1;
+      while (r < d.length && isTaken(d, r, c)) r += 1;
+      if (r < d.length) {
+        totals.push({ r, c, row: [r1, lastRow], column: [c, c] });
+      }
+    });
+  }
+  return totals;
+}
+
+/** Whether AutoSum may write into these cells; tells the user if not. */
+function canWriteTotals(ctx: Context, cells: { r: number; c: number }[]) {
+  const ranges = cells.map(({ r, c }) => ({ row: [r, r], column: [c, c] }));
+  if (!checkProtection(ctx, "editCells", ranges)) return false;
+  if (!isAllowEdit(ctx, ranges)) return false;
+  const refused = checkEditGuards(ctx, ranges, "edit");
+  if (refused) ctx.warnDialog = refused;
+  return !refused;
+}
+
+/**
+ * AutoSum and its relatives: one selected cell opens the editor with a
+ * proposal, ranges get their totals at once.
+ */
 export function autoSelectionFormula(
   ctx: Context,
   cellInput: HTMLDivElement,
@@ -735,201 +560,86 @@ export function autoSelectionFormula(
   formula: string,
   cache: GlobalCache
 ) {
-  if (!checkProtection(ctx, "editCells")) return;
-  const allowEdit = isAllowEdit(ctx);
-  if (!allowEdit) return;
-  const flowdata = getFlowdata(ctx);
-  if (flowdata == null) return;
-  // const nullfindnum = 40;
-  let isfalse = true;
-  ctx.formulaCache.execFunctionExist = [];
+  const d = getFlowdata(ctx);
+  const selections = ctx.luckysheet_select_save;
+  if (!d || !selections?.length) return;
 
-  function execFormulaInput_c(
-    d: CellMatrix,
-    st_r: number,
-    ed_r: number,
-    st_c: number,
-    ed_c: number,
-    _formula: string
-  ) {
-    const st_c_c = getNoNullValue(d, st_r, ed_c, "c");
-
-    if (st_c_c == null) {
-      activeFormulaInput(
-        cellInput,
-        fxInput,
-        ctx,
-        st_r,
-        st_c,
-        null,
-        null,
-        _formula,
-        cache,
-        true
-      );
-    } else {
-      activeFormulaInput(
-        cellInput,
-        fxInput,
-        ctx,
-        st_r,
-        st_c,
-        [st_r, ed_r],
-        [st_c_c, ed_c - 1],
-        _formula,
-        cache
-      );
+  const totals: Total[] = [];
+  for (let i = 0; i < selections.length; i += 1) {
+    const { row, column } = selections[i];
+    const [r, c] = [row[0], column[0]];
+    const { rs = 1, cs = 1 } = d[r]?.[c]?.mc ?? {};
+    if (r + rs - 1 < row[1] || c + cs - 1 < column[1]) {
+      totals.push(...totalsOfRange(d, row, column));
+      continue;
     }
+    const numbers = numbersNextTo(d, r, c);
+    if (selections.length > 1) {
+      if (numbers) totals.push({ r, c, ...numbers });
+      continue;
+    }
+    if (!canWriteTotals(ctx, [{ r, c }])) return;
+    activeFormulaInput(
+      cellInput,
+      fxInput,
+      ctx,
+      r,
+      c,
+      numbers?.row,
+      numbers?.column,
+      formula,
+      cache,
+      !numbers
+    );
+    return;
   }
 
-  function execFormulaInput(
-    d: CellMatrix,
-    st_r: number,
-    ed_r: number,
-    st_c: number,
-    ed_c: number,
-    _formula: string
-  ) {
-    const st_r_c = getNoNullValue(d, st_c, ed_r, "r");
-
-    if (st_r_c == null) {
-      execFormulaInput_c(d, st_r, ed_r, st_c, ed_c, _formula);
-    } else {
-      activeFormulaInput(
-        cellInput,
-        fxInput,
-        ctx,
-        st_r,
-        st_c,
-        [st_r_c, ed_r - 1],
-        [st_c, ed_c],
-        _formula,
-        cache
-      );
-    }
+  if (totals.length === 0) {
+    const last = selections[selections.length - 1];
+    const r = last.row_focus ?? last.row[0];
+    const c = last.column_focus ?? last.column[0];
+    const blank = !_.range(last.row[0], last.row[1] + 1).some((i) =>
+      _.range(last.column[0], last.column[1] + 1).some((j) =>
+        cellHasValue(d[i]?.[j])
+      )
+    );
+    if (!blank || !canWriteTotals(ctx, [{ r, c }])) return;
+    activeFormulaInput(
+      cellInput,
+      fxInput,
+      ctx,
+      r,
+      c,
+      null,
+      null,
+      formula,
+      cache,
+      true
+    );
+    return;
   }
-  if (!ctx.luckysheet_select_save) return;
+  if (!canWriteTotals(ctx, totals)) return;
 
-  _.forEach(ctx.luckysheet_select_save, (selection) => {
-    const [st_r, ed_r] = selection.row;
-    const [st_c, ed_c] = selection.column;
-    const row_index = selection.row_focus;
-    const col_index = selection.column_focus;
-
-    if (st_r === ed_r && st_c === ed_c) {
-      if (ed_r - 1 < 0 && ed_c - 1 < 0) {
-        activeFormulaInput(
-          cellInput,
-          fxInput,
-          ctx,
-          st_r,
-          st_c,
-          null,
-          null,
-          formula,
-          cache,
-          true
-        );
-        return;
-      }
-
-      if (ed_r - 1 >= 0 && checkNoNullValue(flowdata[ed_r - 1][st_c])) {
-        execFormulaInput(flowdata, st_r, ed_r, st_c, ed_c, formula);
-      } else if (ed_c - 1 >= 0 && checkNoNullValue(flowdata[st_r][ed_c - 1])) {
-        execFormulaInput_c(flowdata, st_r, ed_r, st_c, ed_c, formula);
-      } else {
-        execFormulaInput(flowdata, st_r, ed_r, st_c, ed_c, formula);
-      }
-    } else if (st_r === ed_r) {
-      isfalse = singleFormulaInput(
-        cellInput,
-        fxInput,
-        ctx,
-        flowdata,
-        col_index!,
-        st_r,
-        st_c,
-        ed_c,
-        formula,
-        "r",
-        cache
-      );
-    } else if (st_c === ed_c) {
-      isfalse = singleFormulaInput(
-        cellInput,
-        fxInput,
-        ctx,
-        flowdata,
-        row_index!,
-        st_c,
-        st_r,
-        ed_r,
-        formula,
-        "c",
-        cache
-      );
-    } else {
-      let r_false = true;
-      for (let r = st_r; r <= ed_r; r += 1) {
-        r_false =
-          singleFormulaInput(
-            cellInput,
-            fxInput,
-            ctx,
-            flowdata,
-            col_index!,
-            r,
-            st_c,
-            ed_c,
-            formula,
-            "r",
-            cache,
-            true,
-            false
-          ) && r_false;
-      }
-
-      let c_false = true;
-      for (let c = st_c; c <= ed_c; c += 1) {
-        c_false =
-          singleFormulaInput(
-            cellInput,
-            fxInput,
-            ctx,
-            flowdata,
-            row_index!,
-            c,
-            st_r,
-            ed_r,
-            formula,
-            "c",
-            cache,
-            true,
-            false
-          ) && c_false;
-      }
-
-      isfalse = !!r_false && !!c_false;
-    }
-
-    isfalse = isfalse && isfalse;
+  const id = ctx.currentSheetId;
+  totals.forEach(({ r, c, row, column }) => {
+    const text = getRangetxt(ctx, id, { row, column }, id);
+    const [, v, f] = execfunction(
+      ctx,
+      `=${formula.toUpperCase()}(${text})`,
+      r,
+      c
+    );
+    setCellValue(ctx, r, c, d, { v, f });
   });
-
-  if (!isfalse) {
-    ctx.formulaCache.execFunctionExist.reverse();
-    ctx.formulaCache.execFunctionExist.forEach((formulaCell) => {
-      setFormulaCellInfo(
-        ctx,
-        { r: formulaCell.r, c: formulaCell.c, id: ctx.currentSheetId },
-        flowdata
-      );
-    });
-
-    // @ts-ignore
-    execFunctionGroup(ctx, null, null, null, null, flowdata);
-    ctx.formulaCache.execFunctionGlobalData = null;
-  }
+  totals.forEach(({ r, c }) => setFormulaCellInfo(ctx, { r, c, id }, d));
+  ctx.formulaCache.execFunctionExist = totals
+    .map(({ r, c }) => ({ r, c, i: id }))
+    .reverse();
+  // @ts-ignore
+  execFunctionGroup(ctx, null, null, null, null, d);
+  ctx.formulaCache.execFunctionGlobalData = null;
 }
+
 export function cancelPaintModel(ctx: Context) {
   // $("#luckysheet-sheettable_0").removeClass("luckysheetPaintCursor");
   if (ctx.luckysheet_copy_save === null) return;
@@ -1213,13 +923,15 @@ export function handleFormatPainter(ctx: Context) {
 }
 
 export function handleClearFormat(ctx: Context) {
-  if (ctx.allowEdit === false) return;
   if (!checkProtection(ctx, "formatCells")) return;
+  if (!isAllowEdit(ctx, undefined, true)) return;
+  // merging is not a format a protected sheet lets change
+  const unmerge = !isSheetProtected(ctx);
   ctx.luckysheet_select_save?.forEach(({ row, column }) =>
     clearRangeFormats(
       ctx,
       { row: [row[0], row[1]], column: [column[0], column[1]] },
-      true
+      unmerge
     )
   );
 }
@@ -1489,19 +1201,11 @@ export function handleSum(
 }
 
 export function handleLink(ctx: Context) {
-  if (!checkProtection(ctx, "insertHyperlinks")) return;
-  const allowEdit = isAllowEdit(ctx, undefined, true);
-  if (!allowEdit) return;
   const selection = _.last(ctx.luckysheet_select_save);
-  const flowdata = getFlowdata(ctx);
-  if (flowdata != null && selection != null) {
-    showLinkCard(
-      ctx,
-      selection.row_focus ?? selection.row[0],
-      selection.column_focus ?? selection.column[0],
-      true
-    );
-  }
+  if (getFlowdata(ctx) == null || selection == null) return;
+  const r = selection.row_focus ?? selection.row[0];
+  const c = selection.column_focus ?? selection.column[0];
+  if (canChangeLink(ctx, r, c)) showLinkCard(ctx, r, c, true);
 }
 
 const handlerMap: Record<string, ToolbarItemClickHandler> = {

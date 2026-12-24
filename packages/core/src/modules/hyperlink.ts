@@ -5,14 +5,19 @@ import { getSheetIndex, isAllowEdit } from "../utils";
 import { mergeBorder } from "./cell";
 import { clearRangeFormats } from "./clearFormat";
 import { peekCell } from "./dependencyGraph";
-import { delFunctionGroup, getcellrange, iscelldata } from "./formula";
+import {
+  delFunctionGroup,
+  execFunctionGroup,
+  getcellrange,
+  iscelldata,
+} from "./formula";
 import { selectRangesOnSheet } from "./goTo";
 import { getInlineStringNoStyle, isInlineStringCell } from "./inline-string";
 import { colLocation, getGridPoint, rowLocation } from "./location";
 import type { SimpleRange } from "./navigation";
 import { changeSheet } from "./sheet";
 import { locale } from "../locale";
-import { CellMatrix, GlobalCache } from "../types";
+import { Cell, CellMatrix, GlobalCache } from "../types";
 
 export function getCellRowColumn(
   ctx: Context,
@@ -53,6 +58,19 @@ function linkTextOf(data: CellMatrix, r: number, c: number) {
   return cell?.v == null ? "" : `${cell.v}`;
 }
 
+/**
+ * Whether the link of a cell may be set or removed. On a protected sheet that
+ * takes "Insert hyperlinks" and an unlocked cell (Excel).
+ */
+export function canChangeLink(ctx: Context, r: number, c: number) {
+  const cell = [{ row: [r, r], column: [c, c] }];
+  return (
+    checkProtection(ctx, "insertHyperlinks") &&
+    checkProtection(ctx, "editCells", cell) &&
+    isAllowEdit(ctx, cell)
+  );
+}
+
 export function saveHyperlink(
   ctx: Context,
   r: number,
@@ -61,7 +79,7 @@ export function saveHyperlink(
   linkType: string,
   linkAddress: string
 ) {
-  if (!checkProtection(ctx, "insertHyperlinks")) return;
+  if (!canChangeLink(ctx, r, c)) return;
   const sheetIndex = getSheetIndex(ctx, ctx.currentSheetId);
   const flowdata = getFlowdata(ctx);
   if (sheetIndex != null && flowdata != null && linkType && linkAddress) {
@@ -75,16 +93,22 @@ export function saveHyperlink(
     cell.fc = "rgb(0, 0, 255)";
     cell.un = 1;
     // an unchanged text keeps the number, formula or rich text behind it
-    if (shown === "" || linkText !== shown) {
-      const text = linkText || linkAddress;
-      if (cell.f) delFunctionGroup(ctx, r, c);
-      delete cell.f;
-      if (isInlineStringCell(cell)) cell.ct = { fa: "General", t: "g" };
+    const text = linkText || linkAddress;
+    const replaced = shown === "" || linkText !== shown;
+    if (replaced) {
+      delFunctionGroup(ctx, r, c);
+      cell = _.omit(cell, ["f", "img", "qp"]) as Cell;
+      const fa = (!isInlineStringCell(cell) && cell.ct?.fa) || "General";
+      cell.ct = { fa, t: fa === "@" ? "s" : "g" };
       cell.v = text;
       cell.m = text;
     }
     cell.hl = { r, c, id: ctx.currentSheetId };
     flowdata[r][c] = cell;
+    if (replaced) {
+      execFunctionGroup(ctx, r, c, text);
+      ctx.formulaCache.execFunctionGlobalData = null;
+    }
     ctx.linkCard = undefined;
   }
 }
@@ -94,9 +118,7 @@ export function saveHyperlink(
  * Hyperlinks plus Clear Formats.
  */
 export function removeHyperlink(ctx: Context, r: number, c: number) {
-  if (!checkProtection(ctx, "insertHyperlinks")) return;
-  const allowEdit = isAllowEdit(ctx);
-  if (!allowEdit) return;
+  if (!canChangeLink(ctx, r, c)) return;
   const sheetIndex = getSheetIndex(ctx, ctx.currentSheetId);
   const flowdata = getFlowdata(ctx);
   if (flowdata != null && sheetIndex != null) {
@@ -271,6 +293,7 @@ export function onRangeSelectionModalMove(
   const modal = document.querySelector(
     "div.fortune-link-modify-modal.range-selection-modal"
   );
+  if (modal == null) return;
   const { x: startX, y: startY } = moveProps.cursorMoveStartPosition!;
   let { top, left } = moveProps.initialPosition!;
   left += e.pageX - startX;
