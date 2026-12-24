@@ -33,6 +33,7 @@ import {
   popHistoryGroup,
   applyUndoSteps,
   applyRedoSteps,
+  applyContextPatches,
   beginUndoGroup,
   filterPatch,
   flushRecalc,
@@ -329,7 +330,13 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
     const slicePosted = useRef(false);
     const runRecalcSliceUpdate = useCallback(
       (unlimited = false) => {
+        // The slice is taken off the queue when it first runs. React may call
+        // the updater again: for the same state (StrictMode) it gives the
+        // same result, on top of another update the values are carried over.
+        let first: { input: Context; output: Context; patches: Patch[] };
         setContext((ctx_) => {
+          if (first?.input === ctx_) return first.output;
+          if (first) return applyContextPatches(ctx_, first.patches);
           if (!hasPendingRecalc(ctx_) && ctx_.recalcProgress === undefined) {
             return ctx_;
           }
@@ -343,6 +350,7 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
             { noHistory: true },
             globalCache.current
           );
+          first = { input: ctx_, output: result, patches };
           const ops = filterPatch(patches);
           if (ops.length > 0) emitOp(result, ops);
           return result;
@@ -397,33 +405,43 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
       return latestContext.current;
     }, [runRecalcSliceUpdate]);
 
+    // React may call the updater again (see setContextWithProduce): the steps
+    // are reported once.
+    const applySteps = useCallback(
+      (steps: History[], undo: boolean) => {
+        let memo: { input: Context; output: Context } | null = null;
+        let emitted = false;
+        setContext((ctx_) => {
+          if (memo?.input === ctx_) return memo.output;
+          const step = (undo ? applyUndoSteps : applyRedoSteps)(ctx_, steps);
+          if (!emitted) {
+            emitted = true;
+            step.applied.forEach(({ patches, options }) => {
+              emitOp(step.context, patches, options, undo);
+            });
+          }
+          memo = { input: ctx_, output: step.context };
+          return step.context;
+        });
+      },
+      [emitOp]
+    );
+
     const handleUndo = useCallback(() => {
       // the lists are updated here, not in the updater (which React may call
       // more than once)
       const steps = popHistoryGroup(globalCache.current.undoList);
       if (steps.length === 0) return;
       globalCache.current.redoList.push(...steps);
-      setContext((ctx_) => {
-        const step = applyUndoSteps(ctx_, steps);
-        step.applied.forEach(({ patches, options }) => {
-          emitOp(step.context, patches, options, true);
-        });
-        return step.context;
-      });
-    }, [emitOp]);
+      applySteps(steps, true);
+    }, [applySteps]);
 
     const handleRedo = useCallback(() => {
       const steps = popHistoryGroup(globalCache.current.redoList);
       if (steps.length === 0) return;
       globalCache.current.undoList.push(...steps);
-      setContext((ctx_) => {
-        const step = applyRedoSteps(ctx_, steps);
-        step.applied.forEach(({ patches, options }) => {
-          emitOp(step.context, patches, options);
-        });
-        return step.context;
-      });
-    }, [emitOp]);
+      applySteps(steps, false);
+    }, [applySteps]);
 
     // the user's undo and redo (the host's go through the API)
     const undoByUser = useCallback(() => {
@@ -508,6 +526,11 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
             // every sheet, which dominated load time for big workbooks.)
             const newData = originalData.map((sheet) => ({ ...sheet }));
             ensureSheetIndex(newData, mergedSettings.generateSheetId);
+            // a workbook shows at least one sheet
+            if (newData.every((sheet) => sheet.hide === 1)) {
+              const active = newData.find((sheet) => sheet.status === 1);
+              if (active) active.hide = 0;
+            }
             newData.forEach((sheet) => {
               const sized = sizeSourceMatrix(
                 sheet.data,
@@ -551,6 +574,8 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
           // hooks synced in a dedicated effect — avoid re-init on hooks identity churn
           draftCtx.hooks = hooksRef.current;
           // draftCtx.fontList = mergedSettings.fontList;
+          // no sheets yet: a host may pass them later
+          if (_.isEmpty(draftCtx.luckysheetfile)) return;
           if (_.isEmpty(draftCtx.currentSheetId)) {
             initSheetIndex(draftCtx);
           }
@@ -918,7 +943,8 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
           cellInput.current,
           scrollbarX.current,
           scrollbarY.current,
-          flushRecalcNow
+          flushRecalcNow,
+          globalCache.current
         ),
       [
         context,

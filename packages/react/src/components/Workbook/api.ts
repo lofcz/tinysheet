@@ -26,10 +26,16 @@ import {
   execFunctionGroup,
   groupValuesRefresh,
   syncContextAfterHistory,
+  GlobalCache,
 } from "@lofcz/tinysheet-core";
 import { applyPatches } from "immer";
 import _ from "lodash";
 import { SetContextOptions } from "../../context";
+import {
+  commitBeforeHide,
+  followRowColChange,
+  leaveDeletedSheet,
+} from "./remoteChange";
 
 export function generateAPIs(
   context: Context,
@@ -43,7 +49,8 @@ export function generateAPIs(
   cellInput: HTMLDivElement | null,
   scrollbarX: HTMLDivElement | null,
   scrollbarY: HTMLDivElement | null,
-  flushRecalcNow?: () => Context
+  flushRecalcNow?: () => Context,
+  globalCache: GlobalCache = { undoList: [], redoList: [] }
 ) {
   // A queued (time-sliced) recalculation is finished first, so values read
   // through the API are final.
@@ -224,6 +231,21 @@ export function generateAPIs(
   };
   return {
     applyOp: (ops: Op[]) => {
+      // cells of a sheet not shown yet: the change needs its matrix
+      _.uniq(
+        ops
+          .filter(
+            ({ op, path }) =>
+              path[0] === "data" ||
+              op === "insertRowCol" ||
+              op === "deleteRowCol"
+          )
+          .map(({ id }) => id)
+      ).forEach((id) => {
+        if (id) expandNow({ id });
+      });
+      if (ops.some(({ path }) => path[0] === "hide"))
+        setContext((ctx) => commitBeforeHide(ctx, ops));
       setContext(
         (ctx_) => {
           const [opPatches, specialOps] = opToPatch(ctx_, ops);
@@ -239,13 +261,17 @@ export function generateAPIs(
             if (locked) delete locked.workbookProtection;
             const [specialOp] = specialOps;
             if (specialOp.op === "insertRowCol") {
-              try {
-                insertRowCol(ctx_, specialOp.value, false, true);
-              } catch (e: any) {
-                console.error(e);
-              }
+              followRowColChange(ctx_, globalCache, specialOp, () => {
+                try {
+                  insertRowCol(ctx_, specialOp.value, false, true);
+                } catch (e: any) {
+                  console.error(e);
+                }
+              });
             } else if (specialOp.op === "deleteRowCol") {
-              deleteRowCol(ctx_, specialOp.value, true);
+              followRowColChange(ctx_, globalCache, specialOp, () =>
+                deleteRowCol(ctx_, specialOp.value, true)
+              );
             } else if (specialOp.op === "addSheet") {
               const name = opPatches.filter(
                 (path) => path.path[0] === "name"
@@ -267,6 +293,7 @@ export function generateAPIs(
               ) as number;
               api.initSheetData(ctx_, fileIndex, specialOp.value);
             } else if (specialOp.op === "deleteSheet") {
+              leaveDeletedSheet(ctx_, specialOp.value.id);
               deleteSheet(ctx_, specialOp.value.id);
               patches = [];
             }
