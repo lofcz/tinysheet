@@ -45,8 +45,17 @@ function syntaxError(message) {
   return new Error(`Parser error: ${message}`);
 }
 
+// The smallest number that can be typed: 2^-1022 in 15 digits.
+const MIN_TYPED = 2.2250738585072e-308;
+
+function parseNumber(image) {
+  const value = Number(image);
+
+  return value < MIN_TYPED ? 0 : value;
+}
+
 export function number(image) {
-  return { type: "number", value: Number(image) };
+  return { type: "number", value: parseNumber(image) };
 }
 
 export function stringValue(image) {
@@ -278,7 +287,7 @@ export function wholeRange(kind, image) {
 
 // Array constant elements are plain values.
 export function arrayNumber(sign, image, isPercent) {
-  let value = Number(image);
+  let value = parseNumber(image);
 
   if (isPercent) {
     value /= 100;

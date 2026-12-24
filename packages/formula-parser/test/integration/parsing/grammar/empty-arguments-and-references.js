@@ -60,6 +60,17 @@ describe(".parse() empty arguments and references", () => {
     });
   });
 
+  it("tells a blank cell from an empty argument", () => {
+    const blankHost = new Parser();
+    const seen = [];
+
+    blankHost.setFunction("ARGS", (params) => seen.push(params));
+    // No listener: every cell is `undefined`, as a host may answer.
+    blankHost.parse("ARGS(A9,,IF(TRUE,A9),IF(TRUE,,1),LET(a,A9,a))");
+
+    expect(seen).toEqual([[null, undefined, null, undefined, null]]);
+  });
+
   it("supports optional LAMBDA parameters", () => {
     check({
       "LAMBDA([a],a)()": 0,

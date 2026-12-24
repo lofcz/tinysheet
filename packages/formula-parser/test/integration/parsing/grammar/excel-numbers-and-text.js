@@ -60,8 +60,16 @@ describe(".parse() numbers and text", () => {
     });
   });
 
-  it("sees a subnormal number as 0", () => {
-    check({ "1/1E-310": "#DIV/0!", "1E-310=0": true, "1E-300=0": false });
+  it("reads a typed subnormal number as 0 and keeps a computed one", () => {
+    const tiny = "(2.505210450011216E-293-2.5052104500112176E-293)";
+
+    check({
+      "1/1E-310": "#DIV/0!",
+      "1E-310=0": true,
+      "1E-300=0": false,
+      [`1/${tiny}`]: "#DIV/0!",
+      [`${tiny}=0`]: false,
+    });
   });
 
   it("writes a number as text in up to 20 characters", () => {

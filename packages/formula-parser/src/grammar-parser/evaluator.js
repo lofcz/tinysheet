@@ -308,6 +308,13 @@ function normalizeResult(value) {
   return copy || value;
 }
 
+// Functions get `undefined` for an argument left empty (EDATE(,1) is #N/A)
+// and null for a blank value, which hosts may return as `undefined`
+// (EDATE(A1,1) with A1 empty is 31).
+function blankAsNull(value) {
+  return value === void 0 ? null : value;
+}
+
 // Function results: overflowed numbers (Infinity / NaN) are #NUM!.
 function checkResult(value) {
   if (typeof value === "number" && !isFinite(value)) {
@@ -907,7 +914,7 @@ export default class Evaluator {
         if (!tolerant && value instanceof Error) {
           throw value;
         }
-        params.push(value);
+        params.push(blankAsNull(value));
         refs.push(null);
       }
     }
@@ -1003,7 +1010,7 @@ export default class Evaluator {
     if (!Array.isArray(value) && wrapsReference(key, params.length)) {
       value = [[value]];
     }
-    params.push(value);
+    params.push(blankAsNull(value));
     refs.push(referenceInfo(areas[0]));
   }
 

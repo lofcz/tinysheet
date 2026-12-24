@@ -138,7 +138,8 @@ export function isBlank(value) {
   return value === null || value === void 0;
 }
 
-// The smallest number with full precision; below it Excel sees a 0.
+// The smallest number with full precision. A smaller one is 0 when it is
+// typed, divided by or written as text.
 export const MIN_NORMAL = 2 ** -1022;
 
 const NUMBER_RE =
@@ -436,12 +437,6 @@ function roundSignificant(number) {
 }
 
 function compareNumbers(a, b) {
-  if (Math.abs(a) < MIN_NORMAL) {
-    a = 0;
-  }
-  if (Math.abs(b) < MIN_NORMAL) {
-    b = 0;
-  }
   if (a === b) {
     return 0;
   }
