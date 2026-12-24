@@ -18,6 +18,7 @@ import {
 import { registerSheetOverlay } from "../../extensions";
 import { registerContextMenuItem } from "../ContextMenu/actions";
 import ThreadedCommentsLayer from "./ThreadedCommentsLayer";
+import { simulateThreads } from "./useThreadedComments";
 import "./index.css";
 
 let installed = false;
@@ -75,15 +76,12 @@ export function installThreadedCommentsUI() {
             const sel = context.luckysheet_select_save ?? [];
             const ranges =
               sel.length > 0 ? sel : [{ row: [r, r], column: [c, c] }];
-            const inRanges = (x: { r: number; c: number }) =>
-              ranges.some(
-                (rg) =>
-                  x.r >= rg.row[0] &&
-                  x.r <= rg.row[rg.row.length - 1] &&
-                  x.c >= rg.column[0] &&
-                  x.c <= rg.column[rg.column.length - 1]
-              );
-            const deleted = getThreadedComments(context).filter(inRanges);
+            const before = getThreadedComments(context);
+            const after =
+              simulateThreads(context, context.currentSheetId, (ctx) => {
+                deleteThreadedCommentsInRanges(ctx, ranges);
+              }) ?? before;
+            const deleted = before.filter((x) => !after.includes(x));
             setContext((ctx) => {
               deleteThreadedCommentsInRanges(ctx, ranges);
               ctx.threadedCommentCard = null;

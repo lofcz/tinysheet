@@ -19,27 +19,27 @@ import {
 import WorkbookContext from "../../context";
 
 /**
- * Runs `op` on a throw-away copy of one sheet's threads to learn what the
- * thread looks like afterwards (the real change runs in `setContext`, with
- * the same ids and times, so both agree). Used for the change events.
+ * Runs `op` on a throw-away copy of one sheet's threads to learn what they
+ * look like afterwards (the real change runs in `setContext`, with the same
+ * ids and times, so both agree); null when it changes nothing, e.g. on a
+ * protected sheet. Used for the change events.
  */
-function simulate(
+export function simulateThreads(
   context: Context,
   sheetId: string,
   op: (ctx: Context) => void
-): ThreadedComment[] {
+): ThreadedComment[] | null {
   const sheet = context.luckysheetfile.find((s) => s.id === sheetId);
-  const copy = {
-    id: sheetId,
-    name: "",
-    threadedComments: sheet?.threadedComments,
-  };
-  const fake = {
+  if (!sheet) return null;
+  const copy = { ...sheet };
+  op({
     luckysheetfile: [copy],
     currentSheetId: sheetId,
+    config: copy.config,
     allowEdit: context.allowEdit,
-  } as unknown as Context;
-  op(fake);
+    lang: context.lang,
+  } as unknown as Context);
+  if (copy.threadedComments === sheet.threadedComments) return null;
   return copy.threadedComments ?? [];
 }
 
@@ -97,7 +97,10 @@ export function useThreadedCommentActions() {
       s.threadedComments?.some((x) => x.id === threadId)
     );
 
-  /** Start a thread on (r, c), or reply to the one there. */
+  /**
+   * Start a thread on (r, c), or reply to the one there. False when the
+   * sheet's protection refuses it (as in `reply`).
+   */
   const post = useCallback(
     (sheetId: string, r: number, c: number, text: string) => {
       const id = createThreadedCommentId();
@@ -113,12 +116,12 @@ export function useThreadedCommentActions() {
           id,
           date,
         });
-      const after = simulate(context, sheetId, op);
+      const after = simulateThreads(context, sheetId, op);
       setContext((ctx) => {
         op(ctx);
       });
-      const thread = after.find((x) => x.r === r && x.c === c) ?? null;
-      if (!thread) return;
+      const thread = after?.find((x) => x.r === r && x.c === c);
+      if (!thread) return false;
       const newPost = findPost(thread, id);
       report(
         {
@@ -130,6 +133,7 @@ export function useThreadedCommentActions() {
         },
         text
       );
+      return true;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [context, report, setContext, user]
@@ -138,15 +142,17 @@ export function useThreadedCommentActions() {
   const reply = useCallback(
     (threadId: string, text: string) => {
       const sheet = sheetOfThread(threadId);
-      if (!sheet?.id) return;
+      if (!sheet?.id) return false;
       const id = createThreadedCommentId();
       const date = new Date().toISOString();
       const op = (ctx: Context) =>
         replyToThreadedComment(ctx, threadId, text, user, { id, date });
-      const thread = threadById(simulate(context, sheet.id, op), threadId);
+      const after = simulateThreads(context, sheet.id, op);
       setContext((ctx) => {
         op(ctx);
       });
+      if (!after) return false;
+      const thread = threadById(after, threadId);
       report(
         {
           type: "reply",
@@ -157,6 +163,7 @@ export function useThreadedCommentActions() {
         },
         text
       );
+      return true;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [context, report, setContext, user]
@@ -173,10 +180,12 @@ export function useThreadedCommentActions() {
       const date = new Date().toISOString();
       const op = (ctx: Context) =>
         editThreadedComment(ctx, threadId, postId, text, { user, date });
-      const thread = threadById(simulate(context, sheet.id, op), threadId);
+      const after = simulateThreads(context, sheet.id, op);
       setContext((ctx) => {
         op(ctx);
       });
+      if (!after) return;
+      const thread = threadById(after, threadId);
       report(
         {
           type: "edit",
@@ -201,10 +210,12 @@ export function useThreadedCommentActions() {
       const removed = findPost(old ?? undefined, postId);
       const op = (ctx: Context) =>
         deleteThreadedCommentPost(ctx, threadId, postId, { user });
-      const thread = threadById(simulate(context, sheet.id, op), threadId);
+      const after = simulateThreads(context, sheet.id, op);
       setContext((ctx) => {
         op(ctx);
       });
+      if (!after) return;
+      const thread = threadById(after, threadId);
       report({
         type: thread ? "delete" : "deleteThread",
         sheetId: sheet.id,
@@ -222,10 +233,13 @@ export function useThreadedCommentActions() {
       const sheet = sheetOfThread(threadId);
       if (!sheet?.id) return;
       const old = threadById(sheet.threadedComments ?? [], threadId);
+      const op = (ctx: Context) => deleteThreadedComment(ctx, threadId);
+      const after = simulateThreads(context, sheet.id, op);
       setContext((ctx) => {
-        deleteThreadedComment(ctx, threadId);
+        op(ctx);
         if (ctx.threadedCommentCard) ctx.threadedCommentCard = null;
       });
+      if (!after) return;
       report({
         type: "deleteThread",
         sheetId: sheet.id,
@@ -244,10 +258,12 @@ export function useThreadedCommentActions() {
       if (!sheet?.id) return;
       const op = (ctx: Context) =>
         setThreadedCommentResolved(ctx, threadId, resolved);
-      const thread = threadById(simulate(context, sheet.id, op), threadId);
+      const after = simulateThreads(context, sheet.id, op);
       setContext((ctx) => {
         op(ctx);
       });
+      if (!after) return;
+      const thread = threadById(after, threadId);
       report({
         type: resolved ? "resolve" : "reopen",
         sheetId: sheet.id,

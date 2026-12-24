@@ -45,6 +45,8 @@ type PostProps = {
   first: boolean;
   readOnly: boolean;
   now: number;
+  /** The post's own controls went away: the card takes the keyboard. */
+  onLeave: () => void;
 };
 
 const Post: React.FC<PostProps> = ({
@@ -53,8 +55,9 @@ const Post: React.FC<PostProps> = ({
   first,
   readOnly,
   now,
+  onLeave,
 }) => {
-  const { context } = useContext(WorkbookContext);
+  const { context, refs } = useContext(WorkbookContext);
   const t = threadedCommentsLocale(context);
   const { user, edit, remove } = useThreadedCommentActions();
   const [editing, setEditing] = useState(false);
@@ -62,9 +65,13 @@ const Post: React.FC<PostProps> = ({
   const own =
     !readOnly && context.allowEdit !== false && isOwnCommentPost(post, user);
 
+  const stopEditing = () => {
+    setEditing(false);
+    onLeave();
+  };
   const save = (text: string) => {
     if (text.trim()) edit(threadId, post.id, text);
-    setEditing(false);
+    stopEditing();
   };
 
   return (
@@ -104,13 +111,13 @@ const Post: React.FC<PostProps> = ({
             ariaLabel={t.edit}
             autoFocus
             onSubmit={save}
-            onCancel={() => setEditing(false)}
+            onCancel={stopEditing}
           />
           <div className="fortune-thread-buttons">
             <button
               type="button"
               className="fortune-thread-button"
-              onClick={() => setEditing(false)}
+              onClick={stopEditing}
             >
               {t.cancel}
             </button>
@@ -138,7 +145,12 @@ const Post: React.FC<PostProps> = ({
           <button
             type="button"
             className="fortune-thread-link"
-            onClick={() => remove(threadId, post.id)}
+            onClick={() => {
+              remove(threadId, post.id);
+              // (the card closes with the thread)
+              if (first) refs.cellInput.current?.focus({ preventScroll: true });
+              else onLeave();
+            }}
           >
             {first ? t.deleteThread : t.delete}
           </button>
@@ -164,12 +176,14 @@ export type CommentCardProps = {
 /** The comment card of a cell: the thread's posts, replies and actions. */
 const CommentCard = React.forwardRef<HTMLDivElement, CommentCardProps>(
   ({ sheetId, r, c, thread, mode, style, onClose, onOpen }, ref) => {
-    const { context } = useContext(WorkbookContext);
+    const { context, refs } = useContext(WorkbookContext);
     const t = threadedCommentsLocale(context);
     const now = useNow();
     const { user, post, reply, resolve, deleteThread } =
       useThreadedCommentActions();
     const input = useRef<MentionInputHandle>(null);
+    const closeRef = useRef<HTMLButtonElement>(null);
+    const focusCard = () => (input.current ?? closeRef.current)?.focus();
     const [empty, setEmpty] = useState(true);
     const editable = context.allowEdit !== false;
     const preview = mode === "preview";
@@ -177,9 +191,10 @@ const CommentCard = React.forwardRef<HTMLDivElement, CommentCardProps>(
 
     const submit = (text: string) => {
       if (!text.trim()) return;
-      if (thread) reply(thread.id, text);
-      else post(sheetId, r, c, text);
-      input.current?.clear();
+      const posted = thread
+        ? reply(thread.id, text)
+        : post(sheetId, r, c, text);
+      if (posted) input.current?.clear();
     };
 
     const stop = (e: React.SyntheticEvent) => e.stopPropagation();
@@ -225,13 +240,17 @@ const CommentCard = React.forwardRef<HTMLDivElement, CommentCardProps>(
                   className="fortune-thread-icon-button"
                   title={t.deleteThread}
                   aria-label={t.deleteThread}
-                  onClick={() => deleteThread(thread.id)}
+                  onClick={() => {
+                    deleteThread(thread.id);
+                    refs.cellInput.current?.focus({ preventScroll: true });
+                  }}
                 >
                   <CardIcon name="trash" />
                 </button>
               </>
             )}
             <button
+              ref={closeRef}
               type="button"
               className="fortune-thread-icon-button"
               title={t.close}
@@ -255,6 +274,7 @@ const CommentCard = React.forwardRef<HTMLDivElement, CommentCardProps>(
                 first={i === 0}
                 readOnly={preview}
                 now={now}
+                onLeave={focusCard}
               />
             ))}
           </div>

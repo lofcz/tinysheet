@@ -173,8 +173,8 @@ const ThreadedCommentsLayer: React.FC = () => {
     let timer: number | undefined;
     const set = (cell: Cell | null) => {
       const cur = hoverRef.current;
-      if (cur?.r === cell?.r && cur?.c === cell?.c) return;
       window.clearTimeout(timer);
+      if (cur?.r === cell?.r && cur?.c === cell?.c) return;
       timer = window.setTimeout(
         () => {
           hoverRef.current = cell;
