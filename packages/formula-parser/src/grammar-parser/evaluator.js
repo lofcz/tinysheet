@@ -78,8 +78,13 @@ import {
 } from "./ast";
 import {
   builtinArrayParams,
+  maximumArguments,
   missingArgument,
   normalizeArrayParams,
+  referenceOnly,
+  refusesRange,
+  sizedByRange,
+  takesError,
   spanPolicy,
   unionPolicy,
   wrapsReference,
@@ -183,28 +188,32 @@ function normalizeRange(value) {
     return isErrorString(value) ? toErrorValue(value) : value;
   }
 
-  return deriveShared(value, "errors", withErrorValues);
+  return deriveShared(value, "cells", cellValues);
 }
 
-function withErrorValues(value) {
+// Error texts are error values and blank cells null: `undefined` in an array
+// is a missing element (MAP(A1:A2,LAMBDA(x,IF(TRUE,,x)))).
+function cellValues(value) {
   let copy = null;
 
   for (let i = 0; i < value.length; i++) {
     const row = value[i];
 
     if (!Array.isArray(row)) {
-      if (isErrorString(row)) {
+      if (row === void 0 || isErrorString(row)) {
         copy = copy || value.slice();
-        copy[i] = toErrorValue(row);
+        copy[i] = row === void 0 ? null : toErrorValue(row);
       }
       continue;
     }
     let rowCopy = null;
 
     for (let j = 0; j < row.length; j++) {
-      if (isErrorString(row[j])) {
+      const cell = row[j];
+
+      if (cell === void 0 || isErrorString(cell)) {
         rowCopy = rowCopy || row.slice();
-        rowCopy[j] = toErrorValue(row[j]);
+        rowCopy[j] = cell === void 0 ? null : toErrorValue(cell);
       }
     }
     if (rowCopy) {
@@ -858,6 +867,12 @@ export default class Evaluator {
         ? this.invokeLambda(bound, node.args, scope, refMode)
         : fail("VALUE");
     }
+    if (
+      node.args.length > maximumArguments(key) &&
+      !this.hasCustomFunction(node.name)
+    ) {
+      fail("VALUE");
+    }
     const special = SPECIAL_FORMS[key];
 
     if (special && !this.hasCustomFunction(node.name)) {
@@ -909,17 +924,17 @@ export default class Evaluator {
     if (folded) {
       return checkResult(FOLD_RESULTS.get(key)(folded));
     }
-    const tolerant = isTolerant(key);
-    const missing = this.hasCustomFunction(node.name)
-      ? void 0
-      : missingArgument(key);
+    const custom = this.hasCustomFunction(node.name);
+    const missing = custom ? void 0 : missingArgument(key);
     const byReference = this.referenceParams(node);
     const params = [];
     const refs = [];
     let hasRefs = false;
+    let range = null;
 
     for (let i = 0; i < args.length; i++) {
       const arg = args[i];
+      const tolerant = this.takesError(node, params.length);
 
       let value;
 
@@ -933,6 +948,14 @@ export default class Evaluator {
         value = tolerant
           ? this.evaluateAnySafe(arg, scope, refMode)
           : this.evaluateAny(arg, scope, refMode);
+      }
+      if (!custom && value !== OMITTED) {
+        value = this.checkReferenceUse(node, i, scope, value, params);
+        if (i === 0) {
+          range = value;
+        } else if (i === 2 && sizedByRange(key)) {
+          value = sizedAs(value, range);
+        }
       }
       if (value === OMITTED) {
         params.push(missing);
@@ -971,6 +994,43 @@ export default class Evaluator {
     }
 
     return this.yy.foldRange(referenceInfo(args[0].rect));
+  }
+
+  /** Whether a function receives an error value as the argument `index`. */
+  takesError({ name, key }, index) {
+    return (
+      isTolerant(key) ||
+      (takesError(key, index) && !this.hasCustomFunction(name))
+    );
+  }
+
+  /**
+   * An argument of a built-in function that refuses ranges of several cells
+   * there, or anything but a reference: #VALUE! when it is refused.
+   */
+  checkReferenceUse(node, argIndex, scope, value, params) {
+    const { key, args } = node;
+    const index = params.length;
+
+    if (value instanceof Reference) {
+      return !value.span && refusesRange(key, index) && !isSingleCell(value)
+        ? toErrorValue("VALUE")
+        : value;
+    }
+    if (value instanceof Error || !referenceOnly(key, index, params)) {
+      return value;
+    }
+    const arg = args[argIndex];
+
+    // A host may answer a name with the values of its range.
+    if (
+      arg.type === "name" &&
+      (!scope || lookup(scope, arg.key) === NOT_FOUND)
+    ) {
+      return value;
+    }
+
+    return this.hostReference(value, true) || toErrorValue("VALUE");
   }
 
   /**
@@ -1055,11 +1115,11 @@ export default class Evaluator {
       }
       value = toErrorValue(ex);
     }
-    if (!tolerant && value instanceof Error) {
-      throw value;
-    }
     if (!Array.isArray(value) && wrapsReference(key, params.length)) {
       value = [[value]];
+    }
+    if (!tolerant && value instanceof Error) {
+      throw value;
     }
     params.push(blankAsNull(value));
     refs.push(referenceInfo(areas[0]));
@@ -1184,7 +1244,6 @@ export default class Evaluator {
    * positions outside a smaller array are #N/A.
    */
   callLifted(node, params, refs, positions) {
-    const tolerant = isTolerant(node.key);
     const grids = positions.map((k) => {
       const matrix = to2D(params[k]);
 
@@ -1219,7 +1278,11 @@ export default class Evaluator {
           }
           const value = row[c];
 
-          if (!tolerant && value instanceof Error && element === null) {
+          if (
+            element === null &&
+            value instanceof Error &&
+            !this.takesError(node, positions[p])
+          ) {
             element = value;
           }
           args[positions[p]] = value;
@@ -1428,6 +1491,43 @@ function padRows(rows) {
       ? row.concat(new Array(width - row.length).fill(null))
       : row
   );
+}
+
+function isSingleCell({ areas }) {
+  return (
+    areas.length === 1 &&
+    areas[0].r1 === areas[0].r2 &&
+    areas[0].c1 === areas[0].c2
+  );
+}
+
+/**
+ * The cells SUMIF adds: from the first cell of `sum_range`, as many as
+ * `range` has.
+ */
+function sizedAs(value, range) {
+  if (
+    !(value instanceof Reference && range instanceof Reference) ||
+    value.areas.length !== 1 ||
+    range.areas.length !== 1
+  ) {
+    return value;
+  }
+  const rect = value.areas[0];
+  const sized = sizedRect(rect, range.areas[0]);
+
+  return sized.r2 === rect.r2 && sized.c2 === rect.c2
+    ? value
+    : new Reference([sized]);
+}
+
+/** The area at the first cell of `rect` with the size of `shape`. */
+export function sizedRect(rect, shape) {
+  return {
+    ...rect,
+    r2: Math.min(rect.r1 + shape.r2 - shape.r1, MAX_ROW_INDEX),
+    c2: Math.min(rect.c1 + shape.c2 - shape.c1, MAX_COLUMN_INDEX),
+  };
 }
 
 function singleArea(ref) {

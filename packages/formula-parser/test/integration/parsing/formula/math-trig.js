@@ -114,10 +114,15 @@ describe(".parse() math-trig formulas", () => {
       error: null,
       result: 6,
     });
-    // Reference form: every ref after `options` is aggregated (VAR.S of 1,2,3,2).
-    expect(parser.parse("AGGREGATE(10, 4, A1:C1, 2)")).toBeMatchCloseTo({
+    // Reference form: every ref after `options` is aggregated (VAR.S of
+    // 1,2,3,1,2,3); a value there is refused by Excel.
+    expect(parser.parse("AGGREGATE(10, 4, A1:C1, A1:C1)")).toBeMatchCloseTo({
       error: null,
-      result: 2 / 3,
+      result: 0.8,
+    });
+    expect(parser.parse("AGGREGATE(10, 4, A1:C1, 2)")).toMatchObject({
+      error: "#VALUE!",
+      result: null,
     });
   });
 
@@ -244,8 +249,8 @@ describe(".parse() math-trig formulas", () => {
       result: null,
     });
     expect(parser.parse("CEILING(7, 2, 8)")).toMatchObject({
-      error: null,
-      result: 8,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("CEILING(-4.3)")).toMatchObject({
       error: "#VALUE!",
@@ -255,9 +260,9 @@ describe(".parse() math-trig formulas", () => {
       error: null,
       result: -1.2,
     });
-    expect(parser.parse('CEILING(-1.234, 0.1, "value")')).toBeMatchCloseTo({
-      error: null,
-      result: -1.2,
+    expect(parser.parse('CEILING(-1.234, 0.1, "value")')).toMatchObject({
+      error: "#VALUE!",
+      result: null,
     });
   });
 
@@ -561,7 +566,7 @@ describe(".parse() math-trig formulas", () => {
       result: 2.718281828459045,
     });
     expect(parser.parse("EXP(1, 1)")).toMatchObject({
-      error: "#ERROR!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("EXP(1)")).toMatchObject({

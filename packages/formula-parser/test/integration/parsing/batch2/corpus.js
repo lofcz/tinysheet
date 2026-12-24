@@ -3,6 +3,29 @@
 import { CORPUS, KNOWN_FAILURES, SHEET } from "./corpus-data.mjs";
 import { workbook } from "./workbook.mjs";
 
+// Excel refuses an array where these functions take a range; the examples
+// written with an array constant show their data in cells.
+const TAKES_RANGES =
+  /\b(?:COUNTIFS?|SUMIFS?|AVERAGEIFS?|MAXIFS|MINIFS|COUNTBLANK|RANK(?:\.EQ|\.AVG)?|SUBTOTAL|AGGREGATE|D(?:SUM|COUNTA?|GET|MAX|MIN|PRODUCT|AVERAGE|STDEVP?|VARP?))\(/;
+
+/** The formula with its array constants on the sheet, below the other data. */
+function onSheet(formula, sheet) {
+  if (!TAKES_RANGES.test(formula)) {
+    return workbook(sheet)(formula);
+  }
+  const cells = sheet.map((row) => row.slice());
+  const moved = formula.replace(/\{[^}]*\}/g, (constant) => {
+    const rows = workbook()(constant);
+    const first = cells.length + 1;
+
+    cells.push(...rows);
+
+    return `A${first}:${String.fromCharCode(64 + rows[0].length)}${cells.length}`;
+  });
+
+  return workbook(cells)(moved);
+}
+
 const COMPLEX_RE =
   /^([+-]?(?:\d+\.?\d*|\.\d+)(?:E[+-]?\d+)?)?(?:([+-]?(?:\d+\.?\d*|\.\d+)?(?:E[+-]?\d+)?)([ij]))?$/i;
 
@@ -82,7 +105,7 @@ function matches(actual, expected) {
 }
 
 describe("Excel-parity corpus", () => {
-  const evaluate = workbook(SHEET);
+  const evaluate = (formula) => onSheet(formula, SHEET);
   const entries = [];
 
   Object.keys(CORPUS).forEach((category) => {

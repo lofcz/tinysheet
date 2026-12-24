@@ -415,13 +415,14 @@ describe(".parse() statistical formulas", () => {
       error: null,
       result: 0,
     });
+    // one range, no values
     expect(parser.parse("COUNTBLANK(0.5)")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse('COUNTBLANK(TRUE, 0.5, "", 1, 8)')).toMatchObject({
-      error: null,
-      result: 1,
+      error: "#VALUE!",
+      result: null,
     });
   });
 
@@ -565,9 +566,9 @@ describe(".parse() statistical formulas", () => {
       error: null,
       result: 0.010258047605980813,
     });
-    expect(parser.parse("FDIST(15, 6, 4, TRUE)")).toBeMatchCloseTo({
-      error: null,
-      result: 0.010258047605980813,
+    expect(parser.parse("FDIST(15, 6, 4, TRUE)")).toMatchObject({
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("F.DIST(15, 6, 4, TRUE)")).toBeMatchCloseTo({
       error: null,
@@ -937,9 +938,9 @@ describe(".parse() statistical formulas", () => {
       error: null,
       result: 0.03908355570680047,
     });
-    expect(parser.parse("LOGNORMDIST(4, 3.5, 1.2, TRUE)")).toBeMatchCloseTo({
-      error: null,
-      result: 0.0390835557068005,
+    expect(parser.parse("LOGNORMDIST(4, 3.5, 1.2, TRUE)")).toMatchObject({
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("LOGNORM.DIST(4, 3.5, 1.2, TRUE)")).toBeMatchCloseTo({
       error: null,
@@ -1146,9 +1147,9 @@ describe(".parse() statistical formulas", () => {
       error: null,
       result: 0.8413447460685429,
     });
-    expect(parser.parse("NORMSDIST(1, TRUE)")).toBeMatchCloseTo({
-      error: null,
-      result: 0.8413447460685429,
+    expect(parser.parse("NORMSDIST(1, TRUE)")).toMatchObject({
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("NORM.S.DIST(1, TRUE)")).toBeMatchCloseTo({
       error: null,

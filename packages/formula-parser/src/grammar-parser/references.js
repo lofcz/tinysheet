@@ -1,8 +1,9 @@
 /**
  * Static reference extraction from a formula AST (for dependency tracking).
  */
-import { bindingName } from "./ast";
-import { referenceInfo } from "./evaluator";
+import { bindingName, isReferenceNode } from "./ast";
+import { referenceInfo, sizedRect } from "./evaluator";
+import { sizedByRange } from "./function-traits";
 
 // A reference without a sheet is on the sheet of the formula. Its operator
 // has a value only when the other operand is on that sheet too, so the two
@@ -158,6 +159,15 @@ function walk(node, bound, out) {
         break;
       }
       args.forEach((arg) => walk(arg, bound, out));
+      // SUMIF(A1:A9,1,C1) reads C1:C9
+      if (
+        sizedByRange(key) &&
+        args.length === 3 &&
+        isReferenceNode(args[0]) &&
+        isReferenceNode(args[2])
+      ) {
+        out.push(referenceInfo(sizedRect(args[2].rect, args[0].rect)));
+      }
       break;
     }
     default:
