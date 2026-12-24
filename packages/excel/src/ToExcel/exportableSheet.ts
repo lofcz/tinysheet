@@ -192,6 +192,10 @@ function exportableConfig(config: any, tables: any[]) {
       const range = mapList<any>(entry?.range ?? [], area);
       return range.length ? patched(entry, { range }) : null;
     });
+  if (config.rowPageBreaks)
+    patch.rowPageBreaks = mapList<any>(config.rowPageBreaks, (id) =>
+      isIndex(id, MAX_ROW) ? id : null
+    );
   if (config.authority) {
     const authority = passwordHash(config.authority);
     patch.authority = authority.allowRangeList

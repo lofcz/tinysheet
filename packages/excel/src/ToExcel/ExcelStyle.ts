@@ -218,6 +218,14 @@ function spillRef(ctx: SheetExportContext, cell: any, r: number, c: number) {
   const lastColumn = Math.min(c + (Number(spill.cs) || 1), MAX_COLUMN) - 1;
   if (!(lastRow >= r && lastColumn >= c)) return null;
   if (lastRow === r && lastColumn === c) return null;
+  const meetsDataTable = (ctx.sheet.dataTables ?? []).some(
+    ({ range }: any) =>
+      range.row[0] <= lastRow &&
+      range.row[1] >= r &&
+      range.column[0] <= lastColumn &&
+      range.column[1] >= c
+  );
+  if (meetsDataTable) return null;
   for (let row = r; row <= Math.min(lastRow, ctx.data.length - 1); row += 1) {
     const cells = ctx.data[row];
     const end = Math.min(lastColumn, (cells?.length ?? 0) - 1);

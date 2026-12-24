@@ -3,6 +3,7 @@ import type { Sheet } from "@lofcz/tinysheet-core";
 import type { ExcelImportResult } from "./parse/types";
 import { exportToXlsx } from "./ToExcel/buildWorkbook";
 import JSZip from "jszip";
+import { withoutUnchangedNames } from "./common/unchangedNames";
 import {
   mergeViewsAndFilters,
   type SheetMapping,
@@ -99,14 +100,23 @@ export async function preserveWorkbookEdits(
       baselineName: listSheet,
     });
   const bytes = decodeWorkbookBytes(source.source);
-  const merged = mergeXlsxEdits(bytes, baseline, edited, { sheets: mapping });
+  const trimmed = await withoutUnchangedNames(
+    { source: bytes, baseline, edited },
+    mapping
+  );
+  const merged = mergeXlsxEdits(
+    trimmed?.source ?? bytes,
+    trimmed?.baseline ?? baseline,
+    trimmed?.edited ?? edited,
+    { sheets: mapping }
+  );
   return {
     ...merged,
     data: await mergeViewsAndFilters(
       bytes,
       baseline,
       edited,
-      merged.data,
+      trimmed ? await trimmed.restore(merged.data) : merged.data,
       mapping
     ),
   };

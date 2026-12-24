@@ -253,6 +253,7 @@ export function writePageSetup(ctx: SheetExportContext) {
     if (id > 0) ws.rowBreaks.push({ id, max: 16383, man: true });
   });
   if (!setup) return;
+  const { chartSheet } = ctx.sheet;
   const m = setup.margins ?? {};
   Object.assign(ws.pageMargins, {
     left: m.left ?? 0.7,
@@ -267,11 +268,12 @@ export function writePageSetup(ctx: SheetExportContext) {
     paperSize: setup.paperSize
       ? getPaperSize(setup.paperSize).excel
       : undefined,
-    scale: setup.scale ?? 100,
-    fitToPage: !!setup.fitToPage,
+    // a chart sheet is one page
+    scale: chartSheet ? undefined : (setup.scale ?? 100),
+    fitToPage: !!setup.fitToPage && !chartSheet,
     fitToWidth: setup.fitToPage ? (setup.fitToWidth ?? 1) : undefined,
     fitToHeight: setup.fitToPage ? (setup.fitToHeight ?? 1) : undefined,
-    pageOrder: setup.pageOrder ?? "downThenOver",
+    pageOrder: chartSheet ? undefined : (setup.pageOrder ?? "downThenOver"),
   });
   Object.assign(ws.printOptions, {
     gridLines: !!setup.gridLines,

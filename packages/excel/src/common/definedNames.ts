@@ -160,6 +160,8 @@ const MAX_WRITER_NAMES = 1000;
 const PLAIN_DEFINITION =
   /^(?:#[A-Z/0-9]+[!?]?|-?\d+(?:\.\d+)?|"(?:[^"]|"")*"|\{[^()]*\}|(?:(?:'(?:[^']|'')+'|[A-Za-z_][\w.]*)!)?\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?)$/i;
 
+export const isPlainDefinition = (text: string) => PLAIN_DEFINITION.test(text);
+
 /** Workbook writer: ranges, formulas and constants of the name manager. */
 export function setDefinedNames(ctx: WorkbookExportContext) {
   const { workbook } = ctx;
@@ -169,7 +171,7 @@ export function setDefinedNames(ctx: WorkbookExportContext) {
     if (
       names.length > MAX_WRITER_NAMES &&
       i > 0 &&
-      PLAIN_DEFINITION.test(entry.refersTo) &&
+      isPlainDefinition(entry.refersTo) &&
       // a name hiding a function changes how formulas using it are written
       !formulaParser().getFunction(entry.name)
     ) {

@@ -6,16 +6,23 @@
  * merged here as they are written: the source's own when the editor left
  * them alone, else the edited ones.
  */
+import { readXlsxSource } from "@lofcz/ts-xlsx/xlsx";
 import JSZip from "jszip";
 import {
+  escapeXmlAttr,
   findElement,
   insertWorksheetElement,
+  PKG_REL_NS,
   setTagAttr,
   tagAttr,
 } from "../ToExcel/xlsxParts";
 import { decodeXmlEntities, xmlTags } from "../ToFortuneSheet/xmlScan";
 import { mergeNoteShapes } from "./noteBoxes";
-import { internalRelationships, relsPathFor } from "./relationships";
+import {
+  internalRelationships,
+  readRelationships,
+  relsPathFor,
+} from "./relationships";
 
 export type SheetMapping = {
   name: string;
@@ -46,8 +53,16 @@ async function notesDrawing(zip: JSZip, part: string | undefined) {
   return path && xml ? { path, xml } : null;
 }
 
-async function openPackage(bytes: Uint8Array): Promise<Package> {
-  const zip = await JSZip.loadAsync(bytes);
+/** The source, opened by the reader that already made sense of it. */
+function sourcePackage(bytes: Uint8Array) {
+  const zip = new JSZip();
+  Object.entries(readXlsxSource(bytes).files).forEach(([path, content]) =>
+    zip.file(path, content)
+  );
+  return openPackage(zip);
+}
+
+async function openPackage(zip: JSZip): Promise<Package> {
   const related = async (part: string) => {
     const path = relsPathFor(part);
     return internalRelationships(
@@ -133,6 +148,111 @@ function mergeFilterMode(
   );
 }
 
+type Save = (path: string, xml: string, next: string) => void;
+
+/**
+ * Drawings of the source as mergeXlsxEdits hands them on: the anchor of a
+ * chart sheet has its position twice, and links of shapes to places in the
+ * workbook are without their relationship.
+ */
+async function repairDrawings(source: JSZip, result: JSZip, save: Save) {
+  await Promise.all(
+    result.file(/^xl\/drawings\/[^/]+\.xml$/).map(async ({ name }) => {
+      const xml = (await text(result, name)) ?? "";
+      save(
+        name,
+        xml,
+        xml.replace(
+          /(<(\w+:)?pos\b[^>]*\/>\s*<(?:\w+:)?ext\b[^>]*\/>)\s*<\2pos\b[^>]*\/>/g,
+          "$1"
+        )
+      );
+      const path = relsPathFor(name);
+      const rels = (await text(result, path)) ?? "";
+      const known = new Set(readRelationships(rels).map(({ id }) => id));
+      const used = new Set(
+        Array.from(xml.matchAll(/\sr:\w+="([^"]+)"/g), ([, id]) => id)
+      );
+      const missing = xmlTags(
+        (await text(source, path)) ?? "",
+        "Relationship"
+      ).filter(
+        ({ attrs }) =>
+          used.has(attrs.Id) &&
+          !known.has(attrs.Id) &&
+          /\/hyperlink$/.test(attrs.Type ?? "")
+      );
+      if (missing.length === 0) return;
+      const elements = missing.map(
+        ({ attrs }) =>
+          `<Relationship${Object.entries(attrs)
+            .map(([key, value]) => ` ${key}="${escapeXmlAttr(value)}"`)
+            .join("")}/>`
+      );
+      const base =
+        rels || `<Relationships xmlns="${PKG_REL_NS}"></Relationships>`;
+      save(
+        path,
+        rels,
+        base
+          .replace(
+            /<Relationships\b([^>]*)\/>\s*$/,
+            "<Relationships$1></Relationships>"
+          )
+          .replace(/<\/Relationships>/, (end) => elements.join("") + end)
+      );
+    })
+  );
+}
+
+/** Declares the prefixes of extensions the source's styles were kept with. */
+async function repairStyles(source: JSZip, result: JSZip, save: Save) {
+  const path = "xl/styles.xml";
+  const xml = await text(result, path);
+  const root = xml && /<styleSheet\b[^>]*>/.exec(xml)?.[0];
+  const original = await text(source, path);
+  if (!xml || !root || !original) return;
+  const declarations = new Map(
+    Array.from(
+      original.matchAll(/\sxmlns:([\w.-]+)="[^"]*"/g),
+      ([declaration, prefix]) => [prefix, declaration]
+    )
+  );
+  const missing = Array.from(declarations, ([prefix, declaration]) => ({
+    prefix,
+    declaration,
+  })).filter(
+    ({ prefix }) =>
+      !xml.includes(`xmlns:${prefix}=`) &&
+      new RegExp(`[<\\s]${prefix}:`).test(xml)
+  );
+  if (missing.length === 0) return;
+  const names = missing.map(({ prefix }) => prefix).join(" ");
+  const ignorable = /\smc:Ignorable="([^"]*)"/;
+  let open = root;
+  if (/xmlns:mc=/.test(open)) {
+    open = ignorable.test(open)
+      ? open.replace(ignorable, ` mc:Ignorable="$1 ${names}"`)
+      : open;
+  } else if (!missing.some(({ prefix }) => prefix === "mc")) {
+    open = open.replace(
+      /\/?>$/,
+      (end) => ` xmlns:mc="${NS_MC}" mc:Ignorable="${names}"${end}`
+    );
+  }
+  open = open.replace(
+    /\/?>$/,
+    (end) => missing.map(({ declaration }) => declaration).join("") + end
+  );
+  save(
+    path,
+    xml,
+    xml.replace(root, () => open)
+  );
+}
+
+const NS_MC = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+
 export async function mergeViewsAndFilters(
   source: Uint8Array,
   baseline: Uint8Array,
@@ -140,9 +260,12 @@ export async function mergeViewsAndFilters(
   merged: Uint8Array,
   mapping: SheetMapping[]
 ): Promise<Uint8Array> {
-  const [from, before, after, result] = await Promise.all(
-    [source, baseline, edited, merged].map(openPackage)
-  );
+  const [from, before, after, result] = await Promise.all([
+    sourcePackage(source),
+    ...[baseline, edited, merged].map(async (bytes) =>
+      openPackage(await JSZip.loadAsync(bytes))
+    ),
+  ]);
   let changed = false;
   const save = (path: string, xml: string, next: string) => {
     if (next === xml) return;
@@ -170,6 +293,8 @@ export async function mergeViewsAndFilters(
     let out = xml;
     ["sheetViews", "sheetFormatPr", "autoFilter", "ignoredErrors"].forEach(
       (element) => {
+        // written with a prefix, it is not where it is looked for here
+        if (new RegExp(`<[\\w.-]+:${element}\\b`).test(xml)) return;
         const chosen = mergedElement(element, original, base, next);
         if (chosen != null)
           out = replaceElement(out, element, chosen, (part) =>
@@ -214,6 +339,8 @@ export async function mergeViewsAndFilters(
       )
     );
   }
+  await repairDrawings(from.zip, result.zip, save);
+  await repairStyles(from.zip, result.zip, save);
   return changed
     ? result.zip.generateAsync({ type: "uint8array", compression: "DEFLATE" })
     : merged;
