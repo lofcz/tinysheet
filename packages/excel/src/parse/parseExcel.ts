@@ -110,7 +110,10 @@ export async function parseExcelDocument(
     } catch (e) {
       if (head[0] !== 0x50 || isTooLarge(e)) throw e;
       const repaired = await repairPackage(new Uint8Array(buffer)).catch(
-        () => null
+        (error) => {
+          if (isTooLarge(error)) throw error;
+          return null;
+        }
       );
       if (!repaired) throw e;
       buffer = repaired.buffer as ArrayBuffer;

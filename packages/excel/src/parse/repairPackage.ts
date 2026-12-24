@@ -2,6 +2,7 @@ import JSZip from "jszip";
 import { MAX_COL, MAX_ROW } from "../common/formulaText";
 import { decodeCellRef } from "../ToFortuneSheet/FortuneCell";
 import { elementSpans, parseAttributes } from "../ToFortuneSheet/xmlScan";
+import { checkUnpacked, unpackedLimit } from "./sizeLimits";
 
 /**
  * What Excel and LibreOffice open although it breaks a rule of the format, in
@@ -147,10 +148,16 @@ export async function repairPackage(
     if (entry.dir || /[\\/]$/.test(given)) continue;
     const name = partName(given);
     if (name !== given) changed = true;
-    const bytes = await unpack(entry, left);
+    const isXml = XML_PART.test(name);
+    const packed = (entry as any)._data?.compressedSize ?? 0;
+    const bytes = await unpack(
+      entry,
+      isXml ? unpackedLimit(packed, left) : left
+    );
     left -= bytes.length;
     let part: Uint8Array | string = bytes;
-    if (XML_PART.test(name)) {
+    if (isXml) {
+      checkUnpacked(name, bytes, packed);
       if (foreignEncoding(bytes)) {
         part = decodePart(bytes);
         changed = true;

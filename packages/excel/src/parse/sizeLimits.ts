@@ -41,6 +41,32 @@ export function checkPartSizes(files: IuploadfileList) {
   }
 }
 
+/** What the package reader holds a part of XML to, for a package it refused. */
+const REPETITIVE = { bytes: 128 * 1024 * 1024, ratio: 100 };
+const DENSE = { ratio: 30, bytesPerElement: 40 };
+
+/** Bytes per element of a sheet of nothing but empty cells, or fewer. */
+const EMPTY_ELEMENT = 7;
+
+/** The most a part of `packed` bytes may unpack to, of the `left` for the package. */
+export const unpackedLimit = (packed: number, left: number) =>
+  Math.min(left, Math.max(REPETITIVE.bytes, packed * REPETITIVE.ratio));
+
+/** Refuses an unpacked part of XML before anything is built for its elements. */
+export function checkUnpacked(path: string, xml: Uint8Array, packed: number) {
+  if (xml.length < MAX_ELEMENTS * 4) return;
+  let count = 0;
+  for (let at = 0; at < xml.length; at += 1)
+    if (xml[at] === 0x3c && xml[at + 1] !== 0x2f) count += 1;
+  if (
+    count > MAX_ELEMENTS &&
+    (xml.length < count * EMPTY_ELEMENT ||
+      (xml.length > packed * DENSE.ratio &&
+        xml.length < count * DENSE.bytesPerElement))
+  )
+    throw tooLarge(`${path} has ${count} elements`);
+}
+
 export function checkFormulaTexts(sheets: Sheet[]) {
   let length = 0;
   for (const sheet of sheets) {

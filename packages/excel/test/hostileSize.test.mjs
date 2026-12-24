@@ -146,3 +146,44 @@ test("a file that unfolds beyond the memory of a page is refused", async () => {
       ),
   });
 });
+
+test("a package of empty cells is refused before it is repaired", async () => {
+  const book = await exportToXlsx([{ name: "S", celldata: column(3, 1) }]);
+  // of three spellings in no order, which packs like a sheet with contents
+  const spellings = ["<c/>", "<c />", "<c></c>"];
+  let seed = 1;
+  const row = Array.from({ length: 15_000 }, () => {
+    seed = (seed * 48271) % 2147483647;
+    return spellings[seed % 3];
+  }).join("");
+  const cells = (rows) => `<row>${row}</row>`.repeat(rows);
+  // Windows separators are what the package is repaired for
+  const packed = async (rows) => {
+    const zip = await JSZip.loadAsync(book);
+    const sheet = await zip.file(SHEET1).async("string");
+    zip.remove(SHEET1);
+    zip.file(
+      SHEET1.replaceAll("/", "\\"),
+      sheet.replace(
+        /<sheetData>.*<\/sheetData>/s,
+        () => `<sheetData>${cells(rows)}</sheetData>`
+      )
+    );
+    return zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
+  };
+  const bytes = await packed(800);
+  const input = bytes.slice().buffer;
+  const message = /^The workbook is too large to open \(.* has \d+ elements/;
+  await assert.rejects(parseExcel(bytes, "a.xlsx"), {
+    code: "too-large",
+    message,
+  });
+  const { response } = await handleParseExcelRequest({
+    type: "tinysheet:parseExcel",
+    id: 1,
+    input,
+  });
+  assert.match(response.error, message);
+  const { sheets } = await importXlsx(await packed(1));
+  assert.equal(sheets.length, 1);
+});
