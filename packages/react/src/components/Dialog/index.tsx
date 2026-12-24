@@ -1,4 +1,4 @@
-import { dialogsLocale, locale } from "@lofcz/tinysheet-core";
+import { dialogsLocale, isComposingKey, locale } from "@lofcz/tinysheet-core";
 import React, {
   useCallback,
   useContext,
@@ -66,7 +66,7 @@ const Dialog: React.FC<Props> = ({
     if (claimed || type == null || e.key !== "Enter" || e.defaultPrevented)
       return;
     if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
-    if (e.nativeEvent.isComposing) return;
+    if (isComposingKey(e.nativeEvent)) return;
     const target = e.target as HTMLElement;
     if (
       target.closest(

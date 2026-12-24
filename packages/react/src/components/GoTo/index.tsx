@@ -1,8 +1,10 @@
 import {
+  Context,
   formatGoToTarget,
   goToReference,
   locale,
   parseGoToReference,
+  resolveNameBoxInput,
 } from "@lofcz/tinysheet-core";
 import _ from "lodash";
 import React, { useCallback, useContext, useRef, useState } from "react";
@@ -15,6 +17,22 @@ import "./index.css";
 const RECENT_KEY = "goTo.recent";
 const PREVIOUS_KEY = "goTo.previous";
 const MAX_RECENT = 12;
+
+/** The range of a defined name or a table. */
+function resolveName(name: string, ctx: Context) {
+  const res = resolveNameBoxInput(ctx, name);
+  if (res.kind !== "goto") return null;
+  const { sheetId, row, column } = res.range;
+  return {
+    sheetId,
+    ranges: [
+      {
+        row: [row[0], row[1]] as [number, number],
+        column: [column[0], column[1]] as [number, number],
+      },
+    ],
+  };
+}
 
 /**
  * Go To (Ctrl+G / F5): a reference box (A1, ranges, Sheet!refs, several
@@ -49,7 +67,7 @@ const GoTo: React.FC = () => {
 
   const go = useCallback(
     (text: string) => {
-      const target = parseGoToReference(context, text);
+      const target = parseGoToReference(context, text, resolveName);
       if (!target) {
         setError(findAndReplace.gotoInvalid);
         inputRef.current?.focus();
@@ -75,7 +93,7 @@ const GoTo: React.FC = () => {
         [label, ...recent.filter((x) => x !== label)].slice(0, MAX_RECENT)
       );
       setContext((ctx) => {
-        goToReference(ctx, text);
+        goToReference(ctx, text, resolveName);
         ctx.showGoTo = false;
       });
       refocusSheet();

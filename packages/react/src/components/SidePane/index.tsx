@@ -305,7 +305,7 @@ export const SidePaneSlot: React.FC = () => {
     width,
     setWidth,
   } = useContext(SidePaneContext);
-  const { context } = useContext(WorkbookContext);
+  const { context, refs } = useContext(WorkbookContext);
   const t = ribbonLocale(context).sidePane;
   const active = entries.find((e) => e.id === activeSidePane);
   const drag = useRef<{ x: number; w: number } | null>(null);
@@ -398,7 +398,10 @@ export const SidePaneSlot: React.FC = () => {
               type="button"
               className="ts-icon-btn ts-icon-btn--sm"
               aria-label={t.close}
-              onClick={() => closeSidePane(active.id)}
+              onClick={() => {
+                closeSidePane(active.id);
+                refs.cellInput.current?.focus({ preventScroll: true });
+              }}
             >
               <X size={16} strokeWidth={ICON_STROKE} aria-hidden />
             </button>

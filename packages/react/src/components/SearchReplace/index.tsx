@@ -1,4 +1,5 @@
 import {
+  Context,
   dialogsLocale,
   locale,
   findAllMatches,
@@ -6,12 +7,12 @@ import {
   getNextMatch,
   FindMatch,
   FindOptions,
-  isAllowEdit,
   isComposingKey,
   replaceAllMatches,
   replaceHtml,
   replaceNextMatch,
   selectMatch,
+  shortcutLetter,
 } from "@lofcz/tinysheet-core";
 import React, {
   useContext,
@@ -28,6 +29,7 @@ import { Button, ICON_STROKE, Tabs } from "../ui";
 import "../ui/form.css";
 import { useAlert } from "../../hooks/useAlert";
 import { SearchResults } from "./Results";
+import { commitPendingEdit } from "../SheetTab/activate";
 import { useDialogBehavior } from "../../hooks/useDialogBehavior";
 import "./index.css";
 
@@ -99,6 +101,29 @@ const SearchReplace: React.FC<{
     });
   }, [options, refs.globalCache, replaceText, searchText, showOptions]);
 
+  // Ctrl+F and Ctrl+H with the dialog open: its Find or Replace tab
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      const letter = shortcutLetter(e);
+      if (letter !== "f" && letter !== "h") return;
+      const target = e.target as Node;
+      if (
+        !dialogRef.current?.contains(target) &&
+        target !== refs.cellInput.current
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      setShowReplace(letter === "h");
+      findInput.current?.focus();
+      findInput.current?.select();
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [refs.cellInput]);
+
   // Replace only looks in formulas (as in Excel)
   const effective: Options = useMemo(
     () => (showReplace ? { ...options, lookIn: "formulas" } : options),
@@ -121,6 +146,16 @@ const SearchReplace: React.FC<{
     []
   );
 
+  /** The sheet can be edited beside the dialog: its commands end the edit. */
+  const run = useCallback(
+    (command: (ctx: Context) => void) =>
+      setContext((ctx) => {
+        commitPendingEdit(ctx, refs.cellInput.current);
+        command(ctx);
+      }),
+    [refs.cellInput, setContext]
+  );
+
   const matchKey = (m: { sheetId: string; r: number; c: number }) =>
     `${m.sheetId}:${m.r}:${m.c}`;
 
@@ -139,7 +174,7 @@ const SearchReplace: React.FC<{
         return;
       }
       setStatus("");
-      setContext((ctx) => {
+      run((ctx) => {
         findNextMatch(ctx, searchText, effective, backwards);
       });
     },
@@ -149,7 +184,7 @@ const SearchReplace: React.FC<{
       findAndReplace.searchInputTip,
       notFound,
       searchText,
-      setContext,
+      run,
     ]
   );
 
@@ -167,7 +202,7 @@ const SearchReplace: React.FC<{
     }
     setStatus(replaceHtml(findAndReplace.foundCount, { count: found.length }));
     setSelected(matchKey(found[0]));
-    setContext((ctx) => {
+    run((ctx) => {
       selectMatch(ctx, found[0]);
     });
   }, [
@@ -177,11 +212,11 @@ const SearchReplace: React.FC<{
     findAndReplace.searchInputTip,
     notFound,
     searchText,
-    setContext,
+    run,
   ]);
 
   const onReplace = useCallback(() => {
-    if (!isAllowEdit(context)) {
+    if (context.allowEdit === false) {
       setStatus(findAndReplace.modeTip);
       return;
     }
@@ -195,7 +230,7 @@ const SearchReplace: React.FC<{
     }
     setStatus("");
     setResults([]);
-    setContext((ctx) => {
+    run((ctx) => {
       replaceNextMatch(ctx, searchText, replaceText, effective);
     });
   }, [
@@ -206,11 +241,11 @@ const SearchReplace: React.FC<{
     notFound,
     replaceText,
     searchText,
-    setContext,
+    run,
   ]);
 
   const onReplaceAll = useCallback(() => {
-    if (!isAllowEdit(context)) {
+    if (context.allowEdit === false) {
       setStatus(findAndReplace.modeTip);
       return;
     }
@@ -218,19 +253,23 @@ const SearchReplace: React.FC<{
       setStatus(findAndReplace.searchInputTip);
       return;
     }
-    const count = findAllMatches(context, searchText, effective).length;
     setResults([]);
-    if (count === 0) {
+    if (findAllMatches(context, searchText, effective).length === 0) {
       notFound();
       return;
     }
+    let count = 0;
     // one context update: Replace All is a single undo step
-    setContext((ctx) => {
-      replaceAllMatches(ctx, searchText, replaceText, effective);
+    run((ctx) => {
+      count = replaceAllMatches(ctx, searchText, replaceText, effective);
     });
-    const msg = replaceHtml(findAndReplace.replacedCount, { count });
-    setStatus(msg);
-    showAlert(msg);
+    // (React has run the update by then)
+    setTimeout(() => {
+      const msg = replaceHtml(findAndReplace.replacedCount, { count });
+      setStatus(msg);
+      // nothing replaced: the protection has its own message
+      if (count > 0) showAlert(msg);
+    });
   }, [
     context,
     effective,
@@ -240,7 +279,7 @@ const SearchReplace: React.FC<{
     notFound,
     replaceText,
     searchText,
-    setContext,
+    run,
     showAlert,
   ]);
 
@@ -468,7 +507,7 @@ const SearchReplace: React.FC<{
               results={results}
               selected={selected}
               onSelect={(match) => {
-                setContext((ctx) => selectMatch(ctx, match));
+                run((ctx) => selectMatch(ctx, match));
                 setSelected(matchKey(match));
               }}
             />
