@@ -3,6 +3,8 @@ import { select } from "../clipboard/helpers";
 import {
   handleBold,
   handleClearFormat,
+  handleFormatPainter,
+  handleFreeze,
   handleLink,
   handleMerge,
   handlePercentageFormat,
@@ -33,6 +35,14 @@ test("Clear Formats leaves read-only rows alone, as Bold does", () => {
   handleBold(ctx, document.createElement("div"));
   handleClearFormat(ctx);
   expect(cell(ctx, "A1")).toEqual({ v: "a", bl: 1 });
+});
+
+test("read-only cells can be frozen and lend their formats", () => {
+  const ctx = sheet({ rowReadOnly: { 1: 1 } });
+  select(ctx, "B2");
+  expect(handleFreeze(ctx, "freeze-row")).toBe("ok");
+  handleFormatPainter(ctx);
+  expect(ctx.luckysheetPaintModelOn).toBe(true);
 });
 
 test("a number format keeps TRUE and errors what they are", () => {

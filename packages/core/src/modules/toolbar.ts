@@ -812,9 +812,8 @@ export function startFormatPainter(ctx: Context, sticky: boolean) {
 
   // let _locale = locale();
   // let locale_paint = _locale.paint;
-  // picking up formats is allowed on locked cells
-  const allowEdit = isAllowEdit(ctx, undefined, true);
-  if (!allowEdit) return;
+  // picking up formats is allowed on locked and read-only cells
+  if (ctx.allowEdit === false) return;
   if (
     ctx.luckysheet_select_save == null ||
     ctx.luckysheet_select_save.length === 0
@@ -1147,9 +1146,8 @@ export function handleFreeze(
   ctx: Context,
   type: string
 ): "ok" | "tooLarge" | "noop" | undefined {
-  // freezing panes is allowed on protected sheets
-  const allowEdit = isAllowEdit(ctx, undefined, true);
-  if (!allowEdit) return undefined;
+  // freezing panes is allowed on protected sheets and read-only cells
+  if (ctx.allowEdit === false) return undefined;
   if (FREEZE_MENU_MODES[type]) return freezePanes(ctx, FREEZE_MENU_MODES[type]);
   if (type === "split") return toggleSplitPanes(ctx) ? "ok" : "noop";
 

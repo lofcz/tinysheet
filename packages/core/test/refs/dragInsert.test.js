@@ -83,6 +83,16 @@ describe("dragging cells by the border of the selection", () => {
     expect(ctx.luckysheet_select_save[0].row).toEqual([0, 2]);
   });
 
+  test("several ranges stay where they are", () => {
+    const ctx = makeContext();
+    ctx.luckysheet_select_save = [
+      { row: [0, 0], column: [0, 0] },
+      { row: [2, 2], column: [0, 0] },
+    ];
+    onCellsMoveStart(ctx, {}, {}, null, null, null);
+    expect(ctx.luckysheet_cell_selected_move).toBeFalsy();
+  });
+
   test("the active cell goes with its cell", () => {
     const ctx = drag({}, {}, 102, 1);
     expect(column(ctx).slice(5, 8)).toEqual([1, 2, 3]);

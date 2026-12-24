@@ -743,7 +743,8 @@ export function onCellsMoveStart(
   }
 
   const range = _.last(ctx.luckysheet_select_save);
-  if (range == null) return;
+  // several ranges cannot be moved together (Excel)
+  if (range == null || ctx.luckysheet_select_save!.length > 1) return;
 
   globalCache.dragCellStartPos = { x: e.pageX, y: e.pageY };
   ctx.luckysheet_cell_selected_move = true;
