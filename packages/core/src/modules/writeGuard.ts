@@ -1,3 +1,4 @@
+import _ from "lodash";
 import type { Context } from "../context";
 import { locale } from "../locale";
 import { getSheetIndex, isAllowEdit } from "../utils";
@@ -35,7 +36,10 @@ export function mayWriteCells(ctx: Context, ranges: Range[]) {
   return !refused;
 }
 
-/** Tells which cells of a sheet its protection or read-only cells keep. */
+/**
+ * Tells which cells of a sheet its protection, read-only cells or PivotTable
+ * reports keep.
+ */
 export function keptCells(ctx: Context, sheetId: string) {
   const index = getSheetIndex(ctx, sheetId);
   const config =
@@ -44,9 +48,19 @@ export function keptCells(ctx: Context, sheetId: string) {
       : ctx.luckysheetfile[index].config;
   const { rowReadOnly, colReadOnly, cellReadOnly } = config ?? {};
   const locked = isSheetProtected(ctx, sheetId);
+  const reports = _.compact(
+    (index == null ? [] : (ctx.luckysheetfile[index].pivotTables ?? [])).map(
+      ({ output }) =>
+        output && { row: [...output.row], column: [...output.column] }
+    )
+  );
   return (r: number, c: number) =>
     !!rowReadOnly?.[r] ||
     !!colReadOnly?.[c] ||
     !!cellReadOnly?.[`${r}_${c}`] ||
+    reports.some(
+      ({ row, column }) =>
+        r >= row[0] && r <= row[1] && c >= column[0] && c <= column[1]
+    ) ||
     (locked && !canEditCells(ctx, [{ row: [r, r], column: [c, c] }], sheetId));
 }

@@ -31,7 +31,7 @@ import {
 import { openSheet, selectRangesOnSheet } from "./goTo";
 import { isPercentFormat, resolveTypedInput } from "./inputParse";
 import { SimpleRange } from "./navigation";
-import { canEditCells, checkProtection } from "./protection";
+import { checkProtection } from "./protection";
 import { normalizeSelection, scrollToHighlightCell } from "./selection";
 import { keptCells } from "./writeGuard";
 
@@ -526,16 +526,6 @@ function withSheet<T>(ctx: Context, sheetId: string, fn: () => T): T {
 
 type CellPosition = { sheetId: string; r: number; c: number };
 
-/** Whether the cell is not locked or read-only on its own sheet. */
-function isCellEditable(ctx: Context, { sheetId, r, c }: CellPosition) {
-  const range = [{ row: [r, r], column: [c, c] }];
-  return withSheet(
-    ctx,
-    sheetId,
-    () => canEditCells(ctx, range, sheetId) && isAllowEdit(ctx, range)
-  );
-}
-
 /** Tells why the cell could not be replaced (the message of the protection). */
 function reportLocked(ctx: Context, { sheetId, r, c }: CellPosition) {
   checkProtection(ctx, "editCells", [{ row: [r, r], column: [c, c] }], sheetId);
@@ -619,7 +609,7 @@ export function replaceNextMatch(
   const current = { sheetId: ctx.currentSheetId, r, c };
   const text = getCellSearchText(getFlowdata(ctx)?.[r]?.[c], "formulas");
   if (text != null && matcher.test(text)) {
-    if (!isCellEditable(ctx, current)) {
+    if (ctx.allowEdit === false || keptCells(ctx, current.sheetId)(r, c)) {
       reportLocked(ctx, current);
       return { replaced, next: null };
     }
