@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useMemo, useState } from "react";
+import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   PIVOT_BUTTON,
   pivotDropdowns,
@@ -80,11 +80,29 @@ const Popover: React.FC<{
     }
   };
   const nothingChecked = hidden.size === items.length && items.length > 0;
+  // the keyboard works in the list at once, and in the sheet again after it
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const list = listRef.current;
+    const before = document.activeElement;
+    list?.focus({ preventScroll: true });
+    return () => {
+      const now = document.activeElement;
+      if (
+        before instanceof HTMLElement &&
+        (now === document.body || list?.contains(now))
+      ) {
+        before.focus({ preventScroll: true });
+      }
+    };
+  }, []);
   return (
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <div
+      ref={listRef}
       className="fortune-pivot-popover"
       role="dialog"
+      tabIndex={-1}
       aria-label={names[field] ?? field}
       data-testid="pivot-popover"
       onMouseDown={(e) => e.stopPropagation()}
@@ -210,6 +228,15 @@ const ReportDropdowns: React.FC<{
   const { context } = useContext(WorkbookContext);
   const t = pivotLocale(context);
   const [open, setOpen] = useState<string | null>(null);
+  useEffect(() => {
+    if (open == null) return undefined;
+    const close = (e: MouseEvent) => {
+      const own = ".fortune-pivot-dropdown, .fortune-pivot-popover";
+      if (!(e.target as Element | null)?.closest?.(own)) setOpen(null);
+    };
+    document.addEventListener("mousedown", close, true);
+    return () => document.removeEventListener("mousedown", close, true);
+  }, [open]);
   const { visibledatarow: rows, visibledatacolumn: cols } = context;
   if (!rows.length || !cols.length || context.allowEdit === false) return null;
   const list = pivotDropdowns(pivot).filter(

@@ -382,6 +382,7 @@
   gap: var(--fortune-space-1);
   width: 220px;
   padding: var(--fortune-space-2);
+  outline: none;
 }
 
 .fortune-pivot-popover .fortune-pivot-popover-item {

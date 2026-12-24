@@ -222,4 +222,39 @@ test.describe("PivotTables", () => {
         ["Grand Total", 100],
       ]);
   });
+
+  test("columns fit the drop-down buttons, whose lists close", async ({
+    sheet,
+    page,
+  }) => {
+    const pane = await insertPivot(sheet, page);
+    await pane.getByLabel("Region", { exact: true }).check();
+    await pane.getByLabel("Sales", { exact: true }).check();
+    await expect.poll(() => values(page, 4, 1, 4, 1)).toEqual([[70]]);
+    const config = await page.evaluate(
+      () => window.__tinysheet.getSheet().config
+    );
+    // "Row Labels" and its button need more than a normal column
+    expect(config.columnlen[0]).toBeGreaterThan(80);
+    const list = page.getByTestId("pivot-popover");
+    const button = page.getByTestId("pivot-dropdown-rows");
+    await button.click();
+    await expect(list).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(list).toBeHidden();
+    await button.click();
+    await expect(list).toBeVisible();
+    await button.click();
+    await expect(list).toBeHidden();
+    await button.click();
+    await sheet.click(8, 5, { wait: false });
+    await expect(list).toBeHidden();
+    // the keys are the sheet's again
+    const { row, column } = await sheet.selection();
+    expect(row[0]).toBe(8);
+    await page.keyboard.type("7");
+    await page.keyboard.press("Enter");
+    const [r, c] = [row[0], column[0]];
+    await expect.poll(() => values(page, r, c, r, c)).toEqual([[7]]);
+  });
 });
