@@ -292,16 +292,22 @@ export function setGoalSeekValue(
   recalcFrom(ctx, data, [changingCell]);
 }
 
+type SeekStatus = NonNullable<Context["goalSeekStatus"]> & {
+  /** the sheet of the changing cell: another one may be shown by now */
+  sheetId?: string;
+};
+
 /**
  * Goal Seek from the dialog: seek, leave the solution in the changing cell
- * and the result in \`ctx.goalSeekStatus\` until OK / Cancel (run it
+ * and the result in `ctx.goalSeekStatus` until OK / Cancel (run it
  * without recording history; OK then records the change as one step).
  */
 export function runGoalSeekCommand(ctx: Context, options: GoalSeekOptions) {
   const res = goalSeek(ctx, options);
   if (res.error === "notAllowed") return res;
-  ctx.goalSeekStatus = {
+  const status: SeekStatus = {
     id: (ctx.goalSeekStatus?.id ?? 0) + 1,
+    sheetId: ctx.currentSheetId,
     setCell: options.setCell,
     setSheetId: options.setSheetId,
     changingCell: options.changingCell,
@@ -313,6 +319,7 @@ export function runGoalSeekCommand(ctx: Context, options: GoalSeekOptions) {
     original: res.original,
     error: res.error,
   };
+  ctx.goalSeekStatus = status;
   return res;
 }
 
@@ -324,14 +331,19 @@ export function runGoalSeekCommand(ctx: Context, options: GoalSeekOptions) {
 export function finishGoalSeek(ctx: Context, mode: "restore" | "apply") {
   const status = ctx.goalSeekStatus;
   if (!status) return;
+  const { sheetId = ctx.currentSheetId } = status as SeekStatus;
   if (mode === "restore") {
     if (!status.error) {
-      restoreGoalSeek(ctx, status.changingCell, status.original);
+      withSheet(ctx, sheetId, () =>
+        restoreGoalSeek(ctx, status.changingCell, status.original)
+      );
     }
     if (status.error) delete ctx.goalSeekStatus;
     return;
   }
-  setGoalSeekValue(ctx, status.changingCell, status.value);
+  withSheet(ctx, sheetId, () =>
+    setGoalSeekValue(ctx, status.changingCell, status.value)
+  );
   delete ctx.goalSeekStatus;
 }
 

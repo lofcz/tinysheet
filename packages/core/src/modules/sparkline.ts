@@ -593,11 +593,8 @@ export function sparklineGroupIdsInRanges(
   sheetId: string,
   ranges: Rect[] | undefined
 ) {
-  const ids: string[] = [];
-  sparklinesInRanges(ctx, sheetId, ranges).forEach(({ group }) => {
-    if (ids.indexOf(group.id) < 0) ids.push(group.id);
-  });
-  return ids;
+  const hits = sparklinesInRanges(ctx, sheetId, ranges);
+  return Array.from(new Set(hits.map(({ group }) => group.id)));
 }
 
 /**
@@ -756,7 +753,11 @@ export function adjustSparklinesForChange(
         if (r !== s.r) s.r = r;
         if (c !== s.c) s.c = c;
         if (loc.sheetId === hostId) kept.push(s);
-        else away.set(loc.sheetId, [...(away.get(loc.sheetId) ?? []), s]);
+        else {
+          const list = away.get(loc.sheetId);
+          if (list) list.push(s);
+          else away.set(loc.sheetId, [s]);
+        }
       });
       if (group.dateAxis) {
         const d = api.rewriteFormula(group.dateAxis, hostId);
@@ -783,12 +784,18 @@ export function adjustSparklinesForChange(
       else delete sheet.sparklineGroups;
     }
   });
-  moved.forEach(({ sheetId, group }) => {
+  new Set(moved.map(({ sheetId }) => sheetId)).forEach((sheetId) => {
     const sheet = sheetOf(ctx, sheetId);
     if (!sheet) return;
+    const groups = moved
+      .filter((m) => m.sheetId === sheetId)
+      .map(({ group }) => group);
     // the moved cells overwrite the destination, sparklines included
-    removeAtCells(sheet, new Set(group.sparklines.map((s) => `${s.r}_${s.c}`)));
-    sheet.sparklineGroups = [...(sheet.sparklineGroups ?? []), group];
+    removeAtCells(
+      sheet,
+      new Set(groups.flatMap((g) => g.sparklines.map((s) => `${s.r}_${s.c}`)))
+    );
+    sheet.sparklineGroups = [...(sheet.sparklineGroups ?? []), ...groups];
   });
 }
 
