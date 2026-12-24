@@ -18,6 +18,6 @@ test("notes saved as editor markup export as text", async () => {
   const cells = (await importXlsx(bytes)).sheets[0].celldata;
   assert.deepEqual(
     cells.map((cell) => cell.v.ps?.value),
-    ["one\ntwo & three\nfour", "1 < 2", undefined]
+    ["one\ntwo & three\nfour", "1 < 2", ""]
   );
 });

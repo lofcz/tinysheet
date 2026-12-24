@@ -1,7 +1,7 @@
 // Names, sheets, formulas, links and formats Excel would repair a file for.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { exportToXlsx } from "../dist/index.js";
+import { exportToXlsx, fromExcelFormula } from "../dist/index.js";
 import {
   cellMap,
   importXlsx,
@@ -410,4 +410,71 @@ test("typed cells with an empty value are blank", async () => {
     ["0_0", "0_1", "0_2", "0_3"].map((key) => cells.get(key)?.v),
     [undefined, undefined, undefined, false]
   );
+});
+
+test("sheet names LibreOffice leaves without quotes get them", () => {
+  const cases = {
+    "SUM(05_Data!$F$5:$F$9)": "=SUM('05_Data'!$F$5:$F$9)",
+    "2024!A1+A1/7a.b!B2": "='2024'!A1+A1/'7a.b'!B2",
+    "01_a:03_c!A1": "='01_a:03_c'!A1",
+    // nothing to quote
+    'Data5!A1&"5a!"&#DIV/0!': '=Data5!A1&"5a!"&#DIV/0!',
+    "'5 a'!A1+T[5a!]+D_5!A1": "='5 a'!A1+T[5a!]+D_5!A1",
+    "$A$5+Úterý5!A1": "=$A$5+Úterý5!A1",
+  };
+  for (const [stored, shown] of Object.entries(cases))
+    assert.equal(fromExcelFormula(stored), shown);
+});
+
+test("notes without a text are kept", async () => {
+  const note = { value: "", left: null, top: null, width: null, height: null };
+  const { result } = await roundTrip([
+    { name: "S", celldata: [cell(0, 0, "x", { ps: note }), cell(1, 0, "y")] },
+  ]);
+  const cells = cellMap(result.sheets[0]);
+  assert.equal(cells.get("0_0").ps.value, "");
+  assert.equal(cells.get("1_0").ps, undefined);
+});
+
+test("colour scales and data bars with bounds on another sheet are read", async () => {
+  const x14 = (rule, sqref) =>
+    `<x14:conditionalFormatting xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">${rule}<xm:sqref>${sqref}</xm:sqref></x14:conditionalFormatting>`;
+  const bound = `<x14:cfvo type="formula"><xm:f>Data!$A$1</xm:f></x14:cfvo><x14:cfvo type="max"/>`;
+  const bytes = await patchZip(
+    await exportToXlsx([
+      { name: "S", celldata: [cell(0, 0, 1)] },
+      { name: "Data", celldata: [cell(0, 0, 1)] },
+    ]),
+    {
+      [SHEET1]: (xml) =>
+        xml.replace(
+          "</worksheet>",
+          `<extLst><ext xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}"><x14:conditionalFormattings>${x14(
+            `<x14:cfRule type="colorScale" priority="2" id="{1}"><x14:colorScale>${bound}<x14:color rgb="FFFF7128"/><x14:color rgb="FFFFEF9C"/></x14:colorScale></x14:cfRule>`,
+            "A1:A3"
+          )}${x14(
+            `<x14:cfRule type="dataBar" priority="1" id="{2}"><x14:dataBar gradient="0">${bound}<x14:fillColor rgb="FF00FF00"/><x14:negativeFillColor rgb="FFFF0000"/></x14:dataBar></x14:cfRule>`,
+            "B1:B3"
+          )}</x14:conditionalFormattings></ext></extLst></worksheet>`
+        ),
+    }
+  );
+  const { sheets } = await importXlsx(bytes);
+  const rules = (sheet) => {
+    const [scale, bar] = sheet.luckysheet_conditionformat_save;
+    return [
+      scale.colorScale.stops.map((stop) => [stop.type, stop.value, stop.color]),
+      [bar.dataBar.min, bar.format, bar.dataBar.gradient],
+    ];
+  };
+  const expected = rules(sheets[0]);
+  assert.deepEqual(expected[0], [
+    ["formula", expected[0][0][1], "#FF7128"],
+    ["max", undefined, "#FFEF9C"],
+  ]);
+  assert.match(String(expected[0][0][1]), /^=?Data!\$A\$1$/);
+  assert.deepEqual(expected[1][1], ["#00FF00"]);
+  assert.equal(expected[1][2], false);
+  const again = await importXlsx(await exportToXlsx(sheets));
+  assert.deepEqual(rules(again.sheets[0]), expected);
 });

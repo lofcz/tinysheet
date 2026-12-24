@@ -454,8 +454,9 @@ export function writeNotes(ctx: SheetExportContext) {
     if (!row) continue;
     for (let c = 0; c < row.length; c += 1) {
       const note = row[c]?.ps;
-      const text = notePlainText(note?.value);
-      if (text === "") continue;
+      // a note without a text is a note too
+      if (note?.value == null) continue;
+      const text = notePlainText(note.value);
       worksheet.getCell(cellAddress(r, c)).note = text;
       if (note.isShow) {
         const shown = (post.visibleNotes ||= {});

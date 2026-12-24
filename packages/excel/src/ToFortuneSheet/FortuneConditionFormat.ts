@@ -367,6 +367,21 @@ function iconSetOf(node: XNode) {
   };
 }
 
+function colorStopsOf(node: XNode, resolve?: CFColorResolver) {
+  const scale = kid(node, "colorScale");
+  const colors = kids(scale, "color").map(
+    (c) => colorOf(c, resolve) ?? "#FFFFFF"
+  );
+  const stops: CFColorScaleStop[] = kids(scale, "cfvo")
+    .map(readCfvo)
+    .map((c, i) => ({
+      type: c.type,
+      ...(c.value !== undefined ? { value: c.value } : {}),
+      color: colors[i] ?? "#FFFFFF",
+    }));
+  return stops.length >= 2 ? stops : null;
+}
+
 /**
  * Rules of one worksheet XML, in TinySheet order (ascending priority).
  * `dxfs` comes from readDxfStyles; `resolve` turns theme/indexed colours
@@ -392,17 +407,8 @@ export function readConditionalFormats(
       let rule: CFRule | null = null;
       const { type } = node.attrs;
       if (type === "colorScale") {
-        const scale = kid(node, "colorScale");
-        const cfvos = kids(scale, "cfvo").map(readCfvo);
-        const colors = kids(scale, "color").map(
-          (c) => colorOf(c, resolve) ?? "#FFFFFF"
-        );
-        const stops: CFColorScaleStop[] = cfvos.map((c, i) => ({
-          type: c.type,
-          ...(c.value !== undefined ? { value: c.value } : {}),
-          color: colors[i] ?? "#FFFFFF",
-        }));
-        if (stops.length >= 2) {
+        const stops = colorStopsOf(node, resolve);
+        if (stops) {
           rule = {
             type: "colorGradation",
             cellrange: ranges,
@@ -462,7 +468,24 @@ export function readConditionalFormats(
       kids(cf, "cfRule").forEach((node) => {
         const id = node.attrs.id?.trim();
         const bar = kid(node, "dataBar");
-        const target = id ? byExtId.get(id) : undefined;
+        const priority = Number(node.attrs.priority ?? 0);
+        let target = id ? byExtId.get(id) : undefined;
+        if (bar && !target && ranges && node.attrs.priority !== undefined) {
+          // a bar whose bounds are on another sheet stands here alone
+          const color = colorOf(kid(bar, "fillColor"), resolve) ?? "#638EC6";
+          target = {
+            priority,
+            rule: {
+              type: "dataBar",
+              cellrange: ranges,
+              format: [color],
+              dataBar: makeDataBar(color, true, {
+                showValue: bool(bar.attrs.showValue, true),
+              }),
+            },
+          };
+          parsed.push(target);
+        }
         if (bar && target?.rule.dataBar) {
           const db = target.rule.dataBar;
           const cfvos = kids(bar, "cfvo").map(readCfvo);
@@ -501,6 +524,20 @@ export function readConditionalFormats(
             parsed.push({
               priority: Number(node.attrs.priority ?? 0),
               rule: { type: "icons", cellrange: ranges, iconSet: set },
+            });
+          }
+          return;
+        }
+        if (node.attrs.type === "colorScale") {
+          const stops = target || !ranges ? null : colorStopsOf(node, resolve);
+          if (stops) {
+            parsed.push({
+              priority,
+              rule: {
+                type: "colorGradation",
+                cellrange: ranges!,
+                colorScale: { stops },
+              },
             });
           }
           return;

@@ -644,12 +644,25 @@ export function toExcelFormula(formula: string): ExcelFormulaInfo {
   return { formula: joinTokens(out), dynamic };
 }
 
+/** Texts, quoted names, brackets and errors, or a sheet name led by a digit. */
+const BARE_SHEET_NAME =
+  /"(?:[^"]|"")*"|'(?:[^']|'')*'|\[[^\]]*\]|#[A-Za-z0-9/_]+[!?]?|(?<![\w.$\\?À-￿])(\d[\w.À-￿]*(?::[\w.À-￿]+)?)(?=!)/g;
+
+/** LibreOffice writes sheet names led by a digit without the quotes. */
+function quoteSheetNames(formula: string) {
+  return /\d[^!]*!/.test(formula)
+    ? formula.replace(BARE_SHEET_NAME, (all, name) =>
+        name ? `'${name}'` : all
+      )
+    : formula;
+}
+
 /**
  * Convert formula text read from xlsx (`_xlfn.XLOOKUP(...)`) to what
  * TinySheet shows (`=XLOOKUP(...)`).
  */
 export function fromExcelFormula(formula: string): string {
-  let text = formula;
+  let text = quoteSheetNames(formula);
   if (text.startsWith("=")) text = text.slice(1);
   if (!/_xl(fn|ws|pm|udf)\./i.test(text)) return `=${text}`;
   const tokens = tokenizeFormula(text);
