@@ -1213,7 +1213,7 @@ export function execfunction(
 
   if (!_.isNil(r) && !_.isNil(c)) {
     // to be written into the cell: a formula gives no blank
-    if (!notInsertFunc) value ??= 0;diff --git a/packages/core/src/modules/formulaFunctions.ts b/packages/core/src/modules/formulaFunctions.ts
+    if (!notInsertFunc) value ??= 0;
     if (isrefresh) {
       // pass the formula too, so dependents see the cell as a formula cell
       // eslint-disable-next-line no-use-before-define
