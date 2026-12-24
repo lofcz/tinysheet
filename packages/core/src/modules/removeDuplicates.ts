@@ -3,18 +3,24 @@ import { checkProtection } from "./protection";
 import { Context, getFlowdata } from "../context";
 import { locale } from "../locale";
 import { Cell, CellMatrix } from "../types";
-import { getSheetIndex } from "../utils";
-import { execfunction } from "./formula";
+import { getSheetIndex, isAllowEdit } from "../utils";
+import { delFunctionGroup, execfunction } from "./formula";
 import { update } from "./format";
+import { getLastUsedCell } from "./navigation";
 import { jfrefreshgrid } from "./refresh";
 import { reconcileSpills } from "./spill";
 import { detectHeaderRow, shiftFormula } from "./sort";
+import {
+  deleteThreadedCommentsInRanges,
+  sortThreadedComments,
+} from "./threadedComments";
 
 /*
  * Excel's Data › Remove Duplicates. Rows of the range whose values in the
  * chosen columns match an earlier row are removed; the rows left move up
  * inside the range (cells outside it do not move). Values compare as they
- * are displayed, case-insensitively, like Excel.
+ * are displayed, case-insensitively, like Excel. Rows below the used range of
+ * the sheet (a whole column is selected) do not take part.
  */
 
 export type RemoveDuplicatesOptions = {
@@ -59,7 +65,8 @@ export function analyzeDuplicates(
   data: CellMatrix,
   options: RemoveDuplicatesOptions
 ): { start: number; keep: number[]; removed: number } {
-  const [r1, r2] = options.range.row;
+  const [r1] = options.range.row;
+  const r2 = Math.min(options.range.row[1], getLastUsedCell(data)[0]);
   const [c1, c2] = options.range.column;
   const columns = (
     options.columns?.length ? options.columns : _.range(c1, c2 + 1)
@@ -87,8 +94,10 @@ export function removeDuplicates(
   if (!checkProtection(ctx, "editCells", [options.range]))
     return { removed: 0, unique: 0 };
   const data = getFlowdata(ctx);
-  if (data == null || ctx.allowEdit === false) return { removed: 0, unique: 0 };
-  const [r1, r2] = options.range.row;
+  if (data == null || !isAllowEdit(ctx, [options.range]))
+    return { removed: 0, unique: 0 };
+  const [r1] = options.range.row;
+  const r2 = Math.min(options.range.row[1], getLastUsedCell(data)[0]);
   const [c1, c2] = options.range.column;
   for (let r = r1; r <= r2; r += 1) {
     for (let c = c1; c <= c2; c += 1) {
@@ -120,6 +129,7 @@ export function removeDuplicates(
         cell = { ...cell, f: shiftFormula(ctx, cell.f, to - from, 0) };
       }
       if (cell?.f) formulaCells.push({ r: to, c });
+      else if (data[to][c]?.f) delFunctionGroup(ctx, to, c);
       data[to][c] = cell;
     }
   }
@@ -141,23 +151,40 @@ export function removeDuplicates(
     cell.m = update(cell.ct?.fa || "General", v);
   });
 
-  // per-cell validation rules follow their rows
+  // validation rules, links and comment threads follow their rows
   const sheetIndex = getSheetIndex(ctx, ctx.currentSheetId);
   const file = sheetIndex == null ? null : ctx.luckysheetfile[sheetIndex];
-  if (file?.dataVerification) {
-    const dv = { ...file.dataVerification };
-    const moved: Record<string, any> = {};
+  const moveKeyed = <T>(map: Record<string, T>) => {
+    const next = { ...map };
     for (let r = start; r <= r2; r += 1) {
-      for (let c = c1; c <= c2; c += 1) delete dv[`${r}_${c}`];
+      for (let c = c1; c <= c2; c += 1) delete next[`${r}_${c}`];
     }
     keep.forEach((from, i) => {
       for (let c = c1; c <= c2; c += 1) {
-        const item = file.dataVerification[`${from}_${c}`];
-        if (item != null) moved[`${start + i}_${c}`] = item;
+        const item = map[`${from}_${c}`];
+        if (item != null) next[`${start + i}_${c}`] = item;
       }
     });
-    file.dataVerification = { ...dv, ...moved };
+    return next;
+  };
+  if (file?.dataVerification) {
+    file.dataVerification = moveKeyed(file.dataVerification);
   }
+  if (file?.hyperlink) file.hyperlink = moveKeyed(file.hyperlink);
+  const kept = new Set(keep);
+  deleteThreadedCommentsInRanges(
+    ctx,
+    _.range(start, r2 + 1)
+      .filter((r) => !kept.has(r))
+      .map((r) => ({ row: [r, r], column: [c1, c2] }))
+  );
+  sortThreadedComments(ctx, {
+    sheetId: ctx.currentSheetId,
+    byColumns: false,
+    from: keep,
+    to: keep.map((_from, i) => start + i),
+    span: [c1, c2],
+  });
 
   jfrefreshgrid(ctx, data, [{ row: [r1, r2], column: [c1, c2] }]);
   reconcileSpills(ctx, ctx.currentSheetId, {
