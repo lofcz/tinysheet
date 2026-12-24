@@ -28,6 +28,7 @@ import { getBorderInfoCompute } from "./border";
 import { getChartBox } from "./chartAnchor";
 import { computeAxisPositions } from "./geometry";
 import { getImageBox } from "./imageAnchor";
+import { lineAfter, spanAfter } from "./lineChanges";
 import {
   ReferenceChange,
   ReferenceAdjusterApi,
@@ -1179,17 +1180,11 @@ function shiftBreaks(
   axis: "row" | "column"
 ) {
   if (!list?.length) return list;
-  if (change.type === "insert" && change.axis === axis) {
-    return list.map((b) => (b >= change.index ? b + change.count : b));
-  }
-  if (change.type === "delete" && change.axis === axis) {
-    const n = change.end - change.start + 1;
-    return list
-      .filter((b) => b < change.start || b > change.end)
-      .map((b) => (b > change.end ? b - n : b))
-      .filter((b) => b > 0);
-  }
-  return list;
+  if (change.type !== "insert" && change.type !== "delete") return list;
+  if (change.axis !== axis) return list;
+  const next = list.flatMap((b) => lineAfter(change, b) ?? []);
+  // (deleted lines before a break can make it the edge of the sheet)
+  return change.type === "delete" ? next.filter((b) => b > 0) : next;
 }
 
 function shiftTitles(
@@ -1198,23 +1193,9 @@ function shiftTitles(
   axis: "row" | "column"
 ): [number, number] | undefined {
   if (!titles) return titles;
-  const [a, b] = titles;
-  if (change.type === "insert" && change.axis === axis) {
-    if (change.index > b) return titles;
-    if (change.index <= a) return [a + change.count, b + change.count];
-    return [a, b + change.count];
-  }
-  if (change.type === "delete" && change.axis === axis) {
-    const n = change.end - change.start + 1;
-    if (change.start > b) return titles;
-    if (change.end < a) return [a - n, b - n];
-    const keptBefore = Math.max(0, change.start - a);
-    const keptAfter = Math.max(0, b - change.end);
-    if (keptBefore + keptAfter === 0) return undefined;
-    const start = Math.min(a, change.start);
-    return [start, start + keptBefore + keptAfter - 1];
-  }
-  return titles;
+  if (change.type !== "insert" && change.type !== "delete") return titles;
+  if (change.axis !== axis) return titles;
+  return spanAfter(change, titles) ?? undefined;
 }
 
 export function adjustPageSetupForChange(

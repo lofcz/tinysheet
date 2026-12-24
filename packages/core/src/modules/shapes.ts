@@ -35,6 +35,7 @@ import {
   rowHeightPx,
   rowTopPx,
 } from "./sheetGeometry";
+import { oneByOne } from "./lineChanges";
 import { LINE_PRESETS } from "./shapeGeometry";
 
 /** A corner of a shape: cell (0-based) plus offset inside it (px, zoom 1). */
@@ -1099,6 +1100,11 @@ export function adjustShapesForChange(ctx: Context, change: ReferenceChange) {
   if (!sheet?.shapes?.length) return;
   if (change.type !== "insert" && change.type !== "delete") {
     moveShapesWithCells(ctx, change, sheet);
+    return;
+  }
+  const changes = oneByOne(change);
+  if (changes.length > 1) {
+    changes.forEach((one) => adjustShapesForChange(ctx, one));
     return;
   }
   const key = change.axis === "row" ? "r" : "c";

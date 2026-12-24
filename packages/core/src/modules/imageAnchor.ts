@@ -16,6 +16,7 @@ import {
   getChartBox,
 } from "./chartAnchor";
 import { computeAxisPositions } from "./geometry";
+import { oneByOne } from "./lineChanges";
 import type { ReferenceChange } from "./refAdjust";
 
 export type AnchoredImage = Image & {
@@ -169,6 +170,13 @@ export function adjustImagesForChange(ctx: Context, change: ReferenceChange) {
   if (change.type === "renameSheet" || change.type === "deleteSheet") return;
   const source = ctx.luckysheetfile.find((s) => s.id === change.sheetId);
   if (!source?.images?.length) return;
+  if (change.type === "insert" || change.type === "delete") {
+    const changes = oneByOne(change);
+    if (changes.length > 1) {
+      changes.forEach((one) => adjustImagesForChange(ctx, one));
+      return;
+    }
+  }
   ensureImageAnchors(ctx, change.sheetId);
   // the chart rules, on copies of the pictures standing in for the charts
   const originals = new Map<string, Image>();

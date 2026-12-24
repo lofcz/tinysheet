@@ -305,7 +305,7 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
         file,
         change,
         vertical ? "row" : "column",
-        [s1, s2],
+        { start: s1, end: s2 },
         [b1, b2]
       );
   adjustReferences(ctx, change);

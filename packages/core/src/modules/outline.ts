@@ -25,6 +25,7 @@ import { outlineLocale } from "../locale/outline";
 import { registerShortcut } from "./extensions";
 import { getFormulaReferences, registerReferenceAdjuster } from "./refAdjust";
 import { refreshFilterFormulas } from "./filter";
+import { LineChange, lineAfter, lineBefore, newLines } from "./lineChanges";
 import { checkProtection } from "./protection";
 
 export { outlineLocale } from "../locale/outline";
@@ -707,26 +708,21 @@ export function setOutlineSettings(
 
 function shiftMap(
   map: Record<string, number> | undefined,
-  change:
-    | { type: "insert"; index: number; count: number }
-    | { type: "delete"; start: number; end: number },
+  change: LineChange,
   fillLevel: boolean
 ) {
   if (!map) return undefined;
   const out: Record<string, number> = {};
   Object.keys(map).forEach((k) => {
-    const i = Number(k);
-    if (change.type === "insert") {
-      out[i >= change.index ? i + change.count : i] = map[k];
-    } else if (i < change.start) out[i] = map[k];
-    else if (i > change.end) out[i - (change.end - change.start + 1)] = map[k];
+    const at = lineAfter(change, Number(k));
+    if (at != null) out[at] = map[k];
   });
   if (fillLevel && change.type === "insert") {
     // rows inserted inside a group join it (Excel copies the row format)
-    const level = Math.min(map[change.index - 1] ?? 0, map[change.index] ?? 0);
-    if (level > 0) {
-      for (let n = 0; n < change.count; n += 1) out[change.index + n] = level;
-    }
+    newLines(change).forEach(({ at, place }) => {
+      const level = Math.min(map[place - 1] ?? 0, map[place] ?? 0);
+      if (level > 0) out[at] = level;
+    });
   }
   return out;
 }
@@ -737,26 +733,16 @@ registerReferenceAdjuster("outline", (ctx, change) => {
   const cfg = file?.config;
   if (!cfg) return;
   const { axis } = change;
-  const op =
-    change.type === "insert"
-      ? { type: "insert" as const, index: change.index, count: change.count }
-      : { type: "delete" as const, start: change.start, end: change.end };
   const levelKey = LEVEL_KEY[axis];
   const flagKey = COLLAPSED_KEY[axis];
   if (cfg[levelKey]) {
     const collapsed = getCollapsedIndices(cfg, axis);
     const flagged = getOutlineGroups(cfg, axis).filter((g) => g.collapsed);
-    cfg[levelKey] = shiftMap(cfg[levelKey], op, true);
+    cfg[levelKey] = shiftMap(cfg[levelKey], change, true);
     // the summary line may be gone, or have a new line before it: a group
     // stays collapsed when all that is left of it was collapsed at its level
     const flags: Record<string, number> = {};
-    const before = (i: number) => {
-      if (op.type === "delete") {
-        return i < op.start ? i : i + op.end - op.start + 1;
-      }
-      if (i < op.index) return i;
-      return i < op.index + op.count ? null : i - op.count;
-    };
+    const before = (i: number) => lineBefore(change, i);
     const still = new Set<number>();
     getOutlineGroups(cfg, axis).forEach((g) => {
       for (let i = g.start; i <= g.end; i += 1) {
@@ -785,13 +771,13 @@ registerReferenceAdjuster("outline", (ctx, change) => {
       [...collapsed].filter((i) => !still.has(i))
     );
     setMap(cfg, flagKey, flags);
-  } else if (cfg[flagKey]) cfg[flagKey] = shiftMap(cfg[flagKey], op, false);
+  } else if (cfg[flagKey]) cfg[flagKey] = shiftMap(cfg[flagKey], change, false);
   if (axis === "row" && cfg.rowPageBreaks?.length) {
     const map: Record<string, number> = {};
     cfg.rowPageBreaks.forEach((r) => {
       map[r] = 1;
     });
-    const next = Object.keys(shiftMap(map, op, false) || {})
+    const next = Object.keys(shiftMap(map, change, false) || {})
       .map(Number)
       .sort((a, b) => a - b);
     if (next.length) cfg.rowPageBreaks = next;

@@ -30,6 +30,7 @@ import _ from "lodash";
 import type { Context } from "../context";
 import type { Cell, Sheet } from "../types";
 import { peek } from "./dependencyGraph";
+import { LineDeletion, LineInsertion, spanAfter } from "./lineChanges";
 import { tokenizeFormula } from "./formulaEditor";
 import { execFunctionGroup } from "./formula";
 
@@ -41,21 +42,17 @@ export type RangeRect = { row: [number, number]; column: [number, number] };
 
 export type ReferenceChange =
   /** `count` rows/columns inserted so that the first new one is `index`. */
-  | {
+  | ({
       type: "insert";
       sheetId: string;
       axis: "row" | "column";
-      index: number;
-      count: number;
-    }
+    } & LineInsertion)
   /** rows/columns `start..end` (inclusive) deleted */
-  | {
+  | ({
       type: "delete";
       sheetId: string;
       axis: "row" | "column";
-      start: number;
-      end: number;
-    }
+    } & LineDeletion)
   /** Insert cells in `range`, shifting existing cells down or right. */
   | {
       type: "insertCells";
@@ -616,8 +613,9 @@ export function adjustArea(
       const span = area[key];
       if (!span) return same;
       const size = key === "row" ? MAX_ROWS : MAX_COLUMNS;
-      const next = insertSpan(span, change.index, change.count, size);
-      if (!next) return null;
+      const [from, to] = spanAfter(change, span)!;
+      if (from >= size) return null;
+      const next: Span = [from, Math.min(to, size - 1)];
       return { area: { ...area, [key]: next }, sheetId: onSheetId };
     }
     case "delete": {
@@ -625,7 +623,7 @@ export function adjustArea(
       const key = change.axis === "row" ? "row" : "column";
       const span = area[key];
       if (!span) return same;
-      const next = deleteSpan(span, change.start, change.end);
+      const next = spanAfter(change, span);
       if (!next) return null;
       return { area: { ...area, [key]: next }, sheetId: onSheetId };
     }
@@ -1562,22 +1560,6 @@ export function workbookHasFormulas(ctx: Context) {
   return false;
 }
 
-const structuralChanges = { open: 0 };
-
-/**
- * Runs `fn`, which makes many structural changes one after another, and
- * recalculates once after the last of them.
- */
-export function inOneRecalculation<T>(ctx: Context, fn: () => T): T {
-  structuralChanges.open += 1;
-  try {
-    return fn();
-  } finally {
-    structuralChanges.open -= 1;
-    recalcAfterStructuralChange(ctx);
-  }
-}
-
 /**
  * Recalculate every formula after a structural change (insert/delete of
  * rows, columns, cells or sheets, moves): references were rewritten and
@@ -1590,7 +1572,6 @@ export function recalcAfterStructuralChange(ctx: Context) {
   const fc = ctx.formulaCache;
   if (!fc) return;
   fc.formulaCellInfoMap = null;
-  if (structuralChanges.open > 0) return;
   if (!workbookHasFormulas(ctx)) return;
   if (!ctx.groupValuesRefreshData) ctx.groupValuesRefreshData = [];
   fc.execFunctionExist = undefined;

@@ -13,6 +13,7 @@ import { cfFormulaCell, cleanCFRanges, cfRangesIntersect } from "./cfRules";
 import { checkProtection } from "./protection";
 import { shiftCFFormula } from "./cfFormula";
 import { createSheetLookup, rewriteFormula } from "./refAdjust";
+import { LineDeletion, lineAfter, nextLineLeft } from "./lineChanges";
 import type { ReferenceChange } from "./refAdjust";
 
 /*
@@ -217,11 +218,11 @@ export function keepCFFormulas(
   file: Sheet,
   change: ReferenceChange,
   axis: "row" | "column",
-  lines: [number, number],
+  lines: LineDeletion,
   band?: [number, number]
 ) {
   const across = axis === "row" ? "column" : "row";
-  const [start, end] = lines;
+  const deletion = { ...lines, type: "delete" } as const;
   const rules = file.luckysheet_conditionformat_save as CFRule[] | undefined;
   const kept = new Map<number, any[]>();
   if (!rules?.some((rule) => _.some(rule.conditionValue, isFormula))) {
@@ -255,15 +256,14 @@ export function keepCFFormulas(
       return;
     }
     const from = Math.min(...ranges.map((g) => g[axis][0]));
-    const isDeleted = from >= start && from <= end;
+    const isDeleted = lineAfter(deletion, from) == null;
     if (!isDeleted && lost(rewrite(values!)) === lost(values!)) return;
-    const left = ranges.flatMap(({ [axis]: [a, b] }) => [
-      ...(a < start ? [a, Math.min(b, start - 1)] : []),
-      ...(b > end ? [Math.max(a, end + 1), b] : []),
-    ]);
+    const left = ranges.flatMap(({ [axis]: [a, b] }) => {
+      const ends = [nextLineLeft(lines, a, 1), nextLineLeft(lines, b, -1)];
+      return ends[0] <= ends[1] ? ends : [];
+    });
     if (left.length === 0) return;
-    const moved = (line: number) =>
-      line > end ? line - (end - start + 1) : line;
+    const moved = (line: number) => lineAfter(deletion, line)!;
     const first = Math.min(...left);
     const results = [first, Math.max(...left)].map((line) =>
       shift(rewrite(shift(values!, line - from)), moved(first) - moved(line))

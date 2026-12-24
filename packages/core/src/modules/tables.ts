@@ -39,6 +39,14 @@ import {
   sheetNameById,
   validateDefinedName,
 } from "./names";
+import {
+  LineDeletion,
+  LineInsertion,
+  lineAfter,
+  newLines,
+  nextLineLeft,
+  spanAfter,
+} from "./lineChanges";
 import { getCurrentRegion, getSheetNavInfo } from "./navigation";
 import {
   createSheetLookup,
@@ -2150,8 +2158,8 @@ export function shiftSpanDelete(
 }
 
 type RowColOp =
-  | { kind: "insert"; type: "row" | "column"; index: number; count: number }
-  | { kind: "delete"; type: "row" | "column"; start: number; end: number };
+  | ({ kind: "insert"; type: "row" | "column" } & LineInsertion)
+  | ({ kind: "delete"; type: "row" | "column" } & LineDeletion);
 
 function spanWithin(span: [number, number], band: [number, number]) {
   return span[0] >= band[0] && span[1] <= band[1];
@@ -2171,6 +2179,7 @@ function rowColOpFor(change: ReferenceChange, range: Span): RowColOp | null {
         type: change.axis,
         index: change.index,
         count: change.count,
+        places: change.places,
       };
     case "delete":
       return {
@@ -2178,6 +2187,7 @@ function rowColOpFor(change: ReferenceChange, range: Span): RowColOp | null {
         type: change.axis,
         start: change.start,
         end: change.end,
+        spans: change.spans,
       };
     case "insertCells": {
       const { range: at } = change;
@@ -2331,11 +2341,8 @@ function shiftRowKeys(
   }
   const out: Record<string, number> = {};
   Object.keys(rows).forEach((k) => {
-    const r = Number(k);
-    if (change.type === "insert") {
-      out[r >= change.index ? r + change.count : r] = rows[k];
-    } else if (r < change.start) out[r] = rows[k];
-    else if (r > change.end) out[r - (change.end - change.start + 1)] = rows[k];
+    const at = lineAfter(change, Number(k));
+    if (at != null) out[at] = rows[k];
   });
   return out;
 }
@@ -2343,11 +2350,11 @@ function shiftRowKeys(
 /** A slicer anchor after a whole row/column insert or delete. */
 function shiftAnchor(index: number, change: ReferenceChange, axis: string) {
   if (change.type === "insert" && change.axis === axis) {
-    return index >= change.index ? index + change.count : index;
+    return lineAfter(change, index)!;
   }
   if (change.type === "delete" && change.axis === axis) {
-    if (index > change.end) return index - (change.end - change.start + 1);
-    if (index >= change.start) return change.start;
+    // a deleted line leaves its place to the one after it
+    return lineAfter(change, nextLineLeft(change, index, 1))!;
   }
   return index;
 }
@@ -2552,7 +2559,7 @@ function adjustTableRanges(
     const key = op.type === "row" ? "row" : "column";
     const span = t.range[key];
     if (op.kind === "insert") {
-      const nextSpan = shiftSpanInsert(span, op.index, op.count);
+      const nextSpan = spanAfter({ ...op, type: "insert" }, span)!;
       if (nextSpan[0] === span[0] && nextSpan[1] === span[1]) {
         next.push(t);
         return;
@@ -2583,7 +2590,8 @@ function adjustTableRanges(
       next.push({ ...t, columns, range: { ...t.range, [key]: nextSpan } });
       return;
     }
-    const nextSpan = shiftSpanDelete(span, op.start, op.end);
+    const deletion = { ...op, type: "delete" } as const;
+    const nextSpan = spanAfter(deletion, span);
     if (nextSpan && nextSpan[0] === span[0] && nextSpan[1] === span[1]) {
       next.push(t);
       return;
@@ -2594,7 +2602,7 @@ function adjustTableRanges(
       deadTables.add(t.name.toUpperCase());
       return;
     }
-    const inDeleted = (x: number) => x >= op.start && x <= op.end;
+    const inDeleted = (x: number) => lineAfter(deletion, x) == null;
     if (key === "column") {
       const gone = t.columns.filter((_col, i) => inDeleted(span[0] + i));
       if (gone.length > 0) {
@@ -2628,11 +2636,14 @@ function adjustTableRanges(
       out.columns.some((col) => col.calculatedFormula)
     ) {
       const { dataStart, dataEnd } = tableAreas(out);
-      const from = Math.max(change.index, dataStart);
-      const to = Math.min(change.index + change.count - 1, dataEnd);
-      if (from <= to && change.index > orig.range.row[0]) {
-        calcFills.push({ name: out.name, from, to });
-      }
+      newLines(change).forEach(({ at, place }) => {
+        if (at < dataStart || at > dataEnd || place <= orig.range.row[0]) {
+          return;
+        }
+        const last = _.last(calcFills);
+        if (last?.name === out.name && last.to === at - 1) last.to = at;
+        else calcFills.push({ name: out.name, from: at, to: at });
+      });
     }
     return out;
   });

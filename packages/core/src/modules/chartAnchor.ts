@@ -16,6 +16,7 @@
  */
 import type { Context } from "../context";
 import type { Chart } from "./chart";
+import { oneByOne } from "./lineChanges";
 import { locateRangeForChange, ReferenceChange } from "./refAdjust";
 import {
   columnLeftPx,
@@ -240,6 +241,11 @@ export function adjustChartPlacements(ctx: Context, change: ReferenceChange) {
   const { sheetId } = change;
 
   if (change.type === "insert" || change.type === "delete") {
+    const changes = oneByOne(change);
+    if (changes.length > 1) {
+      changes.forEach((one) => adjustChartPlacements(ctx, one));
+      return;
+    }
     const { axis } = change;
     const edgeOf = (i: number) => startOf(ctx, sheetId, axis, i);
     sheet.charts.forEach((chart) => {

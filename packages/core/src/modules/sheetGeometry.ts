@@ -96,9 +96,10 @@ export function insertionInherits(
  */
 export function inheritedSize(
   ctx: Context,
-  insertion: Omit<Insertion, "count">
+  insertion: Omit<Insertion, "count">,
+  inherits = insertionInherits(ctx, insertion)
 ): number | undefined {
-  if (!insertionInherits(ctx, insertion)) return undefined;
+  if (!inherits) return undefined;
   const cfg = configOf(ctx, insertion.sheetId);
   const before = insertion.index - 1;
   if (insertion.axis === "column") {

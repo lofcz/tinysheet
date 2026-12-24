@@ -31,6 +31,7 @@
  * Modules performing structural changes import this module, so the
  * adjusters are registered before the first change.
  */
+import _ from "lodash";
 import { v4 as uuidv4 } from "uuid";
 import type { Context } from "../context";
 import type { Sheet } from "../types";
@@ -38,6 +39,7 @@ import { remapDuplicatedCharts, adjustChartsForChange } from "./chart";
 import { adjustDataTablesForChange } from "./dataTableMoves";
 import { peek } from "./dependencyGraph";
 import { adjustImagesForChange } from "./imageAnchor";
+import { lineAfter, oneByOne } from "./lineChanges";
 import { adjustNamesForChange } from "./names";
 import { adjustPivotTablesForChange } from "./pivot";
 import {
@@ -86,17 +88,33 @@ export function adjustNotesForChange(ctx: Context, change: ReferenceChange) {
     cols = change.range.column;
   }
 
-  // how far the rows/columns after an inserted/deleted block move
-  let shift = 0;
-  if (change.type === "insert") {
-    shift = insertedSizePx(ctx, change);
-  } else if (change.type === "delete") {
-    const edge = (i: number) =>
-      change.axis === "row"
-        ? rowTopPx(ctx, sheetId, i)
-        : columnLeftPx(ctx, sheetId, i);
-    shift = edge(change.start) - edge(change.end + 1);
-  }
+  // how far the rows/columns after inserted or deleted ones move
+  const shifts = _.once(() => {
+    const lines: number[] = [];
+    const sums: number[] = [0];
+    const add = (line: number, size: number) => {
+      lines.push(line);
+      sums.push(sums[sums.length - 1] + size);
+    };
+    if (change.type === "insert") {
+      oneByOne(change)
+        .reverse()
+        .forEach((one) => add(one.index, insertedSizePx(ctx, one)));
+    } else if (change.type === "delete") {
+      const edge = (i: number) =>
+        change.axis === "row"
+          ? rowTopPx(ctx, sheetId, i)
+          : columnLeftPx(ctx, sheetId, i);
+      oneByOne(change)
+        .reverse()
+        .forEach(({ start, end }) => add(end + 1, edge(start) - edge(end + 1)));
+    }
+    return { lines, sums };
+  });
+  const shiftOf = (line: number) => {
+    const { lines, sums } = shifts();
+    return sums[_.sortedLastIndex(lines, line)];
+  };
 
   const latest = peek(data);
   for (let r = rows[0]; r <= rows[1]; r += 1) {
@@ -108,12 +126,14 @@ export function adjustNotesForChange(ctx: Context, change: ReferenceChange) {
       if (!ps || (ps.left == null && ps.top == null)) continue;
       let dx = 0;
       let dy = 0;
-      if (change.type === "insert") {
-        if (change.axis === "row" && r >= change.index) dy = shift;
-        if (change.axis === "column" && c >= change.index) dx = shift;
-      } else if (change.type === "delete") {
-        if (change.axis === "row" && r > change.end) dy = shift;
-        if (change.axis === "column" && c > change.end) dx = shift;
+      if (change.type === "insert" || change.type === "delete") {
+        if (change.type === "delete") {
+          // (the note goes with its cell)
+          const line = change.axis === "row" ? r : c;
+          if (lineAfter(change, line) == null) continue;
+        }
+        if (change.axis === "row") dy = shiftOf(r);
+        else dx = shiftOf(c);
       } else {
         const loc = locateRangeForChange(
           { row: [r, r], column: [c, c] },

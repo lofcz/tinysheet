@@ -5,7 +5,8 @@ import {
   type,
   val,
 } from "../editing/historyHarness";
-import { applySubtotals } from "../../src/modules/subtotal";
+import { applySubtotals, removeSubtotals } from "../../src/modules/subtotal";
+import { registerReferenceAdjuster } from "../../src/modules/refAdjust";
 import { createFilter } from "../../src/modules/filter";
 import { createDataTable } from "../../src/modules/whatIf";
 import { insertRowCol } from "../../src/modules/rowcol";
@@ -98,6 +99,35 @@ test("a sheet of many rows keeps them", () => {
   host.undo();
   expect(sheetOf(host.ctx).data).toHaveLength(rows);
   expect(val(host.ctx, "A5")).toBe(4);
+});
+
+test("the rows of all groups come and go in one structural change", () => {
+  const rows = 3000;
+  const host = makeHost({ rows, cols: 3 });
+  host.act((d) => {
+    const { data } = d.luckysheetfile[0];
+    for (let r = 0; r < rows; r += 1) {
+      data[r] = [{ v: `g${r >> 1}`, m: "" }, { v: 1, m: "1" }, null];
+    }
+  });
+  const changes = [];
+  const unregister = registerReferenceAdjuster("test", (_ctx, change) => {
+    changes.push(change.type);
+  });
+  const list = { row: [0, rows - 1], column: [0, 1] };
+  host.act((d) =>
+    applySubtotals(d, { range: list, groupBy: 0, fn: "sum", columns: [1] })
+  );
+  const { data } = sheetOf(host.ctx);
+  // the header is one of the first pair
+  expect(data).toHaveLength(rows + 1500 + 1);
+  expect(data[data.length - 1][1].v).toBe(rows - 1);
+  host.act((d) => {
+    removeSubtotals(d, { row: [0, data.length - 1], column: [0, 1] });
+  });
+  unregister();
+  expect(sheetOf(host.ctx).data).toHaveLength(rows);
+  expect(changes).toEqual(["insert", "delete"]);
 });
 
 test("a data table does not hold the rows of other sheets", () => {

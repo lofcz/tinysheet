@@ -12,6 +12,7 @@ import {
   peekCell,
   peekSheet,
 } from "./dependencyGraph";
+import { LineDeletion, LineInsertion, spanAfter } from "./lineChanges";
 
 type RangeLike = { row: number[]; column: number[] };
 type SpillInfo = { rs: number; cs: number; blocked?: boolean };
@@ -33,8 +34,8 @@ export type SpillAnchor = {
 
 /** Rows or columns inserted (before `index`) or deleted ([start, end]). */
 export type SpillStructureChange =
-  | { type: "row" | "column"; insert: true; index: number; count: number }
-  | { type: "row" | "column"; insert: false; start: number; end: number };
+  | ({ type: "row" | "column"; insert: true } & LineInsertion)
+  | ({ type: "row" | "column"; insert: false } & LineDeletion);
 
 export type SheetAnchorIndex = {
   token: unknown;
@@ -167,30 +168,13 @@ export function spillAnchorsOf(ctx: Context, id: string): SpillAnchor[] {
 }
 
 /** Where rows (or columns) [lo, hi] are after `change`; null if all gone. */
-function mapSpan(
-  lo: number,
-  hi: number,
-  change: SpillStructureChange
-): [number, number] | null {
-  if (change.insert) {
-    const { index, count } = change;
-    if (hi < index) return [lo, hi];
-    if (lo >= index) return [lo + count, hi + count];
-    return [lo, hi + count];
-  }
-  const { start, end } = change as Extract<
-    SpillStructureChange,
-    { insert: false }
-  >;
-  const n = end - start + 1;
-  const map = (p: number, deleted: number) => {
-    if (p < start) return p;
-    if (p > end) return p - n;
-    return deleted;
-  };
-  const a = map(lo, start);
-  const b = map(hi, start - 1);
-  return b >= a ? [a, b] : null;
+function mapSpan(lo: number, hi: number, change: SpillStructureChange) {
+  return spanAfter(
+    change.insert
+      ? { ...change, type: "insert" }
+      : { ...change, type: "delete" },
+    [lo, hi]
+  );
 }
 
 /** The image of an anchor's rectangle after `change`. */

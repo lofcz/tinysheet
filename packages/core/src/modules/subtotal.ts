@@ -14,19 +14,19 @@ import { formatLocaleText } from "../locale/dataTools";
 import { outlineLocale } from "../locale/outline";
 import { locale } from "../locale";
 import { checkPivotReports, checkProtection } from "./protection";
-import { deleteRowCol, insertRowCol } from "./rowcol";
+import { deleteRowsAt, insertRowsAt } from "./rowcol";
 import { execfunction } from "./formula";
 import { update } from "./format";
 import { cellText, getSortRegion } from "./sort";
 import {
   indexToColumn,
-  inOneRecalculation,
   MAX_ROWS,
   recalcAfterStructuralChange,
 } from "./refAdjust";
 import { MAX_OUTLINE_LEVEL, getCollapsedIndices } from "./outline";
 import { refreshFilterFormulas } from "./filter";
 import { checkDataTables } from "./dataTableMoves";
+import { deletionOf } from "./lineChanges";
 import { cloneWithMatrices } from "./rowStore";
 import { holdReadOnlyCells } from "./writeGuard";
 
@@ -237,20 +237,6 @@ export function findSubtotalRows(
   return rows;
 }
 
-/** Delete rows (sorted ascending) bottom-up, in consecutive blocks. */
-function deleteRows(ctx: Context, sheetId: string, rows: number[]) {
-  for (let k = rows.length - 1; k >= 0;) {
-    const end = rows[k];
-    let start = end;
-    while (k - 1 >= 0 && rows[k - 1] === start - 1) {
-      k -= 1;
-      start -= 1;
-    }
-    k -= 1;
-    deleteRowCol(ctx, { type: "row", start, end, id: sheetId });
-  }
-}
-
 /** Forget the outline, collapsed state and page breaks of `from..to`. */
 function clearRowOutline(
   ctx: Context,
@@ -299,19 +285,18 @@ function removeSubtotalRows(
   if (!data) return range;
   const selection = ctx.luckysheet_select_save;
   const rows = findSubtotalRows(data, range);
-  const removable = rows.every((r) =>
+  const removable =
+    rows.length === 0 ||
     checkDataTables(ctx, {
+      ...deletionOf(rows),
       type: "delete",
       sheetId,
       axis: "row",
-      start: r,
-      end: r,
-    })
-  );
+    });
   if (!removable) return null;
   // outline first (collapsed groups show their rows), then the rows
   clearRowOutline(ctx, sheetId, range.row[0], range.row[1]);
-  inOneRecalculation(ctx, () => deleteRows(ctx, sheetId, rows));
+  deleteRowsAt(ctx, rows, sheetId);
   const next: SubtotalRange = {
     row: [range.row[0], range.row[1] - rows.length],
     column: [range.column[0], range.column[1]],
@@ -474,42 +459,11 @@ function addSubtotals(
   // one new row that becomes row `index` (after row index - 1: that also
   // works past the last row)
   const places = groups.map((g) => (below ? g.end + 1 : g.start));
-  if (addGrand) places.push(below ? dataEnd + 1 : dataStart);
-  const free = places.every((index) =>
-    checkDataTables(ctx, {
-      type: "insert",
-      sheetId,
-      axis: "row",
-      index,
-      count: 1,
-    })
-  );
-  if (!free) return { ok: false, error: "protected" };
-  const insertAt = (index: number) =>
-    insertRowCol(
-      ctx,
-      index > 0
-        ? {
-            type: "row",
-            index: index - 1,
-            count: 1,
-            direction: "rightbottom",
-            id: sheetId,
-          }
-        : { type: "row", index, count: 1, direction: "lefttop", id: sheetId },
-      false
-    );
-  inOneRecalculation(ctx, () => {
-    if (below) {
-      if (addGrand) insertAt(dataEnd + 1);
-      for (let k = groups.length - 1; k >= 0; k -= 1) {
-        insertAt(groups[k].end + 1);
-      }
-    } else {
-      for (let k = groups.length - 1; k >= 0; k -= 1) insertAt(groups[k].start);
-      if (addGrand) insertAt(dataStart);
-    }
-  });
+  if (addGrand && below) places.push(dataEnd + 1);
+  else if (addGrand) places.unshift(dataStart);
+  if (!insertRowsAt(ctx, places, sheetId)) {
+    return { ok: false, error: "protected" };
+  }
 
   // final positions
   const placed: (SubGroup & { row: number })[] = [];

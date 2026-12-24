@@ -7,6 +7,7 @@
 import type { Context } from "../context";
 import type { DataTableSpec } from "../types";
 import { cellToolsLocale } from "../locale/cellTools";
+import { oneByOne } from "./lineChanges";
 import { locateRangeForChange, ReferenceChange } from "./refAdjust";
 
 type Rect = { row: [number, number]; column: [number, number] };
@@ -35,12 +36,14 @@ function blocksOf(change: ReferenceChange, sheetId: string): Rect[] {
   if (change.type !== "move" && change.sheetId !== sheetId) return [];
   switch (change.type) {
     case "insert":
-      return [line(change.axis, change.index, Infinity)];
+      return oneByOne(change).map(({ index }) =>
+        line(change.axis, index, Infinity)
+      );
     case "delete":
-      return [
-        line(change.axis, change.start, change.end),
-        line(change.axis, change.start, Infinity),
-      ];
+      return oneByOne(change).flatMap(({ start, end }) => [
+        line(change.axis, start, end),
+        line(change.axis, start, Infinity),
+      ]);
     case "insertCells":
     case "deleteCells": {
       const { row, column } = change.range;
