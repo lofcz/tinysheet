@@ -635,10 +635,14 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
           }
 
           // with its active cell, which a saved selection may not name
-          draftCtx.luckysheet_select_save = normalizeSelection(
+          const selection = normalizeSelection(
             draftCtx,
             _.cloneDeep(draftCtx.luckysheet_select_save)
           );
+          // the same object is the same selection (hooks, dialogs)
+          if (!_.isEqual(draftCtx.luckysheet_select_save, selection)) {
+            draftCtx.luckysheet_select_save = selection;
+          }
 
           draftCtx.config = _.isNil(sheet.config) ? {} : sheet.config;
           draftCtx.insertedImgs = sheet.images;
