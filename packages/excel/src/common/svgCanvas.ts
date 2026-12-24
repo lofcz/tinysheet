@@ -47,10 +47,23 @@ function bitmapFile(data: Uint8Array, width: number, height: number) {
   return bytes;
 }
 
+const image = (data: Uint8Array, width: number, height: number) =>
+  `<image width="${width}" height="${height}" href="data:image/bmp;base64,${base64(
+    bitmapFile(data, width, height)
+  )}"/>`;
+
+class SvgGradient {
+  readonly stops: string[] = [];
+  constructor(readonly box: string) {}
+  addColorStop(offset: number, colour: string) {
+    this.stops.push(`<stop offset="${round(offset)}" stop-color="${colour}"/>`);
+  }
+}
+
 type Matrix = [number, number, number, number, number, number];
 
 class SvgContext {
-  fillStyle = "#000";
+  fillStyle: string | SvgGradient = "#000";
   strokeStyle = "#000";
   lineWidth = 1;
   lineCap = "butt";
@@ -58,17 +71,20 @@ class SvgContext {
   miterLimit = 10;
   font = "10px sans-serif";
   textAlign = "left";
+  textDecoration = "none";
   readonly parts: string[] = [];
   private matrix: Matrix = [1, 0, 0, 1, 0, 0];
-  private readonly stack: Matrix[] = [];
+  private clipId = "";
+  private ids = 0;
+  private readonly stack: [Matrix, string][] = [];
   private path: string[] = [];
   private dash: string[] = [];
 
   save() {
-    this.stack.push(this.matrix);
+    this.stack.push([this.matrix, this.clipId]);
   }
   restore() {
-    this.matrix = this.stack.pop() ?? this.matrix;
+    [this.matrix, this.clipId] = this.stack.pop() ?? [this.matrix, this.clipId];
   }
   scale(x: number, y: number) {
     this.transform(x, 0, 0, y, 0, 0);
@@ -108,17 +124,65 @@ class SvgContext {
   setLineDash(dash: string[]) {
     this.dash = dash;
   }
-  private element(name: string, attrs: string, content = "") {
+  private id() {
+    this.ids += 1;
+    return `d${this.ids}`;
+  }
+  private transformed(name: string, attrs: string, content = "") {
     const matrix = this.matrix.map((v) => Math.round(v * 1e6) / 1e6).join(" ");
+    return `<${name} transform="matrix(${matrix})" ${attrs}>${content}</${name}>`;
+  }
+  private element(name: string, attrs: string, content = "") {
+    const drawn = this.transformed(name, attrs, content);
     this.parts.push(
-      `<${name} transform="matrix(${matrix})" ${attrs}>${content}</${name}>`
+      this.clipId ? `<g clip-path="url(#${this.clipId})">${drawn}</g>` : drawn
     );
+  }
+  /** Limits what follows to the path, inside of the present clipping. */
+  clip(rule: string) {
+    const id = this.id();
+    const inside = this.clipId ? ` clip-path="url(#${this.clipId})"` : "";
+    this.parts.push(
+      `<clipPath id="${id}"${inside}>${this.transformed(
+        "path",
+        `d="${this.path.join("") || "M0 0"}" clip-rule="${rule}"`
+      )}</clipPath>`
+    );
+    this.clipId = id;
+  }
+  createLinearGradient(x1: number, y1: number, x2: number, y2: number) {
+    return new SvgGradient(
+      `x1="${round(x1)}" y1="${round(y1)}" x2="${round(x2)}" y2="${round(y2)}"`
+    );
+  }
+  /** A fill that repeats RGBA pixels (in place of a canvas pattern). */
+  pixelPattern(data: Uint8Array, width: number, height: number) {
+    const id = this.id();
+    this.parts.push(
+      `<pattern id="${id}" patternUnits="userSpaceOnUse" width="${width}" height="${height}">${image(
+        data,
+        width,
+        height
+      )}</pattern>`
+    );
+    return `url(#${id})`;
+  }
+  private paint() {
+    const { fillStyle } = this;
+    if (typeof fillStyle === "string") return fillStyle;
+    const id = this.id();
+    this.parts.push(
+      `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" ${fillStyle.box}>${fillStyle.stops.join(
+        ""
+      )}</linearGradient>`
+    );
+    return `url(#${id})`;
   }
   fill(rule: string) {
     if (!this.path.length) return;
     this.element(
       "path",
-      `d="${this.path.join("")}" fill="${this.fillStyle}" fill-rule="${rule}"`
+      `d="${this.path.join("")}" fill="${this.paint()}" fill-rule="${rule}"`
     );
   }
   stroke() {
@@ -140,18 +204,15 @@ class SvgContext {
     const anchor = { right: "end", center: "middle" }[this.textAlign];
     this.element(
       "text",
-      `x="${round(x)}" y="${round(y)}" xml:space="preserve" fill="${
-        this.fillStyle
-      }" text-anchor="${anchor ?? "start"}" style="${escapeText(
-        `font:${this.font}`
+      `x="${round(x)}" y="${round(y)}" xml:space="preserve" fill="${this.paint()}" text-anchor="${anchor ?? "start"}" style="${escapeText(
+        `font:${this.font};text-decoration:${this.textDecoration}`
       )}"`,
       escapeText(text)
     );
   }
   /** Draws RGBA pixels, one unit each (in place of a second canvas). */
   drawPixels(data: Uint8Array, width: number, height: number) {
-    const url = `data:image/bmp;base64,${base64(bitmapFile(data, width, height))}`;
-    this.element("image", `width="${width}" height="${height}" href="${url}"`);
+    this.element("g", "", image(data, width, height));
   }
 }
 

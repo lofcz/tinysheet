@@ -1,3 +1,20 @@
+import {
+  Box,
+  Budget,
+  Colour,
+  crop,
+  DibPlace,
+  hatch,
+  meanColour,
+  overlay,
+  Pixels,
+  plainResult,
+  readDib,
+  shadedTriangle,
+  transfer,
+  Transfer,
+  usesSource,
+} from "./emfBitmap";
 import { SvgCanvas } from "./svgCanvas";
 
 export let UDOC: any = {};
@@ -454,6 +471,17 @@ type EmfState = { gst: any; prms: any; cmds: number; crds: number };
 /** Saved device contexts kept; deeper ones are only counted. */
 const MAX_SAVED_STATES = 4096;
 
+/** Pixels of all the bitmaps a picture may have. */
+const MAX_BITMAP_PIXELS = 4096 * 4096;
+
+/** Clipping paths that apply together; more are not looked at. */
+const MAX_CLIPS = 16;
+
+/** A path no page reaches the end of, to cut others out of. */
+const EVERYWHERE = [-1e6, -1e6, 1e6, 1e6];
+
+type Clip = { cmds: string[]; crds: number[]; rule: "evenodd" | "nonzero" };
+
 const IDENTITY = [1, 0, 0, 1, 0, 0];
 
 function product(...matrices: number[][]) {
@@ -461,6 +489,14 @@ function product(...matrices: number[][]) {
   matrices.forEach((m) => UDOC.M.concat(out, m));
   return out;
 }
+
+/** Dash, dot, dash-dot and dash-dot-dot in pen widths. */
+const DASHES: Record<number, number[]> = {
+  1: [3, 1],
+  2: [1, 1],
+  3: [3, 1, 1, 1],
+  4: [3, 1, 1, 1, 1, 1],
+};
 
 const COLOR_WHITE = [1, 1, 1];
 const COLOR_BLACK = [0, 0, 0];
@@ -516,6 +552,10 @@ FromEMF.Parse = function (buff: any, genv: any) {
     talg: 0,
     mode: 0,
     world: IDENTITY,
+    bkclr: COLOR_WHITE,
+    opaque: true,
+    clockwise: false,
+    clips: [] as Clip[],
     windowOrg: [0, 0],
     windowExt: null,
     viewOrg: [0, 0],
@@ -536,6 +576,214 @@ FromEMF.Parse = function (buff: any, genv: any) {
     r[p + 2] / 255,
   ];
   const updateCtm = () => FromEMF._updateCtm(prms, gst);
+  const f32 = (r: any, p: number) => {
+    const v = rF32(r, p);
+    return Number.isFinite(v) ? v : 0;
+  };
+  const bytes = (c: number[]) => c.map((v) => Math.round(v * 255)) as Colour;
+  const budget: Budget = { pixels: MAX_BITMAP_PIXELS };
+
+  // An icon is drawn in two steps, its mask and its colours. The mask waits
+  // for them: together they have clean edges when they are scaled.
+  let held: { state: any; pixels: Pixels } | null = null;
+  const put = ({ state, pixels }: { state: any; pixels: Pixels }) =>
+    genv.PutImage(state, pixels.data, pixels.width, pixels.height);
+  const flush = () => {
+    const waiting = held;
+    held = null;
+    if (waiting) put(waiting);
+  };
+  const page = {
+    Fill: (...args: any[]) => (flush(), genv.Fill(...args)),
+    Stroke: (...args: any[]) => (flush(), genv.Stroke(...args)),
+    PutText: (...args: any[]) => (flush(), genv.PutText(...args)),
+  };
+  const image = (pixels: Pixels, ctm: number[], rop = 0xcc) => {
+    const state = { ...gst, clips: prms.clips, ctm };
+    const under = held;
+    if (
+      under &&
+      (rop === 0x66 || rop === 0xee) &&
+      under.pixels.width === pixels.width &&
+      under.pixels.height === pixels.height &&
+      under.state.clips === state.clips &&
+      ctm.every((v, i) => v === under.state.ctm[i])
+    ) {
+      held = null;
+      overlay(pixels, under.pixels);
+      put({ state, pixels });
+      return;
+    }
+    flush();
+    if (rop === 0x88) held = { state, pixels };
+    else put({ state, pixels });
+  };
+  const box = ([x, y, w, h]: Box) => ({
+    cmds: ["M", "L", "L", "L", "Z"],
+    crds: [
+      [x, y],
+      [x + w, y],
+      [x + w, y + h],
+      [x, y + h],
+    ].flatMap((p) => UDOC.M.multPoint(gst.ctm, p)),
+  });
+  const fillBox = (at: Box, colr: any) =>
+    page.Fill({ ...gst, clips: prms.clips, colr, pth: box(at) }, false);
+
+  /** Puts a bitmap (or a plain colour) in its box as the operation says. */
+  const blit = (
+    place: DibPlace,
+    from: (size: Pixels) => Box,
+    to: Box,
+    how: Omit<Transfer, "brush" | "mask">,
+    mask?: { place: DibPlace; at: (size: Pixels) => [number, number] }
+  ) => {
+    const brush = bytes(gst.brush ?? gst.colr);
+    if (!usesSource(how.rop) && !mask) {
+      const plain = plainResult(how.rop, prms.fill ? brush : null);
+      if (plain)
+        fillBox(
+          to,
+          plain.map((v) => v / 255)
+        );
+      return;
+    }
+    const source = readDib(recNow, place, budget, prms.palette);
+    if (!source) return;
+    const at = from(source);
+    const part = crop(source, at, to);
+    if (!part) return;
+    let stencil: Transfer["mask"];
+    if (mask) {
+      const pixels = readDib(recNow, mask.place, budget);
+      if (!pixels) return;
+      const [x, y] = mask.at(pixels);
+      stencil = { pixels, x: x - at[0], y: y - at[1] };
+    }
+    const [x, y, w, h] = part.dest;
+    image(
+      transfer(source, part.source, { ...how, brush, mask: stencil }),
+      product([w, 0, 0, -h, x, y + h], gst.ctm),
+      mask || how.blend || how.key ? undefined : how.rop
+    );
+  };
+
+  /** Clipping ([MS-EMF] 2.1.29): and, or, exclusive or, without, instead. */
+  const clip = (mode: number, path: Omit<Clip, "rule">, evenOdd: boolean) => {
+    const added: Clip = { ...path, rule: evenOdd ? "evenodd" : "nonzero" };
+    const { clips } = prms;
+    const both = (other: any): Clip => ({
+      cmds: [...added.cmds, ...other.cmds],
+      crds: [...added.crds, ...other.crds],
+      rule: mode === 2 ? "nonzero" : "evenodd",
+    });
+    if (mode === 5) prms.clips = [added];
+    else if (mode === 1) prms.clips = [...clips, added].slice(-MAX_CLIPS);
+    else if (mode === 4)
+      prms.clips = [...clips, both(UDOC.G.rectToPath(EVERYWHERE))].slice(
+        -MAX_CLIPS
+      );
+    // to add to all that is not limited yet leaves it so
+    else if (mode === 2)
+      prms.clips = clips.length === 1 ? [both(clips[0])] : [];
+    else if (mode === 3 && clips.length < 2)
+      prms.clips = [both(clips[0] ?? UDOC.G.rectToPath(EVERYWHERE))];
+  };
+  /** The boxes of a region ([MS-EMF] 2.2.24) as one path. */
+  const region = (r: any, at: number, m: number[]) => {
+    const path: { cmds: string[]; crds: number[] } = { cmds: [], crds: [] };
+    const count = Math.min(
+      rU32(r, at + 8),
+      Math.floor((r.length - at - 32) / 16)
+    );
+    for (let i = 0; i < count; i++) {
+      const b = FromEMF._readBox(r, at + 32 + i * 16);
+      const one = UDOC.G.rectToPath(b);
+      UDOC.M.multArray(m, one.crds);
+      UDOC.G.concat(path, one);
+    }
+    return path;
+  };
+
+  const windows1252 = new TextDecoder("windows-1252");
+  /** Text at a reference point: ExtTextOut and its relatives. */
+  const drawText = (o: {
+    at: number[];
+    start: number;
+    count: number;
+    wide: boolean;
+    options: number;
+    rect: number;
+    dx: number;
+  }) => {
+    const { options } = o;
+    const wide = o.wide && !(options & 0x200);
+    const size = wide ? 2 : 1;
+    const count = Math.min(
+      o.count,
+      Math.max(0, Math.floor((recNow.length - o.start) / size))
+    );
+    let { clips } = prms;
+    if (options & 6 && !(options & 0x100)) {
+      const [l, t, r, b] = FromEMF._readBox(recNow, o.rect);
+      const rect: Box = [l, t, r - l, b - t];
+      if (options & 2) fillBox(rect, prms.bkclr);
+      if (options & 4)
+        clips = [...clips, { ...box(rect), rule: "nonzero" }].slice(-MAX_CLIPS);
+    }
+    // numbers of glyphs, not letters
+    if (options & 0x10 || !count) return;
+    let str = "";
+    if (wide)
+      for (let i = 0; i < count; i++)
+        str += String.fromCharCode(rU(recNow, o.start + i * 2));
+    else str = windows1252.decode(recNow.subarray(o.start, o.start + count));
+
+    const { talg } = prms;
+    const em = gst.font.Tfs;
+    const Tal = (talg & 6) == 6 ? 2 : (talg & 6) == 2 ? 1 : 0;
+    const turn = rotation((prms.fnt.orn * Math.PI) / 180);
+    let at = o.at;
+    if (talg & 1) {
+      // the reference point is the current position
+      const back = gst.ctm.slice();
+      UDOC.M.invert(back);
+      const p = UDOC.M.multPoint(back, gst.cpos);
+      if (p.every(Number.isFinite)) at = p;
+    }
+    let width = 0;
+    if (o.dx && o.dx + count * 4 <= recNow.length)
+      for (let i = 0; i < count; i++) width += rU32(recNow, o.dx + i * 4);
+    const place = product(turn, [1, 0, 0, 1, at[0], at[1]]);
+    const base = (talg & 24) == 24;
+    const down = base || (talg & 24) == 8 ? 0 : em;
+    if (prms.opaque && width && !(options & 2)) {
+      const left = [0, -width, -width / 2][Tal];
+      const top = down - em * (base ? 0.8 : 1);
+      const ctm = gst.ctm;
+      gst.ctm = product(place, ctm);
+      fillBox([left, top, width, em], prms.bkclr);
+      gst.ctm = ctm;
+    }
+    if (talg & 1 && width)
+      gst.cpos = UDOC.M.multPoint(product(place, gst.ctm), [
+        [width, -width, 0][Tal],
+        0,
+      ]);
+    page.PutText(
+      {
+        ...gst,
+        clips,
+        colr: prms.tclr,
+        font: {
+          ...gst.font,
+          Tal,
+          Tm: product([1, 0, 0, -1, 0, 0], [1, 0, 0, 1, 0, down], place),
+        },
+      },
+      str
+    );
+  };
 
   /**
    * Draws figures: into the path between BEGINPATH and ENDPATH, else at once.
@@ -551,7 +799,7 @@ FromEMF.Parse = function (buff: any, genv: any) {
       UDOC.G.newPath(gst);
       if (moves) startAtPosition();
       draw();
-      FromEMF._draw(genv, gst, prms, filled);
+      FromEMF._draw(page, gst, prms, filled);
       gst.pth = path;
     }
     if (!moves) gst.cpos = position;
@@ -566,12 +814,14 @@ FromEMF.Parse = function (buff: any, genv: any) {
   };
 
   let off = 0;
+  let recNow: Uint8Array = buff;
   while (off + 8 <= buff.length) {
     const fnm = FromEMF.K[rU32(buff, off)];
     const siz = rU32(buff, off + 4);
     if (siz < 8 || siz > buff.length - off) break;
     // offsets in a record count from its start
     const rec = buff.subarray(off, off + siz);
+    recNow = rec;
     off += siz;
     if (fnm == "EOF") break;
 
@@ -623,6 +873,33 @@ FromEMF.Parse = function (buff: any, genv: any) {
       case "SETPOLYFILLMODE":
         prms.evenOdd = rU32(rec, 8) !== 2;
         break;
+      case "SETBKCOLOR":
+        prms.bkclr = color(rec, 8);
+        break;
+      case "SETBKMODE":
+        prms.opaque = rU32(rec, 8) == 2;
+        break;
+      case "SETARCDIRECTION":
+        prms.clockwise = rU32(rec, 8) == 2;
+        break;
+      case "SETROP2":
+        prms.nothing = rU32(rec, 8) == 11;
+        break;
+      case "CREATEPALETTE": {
+        const count = Math.min(rU(rec, 14), Math.floor((rec.length - 16) / 4));
+        const colours: Colour[] = [];
+        for (let i = 0; i < count; i++) {
+          const p = 16 + i * 4;
+          colours.push([rec[p], rec[p + 1], rec[p + 2]]);
+        }
+        objects.set(rU32(rec, 8), { t: "c", colours });
+        break;
+      }
+      case "SELECTPALETTE": {
+        const obj = objects.get(rU32(rec, 8));
+        if (obj?.t == "c") prms.palette = obj.colours;
+        break;
+      }
       case "SETTEXTCOLOR":
         prms.tclr = color(rec, 8);
         break;
@@ -649,6 +926,16 @@ FromEMF.Parse = function (buff: any, genv: any) {
         updateCtm();
         break;
       }
+      case "SCALEVIEWPORTEXTEX":
+      case "SCALEWINDOWEXTEX": {
+        const key = fnm == "SCALEWINDOWEXTEX" ? "windowExt" : "viewExt";
+        const by = [0, 8].map((o) => rI32(rec, 8 + o) / rI32(rec, 12 + o));
+        const ext = prms[key]?.map((v: number, i: number) => v * by[i]);
+        if (!ext?.every((v: number) => v && Number.isFinite(v))) break;
+        prms[key] = ext;
+        updateCtm();
+        break;
+      }
       case "SETWORLDTRANSFORM":
       case "MODIFYWORLDTRANSFORM": {
         const mat: number[] = [];
@@ -665,15 +952,25 @@ FromEMF.Parse = function (buff: any, genv: any) {
       case "SELECTOBJECT": {
         const id = rU32(rec, 8);
         const obj = STOCK_OBJECTS[id] ?? objects.get(id);
-        if (!obj) break;
+        if (!obj || obj.t == "c") break;
         if (obj.t == "b") {
           prms.fill = !obj.none;
-          if (!obj.none) gst.colr = obj.clr;
+          if (!obj.none) {
+            gst.colr = obj.tile
+              ? { typ: "tile", tile: obj.tile(prms) }
+              : obj.clr;
+            gst.brush = obj.tile
+              ? meanColour(gst.colr.tile).map((v) => v / 255)
+              : obj.clr;
+          }
         } else if (obj.t == "p") {
           prms.strk = !obj.none;
           if (!obj.none) {
             gst.lwidth = obj.wid;
             gst.COLR = obj.clr;
+            gst.lcap = obj.cap;
+            gst.ljoin = obj.join;
+            gst.pattern = obj.dash;
           }
         } else {
           prms.fnt = obj;
@@ -682,6 +979,9 @@ FromEMF.Parse = function (buff: any, genv: any) {
             Tf: obj.nam,
             Tfs: Math.abs(obj.hgh),
             Tun: obj.und,
+            Tst: obj.stk,
+            bold: obj.bold,
+            italic: obj.italic,
           };
         }
         break;
@@ -694,16 +994,59 @@ FromEMF.Parse = function (buff: any, genv: any) {
           t: "b",
           none: rU32(rec, 12) == 1,
           clr: color(rec, 16),
+          tile:
+            rU32(rec, 12) == 2 && rU32(rec, 20) < 6
+              ? (
+                  (style: number, line: Colour) => (dc: any) =>
+                    hatch(style, line, dc.opaque ? bytes(dc.bkclr) : null)
+                )(rU32(rec, 20), bytes(color(rec, 16)))
+              : undefined,
         });
         break;
-      case "CREATEPEN":
+      case "CREATEMONOBRUSH":
+      case "CREATEDIBPATTERNBRUSHPT": {
+        const tile = readDib(
+          rec,
+          {
+            info: rU32(rec, 16),
+            bits: rU32(rec, 24),
+            bitsSize: rU32(rec, 28),
+            usage: rU32(rec, 12),
+          },
+          budget,
+          prms.palette
+        );
+        if (!tile) break;
+        const paint = (dc: any) => {
+          const data = tile.data.slice();
+          const ink = bytes(dc.tclr);
+          const ground = bytes(dc.bkclr);
+          for (let i = 0; i < data.length; i += 4) {
+            // a bitmap of two colours takes those of the text
+            if (fnm == "CREATEMONOBRUSH")
+              data.set(data[i] > 127 ? ground : ink, i);
+            data[i + 3] = 255;
+          }
+          return { ...tile, data };
+        };
+        objects.set(rU32(rec, 8), { t: "b", tile: paint });
+        break;
+      }
+      case "CREATEPEN": {
+        const style = rU32(rec, 12) & 15;
+        const wid = Math.abs(rI32(rec, 16));
         objects.set(rU32(rec, 8), {
           t: "p",
-          none: (rU32(rec, 12) & 15) == 5,
-          wid: Math.abs(rI32(rec, 16)),
+          none: style == 5,
+          wid,
           clr: color(rec, 24),
+          cap: 1,
+          join: 1,
+          // wide pens of this kind are never dashed
+          dash: wid <= 1 ? DASHES[style] : undefined,
         });
         break;
+      }
       case "EXTCREATEPEN": {
         const style = rU32(rec, 28);
         objects.set(rU32(rec, 8), {
@@ -712,6 +1055,9 @@ FromEMF.Parse = function (buff: any, genv: any) {
           // cosmetic pens are one device pixel wide
           wid: (style & 0xf0000) == 0x10000 ? rU32(rec, 32) : 0,
           clr: color(rec, 40),
+          cap: [1, 2, 0][(style >> 8) & 15] ?? 1,
+          join: [1, 2, 0][(style >> 12) & 15] ?? 1,
+          dash: DASHES[style & 15],
         });
         break;
       }
@@ -723,10 +1069,11 @@ FromEMF.Parse = function (buff: any, genv: any) {
           if (code == 0) break;
           nam += String.fromCharCode(code);
         }
-        if (weight > 500) nam += "-Bold";
         objects.set(rU32(rec, 8), {
           t: "f",
           nam,
+          bold: weight > 500,
+          italic: !!rec[32],
           hgh: rI32(rec, 12),
           orn: rI32(rec, 24) / 10,
           und: rec[33],
@@ -734,35 +1081,49 @@ FromEMF.Parse = function (buff: any, genv: any) {
         });
         break;
       }
-      case "EXTTEXTOUTW": {
-        const at = [rI32(rec, 36), rI32(rec, 40)];
-        const start = rU32(rec, 48);
+      case "EXTTEXTOUTA":
+      case "EXTTEXTOUTW":
+        drawText({
+          at: [rI32(rec, 36), rI32(rec, 40)],
+          start: rU32(rec, 48),
+          count: rU32(rec, 44),
+          wide: fnm == "EXTTEXTOUTW",
+          options: rU32(rec, 52),
+          rect: 56,
+          dx: rU32(rec, 72),
+        });
+        break;
+      case "POLYTEXTOUTA":
+      case "POLYTEXTOUTW": {
         const count = Math.min(
-          rU32(rec, 44),
-          Math.max(0, Math.floor((rec.length - start) / 2))
+          rU32(rec, 36),
+          Math.floor((rec.length - 40) / 40)
         );
-        let str = "";
-        for (let i = 0; i < count; i++)
-          str += String.fromCharCode(rU(rec, start + i * 2));
-
-        const { talg } = prms;
-        const size = gst.font.Tfs;
-        const down = (talg & 24) == 24 ? 0 : (talg & 24) == 8 ? 0 : size;
-        const text = {
-          ...gst,
-          colr: prms.tclr,
-          font: {
-            ...gst.font,
-            Tal: (talg & 6) == 6 ? 2 : (talg & 6) == 2 ? 1 : 0,
-            Tm: product(
-              [1, 0, 0, -1, 0, 0],
-              [1, 0, 0, 1, 0, down],
-              rotation((prms.fnt.orn * Math.PI) / 180),
-              [1, 0, 0, 1, at[0], at[1]]
-            ),
-          },
-        };
-        genv.PutText(text, str, str.length * size * 0.5);
+        for (let i = 0; i < count; i++) {
+          const p = 40 + i * 40;
+          drawText({
+            at: [rI32(rec, p), rI32(rec, p + 4)],
+            start: rU32(rec, p + 12),
+            count: rU32(rec, p + 8),
+            wide: fnm == "POLYTEXTOUTW",
+            options: rU32(rec, p + 16),
+            rect: p + 20,
+            dx: rU32(rec, p + 36),
+          });
+        }
+        break;
+      }
+      case "SMALLTEXTOUT": {
+        const options = rU32(rec, 20);
+        drawText({
+          at: [rI32(rec, 8), rI32(rec, 12)],
+          start: options & 0x100 ? 36 : 52,
+          count: rU32(rec, 16),
+          wide: true,
+          options,
+          rect: 36,
+          dx: 0,
+        });
         break;
       }
       case "BEGINPATH":
@@ -780,9 +1141,53 @@ FromEMF.Parse = function (buff: any, genv: any) {
         if (inPath && !needsStart()) UDOC.G.closePath(gst);
         break;
       case "SELECTCLIPPATH":
-        gst.cpth = gst.pth;
+        clip(rU32(rec, 8), gst.pth, prms.evenOdd);
         UDOC.G.newPath(gst);
         break;
+      case "INTERSECTCLIPRECT":
+      case "EXCLUDECLIPRECT": {
+        const [l, t, r, b] = FromEMF._readBox(rec, 8);
+        clip(
+          fnm == "INTERSECTCLIPRECT" ? 1 : 4,
+          box([l, t, r - l, b - t]),
+          false
+        );
+        break;
+      }
+      case "EXTSELECTCLIPRGN": {
+        const mode = rU32(rec, 12);
+        if (rU32(rec, 8) >= 32)
+          // regions are in device units
+          clip(
+            mode,
+            region(rec, 16, [1, 0, 0, 1, -prms.bb[0], -prms.bb[1]]),
+            false
+          );
+        else if (mode == 5) prms.clips = [];
+        break;
+      }
+      case "OFFSETCLIPRGN": {
+        const [a, b, c, d] = gst.ctm;
+        const [x, y] = [rI32(rec, 8), rI32(rec, 12)];
+        prms.clips = prms.clips.map((c0: Clip) => ({
+          ...c0,
+          crds: c0.crds.map(
+            (v, i) => v + (i & 1 ? x * b + y * d : x * a + y * c)
+          ),
+        }));
+        break;
+      }
+      case "FILLRGN":
+      case "PAINTRGN": {
+        const own = fnm == "FILLRGN" ? objects.get(rU32(rec, 28)) : null;
+        if (own ? own.none : !prms.fill) break;
+        const colr = own?.tile
+          ? { typ: "tile", tile: own.tile(prms) }
+          : (own?.clr ?? gst.colr);
+        const pth = region(rec, own ? 32 : 28, gst.ctm);
+        page.Fill({ ...gst, clips: prms.clips, colr, pth }, false);
+        break;
+      }
       // these take the path: it is gone afterwards
       case "FILLPATH":
       case "STROKEPATH":
@@ -790,7 +1195,7 @@ FromEMF.Parse = function (buff: any, genv: any) {
         const filled = fnm != "STROKEPATH";
         const stroked = fnm != "FILLPATH";
         FromEMF._draw(
-          genv,
+          page,
           gst,
           { ...prms, strk: prms.strk && stroked },
           filled
@@ -888,37 +1293,282 @@ FromEMF.Parse = function (buff: any, genv: any) {
         );
         break;
       }
+      case "POLYDRAW":
+      case "POLYDRAW16": {
+        const nl = fnm.endsWith("16") ? 2 : 4;
+        const read = nl == 2 ? rI : rI32;
+        const count = Math.min(
+          rU32(rec, 24),
+          Math.floor((rec.length - 28) / (2 * nl + 1))
+        );
+        const at = (i: number) => read(rec, 28 + i * nl);
+        const types = 28 + count * 2 * nl;
+        figure(
+          () => {
+            for (let i = 0; i < count; i++) {
+              const type = rec[types + i];
+              let c = i * 2;
+              if ((type & 6) == 6) UDOC.G.moveTo(gst, at(c), at(c + 1));
+              else if ((type & 6) == 2) UDOC.G.lineTo(gst, at(c), at(c + 1));
+              else if ((type & 6) == 4 && i + 2 < count) {
+                UDOC.G.curveTo(
+                  gst,
+                  at(c),
+                  at(c + 1),
+                  at(c + 2),
+                  at(c + 3),
+                  at(c + 4),
+                  at(c + 5)
+                );
+                i += 2;
+              }
+              if (rec[types + i] & 1) UDOC.G.closePath(gst);
+            }
+          },
+          false,
+          true
+        );
+        break;
+      }
       case "RECTANGLE":
       case "ELLIPSE": {
-        const box = FromEMF._readBox(rec, 8);
+        const b = FromEMF._readBox(rec, 8);
         figure(() => {
-          if (fnm == "ELLIPSE") FromEMF._ellipse(gst, box);
+          if (fnm == "ELLIPSE") FromEMF._ellipse(gst, b);
           else {
-            UDOC.G.moveTo(gst, box[0], box[1]);
-            UDOC.G.lineTo(gst, box[2], box[1]);
-            UDOC.G.lineTo(gst, box[2], box[3]);
-            UDOC.G.lineTo(gst, box[0], box[3]);
+            UDOC.G.moveTo(gst, b[0], b[1]);
+            UDOC.G.lineTo(gst, b[2], b[1]);
+            UDOC.G.lineTo(gst, b[2], b[3]);
+            UDOC.G.lineTo(gst, b[0], b[3]);
           }
           UDOC.G.closePath(gst);
         }, true);
         break;
       }
-      case "STRETCHDIBITS": {
-        const image = FromEMF._readDib(rec);
-        if (!image) break;
-        const [x, y, w, h] = image.dest;
-        genv.PutImage(
-          { ...gst, ctm: product([w, 0, 0, -h, x, y + h], gst.ctm) },
-          image.data,
-          image.width,
-          image.height
+      case "ROUNDRECT": {
+        const [l, t, r, b] = FromEMF._readBox(rec, 8);
+        const rx = Math.min(Math.abs(rI32(rec, 24)), Math.abs(r - l)) / 2;
+        const ry = Math.min(Math.abs(rI32(rec, 28)), Math.abs(b - t)) / 2;
+        const [x0, x1] = [Math.min(l, r), Math.max(l, r)];
+        const [y0, y1] = [Math.min(t, b), Math.max(t, b)];
+        figure(() => {
+          const quarter = Math.PI / 2;
+          (
+            [
+              [x1 - rx, y0 + ry, -quarter],
+              [x1 - rx, y1 - ry, 0],
+              [x0 + rx, y1 - ry, quarter],
+              [x0 + rx, y0 + ry, 2 * quarter],
+            ] as const
+          ).forEach(([x, y, from], i) => {
+            const start = [x + rx * Math.cos(from), y + ry * Math.sin(from)];
+            if (i) UDOC.G.lineTo(gst, start[0], start[1]);
+            else UDOC.G.moveTo(gst, start[0], start[1]);
+            FromEMF._arc(gst, x, y, rx, ry, from, quarter);
+          });
+          UDOC.G.closePath(gst);
+        }, true);
+        break;
+      }
+      case "ARC":
+      case "ARCTO":
+      case "CHORD":
+      case "PIE":
+      case "ANGLEARC": {
+        const m = gst.ctm;
+        // angles run as seen on the page, whatever way its axes point
+        const flip = m[0] * m[3] - m[1] * m[2] < 0 ? -1 : 1;
+        let arc: number[];
+        if (fnm == "ANGLEARC") {
+          const r = rU32(rec, 16);
+          const radians = (p: number) => (-f32(rec, p) * flip * Math.PI) / 180;
+          arc = [rI32(rec, 8), rI32(rec, 12), r, r, radians(20), radians(24)];
+        } else {
+          const [l, t, r, b] = FromEMF._readBox(rec, 8);
+          const [x, y] = [(l + r) / 2, (t + b) / 2];
+          const [rx, ry] = [Math.abs(r - l) / 2, Math.abs(b - t) / 2];
+          if (!rx || !ry) break;
+          const angle = (p: number) =>
+            Math.atan2((rI32(rec, p + 4) - y) / ry, (rI32(rec, p) - x) / rx);
+          const way = (prms.clockwise ? 1 : -1) * flip;
+          let sweep = (angle(32) - angle(24)) * way;
+          if (sweep <= 0) sweep += 2 * Math.PI;
+          arc = [x, y, rx, ry, angle(24), sweep * way];
+        }
+        const [x, y, rx, ry, from, sweep] = arc;
+        const joined = fnm == "ARCTO" || fnm == "ANGLEARC";
+        const closed = fnm == "CHORD" || fnm == "PIE";
+        figure(
+          () => {
+            const start = [x + rx * Math.cos(from), y + ry * Math.sin(from)];
+            if (joined) UDOC.G.lineTo(gst, start[0], start[1]);
+            else UDOC.G.moveTo(gst, start[0], start[1]);
+            FromEMF._arc(gst, x, y, rx, ry, from, sweep);
+            if (fnm == "PIE") UDOC.G.lineTo(gst, x, y);
+            if (closed) UDOC.G.closePath(gst);
+          },
+          closed,
+          joined
         );
+        break;
+      }
+      case "SETPIXELV": {
+        const [x, y] = UDOC.M.multPoint(gst.ctm, [rI32(rec, 8), rI32(rec, 12)]);
+        page.Fill(
+          {
+            ...gst,
+            clips: prms.clips,
+            colr: color(rec, 16),
+            pth: UDOC.G.rectToPath([x, y, x + 1, y + 1]),
+          },
+          false
+        );
+        break;
+      }
+      case "STRETCHDIBITS":
+        blit(
+          FromEMF._dib(rec, 48, rU32(rec, 64)),
+          // the source rectangle counts rows from the bottom one
+          (size) => [
+            rI32(rec, 32),
+            size.height - rI32(rec, 36) - rI32(rec, 44),
+            rI32(rec, 40),
+            rI32(rec, 44),
+          ],
+          [rI32(rec, 24), rI32(rec, 28), rI32(rec, 72), rI32(rec, 76)],
+          { rop: rec[70] }
+        );
+        break;
+      case "SETDIBITSTODEVICE": {
+        // the picture keeps its size in pixels
+        const m = gst.ctm;
+        const sx = Math.hypot(m[0], m[1]) || 1;
+        const sy = Math.hypot(m[2], m[3]) || 1;
+        const [w, h] = [rI32(rec, 40), rI32(rec, 44)];
+        const first = rU32(rec, 68);
+        blit(
+          { ...FromEMF._dib(rec, 48, rU32(rec, 64)), rows: rU32(rec, 72) },
+          (size) => [
+            rI32(rec, 32),
+            size.height - (rI32(rec, 36) - first) - h,
+            w,
+            h,
+          ],
+          [rI32(rec, 24), rI32(rec, 28), w / sx, h / sy],
+          { rop: 0xcc }
+        );
+        break;
+      }
+      case "BITBLT":
+      case "STRETCHBLT":
+      case "MASKBLT":
+      case "ALPHABLEND":
+      case "TRANSPARENTBLT": {
+        const to = [24, 28, 32, 36].map((p) => rI32(rec, p)) as Box;
+        const scaled = fnm != "BITBLT" && fnm != "MASKBLT";
+        const from = FromEMF._sourceBox(
+          rec,
+          44,
+          52,
+          scaled ? [rI32(rec, 100), rI32(rec, 104)] : [to[2], to[3]]
+        );
+        const how: Omit<Transfer, "brush" | "mask"> = { rop: 0xcc };
+        if (fnm == "ALPHABLEND")
+          how.blend = { constant: rec[42], perPixel: rec[43] == 1 };
+        else if (fnm == "TRANSPARENTBLT") how.key = [rec[40], rec[41], rec[42]];
+        else how.rop = rec[42];
+        const masked = fnm == "MASKBLT" && rU32(rec, 116) > 0;
+        if (masked) how.background = rec[43];
+        blit(
+          FromEMF._dib(rec, 84, rU32(rec, 80)),
+          () => from,
+          to,
+          how,
+          masked
+            ? {
+                place: FromEMF._dib(rec, 112, rU32(rec, 108)),
+                at: () => [rI32(rec, 100), rI32(rec, 104)],
+              }
+            : undefined
+        );
+        break;
+      }
+      case "PLGBLT": {
+        const corner = (i: number) => [
+          rI32(rec, 24 + i * 8),
+          rI32(rec, 28 + i * 8),
+        ];
+        const [a, b, c] = [0, 1, 2].map(corner);
+        const ctm = gst.ctm;
+        // a unit square laid over the parallelogram
+        gst.ctm = product(
+          [b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1], a[0], a[1]],
+          ctm
+        );
+        blit(
+          FromEMF._dib(rec, 96, rU32(rec, 92)),
+          () => FromEMF._sourceBox(rec, 48, 64, [rI32(rec, 56), rI32(rec, 60)]),
+          [0, 0, 1, 1],
+          { rop: 0xcc, background: 0xaa },
+          rU32(rec, 128) > 0
+            ? {
+                place: FromEMF._dib(rec, 124, rU32(rec, 120)),
+                at: () => [rI32(rec, 112), rI32(rec, 116)],
+              }
+            : undefined
+        );
+        gst.ctm = ctm;
+        break;
+      }
+      case "GRADIENTFILL": {
+        const vertices = Math.min(
+          rU32(rec, 24),
+          Math.floor((rec.length - 36) / 16)
+        );
+        const mode = rU32(rec, 32);
+        const corners = mode == 2 ? 3 : 2;
+        const list = 36 + vertices * 16;
+        const count = Math.min(
+          rU32(rec, 28),
+          Math.floor((rec.length - list) / (4 * corners))
+        );
+        const vertex = (i: number) => {
+          const p = 36 + i * 16;
+          return {
+            x: rI32(rec, p),
+            y: rI32(rec, p + 4),
+            colour: [8, 10, 12].map((o) => rU(rec, p + o) / 257),
+          };
+        };
+        for (let i = 0; i < count; i++) {
+          const of: number[] = [];
+          for (let k = 0; k < corners; k++)
+            of.push(rU32(rec, list + (i * corners + k) * 4));
+          if (of.some((k) => k >= vertices)) continue;
+          const [a, b, c] = of.map(vertex);
+          if (mode == 2) {
+            const side = 256;
+            if (budget.pixels < side * side) break;
+            budget.pixels -= side * side;
+            const shaded = shadedTriangle([a, b, c], side);
+            if (!shaded) continue;
+            const [x, y, w, h] = shaded.box;
+            image(shaded.pixels, product([w, 0, 0, -h, x, y + h], gst.ctm));
+          } else
+            fillBox([a.x, a.y, b.x - a.x, b.y - a.y], {
+              typ: "lin",
+              crds: mode == 1 ? [a.x, a.y, a.x, b.y] : [a.x, a.y, b.x, a.y],
+              mat: gst.ctm,
+              grad: [a, b].map((v, k) => [k, v.colour.map((n) => n / 255)]),
+            });
+        }
         break;
       }
       default:
         break;
     }
   }
+  flush();
   genv.ShowPage();
   genv.Done();
 };
@@ -959,12 +1609,16 @@ FromEMF._updateCtm = function (prms: any, gst: any) {
   );
 };
 FromEMF._draw = function (genv: any, gst: any, prms: any, needFill: any) {
-  if (gst.pth.cmds.length == 0) return;
-  if (prms.fill && needFill) genv.Fill(gst, prms.evenOdd);
+  if (gst.pth.cmds.length == 0 || prms.nothing) return;
+  const { clips } = prms;
+  if (prms.fill && needFill) genv.Fill({ ...gst, clips }, prms.evenOdd);
   if (!prms.strk) return;
   // a width of zero is one pixel, whatever the scale
-  const scale = UDOC.M.getScale(gst.ctm) || 1;
-  genv.Stroke(gst.lwidth ? gst : { ...gst, lwidth: 1 / scale });
+  const lwidth = gst.lwidth || 1 / (UDOC.M.getScale(gst.ctm) || 1);
+  const dash = gst.pattern?.map((v: number) => v * lwidth) ?? [];
+  // round ends would fill the gaps
+  const lcap = dash.length ? 0 : gst.lcap;
+  genv.Stroke({ ...gst, clips, lwidth, dash, lcap });
 };
 FromEMF._ellipse = function (gst: any, box: any) {
   const x = (box[0] + box[2]) / 2,
@@ -988,48 +1642,69 @@ FromEMF._ellipse = function (gst: any, box: any) {
     );
   }
 };
-/** The source part of a STRETCHDIBITS bitmap as RGBA (null: not readable). */
-FromEMF._readDib = function (rec: any) {
-  const rI32 = FromEMF.B.readInt,
-    rU32 = FromEMF.B.readUint,
-    rU = FromEMF.B.readUshort;
-  const info = rU32(rec, 48);
-  const bits = rU32(rec, 56);
-  const headerSize = rU32(rec, info);
-  const stored = [rI32(rec, info + 4), rI32(rec, info + 8)];
-  const depth = rU(rec, info + 14);
-  const compression = rU32(rec, info + 16);
-  const w = stored[0];
-  // a negative height: rows from the top down
-  const h = Math.abs(stored[1]);
-  if (rU32(rec, 64) != 0 || compression != 0 || headerSize < 40) return null;
-  if (depth != 8 && depth != 24 && depth != 32) return null;
-  const stride = Math.floor((w * depth + 31) / 32) * 4;
-  if (w < 1 || h < 1 || bits + stride * h > rec.length) return null;
-  const x0 = Math.max(0, rI32(rec, 32)),
-    y0 = Math.max(0, rI32(rec, 36));
-  const width = Math.min(w - x0, rI32(rec, 40)),
-    height = Math.min(h - y0, rI32(rec, 44));
-  if (width < 1 || height < 1) return null;
-  const palette = info + headerSize;
-  const data = new Uint8Array(width * height * 4);
-  for (let y = 0; y < height; y++) {
-    // the source rectangle counts rows from the bottom one
-    const line = y0 + height - 1 - y;
-    const row = bits + (stored[1] < 0 ? h - 1 - line : line) * stride;
-    for (let x = 0; x < width; x++) {
-      let at = row + (x0 + x) * (depth / 8);
-      if (depth == 8) at = palette + rec[at] * 4;
-      const to = (y * width + x) * 4;
-      data[to] = rec[at + 2];
-      data[to + 1] = rec[at + 1];
-      data[to + 2] = rec[at];
-      // the fourth byte of a pixel is not used
-      data[to + 3] = 255;
-    }
+/** Where a record keeps a bitmap: offsets and sizes of header and pixels. */
+FromEMF._dib = function (rec: any, at: number, usage: number): DibPlace {
+  const rU32 = FromEMF.B.readUint;
+  return {
+    info: rU32(rec, at),
+    bits: rU32(rec, at + 8),
+    bitsSize: rU32(rec, at + 12),
+    usage,
+  };
+};
+/** A source rectangle in the pixels of its bitmap. */
+FromEMF._sourceBox = function (
+  rec: any,
+  corner: number,
+  transform: number,
+  size: number[]
+): Box {
+  const m: number[] = [];
+  for (let i = 0; i < 6; i++)
+    m.push(FromEMF.B.readFloat(rec, transform + i * 4));
+  const known = m.every(Number.isFinite) && m[0] && m[3] ? m : IDENTITY;
+  const x = FromEMF.B.readInt(rec, corner);
+  const y = FromEMF.B.readInt(rec, corner + 4);
+  return [
+    x * known[0] + known[4],
+    y * known[3] + known[5],
+    size[0] * known[0],
+    size[1] * known[3],
+  ].map(Math.round) as Box;
+};
+/** Part of an ellipse from its first point on; angles as y runs down. */
+FromEMF._arc = function (
+  gst: any,
+  x: number,
+  y: number,
+  rx: number,
+  ry: number,
+  from: number,
+  sweep: number
+) {
+  const whole = Math.max(-2 * Math.PI, Math.min(2 * Math.PI, sweep));
+  const parts = Math.max(1, Math.ceil(Math.abs(whole) / (Math.PI / 2) - 1e-9));
+  const step = whole / parts;
+  const k = (4 / 3) * Math.tan(step / 4);
+  for (let i = 0; i < parts; i++) {
+    const a = from + i * step;
+    const b = a + step;
+    const [ca, sa, cb, sb] = [
+      Math.cos(a),
+      Math.sin(a),
+      Math.cos(b),
+      Math.sin(b),
+    ];
+    UDOC.G.curveTo(
+      gst,
+      x + rx * (ca - k * sa),
+      y + ry * (sa + k * ca),
+      x + rx * (cb + k * sb),
+      y + ry * (sb - k * cb),
+      x + rx * cb,
+      y + ry * sb
+    );
   }
-  const dest = [rI32(rec, 24), rI32(rec, 28), rI32(rec, 72), rI32(rec, 76)];
-  return { data, width, height, dest };
 };
 FromEMF._drawPoly = function (
   buff: any,
@@ -1235,6 +1910,8 @@ FromEMF.K = [];
 /** Limits of a drawn page: canvases beyond them fail in browsers. */
 const MAX_PAGE_SIDE = 8192;
 const MAX_PAGE_PIXELS = 4096 * 4096;
+/** Steps of clipping paths taken for one picture. */
+const MAX_CLIP_WORK = 5e6;
 
 export let ToContext2D: any = function (needPage: any, scale: any) {
   this.canvas =
@@ -1246,6 +1923,25 @@ export let ToContext2D: any = function (needPage: any, scale: any) {
   this.currPage = 0;
   this.needPage = needPage;
   this.scale = scale;
+  this.clips = [];
+  this.clipWork = MAX_CLIP_WORK;
+};
+const NO_CLIPS: Clip[] = [];
+/** Limits what is drawn to the paths of the state. */
+ToContext2D.prototype._clip = function (gst: any) {
+  const clips: Clip[] = gst.clips?.length ? gst.clips : NO_CLIPS;
+  const { ctx } = this;
+  if (clips === this.clips || (!clips.length && !this.clips.length)) return;
+  clips.forEach((c) => (this.clipWork -= c.cmds.length + 1));
+  if (this.clipWork < 0) return;
+  if (this.clips.length) ctx.restore();
+  if (clips.length) ctx.save();
+  this.clips = clips;
+  clips.forEach((c) => {
+    ctx.beginPath();
+    this._draw(c, ctx);
+    ctx.clip(c.rule);
+  });
 };
 ToContext2D.prototype.StartPage = function (x: any, y: any, w: any, h: any) {
   if (this.currPage != this.needPage) return;
@@ -1274,6 +1970,7 @@ ToContext2D.prototype.StartPage = function (x: any, y: any, w: any, h: any) {
 ToContext2D.prototype.Fill = function (gst: any, evenOdd: any) {
   if (this.currPage != this.needPage) return;
   var ctx = this.ctx;
+  this._clip(gst);
   ctx.beginPath();
   this._setStyle(gst, ctx);
   this._draw(gst.pth, ctx);
@@ -1282,23 +1979,34 @@ ToContext2D.prototype.Fill = function (gst: any, evenOdd: any) {
 ToContext2D.prototype.Stroke = function (gst: any) {
   if (this.currPage != this.needPage) return;
   var ctx = this.ctx;
+  this._clip(gst);
   ctx.beginPath();
   this._setStyle(gst, ctx);
   this._draw(gst.pth, ctx);
   ctx.stroke();
 };
-ToContext2D.prototype.PutText = function (gst: any, str: any, stw: any) {
+ToContext2D.prototype.PutText = function (gst: any, str: any) {
   if (this.currPage != this.needPage) return;
-  var scl = this._scale(gst.ctm);
   var ctx = this.ctx;
+  this._clip(gst);
   this._setStyle(gst, ctx);
   ctx.save();
   var m = [1, 0, 0, -1, 0, 0];
   this._concat(m, gst.font.Tm);
   this._concat(m, gst.ctm);
-  //console.log(str, m, gst);  throw "e";
   ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
   ctx.textAlign = ["left", "right", "center"][gst.font.Tal];
+  const { Tfs, Tun, Tst, Tal } = gst.font;
+  // a canvas has no lines under or through its text
+  if ((Tun || Tst) && ctx.measureText) {
+    const { width } = ctx.measureText(str);
+    const left = [0, -width, -width / 2][Tal];
+    if (Tun) ctx.fillRect(left, Tfs * 0.1, width, Tfs * 0.06);
+    if (Tst) ctx.fillRect(left, -Tfs * 0.3, width, Tfs * 0.06);
+  } else
+    ctx.textDecoration =
+      [Tun && "underline", Tst && "line-through"].filter(Boolean).join(" ") ||
+      "none";
   ctx.fillText(str, 0, 0);
   ctx.restore();
 };
@@ -1317,24 +2025,26 @@ ToContext2D.prototype.PutImage = function (
     if (msk && msk.length == w * h * 4)
       for (var i = 0; i < buff.length; i += 4) buff[i + 3] = msk[i + 1];
 
+    this._clip(gst);
     ctx.save();
     var m = [1, 0, 0, 1, 0, 0];
     this._concat(m, [1 / w, 0, 0, -1 / h, 0, 1]);
     this._concat(m, gst.ctm);
     ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
     if (ctx.drawPixels) ctx.drawPixels(buff, w, h);
-    else {
-      var cnv = document.createElement("canvas"),
-        cctx = cnv.getContext("2d");
-      cnv.width = w;
-      cnv.height = h;
-      var imgd = cctx.createImageData(w, h);
-      imgd.data.set(buff);
-      cctx.putImageData(imgd, 0, 0);
-      ctx.drawImage(cnv, 0, 0);
-    }
+    else ctx.drawImage(this._pixels(buff, w, h), 0, 0);
     ctx.restore();
   }
+};
+ToContext2D.prototype._pixels = function (data: any, w: number, h: number) {
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d")!;
+  const image = ctx.createImageData(w, h);
+  image.data.set(data);
+  ctx.putImageData(image, 0, 0);
+  return canvas;
 };
 ToContext2D.prototype.ShowPage = function () {
   this.currPage++;
@@ -1358,16 +2068,20 @@ ToContext2D.prototype._setStyle = function (gst: any, ctx: any) {
   ctx.setLineDash(dsh);
   ctx.miterLimit = gst.mlimit * scl;
 
-  var fn = gst.font.Tf,
-    ln = fn?.toLowerCase() || "";
-  var p0 = ln.indexOf("bold") != -1 ? "bold " : "";
-  var p1 =
-    ln.indexOf("italic") != -1 || ln.indexOf("oblique") != -1 ? "italic " : "";
-  ctx.font = p0 + p1 + gst.font.Tfs + 'px "' + fn + '"';
+  const { Tf, Tfs, bold, italic } = gst.font;
+  const family = (Tf || "Arial").replace(/["\\]/g, "");
+  ctx.font = `${italic ? "italic " : ""}${
+    bold ? "bold " : ""
+  }${Tfs}px "${family}", sans-serif`;
 };
 ToContext2D.prototype._getFill = function (colr: any, ca: any, ctx: any) {
   if (colr.typ == null) return this._colr(colr, ca);
-  else {
+  else if (colr.typ == "tile") {
+    const { data, width, height } = colr.tile;
+    return ctx.pixelPattern
+      ? ctx.pixelPattern(data, width, height)
+      : ctx.createPattern(this._pixels(data, width, height), "repeat");
+  } else {
     var grd = colr,
       crd = grd.crds,
       mat = grd.mat,
