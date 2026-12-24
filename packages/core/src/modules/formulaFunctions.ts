@@ -146,7 +146,6 @@ function errorValue(code: string) {
 const ERR_REF = "#REF!";
 const ERR_VALUE = "#VALUE!";
 const ERR_NA = "#N/A";
-const ERR_DIV0 = "#DIV/0!";
 const ERR_NUM = "#NUM!";
 
 /** Normalise an Error (or error-looking value) to its Excel error string. */
@@ -887,27 +886,36 @@ function resolveIndirect(args: any[], frame: EvalFrame): RefRange | Error {
   return ref;
 }
 
+/** A size of OFFSET: the one of the base when left out, 0 for a blank cell. */
+function sizeArg(v: any, fallback: number) {
+  return v === undefined ? fallback : toNumberArg(v);
+}
+
 function resolveOffset(args: any[], frame: EvalFrame): RefRange | Error {
   const base = refArg(args[0], frame);
   if (base instanceof Error) return base;
+  if (isReference(args[0])) {
+    // whole columns and rows are as long as the grid, not as the sheet
+    if (args[0].startRow < 0) base.r2 = MAX_ROWS - 1;
+    if (args[0].startColumn < 0) base.c2 = MAX_COLS - 1;
+  }
   const rows = toNumberArg(args[1]);
   if (rows instanceof Error) return rows;
   const cols = toNumberArg(args[2]);
   if (cols instanceof Error) return cols;
-  const height = toNumberArg(args[3], base.r2 - base.r1 + 1);
+  const height = sizeArg(args[3], base.r2 - base.r1 + 1);
   if (height instanceof Error) return height;
-  const width = toNumberArg(args[4], base.c2 - base.c1 + 1);
+  const width = sizeArg(args[4], base.c2 - base.c1 + 1);
   if (width instanceof Error) return width;
-  const h = Math.trunc(height);
-  const w = Math.trunc(width);
-  if (h === 0 || w === 0) return errorValue(ERR_REF);
-  const top = base.r1 + Math.trunc(rows);
-  const left = base.c1 + Math.trunc(cols);
-  // Negative height/width extend up/left from the offset cell (Excel 365).
-  const r1 = h > 0 ? top : top + h + 1;
-  const r2 = h > 0 ? top + h - 1 : top;
-  const c1 = w > 0 ? left : left + w + 1;
-  const c2 = w > 0 ? left + w - 1 : left;
+  if (height === 0 || width === 0) return errorValue(ERR_REF);
+  // The other end of the range; a negative size extends up or left, and a
+  // height of 0.5 ends in the row above, one of -0.5 in the row below.
+  const lines = (start: number, size: number) => {
+    const end = start + Math.trunc(size) - Math.sign(size);
+    return [Math.min(start, end), Math.max(start, end)];
+  };
+  const [r1, r2] = lines(base.r1 + Math.trunc(rows), height);
+  const [c1, c2] = lines(base.c1 + Math.trunc(cols), width);
   if (r1 < 0 || c1 < 0 || r2 >= MAX_ROWS || c2 >= MAX_COLS) {
     return errorValue(ERR_REF);
   }
@@ -961,51 +969,20 @@ function isSubtotalFormula(f: string | null | undefined) {
   return !!f && /(^|[^A-Za-z0-9_.])(SUBTOTAL|AGGREGATE)\s*\(/i.test(f);
 }
 
-function subtotalCompute(fn: number, values: any[]): any {
-  // COUNT and COUNTA take errors like any value: the others return them
-  const err = fn === 2 || fn === 3 ? undefined : values.find(isErrorLike);
-  if (err !== undefined) return asError(err);
-  const nums = values.filter(
-    (v) => typeof v === "number" && Number.isFinite(v)
-  ) as number[];
-  const n = nums.length;
-  const sum = nums.reduce((a, b) => a + b, 0);
-  const variance = (sample: boolean) => {
-    const mean = sum / n;
-    const sq = nums.reduce((a, b) => a + (b - mean) ** 2, 0);
-    return sq / (sample ? n - 1 : n);
-  };
-  switch (fn) {
-    case 1:
-      return n ? sum / n : errorValue(ERR_DIV0);
-    case 2:
-      return n;
-    case 3:
-      return values.filter((v) => v != null && v !== "").length;
-    case 4:
-      return n
-        ? nums.reduce((best, value) => Math.max(best, value), -Infinity)
-        : 0;
-    case 5:
-      return n
-        ? nums.reduce((best, value) => Math.min(best, value), Infinity)
-        : 0;
-    case 6:
-      return n ? nums.reduce((a, b) => a * b, 1) : 0;
-    case 7:
-      return n > 1 ? Math.sqrt(variance(true)) : errorValue(ERR_DIV0);
-    case 8:
-      return n > 0 ? Math.sqrt(variance(false)) : errorValue(ERR_DIV0);
-    case 9:
-      return sum;
-    case 10:
-      return n > 1 ? variance(true) : errorValue(ERR_DIV0);
-    case 11:
-      return n > 0 ? variance(false) : errorValue(ERR_DIV0);
-    default:
-      return errorValue(ERR_VALUE);
-  }
-}
+/** The functions SUBTOTAL calculates with, by number. */
+const SUBTOTAL_FUNCTIONS = [
+  "AVERAGE",
+  "COUNT",
+  "COUNTA",
+  "MAX",
+  "MIN",
+  "PRODUCT",
+  "STDEV.S",
+  "STDEV.P",
+  "SUM",
+  "VAR.S",
+  "VAR.P",
+];
 
 function formatCode(fa: string | undefined) {
   if (!fa || fa === "General") return "G";
@@ -1042,14 +1019,14 @@ const allFunctions: Record<string, Fn> = {
   ISERR: errorAware((e) => toErrorString(e) !== ERR_NA),
   ISNA: errorAware((e) => toErrorString(e) === ERR_NA),
   ROW(args, frame) {
-    if (args.length === 0 || args[0] == null) return frame.r + 1;
+    if (args.length === 0) return frame.r + 1;
     const ref = refArg(args[0], frame);
     if (ref instanceof Error) return ref;
     if (ref.r1 === ref.r2) return ref.r1 + 1;
     return _.range(ref.r1, ref.r2 + 1).map((r) => [r + 1]);
   },
   COLUMN(args, frame) {
-    if (args.length === 0 || args[0] == null) return frame.c + 1;
+    if (args.length === 0) return frame.c + 1;
     const ref = refArg(args[0], frame);
     if (ref instanceof Error) return ref;
     if (ref.c1 === ref.c2) return ref.c1 + 1;
@@ -1082,7 +1059,12 @@ const allFunctions: Record<string, Fn> = {
     if (ref instanceof Error) return ref;
     return perCell(
       ref,
-      (r, c) => formulaOfCell(frame.ctx, ref.sheetId, r, c) != null
+      (r, c) =>
+        (frame.isCell &&
+          r === frame.r &&
+          c === frame.c &&
+          ref.sheetId === frame.sheetId) ||
+        formulaOfCell(frame.ctx, ref.sheetId, r, c) != null
     );
   },
   FORMULATEXT(args, frame) {
@@ -1160,7 +1142,7 @@ const allFunctions: Record<string, Fn> = {
     const [link, friendly] = args;
     if (link instanceof Error) return link;
     if (friendly instanceof Error) return friendly;
-    return friendly == null ? (link ?? "") : friendly;
+    return args.length < 2 ? (link ?? "") : (friendly ?? 0);
   },
   CELL(args, frame) {
     const info = args[0];
@@ -1187,17 +1169,29 @@ const allFunctions: Record<string, Fn> = {
     const cell = readCell(ctx, ref.sheetId, r, c);
     switch (info.toLowerCase()) {
       case "address": {
-        const address = a1Address(r, c);
-        if (ref.sheetId === frame.sheetId) return address;
-        return `${quoteSheetName(sheet?.name ?? "")}!${address}`;
+        const prefix =
+          ref.sheetId === frame.sheetId
+            ? ""
+            : `${quoteSheetName(sheet?.name ?? "")}!`;
+        // the first cell of every area
+        return (args[1]?.areas ?? [{ startRow: r, startColumn: c }])
+          .map(
+            (area: { startRow: number; startColumn: number }) =>
+              prefix +
+              a1Address(
+                Math.max(area.startRow, 0),
+                Math.max(area.startColumn, 0)
+              )
+          )
+          .join(",");
       }
       case "row":
         return r + 1;
       case "col":
         return c + 1;
       case "contents": {
-        const v = ctx.formulaCache.tryGetCellAsNumber(cell as Cell);
-        return v ?? 0;
+        const v = ctx.formulaCache.tryGetCellAsNumber(cell as Cell) as any;
+        return isErrorLike(v) ? asError(v) : (v ?? 0);
       }
       case "type": {
         if (isEmptyCell(cell)) return "b";
@@ -1209,7 +1203,7 @@ const allFunctions: Record<string, Fn> = {
       case "format":
         return formatCode(cell?.ct?.fa);
       case "prefix": {
-        if (!_.isString(cell?.v) || isEmptyCell(cell)) return "";
+        if (!_.isString(cell?.v) || cell.f || isEmptyCell(cell)) return "";
         if (cell?.ht === 0) return "^";
         if (cell?.ht === 2) return '"';
         return "'";
@@ -1220,12 +1214,10 @@ const allFunctions: Record<string, Fn> = {
       case "color":
         return 0;
       case "width": {
-        const px =
-          (sheet?.config?.columnlen?.[c] as number | undefined) ??
-          sheet?.defaultColWidth ??
-          ctx.defaultcollen ??
-          73;
-        return Math.max(0, Math.round((px - 5) / 7));
+        const own = sheet?.config?.columnlen?.[c] as number | undefined;
+        const px = own ?? sheet?.defaultColWidth ?? ctx.defaultcollen ?? 73;
+        // the width in characters and whether it is the default width
+        return [[Math.max(0, Math.round((px - 5) / 7)), own == null]];
       }
       default:
         return errorValue(ERR_VALUE);
@@ -1258,18 +1250,20 @@ const allFunctions: Record<string, Fn> = {
             const f =
               cell?.f ?? formulaOfCell(frame.ctx, ref.sheetId, r, c) ?? null;
             if (isSubtotalFormula(f)) continue;
-            values.push(
-              frame.ctx.formulaCache.tryGetCellAsNumber(cell as Cell)
-            );
+            const v = frame.ctx.formulaCache.tryGetCellAsNumber(cell as Cell);
+            values.push(isErrorLike(v) ? asError(v) : (v ?? null));
           }
         }
-      } else if (Array.isArray(arg)) {
-        for (const value of _.flattenDeep(arg)) values.push(value);
       } else {
-        values.push(arg);
+        // references only
+        return arg instanceof Error ? arg : errorValue(ERR_VALUE);
       }
     }
-    return subtotalCompute(fn, values);
+    return frame.ctx.formulaCache.parser._callFunction(
+      SUBTOTAL_FUNCTIONS[fn - 1],
+      [[values]],
+      []
+    );
   },
   /**
    * AGGREGATE over references: options 0-3 skip nested SUBTOTAL/AGGREGATE,
@@ -1408,6 +1402,18 @@ const REFERENCE_PARAMS: Record<string, (k: number) => boolean> = {
   GETPIVOTDATA: (k) => k === 1,
 };
 
+/** Functions called once per element of an array argument. */
+const CALLED_PER_ELEMENT = new Set([
+  "OFFSET",
+  "INDIRECT",
+  "SUBTOTAL",
+  "CELL",
+  "ISFORMULA",
+  "FORMULATEXT",
+  "ROW",
+  "COLUMN",
+]);
+
 /** Functions whose result is a reference (`createReference`). */
 const RETURNS_REFERENCE = new Set(["OFFSET", "INDIRECT"]);
 
@@ -1449,6 +1455,8 @@ export function installWorkbookFunctions(parser: any) {
     hostFn.referenceParams = REFERENCE_PARAMS[fnName];
     hostFn.returnsReference = RETURNS_REFERENCE.has(fnName);
     hostFn.takesSheetSpan = fnName === "SHEETS";
+    hostFn.takesUnions = fnName === "CELL" || fnName === "ISFORMULA";
+    if (CALLED_PER_ELEMENT.has(fnName)) hostFn.arrayParams = [];
     parser.setFunction(name, hostFn);
   };
   Object.keys(REFERENCE_PARAMS).forEach((name) => register(name, name));
