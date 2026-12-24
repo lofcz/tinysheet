@@ -148,6 +148,14 @@ function dateGroupXml(date: number[]) {
 }
 
 /**
+ * Whether a filter is written as the list of the values it leaves: value
+ * lists and colours, of which Excel takes one only and as a format record.
+ */
+export const isWrittenAsValues = (condition: any) =>
+  !condition?.type ||
+  ["values", "cellColor", "fontColor"].includes(condition.type);
+
+/**
  * The `<filterColumn>` of a column filter, or null when it cannot be
  * written. `cells` are the column's data cells.
  */
@@ -160,8 +168,10 @@ export function filterColumnXml(
   let body: string | null = null;
   switch (condition.type) {
     case "values": {
-      const hidden = new Set<string>(condition.hidden ?? []);
-      const shown = cells.filter(({ text }) => !hidden.has(text));
+      // a value list does not tell upper from lower case
+      const key = (text: string) => text.toLowerCase();
+      const hidden = new Set<string>((condition.hidden ?? []).map(key));
+      const shown = cells.filter(({ text }) => !hidden.has(key(text)));
       const blank = shown.some(({ text }) => text === "") ? ' blank="1"' : "";
       const texts = new Set<string>();
       const dates = new Set<string>();

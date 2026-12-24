@@ -401,6 +401,23 @@ const FilterMenu: React.FC = () => {
     return text == null ? "" : `${text}`;
   }, [col, startRow]);
 
+  const confirmColors = () => {
+    if (col == null) return;
+    const { bgColors, fcColors } = filterColors;
+    const unticked = (list: FilterColor[]) => list.some((v) => !v.checked);
+    const ticked = (list: FilterColor[]) =>
+      list.filter((v) => v.checked).map((v) => v.color);
+    // one kind of colour is a condition, which Reapply can run again
+    if (unticked(bgColors) && !unticked(fcColors))
+      applyCondition({ type: "cellColor", colors: ticked(bgColors) });
+    else if (unticked(fcColors) && !unticked(bgColors))
+      applyCondition({ type: "fontColor", colors: ticked(fcColors) });
+    else
+      saveHiddenRows(
+        [...bgColors, ...fcColors].flatMap((v) => (v.checked ? [] : v.rows))
+      );
+  };
+
   const applyCondition = useCallback(
     (condition: FilterCondition) => {
       if (col == null) return;
@@ -1058,14 +1075,7 @@ const FilterMenu: React.FC = () => {
               <button
                 type="button"
                 className="button-basic button-primary ts-btn ts-btn--primary ts-btn--sm"
-                onClick={() =>
-                  saveHiddenRows(
-                    [
-                      ...filterColors.bgColors,
-                      ...filterColors.fcColors,
-                    ].flatMap((v) => (v.checked ? [] : v.rows))
-                  )
-                }
+                onClick={confirmColors}
               >
                 {filter.filterConform}
               </button>

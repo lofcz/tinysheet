@@ -19,6 +19,7 @@ import _ from "lodash";
 import type { Context } from "../context";
 import type {
   Cell,
+  CellMatrix,
   SheetTable,
   TableColumnFilter,
   TableSlicer,
@@ -56,6 +57,50 @@ export function tableItemText(cell: Cell | null | undefined): string {
   }
   const v = cell.m ?? cell.v;
   return v == null ? "" : String(v);
+}
+
+/** What tells the entries of a value list apart: their text in any case. */
+export const filterItemKey = (text: string) => text.toLowerCase();
+
+/** The rows of a column that show one of `texts`, as a rowhidden map. */
+export function rowsShowing(
+  data: CellMatrix,
+  c: number,
+  [from, to]: [number, number],
+  texts: string[]
+): Record<string, number> {
+  const keys = new Set(texts.map(filterItemKey));
+  const rows: Record<string, number> = {};
+  if (keys.size === 0) return rows;
+  for (let r = from; r <= to; r += 1) {
+    if (keys.has(filterItemKey(tableItemText(peekCell(data, r, c)))))
+      rows[r] = 0;
+  }
+  return rows;
+}
+
+/**
+ * The value texts `rows` hide: those no other row of the column shows (a
+ * value checklist hides whole values). Rows of `others`, hidden by other
+ * filters, were not on the list and do not count.
+ */
+export function hiddenTexts(
+  data: CellMatrix,
+  c: number,
+  [from, to]: [number, number],
+  rows: Record<string, number>,
+  others: Record<string, number>
+): string[] {
+  const hidden = new Map<string, string>();
+  const shown = new Set<string>();
+  for (let r = from; r <= to; r += 1) {
+    if (!(r in rows) && r in others) continue;
+    const text = tableItemText(peekCell(data, r, c));
+    const key = filterItemKey(text);
+    if (!(r in rows)) shown.add(key);
+    else if (!hidden.has(key)) hidden.set(key, text);
+  }
+  return [...hidden].filter(([key]) => !shown.has(key)).map(([, t]) => t);
 }
 
 /** The table the filter menu acts on (see ctx.filterScope), if any. */
@@ -120,11 +165,7 @@ export function computeTableColumnRows(
   const { dataStart, dataEnd } = tableAreas(table);
   const c = table.range.column[0] + index;
   if (condition.type === "values") {
-    const set = new Set(condition.hidden ?? []);
-    for (let r = dataStart; r <= dataEnd; r += 1) {
-      if (set.has(tableItemText(peekCell(data, r, c)))) hidden[r] = 0;
-    }
-    return hidden;
+    return rowsShowing(data, c, [dataStart, dataEnd], condition.hidden ?? []);
   }
   // conditions are evaluated on the current sheet's data
   const prev = ctx.currentSheetId;
@@ -177,29 +218,13 @@ export function setTableColumnFilter(
   return true;
 }
 
-/**
- * The value texts rows hide: the texts of `rows` that no other data row of
- * the column shows (a value checklist hides whole values).
- */
-function hiddenTexts(
-  ctx: Context,
-  sheetId: string,
-  table: SheetTable,
-  index: number,
-  rows: Record<string, number>
-) {
-  const data = sheetOf(ctx, sheetId)?.data;
-  if (!data) return [];
-  const { dataStart, dataEnd } = tableAreas(table);
-  const c = table.range.column[0] + index;
-  const hidden = new Set<string>();
-  const shown = new Set<string>();
-  for (let r = dataStart; r <= dataEnd; r += 1) {
-    const text = tableItemText(peekCell(data, r, c));
-    if (r in rows) hidden.add(text);
-    else shown.add(text);
-  }
-  return [...hidden].filter((t) => !shown.has(t));
+/** The rows the filters of the other columns of a table hide. */
+function rowsOfOtherFilters(table: SheetTable, index: number) {
+  const rows: Record<string, number> = {};
+  _.forEach(table.filters, (f, k) => {
+    if (f && Number(k) !== index) Object.assign(rows, f.rowhidden);
+  });
+  return rows;
 }
 
 /**
@@ -221,9 +246,19 @@ export function saveTableFilter(
   }
   let next = condition ?? { type: "values" };
   if (next.type === "values") {
+    const data = sheetOf(ctx, ref.sheetId)?.data;
+    const { dataStart, dataEnd } = tableAreas(ref.table);
     next = {
       type: "values",
-      hidden: hiddenTexts(ctx, ref.sheetId, ref.table, index, rowhidden),
+      hidden: data
+        ? hiddenTexts(
+            data,
+            col,
+            [dataStart, dataEnd],
+            rowhidden,
+            rowsOfOtherFilters(ref.table, index)
+          )
+        : [],
     };
   }
   setTableColumnFilter(ctx, ref.table.name, index, next, rowhidden);
@@ -348,41 +383,40 @@ export function getSlicerItems(
   const c = table.range.column[0] + index;
   const { dataStart, dataEnd } = tableAreas(table);
   const own = table.filters?.[index];
-  const others: Record<string, number> = {};
-  _.forEach(table.filters, (f, k) => {
-    if (f && Number(k) !== index) Object.assign(others, f.rowhidden);
-  });
+  const others = rowsOfOtherFilters(table, index);
   const items = new Map<
     string,
-    { num: number; selected: boolean; hasData: boolean }
+    { text: string; num: number; selected: boolean; hasData: boolean }
   >();
   for (let r = dataStart; r <= dataEnd; r += 1) {
     const cell = peekCell(data, r, c);
     const text = tableItemText(cell);
-    let item = items.get(text);
+    const key = filterItemKey(text);
+    let item = items.get(key);
     if (!item) {
       item = {
+        text,
         num: typeof cell?.v === "number" ? cell.v : NaN,
         selected: false,
         hasData: false,
       };
-      items.set(text, item);
+      items.set(key, item);
     }
     if (!own || !(r in own.rowhidden)) item.selected = true;
     if (!(r in others)) item.hasData = true;
   }
-  let list = [...items.entries()].sort((a, b) =>
-    compareItems(a[0], b[0], a[1].num, b[1].num)
+  let list = [...items.values()].sort((a, b) =>
+    compareItems(a.text, b.text, a.num, b.num)
   );
   if (slicer.sortOrder === "descending") {
-    const blanks = list.filter(([t]) => t === "");
-    const rest = list.filter(([t]) => t !== "").reverse();
+    const blanks = list.filter((x) => x.text === "");
+    const rest = list.filter((x) => x.text !== "").reverse();
     list = rest.concat(blanks);
   }
-  let out = list.map(([text, v]) => ({
+  let out = list.map(({ text, selected, hasData }) => ({
     text,
-    selected: v.selected,
-    hasData: v.hasData,
+    selected,
+    hasData,
   }));
   if (slicer.hideNoData) out = out.filter((x) => x.hasData);
   else if (slicer.noDataLast !== false) {
@@ -423,8 +457,9 @@ export function slicerHasFilter(ctx: Context, name: string) {
 
 /**
  * A click on slicer item `text`. `toggle` (multi-select mode or Ctrl+click)
- * adds or removes the item; otherwise only the item is selected. Selecting
- * every item clears the column's filter.
+ * adds or removes the item, so the first one is taken out while nothing is
+ * filtered; otherwise only the item is selected. Selecting every item clears
+ * the column's filter.
  */
 export function selectSlicerItem(
   ctx: Context,
@@ -442,9 +477,8 @@ export function selectSlicerItem(
   });
   const all = items.map((x) => x.text);
   if (!all.includes(text)) return false;
-  const filtered = !!ref.table.filters?.[index];
   let selected: Set<string>;
-  if (toggle && filtered) {
+  if (toggle) {
     selected = new Set(items.filter((x) => x.selected).map((x) => x.text));
     if (selected.has(text)) selected.delete(text);
     else selected.add(text);
@@ -475,8 +509,8 @@ export function setSlicerSelection(
     ...slicer,
     hideNoData: false,
   }).map((x) => x.text);
-  const wanted = new Set(texts);
-  const hidden = all.filter((t) => !wanted.has(t));
+  const wanted = new Set(texts.map(filterItemKey));
+  const hidden = all.filter((t) => !wanted.has(filterItemKey(t)));
   if (hidden.length === 0 || hidden.length === all.length) {
     return setTableColumnFilter(ctx, ref.table.name, index, null);
   }

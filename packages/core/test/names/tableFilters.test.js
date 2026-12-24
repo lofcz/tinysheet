@@ -308,7 +308,14 @@ describe("slicers", () => {
     selectSlicerItem(ctx, "Slicer_Region", "East", false);
     expect(items().map((x) => x.selected)).toEqual([true, false, false]);
     expect(hiddenRows(ctx)).toEqual([2, 4, 5]);
-    // multi-select adds and removes items
+    // multi-select adds and removes items; the first one while all are
+    // selected is taken out (Microsoft Q&A 5381147)
+    clearSlicerFilter(ctx, "Slicer_Region");
+    selectSlicerItem(ctx, "Slicer_Region", "North", true);
+    expect(items().map((x) => x.selected)).toEqual([true, false, true]);
+    input(ctx, "A6", "west");
+    expect(items().map((x) => x.text)).toEqual(["East", "North", "West"]);
+    selectSlicerItem(ctx, "Slicer_Region", "East", false);
     selectSlicerItem(ctx, "Slicer_Region", "West", true);
     expect(hiddenRows(ctx)).toEqual([4]);
     selectSlicerItem(ctx, "Slicer_Region", "East", true);

@@ -10,7 +10,12 @@ import { genarate, update } from "./format";
 import { normalizeSelection } from "./selection";
 import { isRealNull } from "./validation";
 import { peek, peekCell } from "./dependencyGraph";
-import { getCellDisplayColors, isBlankCell, sortDataRange } from "./sort";
+import {
+  getCellDisplayColors,
+  getSortRegion,
+  isBlankCell,
+  sortDataRange,
+} from "./sort";
 import { execFunctionGroup, groupValuesRefresh } from "./formula";
 import { dateToSerial, serialToDateParts } from "./autofill";
 import { checkCF, getComputeMap } from "./ConditionFormat";
@@ -18,7 +23,9 @@ import { filterOwnedRows } from "./tables";
 import {
   activeCellTable,
   clearTableFilters,
+  hiddenTexts,
   reapplyTableFilters,
+  rowsShowing,
   saveTableFilter,
   setTableFilterButton,
   tableFilterEntries,
@@ -302,52 +309,24 @@ export function createFilter(ctx: Context) {
     return;
   }
 
-  // $(
-  //   `#luckysheet-filter-selected-sheet${sheetId}, #luckysheet-filter-options-sheet${ctx.currentSheetId}`
-  // ).remove();
-
   const last = ctx.luckysheet_select_save?.[0];
   const flowdata = getFlowdata(ctx);
-  let filterSave;
   if (last == null || flowdata == null) return;
-  if (last.row[0] === last.row[1] && last.column[0] === last.column[1]) {
-    let st_c;
-    let ed_c;
-    const curR = last.row[1];
-
-    for (let c = 0; c < flowdata[curR].length; c += 1) {
-      const cell = flowdata[curR][c];
-
-      if (cell != null && !isRealNull(cell.v)) {
-        if (st_c == null) {
-          st_c = c;
-        }
-      } else if (st_c != null) {
-        ed_c = c - 1;
-        break;
-      }
-    }
-
-    if (ed_c == null) {
-      ed_c = flowdata[curR].length - 1;
-    }
-
-    filterSave = normalizeSelection(ctx, [
-      { row: [curR, curR], column: [st_c || 0, ed_c] }, // st_c default 0 ?
+  let { row, column } = last;
+  // one row stands for the list below it, one cell for the list around it
+  if (row[0] === row[1]) {
+    const region = getSortRegion(flowdata, row[0], column[0]);
+    if (column[0] === column[1]) {
+      ({ row, column } = region);
+      const empty = row[0] === row[1] && column[0] === column[1];
+      if (empty && isBlankCell(flowdata[row[0]]?.[column[0]])) return;
+    } else row = [row[0], Math.max(row[0], region.row[1])];
+    ctx.luckysheet_select_save = normalizeSelection(ctx, [
+      { row: [row[0], row[1]], column: [column[0], column[1]] },
     ]);
-    ctx.luckysheet_select_save = filterSave;
-
-    ctx.luckysheet_shiftpositon = _.assign({}, last);
-    // luckysheetMoveEndCell("down", "range");
-  } else if (last.row[1] - last.row[0] < 2) {
-    ctx.luckysheet_shiftpositon = _.assign({}, last);
-    // luckysheetMoveEndCell("down", "range");
   }
-
-  ctx.luckysheet_filter_save = _.assign(
-    {},
-    filterSave?.[0] || ctx.luckysheet_select_save?.[0]
-  );
+  ctx.luckysheet_shiftpositon = _.assign({}, last);
+  ctx.luckysheet_filter_save = _.assign({}, ctx.luckysheet_select_save?.[0]);
 
   createFilterOptions(ctx, ctx.luckysheet_filter_save, undefined, {}, true);
 
@@ -684,11 +663,21 @@ export function saveFilter(
     tableOwnedRows(ctx)
   );
 
+  let condition = caljs;
+  const data = getFlowdata(ctx);
+  if (optionState && caljs?.type === "values" && !caljs.hidden && data) {
+    const rows: [number, number] = [st_r + 1, ed_r];
+    condition = {
+      type: "values",
+      hidden: hiddenTexts(data, cindex, rows, hiddenRows, otherHiddenRows),
+    };
+  }
+
   labelFilterOptionState(
     ctx,
     optionState,
     hiddenRows,
-    caljs,
+    condition,
     st_r,
     ed_r,
     cindex,
@@ -802,8 +791,8 @@ export const DATE_PERIODS: DatePeriod[] = [
 ];
 
 export type FilterCondition =
-  /** set by the value checklist; the hidden rows are stored with it */
-  | { type: "values" }
+  /** set by the value checklist: the texts it hides, in any case */
+  | { type: "values"; hidden?: string[] }
   /** keep rows whose fill (or font) colour is one of `colors` */
   | { type: "cellColor"; colors: string[] }
   | { type: "fontColor"; colors: string[] }
@@ -1191,8 +1180,8 @@ export function clearAllFilterConditions(ctx: Context) {
 }
 
 /**
- * Re-run the stored conditions (value lists excepted) on current data
- * (inside a table: the table's filters).
+ * Re-run the stored conditions on current data (inside a table: the table's
+ * filters).
  */
 export function reapplyFilter(ctx: Context, now?: Date) {
   const inTable = activeCellTable(ctx);
@@ -1205,7 +1194,19 @@ export function reapplyFilter(ctx: Context, now?: Date) {
   _.forEach(_.values(ctx.filter), (f) => {
     const condition = f?.caljs as FilterCondition | undefined;
     if (condition == null || condition.type == null) return;
-    if (condition.type === "values") return;
+    if (condition.type === "values") {
+      const data = getFlowdata(ctx);
+      if (!data || !condition.hidden) return;
+      const { str, edr, stc, edc } = range;
+      const rows = rowsShowing(
+        data,
+        f.cindex,
+        [str + 1, edr],
+        condition.hidden
+      );
+      saveFilter(ctx, true, rows, condition, str, edr, f.cindex, stc, edc);
+      return;
+    }
     applyFilterCondition(ctx, f.cindex, condition, now);
   });
 }

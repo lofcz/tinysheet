@@ -6,7 +6,11 @@
  */
 import type { CellMatrix, Sheet } from "@lofcz/tinysheet-core";
 import type { SheetExportContext } from "../ToExcel/buildWorkbook";
-import { filterCell, filterColumnXml } from "../ToExcel/ExcelTableZip";
+import {
+  filterCell,
+  filterColumnXml,
+  isWrittenAsValues,
+} from "../ToExcel/ExcelTableZip";
 import { insertWorksheetElement, setTagAttr } from "../ToExcel/xlsxParts";
 import type { SheetImportContext } from "../ToFortuneSheet/importFeatures";
 import {
@@ -65,8 +69,7 @@ export function writeSheetFilter(ctx: SheetExportContext) {
         cells.push(filterCell(null));
         if (rowhidden[r2] != null) hidden.push("");
       }
-      if (!condition?.type || condition.type === "values")
-        condition = { type: "values", hidden };
+      if (isWrittenAsValues(condition)) condition = { type: "values", hidden };
       const xml = filterColumnXml(offset, condition, cells);
       if (xml) columns.push(xml);
     });

@@ -10,6 +10,7 @@ import type { SheetExportContext } from "./buildWorkbook";
 import {
   filterCell,
   filterColumnXml,
+  isWrittenAsValues,
   slicerExport,
   tableFormulaText,
   TableZipExport,
@@ -191,10 +192,14 @@ export function writeTables(ctx: SheetExportContext) {
       slicers: [],
     };
     const rows: any[][] = [];
+    const rowNumbers: number[] = [];
     if (table.filters) {
       const end = Math.min(dataEnd, ctx.data.length - 1);
       for (let r = dataStart; r <= end; r += 1)
-        if (ctx.data[r]) rows.push(ctx.data[r]);
+        if (ctx.data[r]) {
+          rows.push(ctx.data[r]);
+          rowNumbers.push(r);
+        }
     }
     columns.forEach((col, j) => {
       const filter = table.filters?.[j];
@@ -202,7 +207,14 @@ export function writeTables(ctx: SheetExportContext) {
         const cells = rows.map((row) => filterCell(row[c1 + j]));
         // rows without a cell are blank
         if (rows.length <= dataEnd - dataStart) cells.push(filterCell(null));
-        const xml = filterColumnXml(j, filter.condition, cells);
+        let { condition } = filter;
+        if (isWrittenAsValues(condition) && !condition.hidden) {
+          const hidden = rowNumbers.flatMap((r, i) =>
+            r in (filter.rowhidden ?? {}) ? [cells[i].text] : []
+          );
+          condition = { type: "values", hidden };
+        }
+        const xml = filterColumnXml(j, condition, cells);
         if (xml) extras.filterColumns.push(xml);
       }
       if (typeof col?.calculatedFormula === "string") {

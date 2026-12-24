@@ -968,6 +968,7 @@ export function setCellPlaceholder(
   text: string,
   sheetId?: string
 ) {
+  if (!checkProtection(ctx, "protected", null, sheetId)) return;
   const index = getSheetIndex(ctx, sheetId ?? ctx.currentSheetId);
   if (index == null) return;
   const file = ctx.luckysheetfile[index];
@@ -1125,10 +1126,11 @@ export function checkboxChange(ctx: Context, r: number, c: number) {
 function validationDescription(ctx: Context, item: any) {
   const tools = dataToolsLocale(ctx).dataValidation;
   const op = DATE_OPERATOR_ALIASES[item.type2] ?? item.type2;
+  const { value1, value2 } = shownBounds(item);
   const value =
     op === "between" || op === "notBetween"
-      ? `${item.value1} - ${item.value2}`
-      : `${item.value1 ?? ""}`;
+      ? `${value1} - ${value2}`
+      : `${value1 ?? ""}`;
   return {
     type: tools.types[item.type] ?? item.type,
     op: tools.operators[op] ?? tools.textOperators[op] ?? op ?? "",
