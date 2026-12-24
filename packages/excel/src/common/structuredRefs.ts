@@ -27,18 +27,22 @@ function closingBracket(text: string, start: number) {
 
 /**
  * Walk a formula, calling `onRef(content, before)` for every top-level
- * `[...]` (outside string literals and quoted sheet names), with the text
- * written before it. A returned `text` replaces the brackets, after
- * dropping the last `cut` characters written; null keeps them.
+ * `[...]` (outside string literals and quoted sheet names), with the last
+ * `context` characters written in front of it. A returned `text` replaces
+ * the brackets, after dropping the last `cut` of those characters; null
+ * keeps them.
  */
 function mapBrackets(
   formula: string,
+  context: number,
   onRef: (
     content: string,
     before: string
   ) => { text: string; cut?: number } | null
 ) {
-  let out = "";
+  const out: string[] = [];
+  /** Start of the text not yet written: behind the previous brackets. */
+  let from = 0;
   let i = 0;
   while (i < formula.length) {
     const ch = formula[i];
@@ -49,28 +53,24 @@ function mapBrackets(
         else if (formula[j] === ch) break;
         else j += 1;
       }
-      out += formula.slice(i, j + 1);
       i = j + 1;
     } else if (ch === "[") {
       const end = closingBracket(formula, i);
-      if (end < 0) {
-        out += formula.slice(i);
-        break;
-      }
-      const content = formula.slice(i + 1, end);
-      const mapped = onRef(content, out);
+      if (end < 0) break;
+      const mapped = onRef(
+        formula.slice(i + 1, end),
+        formula.slice(Math.max(0, i - context), i)
+      );
       if (mapped) {
-        out = out.slice(0, out.length - (mapped.cut ?? 0)) + mapped.text;
-      } else {
-        out += formula.slice(i, end + 1);
+        out.push(formula.slice(from, i - (mapped.cut ?? 0)), mapped.text);
+        from = end + 1;
       }
       i = end + 1;
     } else {
-      out += ch;
       i += 1;
     }
   }
-  return out;
+  return out.join("") + formula.slice(from);
 }
 
 /**
@@ -82,7 +82,7 @@ export function qualifyStructuredReferences(
   formula: string,
   tableName: string
 ) {
-  return mapBrackets(formula, (content, before) => {
+  return mapBrackets(formula, 1, (content, before) => {
     const last = before[before.length - 1];
     const prefix = last && IDENT_CHAR.test(last) ? "" : tableName;
     const trimmed = content.trim();
@@ -104,7 +104,7 @@ export function unqualifyStructuredReferences(
   tableName: string
 ) {
   const name = tableName.toUpperCase();
-  return mapBrackets(formula, (content, before) => {
+  return mapBrackets(formula, name.length + 1, (content, before) => {
     const head = before.slice(before.length - name.length);
     const prev = before[before.length - name.length - 1];
     if (
