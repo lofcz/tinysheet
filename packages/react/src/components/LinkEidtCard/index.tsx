@@ -288,7 +288,7 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
           className="ts-dialog-close"
           aria-label={button.close}
           title={button.close}
-          onClick={() => setRangeModalVisible(false)}
+          onClick={cancelRange}
         >
           <X size={16} strokeWidth={ICON_STROKE} aria-hidden />
         </button>

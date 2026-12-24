@@ -248,7 +248,8 @@ export function getRowHeight(
 
   rows.forEach((item) => {
     if (Number(item) >= 0) {
-      const size = rowlen[Number(item)] || ctx.defaultrowlen;
+      const size =
+        rowlen[Number(item)] ?? (sheet.defaultRowHeight || ctx.defaultrowlen);
       rowlenObj[Number(item)] = size;
     }
   });
@@ -274,7 +275,8 @@ export function getColumnWidth(
 
   columns.forEach((item) => {
     if (Number(item) >= 0) {
-      const size = columnlen[Number(item)] || ctx.defaultcollen;
+      const size =
+        columnlen[Number(item)] ?? (sheet.defaultColWidth || ctx.defaultcollen);
       columnlenObj[Number(item)] = size;
     }
   });

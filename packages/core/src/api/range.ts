@@ -4,7 +4,7 @@ import { Context } from "../context";
 import { normalizeSelection, rangeValueToHtml } from "../modules";
 import { Cell, Range, SingleRange } from "../types";
 import { setCellFormat, setCellValue } from "./cell";
-import { CommonOptions, getSheet } from "./common";
+import { CommonOptions, getSheet, withCells } from "./common";
 import { INVALID_PARAMS } from "./errors";
 
 export function getSelection(ctx: Context) {
@@ -66,7 +66,7 @@ export function getCellsByRange(
   const sheet = getSheet(ctx, options);
 
   if (!range || typeof range === "object") {
-    return getdatabyselection(ctx, range, sheet.id!);
+    return getdatabyselection(withCells(ctx, sheet), range, sheet.id!);
   }
   throw INVALID_PARAMS;
 }
@@ -77,7 +77,7 @@ export function getHtmlByRange(
   options: CommonOptions = {}
 ) {
   const sheet = getSheet(ctx, options);
-  return rangeValueToHtml(ctx, sheet.id!, range);
+  return rangeValueToHtml(withCells(ctx, sheet), sheet.id!, range);
 }
 
 export function setSelection(

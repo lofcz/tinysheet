@@ -387,3 +387,50 @@ it("a table that may not be pasted adds no rows", () => {
   const narrow = "<tr><td>1</td></tr>";
   expect(paste(`<table>${narrow}${narrow}</table>`)).toBe(11);
 });
+
+describe("reading a sheet not shown yet", () => {
+  const mountPending = () => {
+    const ref = React.createRef<WorkbookInstance>();
+    render(
+      <Workbook
+        ref={ref}
+        lang="en"
+        data={book([
+          {},
+          { celldata: [cell(0, 0, "a"), cell(1, 0, "b")] } as any,
+        ])}
+      />
+    );
+    return ref.current!;
+  };
+
+  it("a host that saves at once gets its cells", () => {
+    const api = mountPending();
+    const values = (sheet: any) => sheet.celldata.map((x: any) => x.v.v);
+    expect(values(api.getSheet({ id: "s2" }))).toEqual(["a", "b"]);
+    expect(values(api.getAllSheets()[1])).toEqual(["a", "b"]);
+  });
+
+  it("a range of it gives its cells", () => {
+    const range = { row: [0, 1], column: [0, 0] };
+    expect(
+      mountPending()
+        .getCellsByRange(range as any, { id: "s2" })
+        .map(([x]: any) => x?.v)
+    ).toEqual(["a", "b"]);
+  });
+});
+
+it("row and column sizes are those of the sheet asked for", () => {
+  const { api } = mount([
+    { config: { rowlen: { 1: 0 }, columnlen: { 1: 0 } } },
+    { defaultRowHeight: 40, defaultColWidth: 120 },
+  ]);
+  expect(api().getRowHeight([1])).toEqual({ 1: 0 });
+  expect(api().getColumnWidth([1])).toEqual({ 1: 0 });
+  expect(api().getRowHeight([0], { id: "s2" })).toEqual({ 0: 40 });
+  expect(api().getColumnWidth([0], { id: "s2" })).toEqual({ 0: 120 });
+  act(() => api().activateSheet({ id: "s2" }));
+  expect(api().getRowHeight([0], { id: "s1" })).toEqual({ 0: 19 });
+  expect(api().getColumnWidth([0], { id: "s1" })).toEqual({ 0: 73 });
+});

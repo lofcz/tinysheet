@@ -15,10 +15,15 @@ import {
   updateInlineStringFormatOutside,
 } from "../modules/inline-string";
 import { Cell, Sheet, SingleRange } from "../types";
-import { CommonOptions, getSheet } from "./common";
+import { CommonOptions, getSheet, isPending } from "./common";
 import { INVALID_PARAMS, SHEET_NOT_FOUND } from "./errors";
 // @ts-ignore
 import SSF from "../modules/ssf";
+
+const cellOf = (sheet: Sheet, row: number, column: number) =>
+  isPending(sheet)
+    ? sheet.celldata.find(({ r, c }) => r === row && c === column)?.v
+    : sheet.data?.[row]?.[column];
 
 export function getCellValue(
   ctx: Context,
@@ -31,14 +36,10 @@ export function getCellValue(
   }
   const sheet = getSheet(ctx, options);
   const { type = "v" } = options;
-  const targetSheetData = sheet.data;
-  // a sheet not shown yet may still hold its cells as celldata
-  if (!targetSheetData && !sheet.celldata) {
+  if (!sheet.data && !sheet.celldata) {
     throw SHEET_NOT_FOUND;
   }
-  const cellData = targetSheetData
-    ? targetSheetData[row]?.[column]
-    : sheet.celldata!.find(({ r, c }) => r === row && c === column)?.v;
+  const cellData = cellOf(sheet, row, column);
   let ret;
 
   if (cellData && _.isPlainObject(cellData)) {
@@ -77,7 +78,7 @@ export function getCellFormulaHtml(
   column: number,
   options: CommonOptions = {}
 ): string | null {
-  const f = getSheet(ctx, options).data?.[row]?.[column]?.f;
+  const f = cellOf(getSheet(ctx, options), row, column)?.f;
   return _.isString(f) ? functionHTMLGenerate(f) : null;
 }
 

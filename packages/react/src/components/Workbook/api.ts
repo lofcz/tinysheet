@@ -127,6 +127,12 @@ export function generateAPIs(
     expandNow(options);
     setContext(recipe);
   };
+  // the context holds the default sizes of the shown sheet
+  const withDefaultSizes = (): Context => ({
+    ...context,
+    defaultrowlen: settings.defaultRowHeight,
+    defaultcollen: settings.defaultColWidth,
+  });
   const validateCell = (row: number, column: number) => {
     if (!_.isNumber(row) || !_.isNumber(column))
       throw new Error("row or column cannot be null or undefined");
@@ -454,10 +460,10 @@ export function generateAPIs(
       ),
 
     getRowHeight: (rows: number[], options: api.CommonOptions = {}) =>
-      api.getRowHeight(context, rows, options),
+      api.getRowHeight(withDefaultSizes(), rows, options),
 
     getColumnWidth: (columns: number[], options: api.CommonOptions = {}) =>
-      api.getColumnWidth(context, columns, options),
+      api.getColumnWidth(withDefaultSizes(), columns, options),
 
     getSelection: () => api.getSelection(context),
 

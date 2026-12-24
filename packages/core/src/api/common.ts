@@ -48,6 +48,24 @@ export const celldataToData = (
   return null;
 };
 
+/** A sheet not shown yet may still hold its cells as `celldata` only. */
+export const isPending = (
+  sheet: Sheet
+): sheet is Sheet & { celldata: CellWithRowAndCol[] } =>
+  _.isEmpty(sheet.data) && !!sheet.celldata?.length;
+
+/** The context for reading the cells of `sheet`, also of a pending one. */
+export function withCells(ctx: Context, sheet: Sheet): Context {
+  if (!isPending(sheet)) return ctx;
+  const data = celldataToData(sheet.celldata, sheet.row, sheet.column)!;
+  return {
+    ...ctx,
+    luckysheetfile: ctx.luckysheetfile.map((file) =>
+      file === sheet ? { ...file, data } : file
+    ),
+  };
+}
+
 export function getSheet(ctx: Context, options: CommonOptions = {}) {
   const { index = getSheetIndex(ctx, options.id || ctx.currentSheetId) } =
     options;
@@ -82,7 +100,9 @@ export function getSheetWithLatestCelldata(
       data = value;
     },
     get celldata() {
-      return (celldata ??= dataToCelldata(sheet.data));
+      return (celldata ??= isPending(sheet)
+        ? sheet.celldata
+        : dataToCelldata(sheet.data));
     },
     set celldata(value) {
       celldata = value;

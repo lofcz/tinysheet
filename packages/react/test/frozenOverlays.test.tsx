@@ -312,6 +312,10 @@ describe("the card of a link", () => {
       ).value;
     expect(address()).toBe("A1");
     fireEvent.click(view.one(".fortune-link-modify-cell-selector"));
+    fireEvent.change(field(), { target: { value: "D4" } });
+    fireEvent.click(view.one(".range-selection-modal .ts-dialog-close"));
+    expect(address()).toBe("A1");
+    fireEvent.click(view.one(".fortune-link-modify-cell-selector"));
     fireEvent.change(field(), { target: { value: "C3" } });
     fireEvent.keyDown(field(), { key: "Enter" });
     expect(field()).toBeNull();
