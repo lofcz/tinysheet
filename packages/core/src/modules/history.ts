@@ -35,6 +35,7 @@ import {
   PatchOptions,
 } from "../utils/patch";
 import { createFilterOptions } from "./filter";
+import { endCopiedRange } from "./copiedRange";
 import {
   DataSession,
   prepareChunkedSheets,
@@ -575,6 +576,13 @@ export function popHistoryGroup(list: History[]): History[] {
  * Applies the inverse patches of `steps` (most recent first, as returned by
  * {@link popHistoryGroup}) without touching the undo/redo lists.
  */
+/** Undo and Redo end a copy or cut (Excel): its cells may be others now. */
+function endCopy(draft: Context) {
+  if (draft.luckysheet_copy_save || draft.luckysheet_paste_iscut) {
+    endCopiedRange(draft);
+  }
+}
+
 export function applyUndoSteps(
   ctx: Context,
   steps: History[]
@@ -631,6 +639,7 @@ export function applyUndoSteps(
     }
     context = produceNoPatches(context, (draft) => {
       keepShownSheet(draft, history);
+      endCopy(draft);
       const switched = showHistorySheet(draft, history, inverse);
       syncContextAfterHistory(draft, inverse, switched);
     });
@@ -678,6 +687,7 @@ export function applyRedoSteps(
     context = applyContextPatches(context, history.patches);
     context = produceNoPatches(context, (draft) => {
       keepShownSheet(draft, history);
+      endCopy(draft);
       const switched = showHistorySheet(draft, history, history.patches);
       syncContextAfterHistory(draft, history.patches, switched);
     });
