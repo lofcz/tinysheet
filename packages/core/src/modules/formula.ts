@@ -1178,6 +1178,12 @@ export function execfunction(
     id = ctx.currentSheetId;
   }
 
+  if (isrefresh) {
+    // the formula it replaces is not calculated any more
+    const old = peekCell(getSheetDataCached(ctx, id), r, c)?.f;
+    if (old != null && old !== txt) delete getFlowdata(ctx, id)![r][c]!.f;
+  }
+
   ctx.calculateSheetId = id;
 
   ctx.formulaCache.parser.context = ctx;

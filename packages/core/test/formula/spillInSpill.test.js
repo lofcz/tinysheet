@@ -96,3 +96,23 @@ test("F9 writes the changed cells of a spill and leaves the others", () => {
   host.act((d) => calculateNow(d));
   expect(["D5", "E5", "F5"].map((a) => val(host.ctx, a))).toEqual([0, 0, 5]);
 });
+
+test("an array formula replaces a formula in a cell", () => {
+  const host = makeHost();
+  type(host, "A1", "8");
+  type(host, "C1", "=A1*2");
+  type(host, "E1", "=SUM(C:C)");
+  const before = snapshot(host.ctx);
+  type(host, "C1", "=SEQUENCE(3,1,A1)");
+  expect(cellAt(host.ctx, "C1").f).toBe("=SEQUENCE(3,1,A1)");
+  const shown = () => ["C1", "C2", "C3", "E1"].map((a) => val(host.ctx, a));
+  expect(shown()).toEqual([8, 9, 10, 27]);
+  host.undo();
+  expect(snapshot(host.ctx)).toEqual(before);
+  host.redo();
+  expect(shown()).toEqual([8, 9, 10, 27]);
+  type(host, "A1", "1");
+  expect(shown()).toEqual([1, 2, 3, 6]);
+  type(host, "C1", "=A1");
+  expect(shown()).toEqual([1, undefined, undefined, 1]);
+});
