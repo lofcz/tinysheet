@@ -1054,29 +1054,6 @@ export function delFunctionGroup(
   if (sheetIndex == null) return;
   const file = ctx.luckysheetfile[sheetIndex];
 
-  const { calcChain } = file;
-  // O(1) membership test first: most edits touch cells without a formula
-  if (!_.isNil(calcChain) && isInCalcChain(ctx, r, c, id)) {
-    let modified = false;
-    const calcChainClone = calcChain.slice();
-    for (let i = 0; i < calcChainClone.length; i += 1) {
-      const calc = calcChainClone[i];
-      if (calc.r === r && calc.c === c && calc.id === id) {
-        calcChainClone.splice(i, 1);
-        modified = true;
-        // server.saveParam("fc", index, calc, {
-        //   op: "del",
-        //   pos: i,
-        // });
-        break;
-      }
-    }
-    if (modified) {
-      file.calcChain = calcChainClone;
-      noteCalcChainChange(ctx, r, c, id, false);
-    }
-  }
-
   const { dynamicArray } = file;
   if (!_.isNil(dynamicArray)) {
     let modified = false;
