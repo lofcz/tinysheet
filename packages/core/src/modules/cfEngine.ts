@@ -710,10 +710,9 @@ function evalHighlight(env: EvalEnv, rule: CFRule, emit: Emit) {
       let bound = avg;
       const k = Number(rule.stdDev ?? 0);
       if (k > 0) {
+        // of the whole population, as in Excel (STDEV.P)
         const variance =
-          nums.length > 1
-            ? nums.reduce((s, x) => s + (x - avg) ** 2, 0) / (nums.length - 1)
-            : 0;
+          nums.reduce((s, x) => s + (x - avg) ** 2, 0) / nums.length;
         const sd = Math.sqrt(variance);
         bound = name === "aboveAverage" ? avg + k * sd : avg - k * sd;
       }

@@ -171,7 +171,7 @@ describe("above / below average", () => {
 
   test("standard deviations above / below", () => {
     const ctx = makeContext();
-    // mean 10, sample standard deviation 5.477
+    // mean 10, standard deviation 5.657
     column(ctx, "A1", [2, 6, 10, 14, 18]);
     rules(ctx, [highlight("aboveAverage", "A1:A5", [], { stdDev: 1 })]);
     expect(marked(ctx)).toEqual(["A5"]);
@@ -179,6 +179,12 @@ describe("above / below average", () => {
     expect(marked(ctx)).toEqual(["A1"]);
     rules(ctx, [highlight("aboveAverage", "A1:A5", [], { stdDev: 2 })]);
     expect(marked(ctx)).toEqual([]);
+
+    // 1.90 of the population (STDEV.P) and not 2.20 of a sample
+    const small = makeContext();
+    column(small, "A1", [1, 1.2, 4.8, 5]);
+    rules(small, [highlight("aboveAverage", "A1:A4", [], { stdDev: 1 })]);
+    expect(marked(small)).toEqual(["A4"]);
   });
 });
 

@@ -334,19 +334,14 @@ export function cfRuleToExcel(raw: CFRule): any | null {
     case "belowAverage": {
       const above = name === "aboveAverage";
       const k = Number(rule.stdDev ?? 0);
-      if (k > 0) {
-        return expression(
-          `AND(ISNUMBER(${tl}),${tl}${above ? ">" : "<"}AVERAGE(${all})${
-            above ? "+" : "-"
-          }${k}*STDEV(${all}))`
-        );
-      }
-      if (rule.equalAverage) {
-        return expression(
-          `AND(ISNUMBER(${tl}),${tl}${above ? ">=" : "<="}AVERAGE(${all}))`
-        );
-      }
-      return { type: "aboveAverage", aboveAverage: above, style, stopIfTrue };
+      return {
+        type: "aboveAverage",
+        aboveAverage: above,
+        ...(k > 0 && { stdDev: k }),
+        ...(rule.equalAverage && k <= 0 && { equalAverage: true }),
+        style,
+        stopIfTrue,
+      };
     }
     case "formula": {
       const f = `${values[0] ?? ""}`.trim();
