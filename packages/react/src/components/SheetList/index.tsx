@@ -35,10 +35,11 @@ const SheetList: React.FC = () => {
       if (e.key !== "Escape") return;
       e.stopPropagation();
       close();
+      refs.cellInput.current?.focus({ preventScroll: true });
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, [close]);
+  }, [close, refs.cellInput]);
 
   // the current sheet is in view (and focused when opened by keyboard)
   useEffect(() => {

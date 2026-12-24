@@ -252,10 +252,7 @@ const SheetTabContextMenu: React.FC = () => {
           label: sheetconfig.rename,
           icon: menuIcon("rename"),
           disabled: !editable,
-          onSelect: () => {
-            onRename?.();
-            close(false);
-          },
+          onSelect: act(() => onRename?.(), false),
         });
         break;
       case "copy":
@@ -272,7 +269,8 @@ const SheetTabContextMenu: React.FC = () => {
             label: sheetconfig.moveOrCopy,
             icon: menuIcon("move-copy"),
             onSelect: act(
-              () => showDialog(<MoveOrCopyDialog sheet={sheet} />),
+              () =>
+                showDialog(<MoveOrCopyDialog sheet={sheet} group={grouped} />),
               false
             ),
           });
@@ -285,7 +283,8 @@ const SheetTabContextMenu: React.FC = () => {
             ? protection.unprotectSheet
             : protection.protectSheet,
           icon: menuIcon(sheetProtected ? "unprotect" : "protect"),
-          disabled: !editable,
+          // Excel protects one sheet at a time, the active one
+          disabled: !editable || grouped.length > 0,
           onSelect: act(() => {
             if (sheetProtected) unprotect("sheet");
             else showDialog(<ProtectSheetDialog />);

@@ -8,6 +8,16 @@ import {
   updateCell,
 } from "@lofcz/tinysheet-core";
 
+/** Commits an entry being typed in `cellInput`, like leaving the cell does. */
+export function commitPendingEdit(
+  draftCtx: Context,
+  cellInput?: HTMLDivElement | null
+) {
+  if (!cellInput || draftCtx.luckysheetCellUpdate.length === 0) return;
+  const [r, c] = draftCtx.luckysheetCellUpdate;
+  updateCell(draftCtx, r, c, cellInput);
+}
+
 /**
  * Shows `sheetId` like a click on its tab: grouping is updated (Excel keeps
  * the group when the sheet is in it), the view of the sheet being left is
@@ -21,15 +31,12 @@ export function activateSheetTab(
   globalCache: GlobalCache,
   cellInput?: HTMLDivElement | null
 ) {
+  commitPendingEdit(draftCtx, cellInput);
   onSheetTabActivated(draftCtx, sheetId);
   if (draftCtx.currentSheetId === sheetId) return;
   const index = getSheetIndex(draftCtx, sheetId);
   if (index == null) return;
   const sheet = draftCtx.luckysheetfile[index];
-  if (cellInput && draftCtx.luckysheetCellUpdate.length > 0) {
-    const [r, c] = draftCtx.luckysheetCellUpdate;
-    updateCell(draftCtx, r, c, cellInput);
-  }
   draftCtx.sheetScrollRecord[draftCtx.currentSheetId] = {
     scrollLeft: draftCtx.scrollLeft,
     scrollTop: draftCtx.scrollTop,

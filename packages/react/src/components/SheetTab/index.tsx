@@ -8,7 +8,6 @@ import React, {
   useState,
 } from "react";
 import {
-  updateCell,
   addSheet,
   locale,
   moveSheet,
@@ -25,7 +24,11 @@ import "./index.css";
 import SheetItem from "./SheetItem";
 import { IconButton } from "../ui/Button";
 import { registerProtectionFeatures } from "../Protection";
-import { activateSheetTab, restoreSheetView } from "./activate";
+import {
+  activateSheetTab,
+  commitPendingEdit,
+  restoreSheetView,
+} from "./activate";
 
 // protection and View options plug into the toolbar and cell area through
 // the registries (an explicit call: the package is side-effect free)
@@ -185,14 +188,7 @@ const SheetTab: React.FC = () => {
       setTimeout(() => {
         setContext(
           (draftCtx) => {
-            if (draftCtx.luckysheetCellUpdate.length > 0) {
-              updateCell(
-                draftCtx,
-                draftCtx.luckysheetCellUpdate[0],
-                draftCtx.luckysheetCellUpdate[1],
-                refs.cellInput.current!
-              );
-            }
+            commitPendingEdit(draftCtx, refs.cellInput.current);
             const previous = draftCtx.currentSheetId;
             const ordered = _.sortBy(draftCtx.luckysheetfile, (s) =>
               Number(s.order)

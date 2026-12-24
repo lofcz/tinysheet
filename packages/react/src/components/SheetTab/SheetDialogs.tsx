@@ -1,7 +1,8 @@
 import {
+  beginUndoGroup,
   duplicateSheet,
   locale,
-  moveSheet,
+  moveSheets,
   Sheet,
   unhideSheets,
 } from "@lofcz/tinysheet-core";
@@ -9,7 +10,6 @@ import _ from "lodash";
 import React, { useContext, useState } from "react";
 import WorkbookContext from "../../context";
 import { useDialog } from "../../hooks/useDialog";
-import { activateOnKey } from "../Toolbar/Button";
 import { activateSheetTab } from "./activate";
 import { Button, DialogShell } from "../ui";
 
@@ -33,12 +33,27 @@ const DialogButtons: React.FC<{
   );
 };
 
+/** Up / Down in a list of options: the focus goes to the next one. */
+function focusNextOption(e: React.KeyboardEvent<HTMLElement>) {
+  const next = {
+    ArrowDown: e.currentTarget.nextElementSibling,
+    ArrowUp: e.currentTarget.previousElementSibling,
+  }[e.key];
+  if (next === undefined) return;
+  e.preventDefault();
+  (next as HTMLElement | null)?.focus();
+}
+
 /**
- * Excel's Move or Copy dialog: put the sheet before another sheet (or at
- * the end), optionally as a copy ("Name (2)", references to the original
- * pointing at the copy). The moved or copied sheet becomes active.
+ * Excel's Move or Copy dialog: put the sheet (or the `group` it is selected
+ * with) before another sheet or at the end, optionally as a copy
+ * ("Name (2)", references to the original pointing at the copy). A copied
+ * sheet becomes active.
  */
-export const MoveOrCopyDialog: React.FC<{ sheet: Sheet }> = ({ sheet }) => {
+export const MoveOrCopyDialog: React.FC<{
+  sheet: Sheet;
+  group?: string[];
+}> = ({ sheet, group }) => {
   const { context, setContext, refs } = useContext(WorkbookContext);
   const { hideDialog } = useDialog();
   const { sheetconfig } = locale(context);
@@ -53,23 +68,33 @@ export const MoveOrCopyDialog: React.FC<{ sheet: Sheet }> = ({ sheet }) => {
     hideDialog();
     refs.cellInput.current?.focus({ preventScroll: true });
     const beforeId = before === END ? null : before;
-    if (copy) {
-      setContext(
-        (ctx) => {
-          const id = duplicateSheet(ctx, sheet.id!, {
-            beforeSheetId: beforeId,
-          });
-          if (id) {
-            ctx.groupedSheetIds = undefined;
-            activateSheetTab(ctx, id, refs.globalCache);
-          }
-        },
-        { addSheetOp: true }
-      );
-    } else {
+    const ids = group?.includes(sheet.id!) ? group : [sheet.id!];
+    if (!copy) {
       setContext((ctx) => {
-        moveSheet(ctx, sheet.id!, beforeId);
+        moveSheets(ctx, ids, beforeId);
       });
+      return;
+    }
+    // every copy is an operation of its own, all of them one undo step
+    const endGroup = beginUndoGroup(refs.globalCache);
+    try {
+      sheets
+        .filter((s) => ids.includes(s.id!))
+        .forEach((s, i) => {
+          setContext(
+            (ctx) => {
+              const id = duplicateSheet(ctx, s.id!, {
+                beforeSheetId: beforeId,
+              });
+              if (!id || i > 0) return;
+              ctx.groupedSheetIds = undefined;
+              activateSheetTab(ctx, id, refs.globalCache);
+            },
+            { addSheetOp: true }
+          );
+        });
+    } finally {
+      endGroup();
     }
   };
 
@@ -94,11 +119,9 @@ export const MoveOrCopyDialog: React.FC<{ sheet: Sheet }> = ({ sheet }) => {
               aria-selected={before === id}
               className={before === id ? "on" : ""}
               onClick={() => setBefore(id)}
-              onDoubleClick={() => {
-                setBefore(id);
-              }}
-              onKeyDown={activateOnKey}
-              tabIndex={0}
+              onFocus={() => setBefore(id)}
+              onKeyDown={focusNextOption}
+              tabIndex={before === id ? 0 : -1}
             >
               {s ? s.name : sheetconfig.moveToEnd}
             </div>
@@ -131,7 +154,7 @@ export const UnhideDialog: React.FC = () => {
     hidden[0]?.id ? [hidden[0].id] : []
   );
 
-  const toggle = (id: string, e: React.MouseEvent | React.KeyboardEvent) => {
+  const toggle = (id: string, e: React.MouseEvent) => {
     if (e.ctrlKey || e.metaKey || e.shiftKey) {
       setPicked((p) =>
         p.includes(id) ? p.filter((x) => x !== id) : [...p, id]
@@ -180,10 +203,12 @@ export const UnhideDialog: React.FC = () => {
               });
             }}
             onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                toggle(s.id!, e);
-              }
+              focusNextOption(e);
+              if (e.key !== " ") return;
+              e.preventDefault();
+              setPicked((p) =>
+                p.includes(s.id!) ? p.filter((x) => x !== s.id) : [...p, s.id!]
+              );
             }}
             tabIndex={0}
           >

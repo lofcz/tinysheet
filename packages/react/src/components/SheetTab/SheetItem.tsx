@@ -26,7 +26,7 @@ import { useAlert } from "../../hooks/useAlert";
 import { ChevronDown } from "lucide-react";
 import { Icon } from "../ui/icons";
 import { activateOnKey } from "../Toolbar/Button";
-import { activateSheetTab } from "./activate";
+import { activateSheetTab, commitPendingEdit } from "./activate";
 
 type Props = {
   sheet: Sheet;
@@ -124,9 +124,13 @@ const SheetItem: React.FC<Props> = ({ sheet, dragging }) => {
 
   const openMenu = useCallback(
     (e: React.MouseEvent) => {
+      e.preventDefault();
+      // a formula being typed goes on (Excel)
+      if (isEditingFormula(context, formulaEditor())) return;
       const rect = refs.workbookContainer.current!.getBoundingClientRect();
       const { clientX, clientY } = e;
       setContext((ctx) => {
+        commitPendingEdit(ctx, refs.cellInput.current);
         // the sheet is shown first (a right-click inside a group keeps it)
         if (!getGroupedSheetIds(ctx).includes(sheet.id!)) {
           activateSheetTab(
@@ -141,16 +145,19 @@ const SheetItem: React.FC<Props> = ({ sheet, dragging }) => {
           x: clientX - rect.left,
           y: clientY - rect.top,
           sheet,
-          onRename: () => setEditing(true),
+          onRename: startRename,
         };
       });
     },
     [
+      context,
+      formulaEditor,
       refs.cellInput,
       refs.globalCache,
       refs.workbookContainer,
       setContext,
       sheet,
+      startRename,
     ]
   );
 
