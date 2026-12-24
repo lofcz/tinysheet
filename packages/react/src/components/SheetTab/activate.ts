@@ -3,20 +3,21 @@ import {
   GlobalCache,
   cancelActiveImgItem,
   cancelNormalSelected,
+  commitOpenEdit,
   getSheetIndex,
   onSheetTabActivated,
   removeEditingComment,
-  updateCell,
 } from "@lofcz/tinysheet-core";
 
-/** Commits an entry being typed in `cellInput`, like leaving the cell does. */
+/**
+ * Commits an entry being typed in `cellInput`, like leaving the cell does. A
+ * formula that points at another sheet goes into its own cell, on its sheet.
+ */
 export function commitPendingEdit(
   draftCtx: Context,
   cellInput?: HTMLDivElement | null
 ) {
-  if (!cellInput || draftCtx.luckysheetCellUpdate.length === 0) return;
-  const [r, c] = draftCtx.luckysheetCellUpdate;
-  updateCell(draftCtx, r, c, cellInput);
+  if (cellInput) commitOpenEdit(draftCtx);
 }
 
 /**

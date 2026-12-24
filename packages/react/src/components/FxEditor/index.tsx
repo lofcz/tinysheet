@@ -20,7 +20,7 @@ import {
   FORMULA_BAR_COLLAPSED_HEIGHT,
   returnToEditSheet,
   clearEditMode,
-  finishFormulaEdit,
+  finishEntry,
   updateCell,
   setCaretOffset,
   getCaretOffset,
@@ -54,6 +54,7 @@ import {
 } from "../SheetOverlay/FormulaSearch/useFormulaEditorKeys";
 import { useFormulaBarSize } from "./useFormulaBarSize";
 import { getInsertFunction } from "./insertFunction";
+import { mirrorText } from "./mirrorText";
 
 /**
  * The functions the fx button lists when no Insert Function dialog is
@@ -77,7 +78,8 @@ const COMMON_FUNCTIONS = [
 const FxEditor: React.FC = () => {
   const { context, setContext, refs } = useContext(WorkbookContext);
   const [focused, setFocused] = useState(false);
-  const lastKeyDownEventRef = useRef<KeyboardEvent>(undefined);
+  /** The key that announced the next input, 0 when none did (dictation). */
+  const keyCode = useRef(0);
   const inputContainerRef = useRef<HTMLDivElement>(null);
   const [isHidenRC, setIsHidenRC] = useState<boolean>(false);
   // a spilled cell shows its anchor's formula, greyed out (like Excel)
@@ -163,6 +165,7 @@ const FxEditor: React.FC = () => {
     }
     // the anchor's formula is not this cell's: start from an empty cell
     if (spilledFormula) refs.fxInput.current!.innerHTML = "";
+    recentText.current = refs.fxInput.current!.innerText;
     if (
       (context.luckysheet_select_save?.length ?? 0) > 0 &&
       !context.luckysheet_cell_selected_move &&
@@ -202,7 +205,7 @@ const FxEditor: React.FC = () => {
       if (context.allowEdit === false) {
         return;
       }
-      lastKeyDownEventRef.current = new KeyboardEvent(e.type, e.nativeEvent);
+      keyCode.current = e.keyCode;
       const { key } = e;
       recentText.current = refs.fxInput.current!.innerText;
       if (key === "ArrowLeft" || key === "ArrowRight") {
@@ -251,32 +254,16 @@ const FxEditor: React.FC = () => {
       // leaving the bar changes nothing: its text was handled as it was typed
       // (or written by Point mode / the cell editor)
       if (isBlur) return;
-      const e = lastKeyDownEventRef.current;
-      if (!e) return;
-      const kcode = e.keyCode;
-      if (!kcode) return;
-
-      if (
-        !(
-          (kcode >= 112 && kcode <= 123) ||
-          kcode <= 46 ||
-          kcode === 144 ||
-          kcode === 108
-        ) ||
-        kcode === 8 ||
-        kcode === 32 ||
-        kcode === 46
-      ) {
-        setContext((draftCtx) => {
-          handleFormulaInput(
-            draftCtx,
-            refs.cellInput.current!,
-            refs.fxInput.current!,
-            kcode,
-            recentText.current
-          );
-        });
-      }
+      const before = recentText.current;
+      const key = keyCode.current;
+      recentText.current = refs.fxInput.current!.innerText;
+      keyCode.current = 0;
+      setContext((draftCtx) => {
+        const bar = refs.fxInput.current!;
+        const cell = refs.cellInput.current!;
+        handleFormulaInput(draftCtx, cell, bar, key, before);
+        mirrorText(bar, cell);
+      });
     },
     [refs.cellInput, refs.fxInput, setContext]
   );
@@ -348,7 +335,7 @@ const FxEditor: React.FC = () => {
       returnToEditSheet(ctx, editor);
       if (!isAllowEdit(ctx, activeCellRange(ctx))) return;
       const [r, c] = ctx.luckysheetCellUpdate as [number, number];
-      finishFormulaEdit(ctx, editor);
+      finishEntry(ctx, editor);
       updateCell(ctx, r, c, editor, undefined, canvas);
       clearEditMode(ctx);
     });

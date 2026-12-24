@@ -35,7 +35,6 @@ import React, {
   useRef,
   useCallback,
   useLayoutEffect,
-  useState,
 } from "react";
 import _ from "lodash";
 import WorkbookContext from "../../context";
@@ -43,6 +42,7 @@ import ContentEditable from "./ContentEditable";
 import FormulaSearch from "./FormulaSearch";
 import FormulaHint from "./FormulaHint";
 import usePrevious from "../../hooks/usePrevious";
+import { mirrorText } from "../FxEditor/mirrorText";
 import {
   insertEditorLineBreak,
   useFormulaEditorKeys,
@@ -51,11 +51,13 @@ import {
 const InputBox: React.FC = () => {
   const { context, setContext, refs } = useContext(WorkbookContext);
   const inputRef = useRef<HTMLDivElement>(null);
-  const lastKeyDownEventRef = useRef<KeyboardEvent | null>(null);
+  /** The key that announced the next input, 0 when none did (dictation). */
+  const keyCode = useRef(0);
   const prevCellUpdate = usePrevious<any[]>(context.luckysheetCellUpdate);
   const prevSheetId = usePrevious<string>(context.currentSheetId);
   const prevEditOrigin = usePrevious(context.formulaEditOrigin);
-  const [isHidenRC, setIsHidenRC] = useState<boolean>(false);
+  // Hidden rows and columns cannot be edited through this overlay.
+  const isHidenRC = isShowHidenCR(context);
   // the range holding the active cell: the last one (Ctrl+click adds ranges)
   const firstSelection = _.last(context.luckysheet_select_save);
   const row_index = firstSelection?.row_focus!;
@@ -183,12 +185,6 @@ const InputBox: React.FC = () => {
     }
   }, [context.formulaEditOrigin, context.luckysheetCellUpdate, setContext]);
 
-  // Hidden rows and columns cannot be edited through this overlay.
-  useEffect(() => {
-    setIsHidenRC(isShowHidenCR(context));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [context.luckysheet_select_save]);
-
   const formulaKeys = useFormulaEditorKeys(
     useCallback(() => inputRef.current, []),
     useCallback(() => refs.fxInput.current, [refs.fxInput])
@@ -196,7 +192,7 @@ const InputBox: React.FC = () => {
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
-      lastKeyDownEventRef.current = new KeyboardEvent(e.type, e.nativeEvent);
+      keyCode.current = e.keyCode;
       preText.current = inputRef.current!.innerText;
       // if (
       //   $("#luckysheet-modal-dialog-mask").is(":visible") ||
@@ -269,35 +265,23 @@ const InputBox: React.FC = () => {
       // leaving the editor changes nothing: its text was handled as it was
       // typed (or written by Point mode / the formula bar)
       if (isBlur) return;
-      const kcode = lastKeyDownEventRef.current?.keyCode ?? 0;
+      // (0: text that no key announced)
+      const kcode = keyCode.current;
+      const before = preText.current;
+      keyCode.current = 0;
+      preText.current = inputRef.current!.innerText;
 
-      if (
-        !kcode ||
-        !(
-          (kcode >= 112 && kcode <= 123) ||
-          kcode <= 46 ||
-          kcode === 144 ||
-          kcode === 108
-        ) ||
-        kcode === 8 ||
-        kcode === 32 ||
-        kcode === 46
-      ) {
-        setContext((draftCtx) => {
-          if (!isAllowEdit(draftCtx, activeCellRange(draftCtx))) {
-            return;
-          }
-          handleFormulaInput(
-            draftCtx,
-            refs.fxInput.current,
-            refs.cellInput.current!,
-            kcode,
-            preText.current
-          );
-          // Show dropdown when typing in cell
-          draftCtx.dataVerificationDropDownList = true;
-        });
-      }
+      setContext((draftCtx) => {
+        if (!isAllowEdit(draftCtx, activeCellRange(draftCtx))) {
+          return;
+        }
+        const cell = refs.cellInput.current!;
+        const bar = refs.fxInput.current;
+        handleFormulaInput(draftCtx, bar, cell, kcode, before);
+        if (bar) mirrorText(cell, bar);
+        // Show dropdown when typing in cell
+        draftCtx.dataVerificationDropDownList = true;
+      });
     },
     [refs.cellInput, refs.fxInput, setContext]
   );
@@ -323,7 +307,7 @@ const InputBox: React.FC = () => {
         });
         return;
       }
-      lastKeyDownEventRef.current = null;
+      keyCode.current = 0;
       preText.current = "";
       setContext((draftCtx) => {
         if (draftCtx.luckysheetCellUpdate.length > 0) return;

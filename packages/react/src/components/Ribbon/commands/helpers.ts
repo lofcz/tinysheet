@@ -5,7 +5,7 @@ import {
   cancelNormalSelected,
   clearEditMode,
   Context,
-  finishFormulaEdit,
+  finishEntry,
   isAllowEdit,
   returnToEditSheet,
   ribbonLocale,
@@ -75,7 +75,7 @@ export function useCommitCellEdit() {
       returnToEditSheet(ctx, editor);
       const [r, c] = ctx.luckysheetCellUpdate as [number, number];
       if (isAllowEdit(ctx, [{ row: [r, r], column: [c, c] }])) {
-        finishFormulaEdit(ctx, editor);
+        finishEntry(ctx, editor);
         updateCell(ctx, r, c, editor, undefined, canvas);
       } else cancelNormalSelected(ctx);
       clearEditMode(ctx);
