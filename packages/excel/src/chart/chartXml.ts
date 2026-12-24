@@ -897,7 +897,9 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
     )}<c:delete val="${
       secondary ? Number(!second?.visible) : deleted("category")
     }"/><c:axPos val="${catPos(value)}"/>${
-      secondary ? "" : categoryGrid
+      secondary
+        ? gridlines(!!second?.gridlines, !!second?.minorGridlines)
+        : categoryGrid
     }${title}${numFmt(
       secondary ? undefined : chart.categoryAxisFormat,
       undefined

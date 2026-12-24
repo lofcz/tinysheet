@@ -352,20 +352,43 @@ function renderLegendSwatch(item: LegendItem, x: number, cy: number) {
   }
 }
 
-/**
- * A legend beside a bar chart lists the series in the order they are seen:
- * clustered bars from the top, stacked ones from the left.
- */
-function reorderBarItems(model: ChartRenderModel, items: LegendItem[]) {
-  if (model.type !== "bar" || usesPointLegend(model)) return;
-  const clustered = (model.grouping ?? "clustered") === "clustered";
-  const backwards = clustered
-    ? !model.categoryAxisOptions?.reversed
-    : !!model.valueAxis?.reversed;
-  if (!backwards) return;
-  const count = model.series.length;
-  items.splice(0, count, ...items.slice(0, count).reverse());
+/** Groups of series from the back of a chart to the front. */
+const LAYERS: Kind[] = ["area", "column", "bar", "line"];
+
+function byLayer(
+  a: { kind: Kind; secondary: boolean },
+  b: { kind: Kind; secondary: boolean }
+) {
+  return (
+    LAYERS.indexOf(a.kind) - LAYERS.indexOf(b.kind) ||
+    Number(a.secondary) - Number(b.secondary)
+  );
 }
+
+/**
+ * The order the legend lists the series in, as Excel does: clustered bars
+ * from the top of a group down; in a legend beside the chart stacked bars
+ * from the left, and the other stacks from the top, each chart type and
+ * axis for itself.
+ */
+function legendOrder(model: ChartRenderModel, beside: boolean): number[] {
+  const order = model.series.map((_, i) => i);
+  const stacked = (model.grouping ?? "clustered") !== "clustered";
+  if (model.type === "bar") {
+    const backwards = stacked
+      ? beside && !!model.valueAxis?.reversed
+      : !model.categoryAxisOptions?.reversed;
+    return backwards ? order.reverse() : order;
+  }
+  if (!beside || !stacked || !STACKS.includes(model.type)) return order;
+  const layer = (i: number) => ({
+    kind: seriesKind(model, model.series[i]),
+    secondary: onSecondary(model, model.series[i]),
+  });
+  return order.sort((a, b) => byLayer(layer(a), layer(b)) || b - a);
+}
+
+const STACKS: ChartType[] = ["column", "area", "combo"];
 
 /**
  * Lays out and draws the legend; returns the rectangle left for the plot.
@@ -378,8 +401,13 @@ function layoutLegend(
 ): Rect {
   const position = model.legend ?? "right";
   const items = legendItems(model);
-  if (position === "right" || position === "left")
-    reorderBarItems(model, items);
+  if (isCategoryChart(model.type) && !usesPointLegend(model)) {
+    const order = legendOrder(
+      model,
+      position === "right" || position === "left"
+    );
+    items.splice(0, order.length, ...order.map((i) => items[i]));
+  }
   if (position === "none" || items.length === 0) return area;
   const rowH = 16;
   const format = model.formats?.legend;
@@ -592,9 +620,7 @@ function renderCategory(
 ) {
   const style = model.style ?? {};
   // a secondary category axis that is shown has its own categories
-  const second = model.secondaryCategoryAxis?.visible
-    ? model.secondaryCategories
-    : undefined;
+  const second = ownCategories(model);
   const count = categoryCount(
     second
       ? { ...model, series: model.series.filter((s) => !onSecondary(model, s)) }
@@ -698,6 +724,10 @@ function renderCategory(
     categoryAxis: catOptions,
     secondaryCategoryAxis: model.secondaryCategoryAxis && {
       ...model.secondaryCategoryAxis,
+      ...dateAxisOf(
+        model.secondaryCategoryDates,
+        model.secondaryCategoryAxis.date
+      ),
       visible: !!second,
       labels: Array.from({ length: secondCount }, (_, i) =>
         String(second?.[i] || i + 1)
@@ -707,7 +737,7 @@ function renderCategory(
           catOptions?.crossBetween ??
           (allArea ? "midCat" : "between")) === "midCat",
     },
-    ...dateAxisOf(model),
+    ...dateAxisOf(model.categoryDates, catOptions?.date),
     categoryTitle: model.categoryAxisTitle,
     valueTitle: model.valueAxisTitle,
     secondaryTitle: model.secondaryValueAxisTitle,
@@ -747,14 +777,7 @@ function renderCategory(
     v != null && Number.isFinite(v)
       ? Math.min(most, Math.max(least, v)) / 100
       : undefined;
-  const order: Kind[] = ["area", "column", "bar", "line"];
-  const sorted = groups
-    .slice()
-    .sort(
-      (a, b) =>
-        order.indexOf(a.kind) - order.indexOf(b.kind) ||
-        Number(a.secondary) - Number(b.secondary)
-    );
+  const sorted = groups.slice().sort(byLayer);
 
   sorted.forEach((g) => {
     const cats = g.secondary ? frame.secondaryCategories : frame;
@@ -1471,50 +1494,81 @@ function visibleModel(model: ChartRenderModel): ChartRenderModel {
   return inOrderOfDate(m);
 }
 
-/** The model with these points only, in this order. */
-function pickPoints(model: ChartRenderModel, order: number[]) {
+/**
+ * The model with these points only, in this order; `axis`: of the series
+ * on this category axis, by default of all.
+ */
+function pickPoints(
+  model: ChartRenderModel,
+  order: number[],
+  axis?: "primary" | "secondary"
+): ChartRenderModel {
   const pick = <T>(arr: T[] | undefined): T[] | undefined =>
     arr && order.filter((i) => i < arr.length).map((i) => arr[i]);
+  const pickDates = (dates: ChartRenderModel["categoryDates"]) =>
+    dates && { ...dates, values: pick(dates.values) ?? [] };
   // waterfall totals and outlines follow their points
   const newIndex: number[] = [];
   order.forEach((from, to) => {
     newIndex[from] = to;
   });
-  const { categoryDates: dates } = model;
   return {
     ...model,
-    categories: pick(model.categories) ?? [],
-    secondaryCategories: pick(model.secondaryCategories),
-    ...(dates
-      ? { categoryDates: { ...dates, values: pick(dates.values) ?? [] } }
+    ...(axis !== "secondary"
+      ? {
+          categories: pick(model.categories) ?? [],
+          categoryDates: pickDates(model.categoryDates),
+        }
+      : {}),
+    ...(axis !== "primary"
+      ? {
+          secondaryCategories: pick(model.secondaryCategories),
+          secondaryCategoryDates: pickDates(model.secondaryCategoryDates),
+        }
       : {}),
     waterfallTotals: model.waterfallTotals
       ?.map((i) => newIndex[i])
       .filter((i) => i != null),
-    series: model.series.map((s) => ({
-      ...s,
-      values: pick(s.values) ?? [],
-      labels: pick(s.labels),
-      xValues: pick(s.xValues),
-      pointColors: pick(s.pointColors),
-      pointOutlines: s.pointOutlines
-        ? Object.fromEntries(
-            Object.entries(s.pointOutlines)
-              .map(([k, v]) => [newIndex[Number(k)], v] as const)
-              .filter(([k]) => k != null)
-          )
-        : undefined,
-      sizes: pick(s.sizes),
-      connect: pick(s.connect),
-      errorBars: s.errorBars
-        ? {
-            ...s.errorBars,
-            plusValues: pick(s.errorBars.plusValues),
-            minusValues: pick(s.errorBars.minusValues),
+    series: model.series.map((s) =>
+      axis && (axis === "secondary") !== onOwnCategories(model, s)
+        ? s
+        : {
+            ...s,
+            values: pick(s.values) ?? [],
+            labels: pick(s.labels),
+            xValues: pick(s.xValues),
+            pointColors: pick(s.pointColors),
+            pointOutlines: s.pointOutlines
+              ? Object.fromEntries(
+                  Object.entries(s.pointOutlines)
+                    .map(([k, v]) => [newIndex[Number(k)], v] as const)
+                    .filter(([k]) => k != null)
+                )
+              : undefined,
+            sizes: pick(s.sizes),
+            connect: pick(s.connect),
+            errorBars: s.errorBars
+              ? {
+                  ...s.errorBars,
+                  plusValues: pick(s.errorBars.plusValues),
+                  minusValues: pick(s.errorBars.minusValues),
+                }
+              : undefined,
           }
-        : undefined,
-    })),
+    ),
   };
+}
+
+/** The categories of a secondary category axis that is shown. */
+function ownCategories(model: ChartRenderModel) {
+  return model.secondaryCategoryAxis?.visible
+    ? model.secondaryCategories
+    : undefined;
+}
+
+/** Whether a series stands on a category axis of the secondary series. */
+function onOwnCategories(model: ChartRenderModel, s: ChartRenderSeries) {
+  return !!ownCategories(model) && onSecondary(model, s);
 }
 
 /**
@@ -1523,10 +1577,28 @@ function pickPoints(model: ChartRenderModel, order: number[]) {
  * keep a column for each category.
  */
 function inOrderOfDate(model: ChartRenderModel): ChartRenderModel {
-  const { categoryDates, dataTable, ...rest } = model;
-  const options = model.categoryAxisOptions?.date;
-  const count = categoryCount(model);
-  const order = (categoryDates?.values ?? [])
+  return onDates(onDates(model, "primary"), "secondary");
+}
+
+function onDates(
+  model: ChartRenderModel,
+  axis: "primary" | "secondary"
+): ChartRenderModel {
+  const secondary = axis === "secondary";
+  const field = secondary ? "secondaryCategoryDates" : "categoryDates";
+  const dates = model[field];
+  if (!dates) return model;
+  const options = secondary
+    ? model.secondaryCategoryAxis?.date
+    : model.categoryAxisOptions?.date;
+  const mine = (s: ChartRenderSeries) =>
+    onOwnCategories(model, s) === secondary;
+  const labels = secondary ? model.secondaryCategories : model.categories;
+  const count = model.series.reduce(
+    (most, s) => (mine(s) ? Math.max(most, s.values.length) : most),
+    labels?.length ?? 0
+  );
+  const order = dates.values
     .map((date, i) => ({ date, i }))
     .filter(
       (x): x is { date: number; i: number } =>
@@ -1534,16 +1606,20 @@ function inOrderOfDate(model: ChartRenderModel): ChartRenderModel {
     )
     .sort((a, b) => a.date - b.date || a.i - b.i)
     .map((x) => x.i);
-  if (!options || dataTable || !order.length) return { ...rest, dataTable };
+  if (!options || model.dataTable || !order.length)
+    return { ...model, [field]: undefined };
   // (a shorter list would lose its place in another order)
   const filled = (values: (number | null)[]) =>
     Array.from({ length: count }, (_, i) => values[i] ?? null);
   return pickPoints(
     {
       ...model,
-      series: model.series.map((s) => ({ ...s, values: filled(s.values) })),
+      series: model.series.map((s) =>
+        mine(s) ? { ...s, values: filled(s.values) } : s
+      ),
     },
-    order
+    order,
+    axis
   );
 }
 

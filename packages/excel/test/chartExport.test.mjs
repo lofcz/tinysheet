@@ -325,6 +325,13 @@ test("the secondary category axis is kept, shown or not", () => {
     { visible: true, labelPosition: "high", text: true },
     { reversed: true },
     { visible: true, date: { baseUnit: "months", majorUnit: 2 } },
+    {
+      visible: true,
+      gridlines: true,
+      minorGridlines: true,
+      crossesAt: 45300,
+      date: { min: 45292, max: 45400, minorUnit: 7, minorTimeUnit: "days" },
+    },
   ];
   cases.forEach((secondaryCategoryAxis) => {
     const xml = xmlOf({ type: "column", series: pair, secondaryCategoryAxis });

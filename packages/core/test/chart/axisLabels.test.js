@@ -276,6 +276,121 @@ test("bars, trendlines and stock charts follow the dates", () => {
   expect((wicks[2] - wicks[0]) / (wicks[1] - wicks[0])).toBeCloseTo(4, 1);
 });
 
+const twoDated = (own, dates, extra) =>
+  draw({
+    type: "combo",
+    categories: ["p", "q", "r"],
+    series: [
+      { name: "a", color: "#000001", values: [1, 2, 3] },
+      {
+        name: "b",
+        color: "#000002",
+        type: "line",
+        values: dates.map((_, i) => i + 1),
+        secondary: true,
+      },
+    ],
+    secondaryCategories: dates.map(String),
+    secondaryCategoryDates: { values: dates, format: "yyyy-mm-dd" },
+    secondaryCategoryAxis: { visible: true, crossBetween: "midCat", ...own },
+    ...extra,
+  });
+
+test("a secondary date axis has its points at their distance in time", () => {
+  const dates = [day(2024, 1, 1), day(2024, 1, 2), day(2024, 1, 11)];
+  const ratio = (svg) => {
+    const [a, b, c] = dots(svg).map((d) => d.cx);
+    return (c - a) / (b - a);
+  };
+  const svg = twoDated({ date: {} }, dates);
+  expect(ratio(svg)).toBeCloseTo(10, 0);
+  expect(
+    ratio(twoDated({}, dates, { secondaryCategoryDates: undefined }))
+  ).toBeCloseTo(2, 0);
+  expect(label(svg, "2024-01-01").y).toBeLessThan(plotOf(svg).y);
+  expect(label(svg, "2024-01-01").x).toBeCloseTo(dots(svg)[0].cx, 0);
+  // the primary categories keep their places
+  const bars = barsOf(svg);
+  expect(bars[2].x - bars[1].x).toBeCloseTo(bars[1].x - bars[0].x, 1);
+  // reversed: from the right
+  const [first, second] = dots(twoDated({ date: {}, reversed: true }, dates));
+  expect(first.cx).toBeGreaterThan(second.cx);
+});
+
+test("the secondary dates have their own order, bounds, units and gridlines", () => {
+  const dates = [day(2024, 3, 1), day(2024, 1, 1), day(2024, 12, 1), null];
+  const all = dots(twoDated({ date: {} }, dates));
+  expect(all).toHaveLength(3);
+  // in order of date: the first point is the second value
+  expect(all[0].cx).toBeLessThan(all[1].cx);
+  expect(all[0].cy).toBeLessThan(all[1].cy);
+  expect(
+    dots(twoDated({ date: { max: day(2024, 6, 1) } }, dates))
+  ).toHaveLength(2);
+  const date = {
+    baseUnit: "months",
+    majorUnit: 4,
+    minorUnit: 1,
+    majorTimeUnit: "months",
+  };
+  const svg = twoDated({ date, gridlines: true, minorGridlines: true }, dates, {
+    gridlines: false,
+  });
+  const found = texts(svg).filter((t) => t.text.startsWith("2024"));
+  expect(found.map((t) => t.text)).toEqual([
+    "2024-01-01",
+    "2024-05-01",
+    "2024-09-01",
+  ]);
+  expect(linesOf(svg, "majorGridlines").map((l) => l.x1)).toEqual([
+    found[1].x,
+    found[2].x,
+  ]);
+  expect(linesOf(svg, "minorGridlines")).toHaveLength(9);
+});
+
+test("both category axes can be date axes, each with its own dates", () => {
+  const dates = [day(2024, 1, 1), day(2024, 1, 2), day(2024, 1, 5)];
+  const svg = twoDated({ date: {} }, dates, {
+    categoryDates: {
+      values: [day(2023, 6, 9), day(2023, 6, 1), day(2023, 6, 2)],
+      format: "yyyy-mm-dd",
+    },
+    categoryAxisOptions: { date: {} },
+  });
+  const bars = barsOf(svg);
+  expect((bars[2].x - bars[0].x) / (bars[1].x - bars[0].x)).toBeCloseTo(8, 0);
+  // the second value is the first date's
+  expect(bars[0].height).toBeCloseTo(bars[2].height * 2, 0);
+  const [a, b, c] = dots(svg);
+  expect((c.cx - a.cx) / (b.cx - a.cx)).toBeCloseTo(4, 0);
+  expect(b.cy).toBeLessThan(a.cy);
+});
+
+test("the value axis crosses the secondary dates at a date", () => {
+  const dates = [day(2024, 1, 1), day(2024, 1, 11)];
+  const svg = twoDated(
+    { date: { baseUnit: "days" }, crossesAt: day(2024, 1, 6) },
+    dates
+  );
+  const plot = plotOf(svg);
+  expect(linesOf(svg, "valueAxis")[0].x1).toBeCloseTo(
+    plot.x + plot.width / 2,
+    0
+  );
+});
+
+test("dates drawn as categories have no place for a crossing date", () => {
+  const dates = [day(2024, 1, 1), day(2024, 1, 11)];
+  const table = { dataTable: {} };
+  const at = (crossesAt) =>
+    dated(dates, undefined, {
+      ...table,
+      categoryAxisOptions: { date: {}, crossesAt },
+    });
+  expect(at(dates[1])).toBe(at(undefined));
+});
+
 const cell = (v, fa = "General") => ({ v, m: String(v), ct: { fa, t: "n" } });
 const text = (v) => ({ v, m: v, ct: { fa: "General", t: "g" } });
 
@@ -316,6 +431,17 @@ test("the cells give the dates; texts make a text axis; edits keep it all", () =
   setChartSource(ctx, id, range);
   expect(live()).toMatchObject(settings);
   expect(pasteChart(ctx, live())).toMatchObject(settings);
+  live().secondaryCategoryAxis.date = { baseUnit: "months" };
+  live().series.push({
+    ...live().series[0],
+    categories: { sheetId: "1", row: [1, 2], column: [0, 0] },
+    secondary: true,
+  });
+  expect(resolveChartModel(ctx, live()).secondaryCategoryDates).toEqual({
+    values: [45292, 45299],
+    format: "yyyy-mm-dd",
+  });
+  live().series.pop();
   live().series[0].categories = { sheetId: "1", row: [0, 2], column: [0, 0] };
   expect(resolveChartModel(ctx, live()).categoryDates).toBeUndefined();
 });

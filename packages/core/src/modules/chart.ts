@@ -1386,6 +1386,20 @@ export function chartColor(chart: Pick<Chart, "palette">, index: number) {
   return paletteColor(chart.palette, index);
 }
 
+/** The dates of a category axis; texts among them make a text axis. */
+function datesOfCells(cells: ChartCell[]) {
+  const texts = cells.some((c) => c.numeric == null && c.display !== "");
+  const dates = cells.map((c) => c.numeric);
+  return !texts && dates.some((d) => d != null) ? dates : undefined;
+}
+
+function datesOfTexts(texts: string[]) {
+  const dates = texts.map((t) => (t === "" ? null : Number(t)));
+  return dates.some((d) => d != null) && !dates.some(Number.isNaN)
+    ? dates
+    : undefined;
+}
+
 /** Resolve a chart's references into the renderer's model. */
 export function resolveChartModel(
   ctx: Pick<Context, "luckysheetfile"> & {
@@ -1418,27 +1432,31 @@ export function resolveChartModel(
   let categoryDates: ChartRenderModel["categoryDates"];
   if (chart.categoryAxisOptions?.date) {
     const values = categorySource
-      ? readChartRange(ctx, categorySource).map((c) =>
-          c.numeric == null && c.display !== "" ? NaN : c.numeric
-        )
-      : categories.map((c) => (c === "" ? null : Number(c)));
-    // (texts make a text axis)
-    if (values.some((v) => v != null) && !values.some(Number.isNaN))
+      ? datesOfCells(readChartRange(ctx, categorySource))
+      : datesOfTexts(categories);
+    if (values)
       categoryDates = {
         values,
         format: catCode ?? categoryCellFormat ?? "m/d/yyyy",
       };
   }
   let secondaryCategories: string[] | undefined;
+  let secondaryCategoryDates: ChartRenderModel["categoryDates"];
   if (chart.secondaryCategoryAxis?.visible) {
     const own = chart.series.find(
       (s) => s.secondary && (s.categories || s.cache?.categories)
     );
-    if (own?.categories)
-      secondaryCategories = readChartRange(ctx, own.categories).map(
-        (c) => c.display
-      );
-    else secondaryCategories = own?.cache?.categories?.slice();
+    const cells = own?.categories && readChartRange(ctx, own.categories);
+    secondaryCategories =
+      cells?.map((c) => c.display) ?? own?.cache?.categories?.slice();
+    if (chart.secondaryCategoryAxis.date && secondaryCategories) {
+      const values = cells
+        ? datesOfCells(cells)
+        : datesOfTexts(secondaryCategories);
+      const format = cells?.find((c) => c.numeric != null)?.format;
+      if (values)
+        secondaryCategoryDates = { values, format: format ?? "m/d/yyyy" };
+    }
   }
   const pie = chart.type === "pie" || chart.type === "doughnut";
   const vary = pie || !!chart.varyColors;
@@ -1592,6 +1610,7 @@ export function resolveChartModel(
       : {}),
     ...(secondaryCategories ? { secondaryCategories } : {}),
     ...(categoryDates ? { categoryDates } : {}),
+    ...(secondaryCategoryDates ? { secondaryCategoryDates } : {}),
     secondaryValueAxis: chart.secondaryValueAxis,
     secondaryValueAxisTitle: chart.secondaryValueAxisTitle,
     dataLabelOptions: chart.dataLabelOptions,

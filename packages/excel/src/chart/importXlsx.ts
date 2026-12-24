@@ -567,6 +567,8 @@ function secondaryCategory(
   const out: ChartSecondaryCategoryAxis = {
     ...(visible ? { visible } : {}),
     ...(title ? { title } : {}),
+    ...(child(axis, "majorGridlines") ? { gridlines: true } : {}),
+    ...(child(axis, "minorGridlines") ? { minorGridlines: true } : {}),
     ...(reversed !== !!primary.reversed ? { reversed } : {}),
     ...(at && at !== usual ? { crosses: at } : {}),
     ...(crossesAt != null ? { crossesAt } : {}),

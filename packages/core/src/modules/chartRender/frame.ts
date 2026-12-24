@@ -319,6 +319,8 @@ export type CategoryFrameOptions = {
   secondaryCategoryAxis?: ChartSecondaryCategoryAxis & {
     labels: string[];
     edgeToEdge: boolean;
+    dates?: DateScale;
+    dateFormat?: (serial: number) => string;
   };
   /** Categories at their dates. */
   dates?: DateScale;
@@ -391,10 +393,11 @@ export function layoutCategoryFrame(
   const valueLabels = pScale.ticks.map((t) => o.primary.format(t));
   const showValues = !o.hideValueAxis && o.primary.labels !== "none";
   const valueLabelW = showValues ? widestText(valueLabels, LABEL_SIZE, 8) : 0;
-  const dateLabels = (most: number) =>
-    (o.dates?.ticks(most) ?? []).map(({ at, serial }) => ({
+  type Dated = Pick<CategoryFrameOptions, "dates" | "dateFormat">;
+  const dateLabels = (most: number, { dates, dateFormat }: Dated = o) =>
+    (dates?.ticks(most) ?? []).map(({ at, serial }) => ({
       slot: at,
-      text: o.dateFormat?.(serial) ?? String(serial),
+      text: dateFormat?.(serial) ?? String(serial),
     }));
   const sScale = o.secondary?.scale;
   const secondaryLabels = sScale
@@ -420,7 +423,9 @@ export function layoutCategoryFrame(
     dates?: DateScale
   ): ValueAxis => {
     const steps = Math.max(1, onTicks && size > 1 ? size - 1 : size);
-    const { crossing } = crossingOf(options);
+    // dates that are drawn as categories have no place for a date
+    const evenly = options?.date && !dates && options.crossesAt != null;
+    const { crossing } = crossingOf(evenly ? undefined : options);
     const place =
       crossing != null && dates && Number.isFinite(crossing)
         ? dates.slotOf(crossing)
@@ -448,6 +453,9 @@ export function layoutCategoryFrame(
     sScale && o.secondaryCategoryAxis?.visible
       ? o.secondaryCategoryAxis
       : undefined;
+  const secondSlots = second
+    ? (second.dates?.slots ?? second.labels.length)
+    : slots;
   const { crosses, crossesAt } = o.secondaryCategoryAxis ?? {};
   const secondAxis = unitAxis(
     {
@@ -455,12 +463,14 @@ export function layoutCategoryFrame(
       crosses:
         crosses ??
         (o.categoryAxis?.crosses === "max" ? ("min" as const) : "max"),
-      crossesAt,
-      ...(crosses == null && crossesAt != null ? { crosses: undefined } : {}),
+      ...(crosses == null && crossesAt != null
+        ? { crosses: undefined, crossesAt }
+        : {}),
+      date: second ? second.date : o.categoryAxis?.date,
     },
-    second ? second.labels.length : slots,
+    secondSlots,
     second ? second.edgeToEdge : edge,
-    second ? undefined : o.dates
+    second ? second.dates : o.dates
   );
   let secondValueAt = labelPlace(secondAxis, o.secondary?.labels);
   if (sameEdge(secondValueAt, valueAt)) secondValueAt = opposite(valueAt);
@@ -593,24 +603,24 @@ export function layoutCategoryFrame(
   );
   const secondaryCats = second
     ? categoriesAt(
-        second.labels.length,
+        secondSlots,
         second.edgeToEdge,
         !!secondAxis.scale.reversed,
-        (i) => i
+        second.dates ? (i) => second.dates!.positions[i] : (i) => i
       )
     : primaryCats;
   const point = (cat: number, val: number): [number, number] =>
     horizontal ? [val, cat] : [cat, val];
 
   /** How many dates have room beside each other. */
-  const maxDates = () =>
+  const maxDates = (dated: Dated = o) =>
     horizontal
       ? catSpan / (LABEL_SIZE + 4)
       : catSpan /
         (Math.max(
           20,
           widestText(
-            dateLabels(2).map((l) => l.text),
+            dateLabels(2, dated).map((l) => l.text),
             LABEL_SIZE,
             0
           )
@@ -668,39 +678,66 @@ export function layoutCategoryFrame(
           })
     );
   });
-  if (o.dates && (o.categoryGridlines || o.minorCategoryGridlines)) {
-    const { dates } = o;
-    const at = (slot: number, color: string[]) => {
-      const p = primaryCats.slotCoord(edge ? slot : slot - 0.5);
-      if (slot > 0)
-        color.push(
-          horizontal
-            ? line(plot.x, p, plot.x + plot.width, p, gridColor, 1, dash)
-            : line(p, plot.y, p, plot.y + plot.height, gridColor, 1, dash)
-        );
-    };
-    const major = dates.ticks(maxDates()).map((t) => t.at);
-    if (o.categoryGridlines) major.forEach((slot) => at(slot, grid));
-    if (o.minorCategoryGridlines)
-      dates.minorTicks(100).forEach((slot) => {
-        if (!major.includes(slot)) at(slot, minor);
-      });
-  } else if (o.categoryGridlines || o.minorCategoryGridlines) {
-    // the category axis' ticks: between the categories or on them
-    const steps = edge && o.categoryAxis?.crossBetween ? count - 1 : count;
+  const categoryGrid = (
+    cats: CategoryScale,
+    size: number,
+    axis: {
+      edge: boolean;
+      /** Ticks on the categories, rather than between them. */
+      onTicks: boolean;
+      backwards: boolean;
+      major: boolean;
+      minor: boolean;
+    } & Dated
+  ) => {
+    const { dates } = axis;
+    const across = (p: number) =>
+      horizontal
+        ? line(plot.x, p, plot.x + plot.width, p, gridColor, 1, dash)
+        : line(p, plot.y, p, plot.y + plot.height, gridColor, 1, dash);
+    if (dates) {
+      const at = (slot: number, into: string[]) => {
+        if (slot > 0)
+          into.push(across(cats.slotCoord(axis.edge ? slot : slot - 0.5)));
+      };
+      const ticks = dates.ticks(maxDates(axis)).map((t) => t.at);
+      if (axis.major) ticks.forEach((slot) => at(slot, grid));
+      if (axis.minor)
+        dates.minorTicks(100).forEach((slot) => {
+          if (!ticks.includes(slot)) at(slot, minor);
+        });
+      return;
+    }
+    const steps = axis.edge && axis.onTicks ? size - 1 : size;
     const step = catSpan / Math.max(1, steps);
     for (let i = 0; i <= steps; i += 1) {
-      const p = (reversed ? steps - i : i) * step;
+      const p = (axis.backwards ? steps - i : i) * step;
       const at = horizontal ? plot.y + plot.height - p : plot.x + p;
-      const half = horizontal !== reversed ? -step / 2 : step / 2;
-      const major = (edge: number) =>
-        horizontal
-          ? line(plot.x, edge, plot.x + plot.width, edge, gridColor, 1, dash)
-          : line(edge, plot.y, edge, plot.y + plot.height, gridColor, 1, dash);
-      if (o.categoryGridlines && i > 0) grid.push(major(at));
-      if (o.minorCategoryGridlines && i < steps) minor.push(major(at + half));
+      const half = horizontal !== axis.backwards ? -step / 2 : step / 2;
+      if (axis.major && i > 0) grid.push(across(at));
+      if (axis.minor && i < steps) minor.push(across(at + half));
     }
-  }
+  };
+  if (o.categoryGridlines || o.minorCategoryGridlines)
+    categoryGrid(primaryCats, count, {
+      edge,
+      onTicks: !!o.categoryAxis?.crossBetween,
+      backwards: reversed,
+      major: !!o.categoryGridlines,
+      minor: !!o.minorCategoryGridlines,
+      dates: o.dates,
+      dateFormat: o.dateFormat,
+    });
+  if (second?.gridlines || second?.minorGridlines)
+    categoryGrid(secondaryCats, second.labels.length, {
+      edge: second.edgeToEdge && secondSlots > 1,
+      onTicks: true,
+      backwards: !!secondAxis.scale.reversed,
+      major: !!second.gridlines,
+      minor: !!second.minorGridlines,
+      dates: second.dates,
+      dateFormat: second.dateFormat,
+    });
   pre.push(tagged("minorGridlines", minor));
   pre.push(tagged("majorGridlines", grid));
   if (sScale && showSecondValues) {
@@ -762,13 +799,13 @@ export function layoutCategoryFrame(
     cats: CategoryScale,
     labels: { slot: number; text: string }[],
     at: LabelPlace,
-    into: string[]
+    into: string[],
+    dated: boolean
   ) => {
     const maxLabel = horizontal ? leftLabelW : cats.band - 2;
-    const every = o.dates && cats === primaryCats ? 1 : labelStep(cats, labels);
+    const every = dated ? 1 : labelStep(cats, labels);
     for (let i = 0; i < labels.length; i += every) {
-      const wideEnough =
-        o.dates && cats === primaryCats ? Infinity : maxLabel * every;
+      const wideEnough = dated ? Infinity : maxLabel * every;
       const label = truncateText(
         labels[i].text,
         horizontal ? maxLabel : Math.max(wideEnough, 20),
@@ -803,7 +840,8 @@ export function layoutCategoryFrame(
       primaryCats,
       o.dates ? dateLabels(maxDates()) : numbered(o.labels, count),
       catAt,
-      catText
+      catText,
+      !!o.dates
     );
   const secondText: string[] = [];
   if (second && !horizontal) {
@@ -812,9 +850,12 @@ export function layoutCategoryFrame(
     if (showSecondCats)
       categoryText(
         secondaryCats,
-        numbered(second.labels, second.labels.length),
+        second.dates
+          ? dateLabels(maxDates(second), second)
+          : numbered(second.labels, second.labels.length),
         secondCatAt,
-        secondText
+        secondText,
+        !!second.dates
       );
   }
   post.push(tagged("valueAxis", valueText));

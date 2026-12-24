@@ -139,15 +139,14 @@ export function dateInBounds(
   return (min == null || serial >= min) && (max == null || serial < max + 1);
 }
 
-/** The date scale of a model whose points are in order of date. */
-export function dateAxisOf(model: ChartRenderModel) {
-  const dates = model.categoryDates;
+/** The date scale of points in order of date. */
+export function dateAxisOf(
+  dates: ChartRenderModel["categoryDates"],
+  options: ChartDateAxisOptions | undefined
+) {
   if (!dates) return {};
   return {
-    dates: makeDateScale(
-      dates.values as number[],
-      model.categoryAxisOptions?.date ?? {}
-    ),
+    dates: makeDateScale(dates.values as number[], options ?? {}),
     dateFormat: (serial: number) => formatWithCode(dates.format, serial),
   };
 }

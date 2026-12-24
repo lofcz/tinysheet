@@ -581,7 +581,7 @@ export function renderStock(
     style: model.style,
     categoryAxis: model.categoryAxisOptions,
     edgeToEdge: model.categoryAxisOptions?.crossBetween === "midCat",
-    ...dateAxisOf(model),
+    ...dateAxisOf(model.categoryDates, model.categoryAxisOptions?.date),
   });
   out.push(...frame.pre);
   const bodyW = Math.max(2, Math.min(24, frame.band * 0.5));

@@ -251,6 +251,9 @@ export type ChartSecondaryCategoryAxis = ChartCategoryAxisOptions & {
    */
   visible?: boolean;
   title?: string;
+  /** Major and minor gridlines of the axis, when it is shown. */
+  gridlines?: boolean;
+  minorGridlines?: boolean;
 };
 
 /** Number format of the category (X) axis: Format Axis › Number. */
@@ -372,6 +375,7 @@ export type ChartRenderModel = {
   secondaryCategoryAxis?: ChartSecondaryCategoryAxis;
   /** The labels of a secondary category axis that is shown. */
   secondaryCategories?: string[];
+  secondaryCategoryDates?: ChartRenderModel["categoryDates"];
   /** The dates of a date axis, serial numbers, and their number format. */
   categoryDates?: { values: (number | null)[]; format: string };
   /** Secondary value axis bounds (combo charts). */

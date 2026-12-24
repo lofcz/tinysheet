@@ -247,12 +247,17 @@ test("bar charts draw the first series at the bottom, the legend matches", () =>
   expect(seen({ ...stacked, valueAxis: { reversed: true } }).legend).toBe(
     "321"
   );
-  // below the chart the series keep their order
-  const below = group(
-    draw({ type: "bar", series, legend: "bottom" }),
-    "legend"
-  );
-  expect(labelOf(below, "n1").x).toBeLessThan(labelOf(below, "n3").x);
+  // below the chart Excel lists clustered bars the same way
+  const below = (extra) => {
+    const svg = draw({ type: "bar", series, legend: "bottom", ...extra });
+    return labelOf(group(svg, "legend"), "n1").x <
+      labelOf(group(svg, "legend"), "n3").x
+      ? "123"
+      : "321";
+  };
+  expect(below({})).toBe("321");
+  expect(below({ categoryAxisOptions: { reversed: true } })).toBe("123");
+  expect(below(stacked)).toBe("123");
 });
 
 test("stacked areas reach to the axis, stacked bars start at zero", () => {
