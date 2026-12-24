@@ -34,6 +34,7 @@ import {
   parseHeaderFooterSection,
 } from "./headerFooter";
 import { renderChartToSvg } from "./chart";
+import { notePlainText } from "./comment";
 
 export type PrintJobOptions = {
   /** Active sheet (default), every visible sheet, or the selection. */
@@ -126,9 +127,12 @@ function notesOf(sheet: Sheet, layout: SheetPageLayout): PrintNote[] {
   const notes: PrintNote[] = [];
   data.forEach((row, r) =>
     row?.forEach((cell, c) => {
-      const text = cell?.ps?.value;
-      if (text && inside(r, c)) {
-        notes.push({ ref: `${indexToColumnChar(c)}${r + 1}`, text });
+      const saved = cell?.ps?.value;
+      if (saved && inside(r, c)) {
+        notes.push({
+          ref: `${indexToColumnChar(c)}${r + 1}`,
+          text: notePlainText(saved),
+        });
       }
     })
   );
@@ -535,7 +539,7 @@ function objectsLayer(
         if (ps?.isShow && ps.value) {
           const note = doc.createElement("div");
           note.className = "fortune-print-note";
-          note.textContent = ps.value;
+          note.textContent = notePlainText(ps.value);
           Object.assign(note.style, {
             background: "#ffffe1",
             border: "1px solid #000",

@@ -21,6 +21,7 @@ import { locale } from "../locale";
 import { Cell, CellMatrix, GlobalCache, SearchResult, Sheet } from "../types";
 import { chatatABC, getSheetIndex, isAllowEdit, replaceHtml } from "../utils";
 import { updateCell } from "./cell";
+import { notePlainText } from "./comment";
 import { recalculate } from "./formulaHelper";
 import { selectRangesOnSheet } from "./goTo";
 import { SimpleRange } from "./navigation";
@@ -163,7 +164,9 @@ export function getCellSearchText(
   lookIn: FindOptions["lookIn"] = "values"
 ): string | null {
   if (!cell) return null;
-  if (lookIn === "notes") return cell.ps?.value ?? null;
+  if (lookIn === "notes") {
+    return cell.ps?.value == null ? null : notePlainText(cell.ps.value);
+  }
   const text = lookIn === "formulas" ? enteredText(cell) : displayedText(cell);
   return text == null || text === "" ? null : text;
 }
