@@ -655,6 +655,12 @@ export function flashFill(ctx: Context): FlashFillResult {
   const hasSource = (r: number) =>
     sources.some((c) => cellString(data[r]?.[c]) !== "");
 
+  /** Not filled: a picture, or a cell under a merged area. */
+  const isTaken = (r: number) => {
+    const cell = data[r]?.[target];
+    return !!cell?.img || (!!cell?.mc && cell.mc.rs == null);
+  };
+
   const exampleRows: number[] = [];
   const blankRows: number[] = [];
   const selectedRows =
@@ -664,6 +670,7 @@ export function flashFill(ctx: Context): FlashFillResult {
     const out = cellString(data[r]?.[target]);
     if (out !== "") exampleRows.push(r);
     else if (
+      !isTaken(r) &&
       hasSource(r) &&
       (!selectedRows || (r >= selectedRows[0] && r <= selectedRows[1]))
     ) {
