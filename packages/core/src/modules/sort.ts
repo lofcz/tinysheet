@@ -352,6 +352,28 @@ function makeLevelComparator(
   };
 }
 
+/** The API can "merge" one cell; that merges nothing. */
+const isSingleCell = (mc: { rs?: number; cs?: number }) =>
+  mc.rs === 1 && mc.cs === 1;
+
+/** Cells that move must not take a "merge" of their old place along. */
+function dropSingleCellMerges(
+  ctx: Context,
+  data: CellMatrix,
+  { row, column }: { row: number[]; column: number[] }
+) {
+  for (let r = row[0]; r <= row[1]; r += 1) {
+    for (let c = column[0]; c <= column[1]; c += 1) {
+      const cell = data[r]?.[c];
+      if (!cell?.mc) continue;
+      delete cell.mc;
+      if (ctx.config.merge) delete ctx.config.merge[`${r}_${c}`];
+    }
+  }
+  const index = getSheetIndex(ctx, ctx.currentSheetId);
+  if (index != null) ctx.luckysheetfile[index].config = ctx.config;
+}
+
 function hasMergeInRange(
   data: CellMatrix,
   r1: number,
@@ -361,7 +383,8 @@ function hasMergeInRange(
 ) {
   for (let r = r1; r <= r2; r += 1) {
     for (let c = c1; c <= c2; c += 1) {
-      if (data[r]?.[c]?.mc != null) return true;
+      const mc = data[r]?.[c]?.mc;
+      if (mc != null && !isSingleCell(mc)) return true;
     }
   }
   return false;
@@ -461,6 +484,7 @@ export function sortRange(ctx: Context, options: SortOptions): string | null {
     ? { row: [r1, r2], column: [l1, l2] }
     : { row: [l1, l2], column: [c1, c2] };
   if (!mayWriteCells(ctx, [moving])) return null;
+  dropSingleCellMerges(ctx, data, moving);
 
   // snapshot the moving lines, then write them to their new places
   const [k1, k2] = byColumns ? [r1, r2] : [c1, c2];

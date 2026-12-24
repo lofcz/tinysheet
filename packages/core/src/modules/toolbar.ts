@@ -1127,7 +1127,13 @@ export function handleMerge(ctx: Context, type: string) {
 
   if (!ctx.luckysheet_select_save) return;
 
-  mergeCells(ctx, ctx.currentSheetId, ctx.luckysheet_select_save, type);
+  // Merge Across of one column, or down one row, merges nothing (Excel)
+  const ranges = ctx.luckysheet_select_save.filter(({ row, column }) => {
+    if (type === "merge-horizontal") return column[0] < column[1];
+    if (type === "merge-vertical") return row[0] < row[1];
+    return true;
+  });
+  mergeCells(ctx, ctx.currentSheetId, ranges, type);
 }
 
 export function handleSort(ctx: Context, isAsc: boolean) {
