@@ -67,7 +67,7 @@ export function saveImage(ctx: Context) {
 }
 
 export function removeActiveImage(ctx: Context) {
-  if (!checkProtection(ctx, "editObjects")) return;
+  if (ctx.allowEdit === false || !checkProtection(ctx, "editObjects")) return;
   ctx.insertedImgs = _.filter(
     ctx.insertedImgs,
     (image) => image.id !== ctx.activeImg
@@ -77,7 +77,7 @@ export function removeActiveImage(ctx: Context) {
 }
 
 export function insertImage(ctx: Context, image: HTMLImageElement) {
-  if (!checkProtection(ctx, "editObjects")) return;
+  if (ctx.allowEdit === false || !checkProtection(ctx, "editObjects")) return;
   try {
     const last =
       ctx.luckysheet_select_save?.[ctx.luckysheet_select_save.length - 1];
@@ -104,13 +104,14 @@ export function insertImage(ctx: Context, image: HTMLImageElement) {
         [left] = margeset.column;
       }
     }
+    const zoom = ctx.zoomRatio || 1;
     const { width } = image;
     const { height } = image;
     const img = {
       id: generateRandomId("img"),
       src: image.src,
-      left,
-      top,
+      left: left / zoom,
+      top: top / zoom,
       width: width * 0.5,
       height: height * 0.5,
       originWidth: width,
