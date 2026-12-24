@@ -43,6 +43,7 @@ import {
   reconcileChunkedSheets,
   runDataSession,
 } from "./rowStore";
+import { latestRow } from "./rowWrites";
 import { invalidateSpillAnchors } from "./spillIndex";
 import { hasPendingRecalc, recalcEpoch } from "./recalcScheduler";
 import { execFunctionGroup, groupValuesRefresh } from "./formula";
@@ -119,31 +120,50 @@ export function produceContext(
 type RowPatches = Map<number, Map<number, Patch[]>>;
 
 /**
- * Takes the patches that only put other cells in a row, or make it longer or
- * shorter, out of `patches`, by sheet and row. immer walks from the root of
- * the state for every patch, which for a sorted long list or an inserted
- * column takes many seconds.
+ * Takes the patches that only replace a row, put other cells in it, or make
+ * it longer or shorter, out of `patches`, by sheet and row. immer walks from
+ * the root of the state for every patch, which for a sorted long list or an
+ * inserted column takes many seconds.
  */
 function splitRowPatches(patches: Patch[]) {
   const rows: RowPatches = new Map();
   // where other patches change the rows, or the inside of a cell
   const sheets = new Set<unknown>();
   const inside = new Set<string>();
+  const replaced = new Set<string>();
+  const changed = new Set<string>();
   let sheetsMove = false;
-  const isOfRow = ({ op, path, value }: Patch) =>
-    path.length === 5 &&
-    path[0] === "luckysheetfile" &&
+  const isRow = ({ op, path, value }: Patch) =>
+    path.length === 4 &&
     path[2] === "data" &&
-    (path[4] === "length"
-      ? op === "replace"
-      : typeof path[4] === "number" &&
-        op !== "remove" &&
-        (value === null || Object.isFrozen(value)));
+    typeof path[3] === "number" &&
+    op === "replace" &&
+    Array.isArray(value) &&
+    Object.isFrozen(value);
+  const isOfRow = (patch: Patch) => {
+    const { op, path, value } = patch;
+    if (path[0] !== "luckysheetfile") return false;
+    if (path.length !== 5 || path[2] !== "data") return isRow(patch);
+    if (path[4] === "length") return op === "replace";
+    return (
+      typeof path[4] === "number" &&
+      op !== "remove" &&
+      (value === null || Object.isFrozen(value))
+    );
+  };
   const rowKey = ({ path }: Patch) => `${path[1]},${path[3]}`;
   patches.forEach((patch) => {
     const { path } = patch;
-    if (path[0] !== "luckysheetfile" || isOfRow(patch)) return;
-    if (path.length < 3) sheetsMove = true;
+    if (path[0] !== "luckysheetfile") return;
+    if (isOfRow(patch)) {
+      // a row replaced and changed: in the order of the patches
+      const key = rowKey(patch);
+      if (replaced.has(key)) inside.add(key);
+      if (isRow(patch)) {
+        if (changed.has(key)) inside.add(key);
+        replaced.add(key);
+      } else changed.add(key);
+    } else if (path.length < 3) sheetsMove = true;
     else if (path[2] === "data" && path.length < 5) sheets.add(path[1]);
     else if (path[2] === "data") inside.add(rowKey(patch));
   });
@@ -163,13 +183,16 @@ function splitRowPatches(patches: Patch[]) {
   return { rows, rest };
 }
 
-function patchRow(row: CellMatrix[number], patches: Patch[]) {
+function patchRow(from: CellMatrix[number], patches: Patch[]) {
+  let row = [...from];
   patches.forEach(({ op, path, value }) => {
     const c = path[4] as number;
-    if (path[4] === "length") row.length = value;
+    if (path.length === 4) row = value;
+    else if (path[4] === "length") row.length = value;
     else if (op === "add") row.splice(c, 0, value);
     else row[c] = value;
   });
+  return row;
 }
 
 /**
@@ -183,7 +206,9 @@ export function applyContextPatches(ctx: Context, patches: Patch[]): Context {
     applyPatches(draft, rest);
     rows.forEach((ofSheet, index) => {
       const data = draft.luckysheetfile[index].data!;
-      ofSheet.forEach((ofRow, r) => patchRow(data[r], ofRow));
+      ofSheet.forEach((ofRow, r) => {
+        data[r] = patchRow(latestRow(data, r)!, ofRow);
+      });
     });
   });
 }

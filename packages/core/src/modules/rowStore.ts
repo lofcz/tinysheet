@@ -35,6 +35,7 @@ import { freeze, isDraft, original } from "immer";
 import type { Patch } from "immer";
 import type { Cell, CellMatrix } from "../types";
 import { peek } from "./dependencyGraph";
+import { isSameCell, movableRow } from "./cellCopies";
 
 type Row = (Cell | null)[];
 type Chunk = Row[];
@@ -262,7 +263,13 @@ function getRow(st: MatrixState, r: number): Row | undefined {
     const e = entryFor(sessions[sessions.length - 1], st);
     if (e) {
       const chunk = e.list[r >> ROW_CHUNK_BITS];
-      return chunk === undefined ? undefined : chunk[r & MASK];
+      const row = chunk === undefined ? undefined : chunk[r & MASK];
+      if (!e.writable || !row || !Object.isFrozen(row)) return row;
+      // a row of the state before in another place, or written at once
+      const own = movableRow(row);
+      // eslint-disable-next-line no-use-before-define
+      writableChunk(e, r >> ROW_CHUNK_BITS)[r & MASK] = own;
+      return own;
     }
   }
   const chunk = st.chunks[r >> ROW_CHUNK_BITS];
@@ -385,8 +392,8 @@ function appendRows(e: Entry, items: Row[]) {
 /**
  * Replaces rows [start, start + deleteCount) by `items` (Array#splice). The
  * chunks before `start` are kept, the rest is re-chunked. As in an immer
- * draft of a plain array, the rows before `start` can be written to after it;
- * the moved ones are plain values unless they already are drafts.
+ * draft of a plain array, all rows can be written to after it: the moved ones
+ * are copied then unless they already are drafts (see getRow).
  */
 function spliceRows(
   st: MatrixState,
@@ -1366,17 +1373,12 @@ export function publicDataPatches(
   result: { luckysheetfile: any[] },
   forward: boolean
 ): Patch[] {
-  let relevant = false;
-  for (let i = 0; i < patches.length; i += 1) {
-    const { path } = patches[i];
-    if (
+  const relevant = patches.some(
+    ({ path }) =>
       path[0] === "luckysheetfile" &&
-      (path[2] === CHUNK_KEY || (path[2] === "data" && path.length === 3))
-    ) {
-      relevant = true;
-      break;
-    }
-  }
+      (path[2] === CHUNK_KEY ||
+        (path[2] === "data" && (path.length === 3 || path.length === 4)))
+  );
   if (!relevant) return patches;
   const whole = new Set<number>();
   patches.forEach(({ op, path }) => {
@@ -1390,7 +1392,37 @@ export function publicDataPatches(
       whole.add(path[1]);
     }
   });
+  const other = forward ? base : result;
+  // sheets whose rows are where they were
+  const inPlace = new Map<number, CellMatrix | null>();
+  const otherData = (i: number) => {
+    if (!inPlace.has(i)) {
+      const sheet = other.luckysheetfile?.[i];
+      const same =
+        sheet?.id != null &&
+        base.luckysheetfile[i]?.id === result.luckysheetfile[i]?.id &&
+        base.luckysheetfile[i].data?.length ===
+          result.luckysheetfile[i].data?.length;
+      inPlace.set(i, same ? sheet.data : null);
+    }
+    return inPlace.get(i);
+  };
   const out: Patch[] = [];
+  /** A row replaced by one as long: the cells that are others. */
+  const pushRow = (p: Patch) => {
+    const { op, path, value } = p;
+    const r = path[3] as number;
+    const row = op === "replace" ? otherData(path[1] as number)?.[r] : null;
+    if (!Array.isArray(value) || !row || row.length !== value.length) {
+      out.push(p);
+      return;
+    }
+    for (let c = 0; c < value.length; c += 1) {
+      if (!isSameCell(value[c], row[c])) {
+        out.push({ op, path: [...path, c], value: value[c] });
+      }
+    }
+  };
   patches.forEach((p) => {
     const { path } = p;
     if (path[0] === "luckysheetfile" && typeof path[1] === "number") {
@@ -1399,10 +1431,16 @@ export function publicDataPatches(
       }
       if (path[2] === CHUNK_KEY) {
         const r = ((path[3] as number) << ROW_CHUNK_BITS) + (path[4] as number);
-        out.push({
+        const next = {
           ...p,
           path: ["luckysheetfile", path[1], "data", r, ...path.slice(5)],
-        });
+        };
+        if (path.length === 5) pushRow(next);
+        else out.push(next);
+        return;
+      }
+      if (path[2] === "data" && path.length === 4 && isRowIndex(path[3])) {
+        pushRow(p);
         return;
       }
     }

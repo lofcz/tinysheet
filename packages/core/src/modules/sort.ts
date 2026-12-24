@@ -8,7 +8,7 @@ import { normalizedCellAttr } from "./cell";
 import { checkCF, getComputeMap } from "./ConditionFormat";
 import { peekCell } from "./dependencyGraph";
 import { jfrefreshgrid } from "./refresh";
-import type { SpillCell } from "./formulaFunctions";
+import { latestRow, writeRowCells } from "./rowWrites";
 import { reconcileSpills } from "./spill";
 import { compareTexts } from "./textOrder";
 import { editGroupedSheets } from "./sheet";
@@ -451,16 +451,6 @@ export function registerSortListener(key: string, listener: SortListener) {
 }
 
 /**
- * A cell to put in another place. What a recalculation may write to in the
- * same update is copied: the cells of the state before cannot be changed.
- */
-function movableCell(cell: Cell | null): Cell | null {
-  if (!cell) return null;
-  const { f, spill, spillFrom, ps } = cell as SpillCell;
-  return f != null || spill || spillFrom || ps ? { ...cell } : cell;
-}
-
-/**
  * Sort a range in place. Returns an error message, or null on success.
  * Hidden rows (columns when sorting left to right) keep their place.
  */
@@ -522,7 +512,7 @@ export function sortRange(ctx: Context, options: SortOptions): string | null {
   lines.forEach((l) => {
     const row: (Cell | null)[] = [];
     for (let k = k1; k <= k2; k += 1) {
-      row.push(movableCell(cellAt(data, byColumns, l, k)));
+      row.push(cellAt(data, byColumns, l, k) ?? null);
     }
     snapshot[l] = row;
   });
@@ -550,9 +540,14 @@ export function sortRange(ctx: Context, options: SortOptions): string | null {
   };
 
   const formulaCells: { r: number; c: number }[] = [];
+  // every changed row is written once, with all its cells
+  const written: (Cell | null)[][] = byColumns
+    ? _.range(k1, k2 + 1).map((r) => latestRow(data, r)!.slice(l1, l2 + 1))
+    : [];
   order.forEach((from, i) => {
     const to = lines[i];
     const src = snapshot[from];
+    const cells: (Cell | null)[] = [];
     for (let k = k1; k <= k2; k += 1) {
       let cell = src[k - k1];
       const [r, c] = byColumns ? [k, to] : [to, k];
@@ -569,9 +564,12 @@ export function sortRange(ctx: Context, options: SortOptions): string | null {
         };
       }
       if (cell?.f) formulaCells.push({ r, c });
-      data[r][c] = cell;
+      if (byColumns) written[k - k1][to - l1] = cell;
+      else cells.push(cell);
     }
+    if (!byColumns) writeRowCells(data, to, k1, cells);
   });
+  written.forEach((cells, i) => writeRowCells(data, k1 + i, l1, cells));
 
   formulaCells.forEach(({ r, c }) => {
     const cell = data[r][c];

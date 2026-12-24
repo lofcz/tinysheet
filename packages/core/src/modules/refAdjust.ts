@@ -30,6 +30,7 @@ import _ from "lodash";
 import type { Context } from "../context";
 import type { Cell, Sheet } from "../types";
 import { peek } from "./dependencyGraph";
+import { isChunkedMatrix } from "./rowStore";
 import { LineDeletion, LineInsertion, spanAfter } from "./lineChanges";
 import { tokenizeFormula } from "./formulaEditor";
 import { execFunctionGroup } from "./formula";
@@ -1246,9 +1247,12 @@ export function adjustReferences(ctx: Context, change: ReferenceChange) {
       const { data } = file;
       const latest = peek(data);
       // the caller moves these rows and writes to them afterwards, which an
-      // update allows for drafts only
+      // update of a plain matrix allows for drafts only
       const moves =
-        change.type !== "renameSheet" && changeTouchesSheet(change, hostId);
+        (change.type === "insert" || change.type === "delete") &&
+        change.axis === "row" &&
+        changeTouchesSheet(change, hostId) &&
+        !isChunkedMatrix(data);
       for (let r = 0; r < latest.length; r += 1) {
         const row = peek(moves ? data[r] : latest[r]);
         if (!row) continue;

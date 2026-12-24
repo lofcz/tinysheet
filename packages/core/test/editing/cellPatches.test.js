@@ -20,6 +20,23 @@ test.each([
     ],
   ],
   [
+    "a whole row and its cells",
+    [
+      put(0, 0, cell(1)),
+      {
+        op: "replace",
+        path: at(0),
+        value: Object.freeze([cell("row"), null, null, null]),
+      },
+      put(0, 1, cell(3)),
+      {
+        op: "replace",
+        path: at(2),
+        value: Object.freeze([null, cell("other"), null, null]),
+      },
+    ],
+  ],
+  [
     "a cell and what is in it",
     [
       put(0, 0, cell(1)),

@@ -29,6 +29,7 @@ import { inheritedSize, insertionInherits } from "./sheetGeometry";
 import { borderTypesOfPart, syncLiveFilter } from "./moveCells";
 import { filterOwnedRows } from "./tables";
 import { keepCFFormulas } from "./cfManage";
+import { latestRow, replaceRow } from "./rowWrites";
 import {
   deletionOf,
   insertionAt,
@@ -541,17 +542,21 @@ function insertLines(
     }
     file.row = d.length;
   } else {
-    const places = _.groupBy(added, "place");
     for (let r = 0; r < d.length; r += 1) {
-      const row = d[r];
-      const latest = peek(row);
-      _.forEachRight(Object.values(places), (lines) => {
-        const { place, inherits } = lines[0];
-        const cell = inherits
-          ? newCellBetween(peek(latest[place - 1]), peek(latest[place]))
-          : null;
-        row.splice(place, 0, ...lines.map(() => _.cloneDeep(cell)));
-      });
+      const latest = latestRow(d, r)!;
+      const row: (Cell | null)[] = [];
+      let next = 0;
+      for (let c = 0; c <= latest.length; c += 1) {
+        for (; next < added.length && added[next].place === c; next += 1) {
+          row.push(
+            added[next].inherits
+              ? newCellBetween(peek(latest[c - 1]), peek(latest[c]))
+              : null
+          );
+        }
+        if (c < latest.length) row.push(latest[c]);
+      }
+      replaceRow(d, r, row);
     }
     file.column = d[0]?.length;
   }
@@ -573,7 +578,6 @@ function insertLines(
     if (!_.isEmpty(byHand)) cfg[custom] = byHand;
   }
 
-  file.data = d;
   file.config = cfg;
   if (filter) {
     file.filter = filter.filter;
@@ -853,14 +857,18 @@ function deleteLines(
     const all = _.sumBy(spans, ([, n]) => n) === width;
     for (let r = 0; r < d.length; r += 1) {
       if (all) d[r] = _.times(width, () => null);
-      else spans.forEach(([start, n]) => d[r].splice(start, n));
+      else {
+        const left = latestRow(d, r)!.filter(
+          (_cell, c) => lineAfter(change, c) != null
+        );
+        replaceRow(d, r, left);
+      }
     }
     file.column = d[0]?.length;
   }
 
   if (id === ctx.currentSheetId) ctx.luckysheet_select_save = undefined;
 
-  file.data = d;
   file.config = cfg;
   if (filter) {
     file.filter = filter.filter;

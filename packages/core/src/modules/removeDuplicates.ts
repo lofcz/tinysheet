@@ -10,6 +10,7 @@ import { update } from "./format";
 import { peek, peekCell } from "./dependencyGraph";
 import { getLastUsedCell } from "./navigation";
 import { jfrefreshgrid } from "./refresh";
+import { writeRowCells } from "./rowWrites";
 import { reconcileSpills } from "./spill";
 import { detectHeaderRow, shiftFormula } from "./sort";
 import {
@@ -148,16 +149,17 @@ export function removeDuplicates(
   for (let i = 0; i <= r2 - start; i += 1) {
     const to = start + i;
     const from = keep[i];
+    const cells: (Cell | null)[] = [];
     for (let c = c1; c <= c2; c += 1) {
       let cell = i < rows.length ? rows[i][c - c1] : null;
-      if (cell && from !== to) {
-        cell = { ...cell };
-        if (cell.f) cell.f = shiftFormula(ctx, cell.f, to - from, 0);
+      if (cell?.f && from !== to) {
+        cell = { ...cell, f: shiftFormula(ctx, cell.f, to - from, 0) };
       }
       if (cell?.f) formulaCells.push({ r: to, c });
       else if (peekCell(data, to, c)?.f) delFunctionGroup(ctx, to, c);
-      data[to][c] = cell;
+      cells.push(cell);
     }
+    writeRowCells(data, to, c1, cells);
   }
   formulaCells.forEach(({ r, c }) => {
     const cell = data[r][c];
