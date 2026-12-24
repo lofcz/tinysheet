@@ -302,7 +302,10 @@ export function setCellValue(
     return;
   }
 
-  if (isRealNull(vupdate)) {
+  // the text a formula gives can be empty or a space: the cell is not blank
+  const isFormulaText =
+    typeof vupdate === "string" && _.isPlainObject(cell) && !_.isNil(cell!.f);
+  if (isRealNull(vupdate) && !isFormulaText) {
     if (_.isPlainObject(cell)) {
       delete cell!.m;
       // @ts-ignore
