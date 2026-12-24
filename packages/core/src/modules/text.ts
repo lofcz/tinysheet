@@ -860,14 +860,20 @@ function computeCellTextInfo(
       let spaceOrTwoByte = null;
       let spaceOrTwoByteIndex = null;
       if (isInline) {
+        let lineFirst = -1;
+        let lineCount = 0;
+        let lineWidth = 0;
         while (i <= inlineStringArr.length) {
-          const shareCells = inlineStringArr.slice(anchor, i);
-          if (shareCells[shareCells.length - 1].wrap === true) {
+          // the runs of the current line so far: first .. first + count - 1
+          const first = anchor;
+          const count = i - anchor;
+          const lastRun = inlineStringArr[i - 1];
+          if (lastRun.wrap === true) {
             anchor = i;
 
-            if (shareCells.length > 1) {
-              for (let s = 0; s < shareCells.length - 1; s += 1) {
-                const sc = shareCells[s];
+            if (count > 1) {
+              for (let s = 0; s < count - 1; s += 1) {
+                const sc = inlineStringArr[first + s];
                 const item = {
                   content: sc.v,
                   style: sc,
@@ -893,8 +899,8 @@ function computeCellTextInfo(
               }
             }
 
-            if (shareCells.length === 1) {
-              const sc = shareCells[0];
+            if (count === 1) {
+              const sc = inlineStringArr[first + 0];
               const measureText = getMeasureText(
                 "M",
                 renderCtx,
@@ -929,10 +935,14 @@ function computeCellTextInfo(
             continue;
           }
 
-          let textWidth = 0;
-          let textHeight = 0;
-          for (let s = 0; s < shareCells.length; s += 1) {
-            const sc = shareCells[s];
+          // the width grows run by run and starts over with the line
+          if (lineFirst !== first || lineCount !== count - 1) {
+            lineWidth = 0;
+            lineCount = 0;
+          }
+          lineFirst = first;
+          while (lineCount < count) {
+            const sc = inlineStringArr[first + lineCount];
             if (_.isNil(sc.measureText)) {
               sc.measureText = getMeasureText(
                 sc.v,
@@ -941,13 +951,13 @@ function computeCellTextInfo(
                 sc.fontset
               );
             }
-            textWidth += sc.measureText.width;
-            textHeight = Math.max(
-              sc.measureText.actualBoundingBoxAscent +
-                sc.measureText.actualBoundingBoxDescent
-            );
-            // console.log(sc.v,sc.measureText.width,sc.measureText.actualBoundingBoxAscent,sc.measureText.actualBoundingBoxDescent);
+            lineWidth += sc.measureText.width;
+            lineCount += 1;
           }
+          const textWidth = lineWidth;
+          const textHeight =
+            lastRun.measureText.actualBoundingBoxAscent +
+            lastRun.measureText.actualBoundingBoxDescent;
 
           const width =
             textWidth * Math.cos((rt * Math.PI) / 180) +
@@ -959,8 +969,7 @@ function computeCellTextInfo(
 
           // textW_all += textW;
 
-          const lastWord = shareCells[shareCells.length - 1];
-          if (lastWord.v === " " || checkWordByteLength(lastWord.v) === 2) {
+          if (lastRun.v === " " || checkWordByteLength(lastRun.v) === 2) {
             spaceOrTwoByteIndex = i;
           }
 
@@ -976,7 +985,7 @@ function computeCellTextInfo(
 
               if (!_.isNil(spaceOrTwoByteIndex) && spaceOrTwoByteIndex < i) {
                 for (let s = 0; s < spaceOrTwoByteIndex - anchor; s += 1) {
-                  const sc = shareCells[s];
+                  const sc = inlineStringArr[first + s];
                   text_all_split[splitIndex].push({
                     content: sc.v,
                     style: sc,
@@ -1003,8 +1012,8 @@ function computeCellTextInfo(
               } else {
                 anchor = i - 1;
 
-                for (let s = 0; s < shareCells.length - 1; s += 1) {
-                  const sc = shareCells[s];
+                for (let s = 0; s < count - 1; s += 1) {
+                  const sc = inlineStringArr[first + s];
                   text_all_split[splitIndex].push({
                     content: sc.v,
                     style: sc,
@@ -1029,8 +1038,8 @@ function computeCellTextInfo(
               if (_.isNil(text_all_split[splitIndex])) {
                 text_all_split[splitIndex] = [];
               }
-              for (let s = 0; s < shareCells.length; s += 1) {
-                const sc = shareCells[s];
+              for (let s = 0; s < count; s += 1) {
+                const sc = inlineStringArr[first + s];
                 text_all_split[splitIndex].push({
                   content: sc.v,
                   style: sc,
@@ -1063,7 +1072,7 @@ function computeCellTextInfo(
             ) {
               if (!_.isNil(spaceOrTwoByteIndex) && spaceOrTwoByteIndex < i) {
                 for (let s = 0; s < spaceOrTwoByteIndex - anchor; s += 1) {
-                  const sc = shareCells[s];
+                  const sc = inlineStringArr[first + s];
                   text_all_split[splitIndex].push({
                     content: sc.v,
                     style: sc,
@@ -1090,8 +1099,8 @@ function computeCellTextInfo(
               } else {
                 anchor = i - 1;
 
-                for (let s = 0; s < shareCells.length - 1; s += 1) {
-                  const sc = shareCells[s];
+                for (let s = 0; s < count - 1; s += 1) {
+                  const sc = inlineStringArr[first + s];
                   text_all_split[splitIndex].push({
                     content: sc.v,
                     style: sc,
@@ -1116,8 +1125,8 @@ function computeCellTextInfo(
                 text_all_split[splitIndex] = [];
               }
 
-              for (let s = 0; s < shareCells.length; s += 1) {
-                const sc = shareCells[s];
+              for (let s = 0; s < count; s += 1) {
+                const sc = inlineStringArr[first + s];
                 text_all_split[splitIndex].push({
                   content: sc.v,
                   style: sc,
@@ -1147,6 +1156,9 @@ function computeCellTextInfo(
       } else {
         value = value.toString();
         let parsedTextHeight = 0;
+        // without a size to break at, the text is one line: measure it once
+        if ((rt !== 0 ? cellHeight : cellWidth) == null && value.length > 0)
+          i = value.length;
         while (i <= value.length) {
           const str = value.substring(anchor, i);
           const measureText = getMeasureText(str, renderCtx, sheetCtx, fontset);
