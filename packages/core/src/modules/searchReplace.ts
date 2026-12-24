@@ -22,9 +22,12 @@ import { Cell, CellMatrix, GlobalCache, SearchResult, Sheet } from "../types";
 import { chatatABC, getSheetIndex, isAllowEdit, replaceHtml } from "../utils";
 import { updateCell } from "./cell";
 import { notePlainText } from "./comment";
+import { valueShowEs } from "./format";
 import { recalculate } from "./formulaHelper";
 import { selectRangesOnSheet } from "./goTo";
+import { isPercentFormat, resolveTypedInput } from "./inputParse";
 import { SimpleRange } from "./navigation";
+import { canEditCells, checkProtection } from "./protection";
 import { normalizeSelection, scrollToHighlightCell } from "./selection";
 
 export type FindOptions = {
@@ -139,6 +142,11 @@ function inlineText(cell: Cell) {
   return (cell.ct?.s ?? []).map((x: any) => x?.v ?? "").join("");
 }
 
+/** A number with the separators of the locale, as it can be typed in again. */
+function numberText(v: number) {
+  return String(valueShowEs(0, 0, [[{ v }]]));
+}
+
 /** Raw value as it would appear in the formula bar. */
 function enteredText(cell: Cell): string | null {
   if (cell.f) return cell.f;
@@ -146,7 +154,8 @@ function enteredText(cell: Cell): string | null {
   if (cell.v == null) return null;
   if (cell.ct?.t === "d" && cell.m != null) return String(cell.m);
   if (typeof cell.v === "boolean") return cell.v ? "TRUE" : "FALSE";
-  return String(cell.v);
+  if (typeof cell.v !== "number") return String(cell.v);
+  return numberText(cell.v);
 }
 
 /** Displayed text of a cell. */
@@ -461,24 +470,43 @@ export function getNextMatch(
 
 /** Runs `fn` with `sheetId` temporarily made the current sheet. */
 function withSheet<T>(ctx: Context, sheetId: string, fn: () => T): T {
-  const prev = ctx.currentSheetId;
-  if (prev === sheetId) return fn();
+  const { currentSheetId, config } = ctx;
+  if (currentSheetId === sheetId) return fn();
   ctx.currentSheetId = sheetId;
+  ctx.config = ctx.luckysheetfile[getSheetIndex(ctx, sheetId)!].config ?? {};
   try {
     return fn();
   } finally {
-    ctx.currentSheetId = prev;
+    ctx.currentSheetId = currentSheetId;
+    ctx.config = config;
   }
+}
+
+type CellPosition = { sheetId: string; r: number; c: number };
+
+/** Whether the cell is not locked or read-only on its own sheet. */
+function isCellEditable(ctx: Context, { sheetId, r, c }: CellPosition) {
+  const range = [{ row: [r, r], column: [c, c] }];
+  return withSheet(
+    ctx,
+    sheetId,
+    () => canEditCells(ctx, range, sheetId) && isAllowEdit(ctx, range)
+  );
+}
+
+/** Tells why the cell could not be replaced (the message of the protection). */
+function reportLocked(ctx: Context, { sheetId, r, c }: CellPosition) {
+  checkProtection(ctx, "editCells", [{ row: [r, r], column: [c, c] }], sheetId);
 }
 
 /**
  * Replaces the matched text of one cell and re-enters the cell the way
  * typing it would (so `=` starts a formula and numbers are parsed).
- * Returns false when the cell no longer matches.
+ * Returns false when the cell no longer matches or the edit was refused.
  */
 function replaceInCell(
   ctx: Context,
-  match: { sheetId: string; r: number; c: number },
+  match: CellPosition,
   matcher: Matcher,
   replacement: string
 ) {
@@ -486,6 +514,8 @@ function replaceInCell(
   const cell = data?.[match.r]?.[match.c];
   const text = getCellSearchText(cell, "formulas");
   if (text == null || !matcher.test(text)) return false;
+  // a spilled value belongs to the formula of its anchor
+  if ((cell as { spillFrom?: unknown }).spillFrom) return false;
   const next = matcher.replace(text, replacement);
   if (next === text) return true;
   if (cell?.ct?.t === "inlineStr") {
@@ -504,10 +534,18 @@ function replaceInCell(
     }
     cell.ct = { fa: "General", t: "g" };
   }
+  let entry: string | null = next === "" ? null : next;
+  if (typeof cell?.v === "number" && !cell.f && isPercentFormat(cell.ct?.fa)) {
+    // the text is the value (5), but typing 5 into this cell means 5%
+    const { v } = resolveTypedInput(next);
+    if (typeof v === "number") {
+      entry = `${numberText(Number((v * 100).toPrecision(15)))}%`;
+    }
+  }
   withSheet(ctx, match.sheetId, () => {
-    updateCell(ctx, match.r, match.c, null, next === "" ? null : next);
+    updateCell(ctx, match.r, match.c, null, entry);
   });
-  return true;
+  return getCellSearchText(data![match.r][match.c], "formulas") !== text;
 }
 
 /** Excel's Replace only looks in formulas; notes are never replaced. */
@@ -519,6 +557,7 @@ function replaceOptions(options: FindOptions & LegacyCheckModes) {
 /**
  * Replace: when the active cell matches, replaces it; then selects the next
  * match. Returns the number of cells replaced (0 or 1) and the next match.
+ * A locked match stays the active cell.
  */
 export function replaceNextMatch(
   ctx: Context,
@@ -529,13 +568,16 @@ export function replaceNextMatch(
   const o = replaceOptions(options);
   const matcher = createMatcher(searchText, o);
   if (!matcher) return { replaced: 0, next: null };
-  const [ar, ac] = activePosition(ctx);
+  const [r, c] = activePosition(ctx);
   let replaced = 0;
-  const current = findAllMatches(ctx, searchText, o).find(
-    (m) => m.sheetId === ctx.currentSheetId && m.r === ar && m.c === ac
-  );
-  if (current && replaceInCell(ctx, current, matcher, replaceText ?? "")) {
-    replaced = 1;
+  const current = { sheetId: ctx.currentSheetId, r, c };
+  const text = getCellSearchText(getFlowdata(ctx)?.[r]?.[c], "formulas");
+  if (text != null && matcher.test(text)) {
+    if (!isCellEditable(ctx, current)) {
+      reportLocked(ctx, current);
+      return { replaced, next: null };
+    }
+    if (replaceInCell(ctx, current, matcher, replaceText ?? "")) replaced = 1;
   }
   const next = findNextMatch(ctx, searchText, o);
   return { replaced, next };
@@ -543,7 +585,8 @@ export function replaceNextMatch(
 
 /**
  * Replace All: replaces every match in scope (one undo step when run in a
- * single context update). Returns the number of cells replaced.
+ * single context update), except in locked cells. Returns the number of cells
+ * replaced.
  */
 export function replaceAllMatches(
   ctx: Context,
@@ -556,9 +599,12 @@ export function replaceAllMatches(
   if (!matcher) return 0;
   const matches = findAllMatches(ctx, searchText, o);
   let count = 0;
+  let locked: FindMatch | undefined;
   matches.forEach((m) => {
-    if (replaceInCell(ctx, m, matcher, replaceText ?? "")) count += 1;
+    if (!isCellEditable(ctx, m)) locked ??= m;
+    else if (replaceInCell(ctx, m, matcher, replaceText ?? "")) count += 1;
   });
+  if (count === 0 && locked) reportLocked(ctx, locked);
   return count;
 }
 
