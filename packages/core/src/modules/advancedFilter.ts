@@ -26,6 +26,8 @@ import type { Cell, CellMatrix, Sheet } from "../types";
 import { getSheetIndex, isAllowEdit } from "../utils";
 import { checkEditGuards } from "./extensions";
 import { delFunctionGroup, execfunction } from "./formula";
+import { mergeCells } from "./merge";
+import { rangeCutsMerge } from "./moveCells";
 import { checkPivotReports, checkProtection } from "./protection";
 import { jfrefreshgrid } from "./refresh";
 import { shiftFormula } from "./sort";
@@ -337,12 +339,23 @@ export function advancedFilter(
   if (!checkPivotReports(ctx, written)) {
     return { matched: 0, total, error: "readOnly" };
   }
-  const refused = isAllowEdit(ctx, written)
+  const copied: { row: [number, number]; column: [number, number] } = {
+    row: [startRow, neededRows - 1],
+    column: [d.c, d.c + width - 1],
+  };
+  let refused = isAllowEdit(ctx, written)
     ? checkEditGuards(ctx, written, "edit")
     : locale(ctx).generalDialog.readOnlyError;
+  if (!refused && rangeCutsMerge(ctx.config.merge ?? {}, copied)) {
+    refused = locale(ctx).generalDialog.partiallyError;
+  }
   if (refused) {
     ctx.warnDialog = refused;
     return { matched: 0, total, error: "readOnly" };
+  }
+  // as a paste over merged cells, the copy splits them
+  if (copied.row[0] <= copied.row[1]) {
+    mergeCells(ctx, ctx.currentSheetId, [copied], "merge-cancel");
   }
   const copyCell = (cell: Cell | null | undefined): Cell | null => {
     if (cell == null) return null;
