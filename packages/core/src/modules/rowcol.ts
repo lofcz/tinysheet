@@ -26,6 +26,7 @@ import { inheritedSize, insertionInherits } from "./sheetGeometry";
 // eslint-disable-next-line import/no-cycle
 import { borderTypesOfPart, syncLiveFilter } from "./moveCells";
 import { filterOwnedRows } from "./tables";
+import { keepCFFormulas } from "./cfManage";
 
 type Axis = "row" | "column";
 type AdvancedFilter = NonNullable<Sheet["advancedFilter"]>;
@@ -1251,7 +1252,9 @@ export function deleteRowCol(
 
   // ranges shrink, references to deleted cells become #REF!), then drop or
   // move the calcChain entries of this sheet
+  const placeCFFormulas = keepCFFormulas(ctx, file, change, type, [start, end]);
   adjustReferences(ctx, change);
+  placeCFFormulas();
   const newCalcChain = [];
   const { calcChain } = file;
   if (calcChain != null) {

@@ -1,6 +1,6 @@
 import _ from "lodash";
 import type { Context } from "../context";
-import type { SingleRange } from "../types";
+import type { Sheet, SingleRange } from "../types";
 import { getSheetIndex } from "../utils";
 import type {
   CFColorScaleStop,
@@ -12,6 +12,8 @@ import type {
 import { cfFormulaCell, cleanCFRanges, cfRangesIntersect } from "./cfRules";
 import { checkProtection } from "./protection";
 import { shiftCFFormula } from "./cfFormula";
+import { createSheetLookup, rewriteFormula } from "./refAdjust";
+import type { ReferenceChange } from "./refAdjust";
 
 /*
  * Editing conditional-formatting rules. Every function mutates `ctx` and is
@@ -197,6 +199,82 @@ export function subtractCFRules(
     if (ranges.length > 0) next.push(moveCFRuleTo(rule, ranges));
   });
   return next;
+}
+
+const isFormula = (value: unknown): value is string =>
+  typeof value === "string" && value.trim().startsWith("=");
+
+/**
+ * The formulas of a rule are written for its first cell. When that cell or one
+ * it refers to is deleted, they are rewritten for another cell of the rule,
+ * which keeps its references, and then for the first cell left. To be called
+ * before the references are adjusted; the function returned puts the formulas
+ * in place afterwards. `lines` are the deleted rows or columns, `band` the
+ * columns or rows of deleted cells.
+ */
+export function keepCFFormulas(
+  ctx: Context,
+  file: Sheet,
+  change: ReferenceChange,
+  axis: "row" | "column",
+  lines: [number, number],
+  band?: [number, number]
+) {
+  const across = axis === "row" ? "column" : "row";
+  const [start, end] = lines;
+  const rules = file.luckysheet_conditionformat_save as CFRule[] | undefined;
+  const kept = new Map<number, any[]>();
+  if (!rules?.some((rule) => _.some(rule.conditionValue, isFormula))) {
+    return () => {};
+  }
+  const lookup = createSheetLookup(ctx.luckysheetfile, change);
+  const rewrite = (values: any[]) =>
+    values.map((value) =>
+      isFormula(value) ? rewriteFormula(value, change, file.id!, lookup) : value
+    );
+  const shift = (values: any[], by: number) =>
+    values.map((value) =>
+      isFormula(value) && by !== 0
+        ? shiftCFFormula(
+            value,
+            axis === "row" ? by : 0,
+            axis === "column" ? by : 0
+          )
+        : value
+    );
+  const lost = (values: any[]) =>
+    _.sumBy(values, (value) => `${value}`.split("#REF!").length);
+  rules.forEach((rule, i) => {
+    const values = rule.conditionValue;
+    if (!_.some(values, isFormula)) return;
+    const ranges = cleanCFRanges(rule.cellrange);
+    if (
+      band &&
+      ranges.some((g) => g[across][0] < band[0] || g[across][1] > band[1])
+    ) {
+      return;
+    }
+    const from = Math.min(...ranges.map((g) => g[axis][0]));
+    const isDeleted = from >= start && from <= end;
+    if (!isDeleted && lost(rewrite(values!)) === lost(values!)) return;
+    const left = ranges.flatMap(({ [axis]: [a, b] }) => [
+      ...(a < start ? [a, Math.min(b, start - 1)] : []),
+      ...(b > end ? [Math.max(a, end + 1), b] : []),
+    ]);
+    if (left.length === 0) return;
+    const moved = (line: number) =>
+      line > end ? line - (end - start + 1) : line;
+    const first = Math.min(...left);
+    const results = [first, Math.max(...left)].map((line) =>
+      shift(rewrite(shift(values!, line - from)), moved(first) - moved(line))
+    );
+    kept.set(i, _.minBy(results, lost)!);
+    rule.conditionValue = [];
+  });
+  return () =>
+    kept.forEach((values, i) => {
+      file.luckysheet_conditionformat_save![i].conditionValue = values;
+    });
 }
 
 /**
