@@ -588,6 +588,8 @@ export function settleSpillGrowth(ctx: Context) {
   if (isRecalculating(ctx) || isGrowingSheet(ctx)) return;
   const requests = takeSpillGrowthRequests(ctx);
   if (!requests) return;
+  // growing starts from the sheets, not from results still to be written
+  groupValuesRefresh(ctx);
   withoutSpillGrowth(ctx, () => {
     _.forEach(_.groupBy(requests, "id"), (all, id) => {
       const data = getFlowdata(ctx, id);
