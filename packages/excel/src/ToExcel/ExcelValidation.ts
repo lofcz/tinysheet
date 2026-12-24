@@ -121,6 +121,8 @@ export function getExcelValidation(
   const self = cellAddress(r, c);
 
   switch (item.type) {
+    case "any":
+      return base.showInputMessage ? { ...base, type: "none" } : null;
     case "dropdown": {
       const v = String(item.value1 ?? "").trim();
       let formula: string | null;

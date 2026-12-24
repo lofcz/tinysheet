@@ -5,6 +5,7 @@ import {
 } from "../common/ICommon";
 import { indexedColors } from "../common/constant";
 import { LightenDarkenColor } from "../common/method";
+import { DEFAULT_THEME_COLORS } from "../shapes/color";
 import { elementSpans, parseAttributes, startTagEnds } from "./xmlScan";
 
 /**
@@ -258,6 +259,11 @@ export function getColor(
       themeNum = 2;
     }
     let clrSchemeElement = clrScheme[themeNum];
+    if (clrScheme.length == 0) {
+      // Office's theme, when the file has none
+      const color = Object.values(DEFAULT_THEME_COLORS)[themeNum];
+      if (color != null) bg = "#" + color;
+    }
     if (clrSchemeElement != null) {
       let clrs = clrSchemeElement.getInnerElements("a:sysClr|a:srgbClr");
       if (clrs != null) {

@@ -153,6 +153,26 @@ export let numFmtDefault: IattributeList = {
   "56": "yyyy/m/d",
   "57": "yyyy/m/d",
   "58": "yyyy/m/d",
+  // Thai (ECMA-376 Part 1, 18.8.30), its digits written as European ones
+  "59": "0",
+  "60": "0.00",
+  "61": "#,##0",
+  "62": "#,##0.00",
+  "67": "0%",
+  "68": "0.00%",
+  "69": "# ?/?",
+  "70": "# ??/??",
+  "71": "d/m/bbbb",
+  "72": "d-mmm-bb",
+  "73": "d-mmm",
+  "74": "mmm-bb",
+  "75": "h:mm",
+  "76": "h:mm:ss",
+  "77": "d/m/bbbb h:mm",
+  "78": "mm:ss",
+  "79": "[h]:mm:ss",
+  "80": "mm:ss.0",
+  "81": "d/m/bb",
 };
 
 export const indexedColors: IattributeList = {

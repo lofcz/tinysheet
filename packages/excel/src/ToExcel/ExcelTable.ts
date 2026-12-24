@@ -133,7 +133,10 @@ export function writeTables(ctx: SheetExportContext) {
       headerRow,
       totalsRow,
       style: {
-        name: (table.style || "TableStyleMedium2") as any,
+        // "None" of the gallery is a style without a name
+        ...(table.style === "None"
+          ? {}
+          : { name: table.style || "TableStyleMedium2" }),
         showFirstColumn: !!table.firstColumn,
         showLastColumn: !!table.lastColumn,
         showRowStripes: !!table.bandedRows,

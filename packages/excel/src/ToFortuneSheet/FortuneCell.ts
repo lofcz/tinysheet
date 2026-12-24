@@ -186,6 +186,9 @@ type ResolvedStyle = {
     r?: FortuneSheetborderInfoCellValueStyle;
     t?: FortuneSheetborderInfoCellValueStyle;
     b?: FortuneSheetborderInfoCellValueStyle;
+    /** The diagonals: from the top left down, from the bottom left up. */
+    s?: FortuneSheetborderInfoCellValueStyle;
+    u?: FortuneSheetborderInfoCellValueStyle;
   } | null;
   quotePrefix: boolean;
 };
@@ -214,6 +217,49 @@ function borderInfo(
   return ret;
 }
 
+/** How much of a pattern's area is in its foreground colour, in 128ths. */
+const PATTERN_COVERAGE: Record<string, number> = {
+  solid: 128,
+  darkGray: 96,
+  darkTrellis: 96,
+  mediumGray: 64,
+  darkDown: 64,
+  darkGrid: 64,
+  darkHorizontal: 64,
+  darkUp: 64,
+  darkVertical: 64,
+  lightGrid: 56,
+  lightTrellis: 48,
+  lightDown: 32,
+  lightGray: 32,
+  lightHorizontal: 32,
+  lightUp: 32,
+  lightVertical: 32,
+  gray125: 16,
+  gray0625: 8,
+};
+
+/** `share` of 128 parts of one #RRGGBB colour, the rest of another. */
+function mixColors(front: string, back: string, share: number) {
+  const channel = (color: string, i: number) =>
+    parseInt(color.slice(i, i + 2), 16);
+  return `#${[1, 3, 5]
+    .map((i) => {
+      const from = channel(back, i);
+      const mixed = from + ((channel(front, i) - from) * share) / 128;
+      return Math.round(mixed).toString(16).padStart(2, "0").toUpperCase();
+    })
+    .join("")}`;
+}
+
+const isRgb = (color: string | null | undefined) =>
+  color != null && /^#[0-9a-f]{6}$/i.test(color);
+
+/**
+ * The one colour TinySheet gives a cell for an Excel fill. Patterns and
+ * gradients become the mix of their colours, as in LibreOffice (oox
+ * Fill::finalizeImport); an automatic colour is black on white.
+ */
 function backgroundOfFill(
   fill: Element | undefined,
   styles: IStyleCollections
@@ -225,17 +271,31 @@ function backgroundOfFill(
     // no pattern, no colour, whatever colours are listed
     const { patternType } = patternFill.attributeList;
     if (patternType == null || patternType == "none") return null;
-    const fgColors = patternFill.getInnerElements("fgColor");
-    const bgColors = patternFill.getInnerElements("bgColor");
-    let fg;
-    let bg;
-    if (fgColors != null) fg = getColor(fgColors[0], styles);
-    if (bgColors != null) bg = getColor(bgColors[0], styles);
-    if (fg != null) return fg;
-    if (bg != null) return bg;
+    const color = (tag: string, automatic: string) => {
+      const el = patternFill.getInnerElements(tag)?.[0];
+      const value = el && getColor(el, styles);
+      return isRgb(value) ? value : automatic;
+    };
+    const front = color("fgColor", "#000000");
+    const share = lookup(PATTERN_COVERAGE, patternType, 128);
+    return share === 128
+      ? front
+      : mixColors(front, color("bgColor", "#FFFFFF"), share);
   }
-  // gradient fills are not supported
-  return null;
+  const stops = (
+    fill.getInnerElements("gradientFill")?.[0].getInnerElements("stop") ?? []
+  )
+    .map((stop) => ({
+      at: Number(stop.attributeList.position) || 0,
+      color: getColor(
+        stop.getInnerElements("color")?.[0] ?? new Element("<color/>"),
+        styles
+      ),
+    }))
+    .filter((stop) => isRgb(stop.color))
+    .sort((a, b) => a.at - b.at);
+  if (stops.length === 0) return null;
+  return mixColors(stops[0].color, (stops[1] ?? stops[0]).color, 64);
 }
 
 /** ht values; "general" is no entry: it aligns by the type of the value. */
@@ -379,6 +439,9 @@ function resolveStyle(s: string, styles: IStyleCollections): ResolvedStyle {
       const val = family[0].attributeList.val;
       if (val != null) set("ff", escapeCharacter(val));
     }
+    const vertAlign = font.getInnerElements("vertAlign")?.[0].attributeList.val;
+    if (vertAlign == "subscript") set("va", 1);
+    else if (vertAlign == "superscript") set("va", 2);
     for (const [key, value] of [
       ["bl", fontFlag(font, "b")],
       ["it", fontFlag(font, "i")],
@@ -429,6 +492,11 @@ function resolveStyle(s: string, styles: IStyleCollections): ResolvedStyle {
     if (right?.color != null) sides.r = right;
     if (top?.color != null) sides.t = top;
     if (bottom?.color != null) sides.b = bottom;
+    const { diagonalUp, diagonalDown } = border.attributeList;
+    const diagonal = isTrue(diagonalUp) || isTrue(diagonalDown);
+    const line = diagonal ? pick("diagonal") : null;
+    if (line != null && isTrue(diagonalDown)) sides.s = line;
+    if (line != null && isTrue(diagonalUp)) sides.u = { ...line };
     if (Object.keys(sides).length) out.border = sides;
   }
   return out;
@@ -767,7 +835,7 @@ export class FortuneSheetCelldata extends FortuneSheetCelldataBase {
       const b = raw === "1" || raw.toUpperCase() === "TRUE";
       cellValue.v = b as any;
       cellValue.m = b ? "TRUE" : "FALSE";
-      setType("b", "General");
+      setType("b");
       return;
     }
     if (t == ST_CellType["Error"]) {
@@ -785,7 +853,7 @@ export class FortuneSheetCelldata extends FortuneSheetCelldataBase {
     }
 
     // Numbers (t="n" or no type) and ISO dates (t="d").
-    let num = Number(raw);
+    let num = /^\s*0[xob]/i.test(raw) ? NaN : Number(raw);
     if (t == ST_CellType["Date"] && isNaN(num)) {
       num = isoToSerial(raw, !!workbookInfo.date1904);
     }

@@ -272,7 +272,7 @@ export function parseTablePart(xml: string) {
     bandedColumns: isXmlTrue(style.showColumnStripes),
     firstColumn: isXmlTrue(style.showFirstColumn),
     lastColumn: isXmlTrue(style.showLastColumn),
-    style: style.name || "TableStyleMedium2",
+    style: style.name || "None",
     columns,
   };
 }

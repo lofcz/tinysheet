@@ -43,6 +43,7 @@ import {
   escapeCharacter,
 } from "../common/method";
 import {
+  appFile,
   borderTypes,
   COMMON_TYPE2,
   DATA_VERIFICATION_MAP,
@@ -2400,9 +2401,6 @@ export class FortuneSheet extends FortuneSheetBase {
       let formulaValue = row.value;
 
       let type = getXmlAttibute(attrList, "type", null);
-      if (!type || type == "none") {
-        continue;
-      }
       let operator = getXmlAttibute(attrList, "operator", null) || "between",
         sqref = "",
         sqrefIndexArr: string[] = [];
@@ -2420,7 +2418,9 @@ export class FortuneSheet extends FortuneSheetBase {
         getXmlAttibute(attrList, "sqref", null);
       sqrefIndexArr = getMultiSequenceToNum(sqref, bounds);
 
-      let _type: string = DATA_VERIFICATION_MAP[type];
+      // "any value", the default type, is there for its input message
+      let _type: string =
+        !type || type == "none" ? "any" : DATA_VERIFICATION_MAP[type];
       if (_type == null) {
         continue;
       }
@@ -2443,6 +2443,7 @@ export class FortuneSheet extends FortuneSheetBase {
       let hideArrow = showDropDown == "1" || showDropDown == "true";
       let _hintShow =
         !!(_hint || _hintTitle) && (showInput == "1" || showInput == "true");
+      if (_type === "any" && !_hintShow) continue;
       // an error alert of any style (Stop blocks the input, Warning and
       // Information ask)
       let _prohibitInput = showError == "1" || showError == "true";
@@ -2468,9 +2469,11 @@ export class FortuneSheet extends FortuneSheetBase {
           // Excel dates have no timezone. Using today's timezone offset here
           // shifts winter bounds by a day when imported during summer time.
           const date = new Date(Date.UTC(1899, 11, 30) + serial * 86400000);
-          return Number.isFinite(date.getTime())
-            ? date.toISOString().slice(0, 10)
-            : value;
+          if (!Number.isFinite(date.getTime())) return value;
+          // to the second, as Excel shows a time
+          date.setTime(Math.round(date.getTime() / 1000) * 1000);
+          const [day, time] = date.toISOString().slice(0, 19).split("T");
+          return time === "00:00:00" ? day : `${day} ${time}`;
         };
         _value1 = toDate(_value1);
         _value2 = toDate(_value2);
@@ -2525,7 +2528,7 @@ export class FortuneSheet extends FortuneSheetBase {
           _type = "custom";
           _value1 = text.replace(/^=/, "");
         }
-      } else {
+      } else if (_type !== "any") {
         _type2 = DV_OPERATORS[operator] || "between";
         if (_type !== "checkbox") {
           _value1 = asBound(_value1);
@@ -2559,6 +2562,25 @@ export class FortuneSheet extends FortuneSheetBase {
     }
 
     return dataVerification;
+  }
+
+  private linkBase?: string;
+
+  /**
+   * A relative link target under the workbook's hyperlink base, a property
+   * of the document (ECMA-376 Part 1, 22.2.2.12), when that is a web address.
+   */
+  private withLinkBase(target: string) {
+    this.linkBase ??= escapeCharacter(
+      this.readXml.getElementsByTagName("HyperlinkBase", appFile)[0]?.value ??
+        ""
+    ).trim();
+    if (
+      !/^(?:https?|ftp):\/\//i.test(this.linkBase) ||
+      /^(?:[a-z][a-z\d+.-]*:|[\\/#])/i.test(target)
+    )
+      return target;
+    return `${this.linkBase.replace(/\/?$/, "/")}${target.replace(/^(?:\.\/)+/, "")}`;
   }
 
   /**
@@ -2602,7 +2624,9 @@ export class FortuneSheet extends FortuneSheetBase {
 
       // external hyperlink; its location is a place in the target
       if (relationship) {
-        const target = escapeCharacter(relationship["Target"]) ?? "";
+        const target = this.withLinkBase(
+          escapeCharacter(relationship["Target"]) ?? ""
+        );
         _address = _address
           ? `${target}#${_address.replace(/^#/, "")}`
           : target;

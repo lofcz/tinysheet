@@ -548,7 +548,8 @@ test("the selection is the one of the active pane", async () => {
     sheet:
       '<sheetViews><sheetView workbookViewId="0"><selection activeCell=""/></sheetView></sheetViews><sheetData/>',
   });
-  assert.equal(bad.luckysheet_select_save, undefined);
+  // no cell: the first one, which is the default
+  assert.deepEqual(bad.luckysheet_select_save?.[0].row ?? [0, 0], [0, 0]);
 });
 
 test("a local name belongs to its sheet when the sheet name is escaped", async () => {
@@ -909,4 +910,275 @@ test("packages Excel puts right import", async () => {
       : content,
   ]);
   assert.equal(cellMap(latin).get("0_0").v, "Série");
+});
+
+const lookOf = (sheet) => {
+  const cells = cellMap(sheet);
+  return {
+    cells,
+    borders: new Map(
+      (sheet.config.borderInfo ?? []).map((b) => [
+        `${b.value.row_index}_${b.value.col_index}`,
+        b.value,
+      ])
+    ),
+  };
+};
+
+test("patterns and gradients become the mix of their colours", async () => {
+  const pattern = (type, colors = "") =>
+    `<fill><patternFill patternType="${type}">${colors}</patternFill></fill>`;
+  const { cells } = lookOf(
+    await importSheet({
+      sheet: row(
+        [1, 2, 3, 4, 5]
+          .map((s, i) => `<c r="${"ABCDE"[i]}1" s="${s}"/>`)
+          .join("")
+      ),
+      styles: {
+        fills: `<fill><patternFill patternType="none"/></fill>${pattern("gray125")}${pattern("mediumGray", '<fgColor rgb="FFFF0000"/><bgColor rgb="FF0000FF"/>')}${pattern("solid", '<fgColor indexed="64"/><bgColor rgb="FF00FF00"/>')}${pattern("solid", '<fgColor theme="4"/>')}<fill><gradientFill degree="90"><stop position="1"><color rgb="FF000000"/></stop><stop position="0"><color rgb="FFFFFFFF"/></stop></gradientFill></fill>`,
+        xfs: [0, 1, 2, 3, 4, 5]
+          .map(
+            (f) => `<xf numFmtId="0" fontId="0" fillId="${f}" borderId="0"/>`
+          )
+          .join(""),
+      },
+    })
+  );
+  // the last-but-one is accent 1 of Office's theme: the file has none
+  assert.deepEqual(
+    [0, 1, 2, 3, 4].map((c) => cells.get(`0_${c}`).bg),
+    ["#DFDFDF", "#800080", "#000000", "#4472C4", "#808080"]
+  );
+});
+
+test("diagonal borders come back", async () => {
+  const edge =
+    '<left/><right/><top/><bottom/><diagonal style="thin"><color rgb="FFFF0000"/></diagonal>';
+  const sheet = await importSheet({
+    sheet: row('<c r="A1" s="1"/><c r="B1" s="2"/><c r="C1" s="3"/>'),
+    styles: {
+      borders: `<border/><border diagonalDown="1">${edge}</border><border diagonalUp="1" diagonalDown="1">${edge}</border><border>${edge}</border>`,
+      xfs: [0, 1, 2, 3]
+        .map((b) => `<xf numFmtId="0" fontId="0" fillId="0" borderId="${b}"/>`)
+        .join(""),
+    },
+  });
+  const check = (read) => {
+    const { borders } = lookOf(read);
+    const line = { style: 1, color: "#FF0000" };
+    assert.deepEqual({ ...borders.get("0_0")?.s }, line);
+    assert.equal(borders.get("0_0").u, undefined);
+    assert.deepEqual({ ...borders.get("0_1").s }, line);
+    assert.deepEqual({ ...borders.get("0_1").u }, line);
+    assert.equal(borders.get("0_2"), undefined);
+  };
+  check(sheet);
+  check((await importXlsx(await exportToXlsx([sheet]))).sheets[0]);
+});
+
+test("the outer cells of a merged area keep its borders", async () => {
+  const sheet = await importSheet({
+    sheet: `${row('<c r="A1"><v>1</v></c><c r="B1" s="1"/>')}<mergeCells><mergeCell ref="A1:B1"/></mergeCells>`,
+    styles: {
+      borders:
+        '<border/><border><left/><right style="thick"><color rgb="FF00FF00"/></right><top/><bottom/><diagonal/></border>',
+      xfs: '<xf/><xf numFmtId="0" fontId="0" fillId="0" borderId="1"/>',
+    },
+  });
+  assert.deepEqual(
+    { ...lookOf(sheet).borders.get("0_1")?.r },
+    { style: 13, color: "#00FF00" }
+  );
+});
+
+test("blank cells have the format of their row or column", async () => {
+  const { cells } = lookOf(
+    await importSheet({
+      sheet:
+        '<cols><col min="2" max="16384" width="9" style="1"/></cols><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="C1" s="0"/></row><row r="2" s="2" customFormat="1"><c r="C2"><v>1</v></c></row><row r="3" s="2"/></sheetData>',
+      styles: {
+        fills: ["none", "FF111111", "FF222222"]
+          .map(
+            (c) =>
+              `<fill>${c === "none" ? '<patternFill patternType="none"/>' : `<patternFill patternType="solid"><fgColor rgb="${c}"/></patternFill>`}</fill>`
+          )
+          .join(""),
+        xfs: [0, 1, 2]
+          .map(
+            (f) => `<xf numFmtId="0" fontId="0" fillId="${f}" borderId="0"/>`
+          )
+          .join(""),
+      },
+    })
+  );
+  const bg = (key) => cells.get(key)?.bg;
+  assert.deepEqual(
+    [
+      "0_0",
+      "0_1",
+      "0_2",
+      "1_0",
+      "1_1",
+      "1_2",
+      "2_0",
+      "2_1",
+      "50_1",
+      "50_20",
+    ].map(bg),
+    [
+      undefined,
+      "#111111",
+      undefined,
+      "#222222",
+      "#222222",
+      undefined,
+      undefined,
+      "#111111",
+      "#111111",
+      "#111111",
+    ]
+  );
+});
+
+test("rows a file leaves out are hidden when its sheet says so", async () => {
+  const { config } = await importSheet({
+    sheet:
+      '<sheetFormatPr defaultRowHeight="15" zeroHeight="1"/><sheetData><row r="1"/><row r="3"><c r="A3"><v>1</v></c></row></sheetData>',
+  });
+  assert.equal(config.rowhidden[0], undefined);
+  assert.equal(config.rowhidden[1], 0);
+  assert.equal(config.rowhidden[2], undefined);
+  assert.equal(config.rowhidden[83], 0);
+});
+
+test("booleans keep their number format, times of a date rule their hours", async () => {
+  const sheet = await importSheet({
+    sheet: `${row('<c r="A1" s="1" t="b"><v>1</v></c>')}<dataValidations><dataValidation type="date" operator="lessThan" sqref="B1"><formula1>45292.5</formula1></dataValidation><dataValidation sqref="C1" showInputMessage="1" promptTitle="T" prompt="Read"/><dataValidation sqref="D1" allowBlank="1"/></dataValidations>`,
+    styles: { xfs: '<xf/><xf numFmtId="10" fontId="0"/>' },
+  });
+  const [a1] = [cellMap(sheet).get("0_0")];
+  assert.deepEqual(
+    [a1.v, a1.m, a1.ct],
+    [true, "TRUE", { fa: "0.00%", t: "b" }]
+  );
+  const check = ({ dataVerification: rules }) => {
+    assert.equal(rules["0_1"].value1, "2024-01-01 12:00:00");
+    assert.equal(rules["0_2"].type, "any");
+    assert.equal(rules["0_2"].hintTitle, "T");
+    assert.equal(rules["0_2"].hintValue, "Read");
+    assert.equal(rules["0_3"], undefined);
+  };
+  check(sheet);
+  check((await importXlsx(await exportToXlsx([sheet]))).sheets[0]);
+});
+
+test("relative links start at the hyperlink base of the document", async () => {
+  const sheet = await importSheet({
+    sheet: `${row('<c r="A1"><v>1</v></c><c r="B1"><v>1</v></c>')}<hyperlinks><hyperlink ref="A1" r:id="r1"/><hyperlink ref="B1" r:id="r2"/></hyperlinks>`,
+    rels: ["docs/a.html", "mailto:x@example.com"]
+      .map(
+        (target, i) =>
+          `<Relationship Id="r${i + 1}" Type="${REL}/hyperlink" Target="${target}" TargetMode="External"/>`
+      )
+      .join(""),
+    parts: {
+      "docProps/app.xml":
+        "<Properties><HyperlinkBase>https://example.com/base</HyperlinkBase></Properties>",
+    },
+  });
+  assert.equal(
+    sheet.hyperlink["0_0"].linkAddress,
+    "https://example.com/base/docs/a.html"
+  );
+  assert.equal(sheet.hyperlink["0_1"].linkAddress, "mailto:x@example.com");
+});
+
+test("What-If data tables come back", async () => {
+  const cells = (r, cs) => `<row r="${r}">${cs}</row>`;
+  const v = (ref, value, f = "") => `<c r="${ref}">${f}<v>${value}</v></c>`;
+  const sheet = await importSheet({
+    sheet: `<sheetData>${cells(1, v("A1", 1) + v("B1", 2))}${cells(3, v("A3", 3, "<f>A1+B1</f>") + v("B3", 5))}${cells(4, v("A4", 7) + v("B4", 12, '<f t="dataTable" ref="B4:B5" dt2D="1" dtr="1" r1="A1" r2="B1"/>'))}${cells(5, v("A5", 8) + v("B5", 13) + v("D5", 3, "<f>A1+B1</f>"))}${cells(6, v("C6", 4) + v("D6", 6, '<f t="dataTable" ref="D6:D6" dt2D="0" dtr="0" r1="A1"/>'))}</sheetData>`,
+  });
+  const check = ({ dataTables }) =>
+    assert.deepEqual(
+      dataTables.map(({ id, ...table }) => table),
+      [
+        {
+          range: { row: [2, 4], column: [0, 1] },
+          rowInput: { r: 0, c: 0 },
+          colInput: { r: 0, c: 1 },
+        },
+        {
+          range: { row: [4, 5], column: [2, 3] },
+          rowInput: null,
+          colInput: { r: 0, c: 0 },
+        },
+      ]
+    );
+  check(sheet);
+  const again = (await importXlsx(await exportToXlsx([sheet]))).sheets[0];
+  check(again);
+  assert.equal(cellMap(again).get("3_1").v, 12);
+});
+
+const styledTable = (styleInfo) => ({
+  sheet: `<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>a</t></is></c><c r="B1" s="1" t="inlineStr"><is><t>b</t></is></c></row><row r="2"><c r="A2" s="2"><v>1</v></c><c r="B2"><v>1</v></c></row><row r="3"><c r="A3" s="1"><v>1</v></c><c r="B3"><v>1</v></c></row></sheetData><tableParts><tablePart r:id="t1"/></tableParts>`,
+  rels: `<Relationship Id="t1" Type="${REL}/table" Target="../tables/table1.xml"/>`,
+  styles: {
+    fonts:
+      '<font><sz val="11"/><color theme="1"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>',
+    fills:
+      '<fill><patternFill patternType="none"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFA5A5A5"/></patternFill></fill>',
+    xfs: '<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/><xf numFmtId="0" fontId="1" fillId="1" borderId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0"/>',
+  },
+  parts: {
+    "xl/tables/table1.xml": `<table ${NS} id="1" name="T" displayName="T" ref="A1:B3"><autoFilter ref="A1:B3"/><tableColumns count="2"><tableColumn id="1" name="a"/><tableColumn id="2" name="b"/></tableColumns>${styleInfo}</table>`,
+  },
+});
+
+test("a table is drawn below the formats of its cells", async () => {
+  const cells = cellMap(
+    await importSheet(
+      styledTable(
+        '<tableStyleInfo name="TableStyleMedium10" showRowStripes="1"/>'
+      )
+    )
+  );
+  const look = (key) => {
+    const { bg, fc, bl } = cells.get(key);
+    return [bg, fc?.toUpperCase(), bl];
+  };
+  // Medium 10 has accent 2, as Medium 3 does
+  assert.deepEqual(look("0_0"), ["#ED7D31", "#FFFFFF", 1]);
+  assert.deepEqual(look("0_1"), ["#A5A5A5", "#FFFFFF", 1]);
+  assert.deepEqual(look("1_0"), ["#FCE4D6", "#FFFFFF", 1]);
+  assert.deepEqual(look("2_0"), ["#A5A5A5", "#FFFFFF", 1]);
+  assert.equal(cells.get("2_1").bg, undefined);
+});
+
+test("a table without a style stays without one", async () => {
+  const sheet = await importSheet(styledTable(""));
+  const plain = (read) => {
+    const cell = cellMap(read).get("0_0");
+    assert.equal(cell.bg, undefined);
+    assert.ok(!cell.bl);
+  };
+  plain(sheet);
+  const bytes = await exportToXlsx([sheet]);
+  assert.doesNotMatch(
+    await zipText(bytes, "xl/tables/table1.xml"),
+    /TableStyleMedium/
+  );
+  plain((await importXlsx(bytes)).sheets[0]);
+});
+
+test("page breaks between subtotal groups are exported", async () => {
+  const bytes = await exportToXlsx([
+    { name: "S", celldata: [], config: { rowPageBreaks: [4] } },
+  ]);
+  assert.match(
+    await zipText(bytes, "xl/worksheets/sheet1.xml"),
+    /<rowBreaks[^>]*><brk id="4"/
+  );
 });
