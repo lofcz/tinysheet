@@ -1,6 +1,14 @@
 import JSZip from "jszip";
 import { IuploadfileList } from "../common/ICommon";
-import { normalizeSpreadsheetNamespace } from "./xmlScan";
+import {
+  internalRelationships,
+  partFolder,
+  readRelationships,
+  relsPathFor,
+  resolveTarget,
+} from "../common/relationships";
+import { escapeXmlText } from "../chart/xml";
+import { normalizePart } from "./xmlScan";
 import {
   workBookFile,
   stylesFile,
@@ -17,70 +25,82 @@ const REL_TYPES: [RegExp, string][] = [
   [/\/calcChain$/, calcChainFile],
 ];
 
-function relationshipTargets(xml: string | undefined) {
-  const out: { type: string; target: string }[] = [];
-  (typeof xml === "string"
-    ? (xml.match(/<Relationship\b[^>]*>/g) ?? [])
-    : []
-  ).forEach((tag) => {
-    const type = /\bType\s*=\s*["']([^"']*)["']/.exec(tag)?.[1];
-    const target = /\bTarget\s*=\s*["']([^"']*)["']/.exec(tag)?.[1];
-    if (type && target && !/TargetMode\s*=\s*["']External/i.test(tag)) {
-      out.push({ type, target });
-    }
-  });
-  return out;
-}
-
-function resolveFrom(base: string, target: string) {
-  if (target.startsWith("/")) return target.slice(1);
-  const parts = base.split("/").filter(Boolean);
-  target.split("/").forEach((seg) => {
-    if (seg === "..") parts.pop();
-    else if (seg !== "." && seg !== "") parts.push(seg);
-  });
-  return parts.join("/");
+/** Part names are compared without case and percent-encoding. */
+function partKey(name: string) {
+  let decoded = name;
+  try {
+    decoded = decodeURIComponent(name);
+  } catch {
+    // a "%" that is no escape
+  }
+  return decoded.toLowerCase();
 }
 
 /**
  * The importer reads the main parts from their usual paths
- * (xl/workbook.xml, xl/styles.xml, ...). Packages that store them elsewhere
- * or with other letter case (allowed: parts are found through the
- * relationships and names are case-insensitive) get aliases at the usual
- * paths.
+ * (xl/workbook.xml, xl/styles.xml, ...) and the others from the path a
+ * relationship gives. Packages that store them elsewhere, or spell the names
+ * with other letter case or percent-encoding (allowed: parts are found
+ * through the relationships and names are case-insensitive) get aliases at
+ * those paths.
  */
 export function resolvePackageParts(files: IuploadfileList): IuploadfileList {
-  const lower = new Map<string, string>();
+  const byKey = new Map<string, string>();
   Object.keys(files).forEach((name) => {
-    if (!lower.has(name.toLowerCase())) lower.set(name.toLowerCase(), name);
+    if (!byKey.has(partKey(name))) byKey.set(partKey(name), name);
   });
-  const find = (path: string) => lower.get(path.toLowerCase());
+  const find = (path: string) =>
+    files[path] != null ? path : byKey.get(partKey(path));
   const alias = (expected: string, actual: string | undefined) => {
     if (!actual || actual === expected || files[expected] != null) return;
     files[expected] = files[actual];
   };
 
+  byKey.forEach((path) => {
+    const m = /^(.*\/)?_rels\/([^/]+)\.rels$/i.exec(path);
+    const part = m && find(`${m[1] ?? ""}${m[2]}`);
+    if (!part) return;
+    alias(relsPathFor(part), path);
+    internalRelationships(files, part).forEach((rel) =>
+      alias(rel.target, find(rel.target))
+    );
+  });
+
   // the workbook part: _rels/.rels -> officeDocument
-  const rootRels = files[find("_rels/.rels") ?? "_rels/.rels"];
-  const office = relationshipTargets(rootRels).find((r) =>
-    /\/officeDocument$/.test(r.type)
+  const office = readRelationships(files[find("_rels/.rels")]).find(
+    (rel) => !rel.external && /\/officeDocument$/.test(rel.type)
   );
   const workbookPath = office
-    ? find(resolveFrom("", office.target))
+    ? find(resolveTarget("", office.target))
     : find(workBookFile);
   alias(workBookFile, workbookPath);
   if (!workbookPath) return files;
 
-  const slash = workbookPath.lastIndexOf("/");
-  const dir = workbookPath.slice(0, slash);
-  const relsPath = find(`${dir}/_rels/${workbookPath.slice(slash + 1)}.rels`);
-  alias(workbookRels, relsPath);
-  const rels = relationshipTargets(files[relsPath ?? ""]);
+  const relsPath = find(relsPathFor(workbookPath));
+  if (files[workbookRels] == null && relsPath) {
+    files[workbookRels] =
+      partFolder(workbookPath) === partFolder(workBookFile)
+        ? files[relsPath]
+        : absoluteRelationships(files[relsPath], partFolder(workbookPath));
+  }
+  const rels = internalRelationships(files, workbookPath);
   REL_TYPES.forEach(([type, expected]) => {
     const rel = rels.find((r) => type.test(r.type));
-    if (rel) alias(expected, find(resolveFrom(dir, rel.target)));
+    if (rel) alias(expected, find(rel.target));
   });
   return files;
+}
+
+/** A relationships part whose targets no longer depend on its folder. */
+function absoluteRelationships(xml: string, folder: string) {
+  const entries = readRelationships(xml).map((rel) => {
+    const target = rel.external
+      ? rel.target
+      : `/${resolveTarget(folder, rel.target)}`;
+    const mode = rel.external ? ' TargetMode="External"' : "";
+    return `<Relationship Id="${escapeXmlText(rel.id)}" Type="${escapeXmlText(rel.type)}" Target="${escapeXmlText(target)}"${mode}/>`;
+  });
+  return `<Relationships>${entries.join("")}</Relationships>`;
 }
 
 const IMAGE_TYPES: Record<string, 1> = {
@@ -134,7 +154,7 @@ export class HandleZip {
           fileType == "string" &&
           (suffix == "xml" || suffix == "rels")
         ) {
-          data = normalizeSpreadsheetNamespace(data);
+          data = normalizePart(data);
         }
         results[index] = data;
       })

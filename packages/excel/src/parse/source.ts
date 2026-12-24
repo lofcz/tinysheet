@@ -16,7 +16,7 @@ import { FortuneFile } from "../ToFortuneSheet/FortuneFile";
 import { resolvePackageParts } from "../ToFortuneSheet/HandleZip";
 import { decodeCellRef } from "../ToFortuneSheet/FortuneCell";
 import {
-  normalizeSpreadsheetNamespace,
+  normalizePart,
   scanElements,
   type ScannedElement,
 } from "../ToFortuneSheet/xmlScan";
@@ -43,7 +43,7 @@ export function prepareSourceImport(
   const opened = readXlsxSource(bytes);
   const files: IuploadfileList = {};
   const worksheets = opened.worksheets.map((sheet) => {
-    const normalized = normalizeSpreadsheetNamespace(sheet.xml);
+    const normalized = normalizePart(sheet.xml);
     return normalized === sheet.xml
       ? sheet
       : {
@@ -62,7 +62,7 @@ export function prepareSourceImport(
         `data:image/${path.split(".").pop().toLowerCase()};base64,${encodeWorkbookBytes(content)}`;
     } else if (/\.emf$/i.test(path))
       files[path] = content.slice().buffer as any;
-    else files[path] = normalizeSpreadsheetNamespace(decoder.decode(content));
+    else files[path] = normalizePart(decoder.decode(content));
   }
   resolvePackageParts(files);
   const stringOffsets = indexSharedStrings(files["xl/sharedStrings.xml"] ?? "");

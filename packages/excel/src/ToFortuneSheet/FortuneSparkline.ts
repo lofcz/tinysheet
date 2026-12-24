@@ -9,9 +9,14 @@ import {
 } from "@lofcz/tinysheet-core";
 import type { SheetImportContext } from "./importFeatures";
 import { Element, getColor, IStyleCollections } from "./ReadXml";
-import { xmlUnescape } from "../ToExcel/postProcess";
-
-const P = "(?:[\\w.-]+:)?";
+import {
+  elementSpans,
+  isXmlTrue,
+  xmlElement,
+  xmlElements,
+  xmlTags,
+  xmlText,
+} from "./xmlScan";
 
 const COLOR_KEYS: Record<string, string> = {
   Series: "series",
@@ -24,18 +29,9 @@ const COLOR_KEYS: Record<string, string> = {
   Low: "low",
 };
 
-function attrsOf(tag: string) {
-  const attrs: Record<string, string> = {};
-  const re = /([\w:]+)\s*=\s*"([^"]*)"/g;
-  let m = re.exec(tag);
-  while (m) {
-    attrs[m[1].replace(/^\w+:/, "")] = xmlUnescape(m[2]);
-    m = re.exec(tag);
-  }
-  return attrs;
-}
-
-const isOn = (v: string | undefined) => v === "1" || v === "true";
+const COLOR_TAGS = Object.keys(COLOR_KEYS)
+  .map((key) => `color${key}`)
+  .join("|");
 
 function columnIndex(letters: string) {
   let n = 0;
@@ -48,14 +44,8 @@ function columnIndex(letters: string) {
 function sqrefCell(sqref: string) {
   const m = /\$?([A-Za-z]{1,3})\$?(\d+)/.exec(sqref);
   if (!m) return null;
-  return { r: parseInt(m[2], 10) - 1, c: columnIndex(m[1]) };
-}
-
-function textOf(xml: string, tag: string) {
-  const m = new RegExp(`<${P}${tag}\\b[^>]*>([\\s\\S]*?)</${P}${tag}>`).exec(
-    xml
-  );
-  return m ? xmlUnescape(m[1]).trim() : null;
+  const cell = { r: parseInt(m[2], 10) - 1, c: columnIndex(m[1]) };
+  return cell.r >= 0 && cell.r < 1048576 && cell.c < 16384 ? cell : null;
 }
 
 export type SparklineColorResolver = (
@@ -70,47 +60,28 @@ export function parseSparklineGroups(
 ): any[] {
   if (!sheetXml || sheetXml.indexOf("sparklineGroup") < 0) return [];
   const groups: any[] = [];
-  const groupRe = new RegExp(
-    `<${P}sparklineGroup\\b([^>]*?)(?:/>|>([\\s\\S]*?)</${P}sparklineGroup>)`,
-    "g"
-  );
-  let m = groupRe.exec(sheetXml);
-  while (m) {
-    const a = attrsOf(m[1]);
-    const body = m[2] ?? "";
-    const listXml =
-      new RegExp(`<${P}sparklines\\b[^>]*>([\\s\\S]*?)</${P}sparklines>`).exec(
-        body
-      )?.[1] ?? "";
+  xmlElements(sheetXml, "sparklineGroup").forEach(({ attrs: a, inner }) => {
     const sparklines: any[] = [];
-    const itemRe = new RegExp(
-      `<${P}sparkline\\b[^>]*>([\\s\\S]*?)</${P}sparkline>`,
-      "g"
-    );
-    let s = itemRe.exec(listXml);
-    while (s) {
-      const cell = sqrefCell(textOf(s[1], "sqref") ?? "");
-      if (cell) sparklines.push({ ...cell, f: textOf(s[1], "f") ?? "" });
-      s = itemRe.exec(listXml);
-    }
+    xmlElements(
+      xmlElement(inner, "sparklines")?.inner ?? "",
+      "sparkline"
+    ).forEach((item) => {
+      const cell = sqrefCell(xmlText(item.inner, "sqref") ?? "");
+      if (cell) {
+        sparklines.push({
+          ...cell,
+          f: (xmlText(item.inner, "f") ?? "").trim(),
+        });
+      }
+    });
     if (sparklines.length > 0) {
-      const outside = body.replace(
-        new RegExp(`<${P}sparklines\\b[\\s\\S]*?</${P}sparklines>`),
-        ""
-      );
       const colors: Record<string, string> = {
         ...DEFAULT_SPARKLINE_COLORS,
       };
-      const colorRe = new RegExp(
-        `<${P}color(Series|Negative|Axis|Markers|First|Last|High|Low)\\b([^>]*?)/?>`,
-        "g"
-      );
-      let c = colorRe.exec(outside);
-      while (c) {
-        const color = resolveColor(attrsOf(c[2]));
-        if (color) colors[COLOR_KEYS[c[1]]] = color;
-        c = colorRe.exec(outside);
-      }
+      xmlTags(inner, COLOR_TAGS).forEach(({ name, attrs }) => {
+        const color = resolveColor(attrs);
+        if (color) colors[COLOR_KEYS[name.slice("color".length)]] = color;
+      });
       let type = "line";
       if (a.type === "column") type = "column";
       else if (a.type === "stacked") type = "winloss";
@@ -139,7 +110,7 @@ export function parseSparklineGroups(
           "rightToLeft",
         ] as const
       ).forEach((k) => {
-        if (isOn(a[k])) group[k] = true;
+        if (isXmlTrue(a[k])) group[k] = true;
       });
       (["minAxisType", "maxAxisType"] as const).forEach((k) => {
         if (a[k] === "group" || a[k] === "custom") group[k] = a[k];
@@ -154,14 +125,18 @@ export function parseSparklineGroups(
         const w = Number(a.lineWeight);
         if (w !== 0.75) group.lineWeight = w;
       }
-      if (isOn(a.dateAxis)) {
-        const dates = textOf(outside, "f");
-        if (dates) group.dateAxis = dates;
+      if (isXmlTrue(a.dateAxis)) {
+        // the group's own `<xm:f>`: outside `<x14:sparklines>`
+        const [list] = elementSpans(inner, "sparklines", { first: true });
+        const dates = xmlText(
+          inner.slice(0, list.start) + inner.slice(list.end),
+          "f"
+        );
+        if (dates) group.dateAxis = dates.trim();
       }
       groups.push(group);
     }
-    m = groupRe.exec(sheetXml);
-  }
+  });
   return groups;
 }
 

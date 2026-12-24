@@ -30,39 +30,21 @@ import type {
 } from "../ToExcel/buildWorkbook";
 import { readDefinedNamesXml } from "./definedNames";
 import { workBookFile } from "./constant";
+import {
+  decodeXstring,
+  isXmlTrue,
+  xmlElement,
+  xmlTag,
+  xmlTags,
+  xmlText,
+} from "../ToFortuneSheet/xmlScan";
 
 // ---------------------------------------------------------------------------
 // XML helpers.
 
-function unescapeXml(text: string) {
-  return text
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#x([0-9a-f]+);/gi, (_m, h) =>
-      String.fromCharCode(parseInt(h, 16))
-    )
-    .replace(/&#(\d+);/g, (_m, d) => String.fromCharCode(parseInt(d, 10)))
-    .replace(/&amp;/g, "&");
-}
-
-function attrs(tag: string | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!tag) return out;
-  const re = /([\w:]+)="([^"]*)"/g;
-  let m = re.exec(tag);
-  while (m) {
-    out[m[1].replace(/^\w+:/, "")] = unescapeXml(m[2]);
-    m = re.exec(tag);
-  }
-  return out;
-}
-
-const openTag = (xml: string, name: string) =>
-  new RegExp(`<(?:\\w+:)?${name}\\b[^>]*>`).exec(xml)?.[0];
-
-const on = (v: string | undefined) => v === "1" || v === "true";
+/** Attributes of the first `<name>` ({} without one). */
+const tagAttrs = (xml: string, name: string): Record<string, string> =>
+  xmlTag(xml, name) ?? {};
 
 const num = (v: string | undefined) => {
   if (v == null || v === "") return undefined;
@@ -71,38 +53,32 @@ const num = (v: string | undefined) => {
 };
 
 function breaks(xml: string, name: "rowBreaks" | "colBreaks") {
-  const block = new RegExp(
-    `<(?:\\w+:)?${name}\\b[^>]*>([\\s\\S]*?)</(?:\\w+:)?${name}>`
-  ).exec(xml)?.[1];
+  const block = xmlElement(xml, name);
   if (!block) return undefined;
-  const ids = (block.match(/<(?:\w+:)?brk\b[^>]*>/g) ?? [])
-    .map((tag) => attrs(tag))
-    .filter((a) => a.man == null || on(a.man))
-    .map((a) => Number(a.id))
-    .filter((id) => Number.isFinite(id) && id > 0);
+  const last = name === "rowBreaks" ? 1048575 : 16383;
+  const ids = xmlTags(block.inner, "brk")
+    .filter(({ attrs }) => attrs.man == null || isXmlTrue(attrs.man))
+    .map(({ attrs }) => Number(attrs.id))
+    .filter((id) => Number.isInteger(id) && id > 0 && id <= last);
   return ids.length ? [...new Set(ids)].sort((a, b) => a - b) : undefined;
 }
 
 function headerFooter(xml: string, setup: PageSetup) {
-  const block =
-    /<(?:\w+:)?headerFooter\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?headerFooter>)/.exec(
-      xml
-    );
+  const block = xmlElement(xml, "headerFooter");
   if (!block) return;
-  const a = attrs(`<x ${block[1]}>`);
-  if (on(a.differentOddEven)) setup.differentOddEven = true;
-  if (on(a.differentFirst)) setup.differentFirst = true;
-  if (a.scaleWithDoc != null && !on(a.scaleWithDoc)) setup.scaleWithDoc = false;
-  if (a.alignWithMargins != null && !on(a.alignWithMargins)) {
+  const a = block.attrs;
+  if (isXmlTrue(a.differentOddEven)) setup.differentOddEven = true;
+  if (isXmlTrue(a.differentFirst)) setup.differentFirst = true;
+  if (a.scaleWithDoc != null && !isXmlTrue(a.scaleWithDoc)) {
+    setup.scaleWithDoc = false;
+  }
+  if (a.alignWithMargins != null && !isXmlTrue(a.alignWithMargins)) {
     setup.alignWithMargins = false;
   }
-  const body = block[2] ?? "";
   const part = (name: string) => {
-    const text = new RegExp(
-      `<(?:\\w+:)?${name}\\b[^>]*>([\\s\\S]*?)</(?:\\w+:)?${name}>`
-    ).exec(body)?.[1];
+    const text = xmlText(block.inner, name);
     if (!text) return undefined;
-    const hf = headerFooterFromXlsx(unescapeXml(text));
+    const hf = headerFooterFromXlsx(decodeXstring(text));
     return hf.left || hf.center || hf.right ? hf : undefined;
   };
   setup.header = part("oddHeader");
@@ -124,7 +100,7 @@ function compact(setup: PageSetup): PageSetup | undefined {
 /** The page layout elements of a worksheet part as a Page Setup. */
 export function parseWorksheetPageSetup(xml: string): PageSetup | undefined {
   const setup: PageSetup = {};
-  const m = attrs(openTag(xml, "pageMargins"));
+  const m = tagAttrs(xml, "pageMargins");
   const margins: Record<string, number> = {};
   (["left", "right", "top", "bottom", "header", "footer"] as const).forEach(
     (k) => {
@@ -147,26 +123,26 @@ export function parseWorksheetPageSetup(xml: string): PageSetup | undefined {
     setup.margins = margins;
   }
 
-  const p = attrs(openTag(xml, "pageSetup"));
+  const p = tagAttrs(xml, "pageSetup");
   const paper = paperSizeFromExcel(Number(p.paperSize));
   if (paper && paper !== "letter") setup.paperSize = paper;
   if (p.orientation === "landscape") setup.orientation = "landscape";
   const scale = num(p.scale);
   if (scale != null && scale !== 100) setup.scale = scale;
-  const fit = on(attrs(openTag(xml, "pageSetUpPr")).fitToPage);
+  const fit = isXmlTrue(tagAttrs(xml, "pageSetUpPr").fitToPage);
   if (fit) {
     setup.fitToPage = true;
     setup.fitToWidth = num(p.fitToWidth) ?? 1;
     setup.fitToHeight = num(p.fitToHeight) ?? 1;
   }
-  if (on(p.useFirstPageNumber) && num(p.firstPageNumber) != null) {
+  if (isXmlTrue(p.useFirstPageNumber) && num(p.firstPageNumber) != null) {
     setup.firstPageNumber = num(p.firstPageNumber);
   }
   const dpi = num(p.horizontalDpi);
   if (dpi != null && dpi > 0 && dpi < 10000) setup.printQuality = dpi;
   if (p.pageOrder === "overThenDown") setup.pageOrder = "overThenDown";
-  if (on(p.blackAndWhite)) setup.blackAndWhite = true;
-  if (on(p.draft)) setup.draft = true;
+  if (isXmlTrue(p.blackAndWhite)) setup.blackAndWhite = true;
+  if (isXmlTrue(p.draft)) setup.draft = true;
   if (p.cellComments === "atEnd" || p.cellComments === "asDisplayed") {
     setup.comments = p.cellComments;
   }
@@ -174,11 +150,11 @@ export function parseWorksheetPageSetup(xml: string): PageSetup | undefined {
     setup.cellErrors = p.errors;
   }
 
-  const o = attrs(openTag(xml, "printOptions"));
-  if (on(o.gridLines)) setup.gridLines = true;
-  if (on(o.headings)) setup.headings = true;
-  if (on(o.horizontalCentered)) setup.centerHorizontally = true;
-  if (on(o.verticalCentered)) setup.centerVertically = true;
+  const o = tagAttrs(xml, "printOptions");
+  if (isXmlTrue(o.gridLines)) setup.gridLines = true;
+  if (isXmlTrue(o.headings)) setup.headings = true;
+  if (isXmlTrue(o.horizontalCentered)) setup.centerHorizontally = true;
+  if (isXmlTrue(o.verticalCentered)) setup.centerVertically = true;
 
   headerFooter(xml, setup);
   setup.rowBreaks = breaks(xml, "rowBreaks");
@@ -242,9 +218,7 @@ export function readPrintNames(ctx: WorkbookImportContext) {
     /^_xlnm\.(Print_Area|Print_Titles)$/i.test(n.name)
   );
   if (names.length === 0) return;
-  const order = (xml.match(/<(?:\w+:)?sheet\b[^>]*>/g) ?? []).map(
-    (tag) => attrs(tag).name
-  );
+  const order = xmlTags(xml, "sheet").map(({ attrs }) => attrs.name);
   names.forEach((n) => {
     if (n.localSheetId == null) return;
     const sheetName = order[n.localSheetId];

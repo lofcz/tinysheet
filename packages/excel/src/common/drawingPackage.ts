@@ -6,6 +6,13 @@
  * as Excel does.
  */
 import type JSZip from "jszip";
+import { xmlTag, xmlTags } from "../ToFortuneSheet/xmlScan";
+import {
+  partFolder,
+  readRelationships,
+  relsPathFor,
+  resolveTarget,
+} from "./relationships";
 
 export const NS_A = "http://schemas.openxmlformats.org/drawingml/2006/main";
 export const NS_R =
@@ -17,33 +24,9 @@ export const REL_DRAWING =
 export const CT_DRAWING =
   "application/vnd.openxmlformats-officedocument.drawing+xml";
 
-export function xmlAttr(tag: string, name: string) {
-  const m = tag.match(new RegExp(`\\s${name}="([^"]*)"`));
-  return m ? m[1] : undefined;
-}
-
-export function decodeAttr(value: string) {
-  return value
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, "&");
-}
-
-export type Rel = { id: string; target: string; type: string };
-
-export function relsOf(xml: string): Rel[] {
-  return (xml.match(/<Relationship\b[^>]*>/g) || []).map((tag) => ({
-    id: xmlAttr(tag, "Id") ?? "",
-    target: xmlAttr(tag, "Target") ?? "",
-    type: xmlAttr(tag, "Type") ?? "",
-  }));
-}
-
 export function nextRid(xml: string) {
   let max = 0;
-  relsOf(xml).forEach((r) => {
+  readRelationships(xml).forEach((r) => {
     const n = parseInt(r.id.replace(/\D/g, ""), 10);
     if (Number.isFinite(n) && n > max) max = n;
   });
@@ -63,22 +46,6 @@ export function addRel(
     "</Relationships>",
     `<Relationship Id="${id}" Type="${type}" Target="${target}"/></Relationships>`
   );
-}
-
-export function resolvePath(from: string, target: string) {
-  if (target.startsWith("/")) return target.slice(1);
-  const parts = from.split("/");
-  parts.pop();
-  target.split("/").forEach((p) => {
-    if (p === "..") parts.pop();
-    else if (p !== ".") parts.push(p);
-  });
-  return parts.join("/");
-}
-
-export function relsPathFor(part: string) {
-  const i = part.lastIndexOf("/");
-  return `${part.slice(0, i)}/_rels/${part.slice(i + 1)}.rels`;
 }
 
 const AFTER_DRAWING = [
@@ -126,11 +93,10 @@ export async function worksheetParts(zip: JSZip) {
     .file("xl/_rels/workbook.xml.rels")
     ?.async("string");
   if (!workbookXml || !workbookRels) return out;
-  const rels = relsOf(workbookRels);
-  (workbookXml.match(/<sheet\b[^>]*>/g) || []).forEach((tag) => {
-    const name = decodeAttr(xmlAttr(tag, "name") ?? "");
-    const rel = rels.find((r) => r.id === xmlAttr(tag, "r:id"));
-    if (rel) out.set(name, resolvePath("xl/workbook.xml", rel.target));
+  const rels = new Map(readRelationships(workbookRels).map((r) => [r.id, r]));
+  xmlTags(workbookXml, "sheet").forEach(({ attrs }) => {
+    const rel = rels.get(attrs["r:id"]);
+    if (rel) out.set(attrs.name ?? "", resolveTarget("xl", rel.target));
   });
   return out;
 }
@@ -153,11 +119,12 @@ export async function appendDrawingAnchors(
   let nextTypes = types;
 
   let drawingPath: string | undefined;
-  const drawingTag = sheetXml.match(/<drawing\b[^>]*>/);
+  const drawingTag = xmlTag(sheetXml, "drawing");
   if (drawingTag && sheetRels) {
-    const rid = xmlAttr(drawingTag[0], "r:id");
-    const rel = relsOf(sheetRels).find((r) => r.id === rid);
-    if (rel) drawingPath = resolvePath(sheetPath, rel.target);
+    const rel = readRelationships(sheetRels).find(
+      (r) => r.id === drawingTag["r:id"]
+    );
+    if (rel) drawingPath = resolveTarget(partFolder(sheetPath), rel.target);
   }
   let drawingXml = drawingPath
     ? await zip.file(drawingPath)?.async("string")
@@ -184,8 +151,8 @@ export async function appendDrawingAnchors(
   }
   // DrawingML object ids are unique per drawing
   let maxId = 0;
-  (drawingXml.match(/<xdr:cNvPr\b[^>]*>/g) || []).forEach((tag) => {
-    const id = Number(xmlAttr(tag, "id"));
+  xmlTags(drawingXml, "cNvPr").forEach(({ attrs }) => {
+    const id = Number(attrs.id);
     if (Number.isFinite(id) && id > maxId) maxId = id;
   });
   // the drawing's root must declare the namespaces the anchors use

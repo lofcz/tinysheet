@@ -13,6 +13,12 @@
 import { getOutlineGroups } from "@lofcz/tinysheet-core";
 import type { SheetExportContext } from "../ToExcel/buildWorkbook";
 import type { SheetImportContext } from "../ToFortuneSheet/importFeatures";
+import {
+  isXmlFalse,
+  isXmlTrue,
+  xmlTag,
+  xmlTags,
+} from "../ToFortuneSheet/xmlScan";
 
 const MAX_LEVEL = 7;
 
@@ -60,11 +66,6 @@ export function writeOutline(ctx: SheetExportContext) {
   if (cfg.outlineSummaryRight === false) worksheet.outline.summaryRight = false;
 }
 
-const attr = (tag: string, name: string) =>
-  new RegExp(`\\b${name}="([^"]*)"`).exec(tag)?.[1];
-
-const isTrue = (v: string | undefined) => v === "1" || v === "true";
-
 /**
  * Collapsed flags by level: Excel marks the summary row of a collapsed
  * group; the flag belongs to the outermost group ending there whose rows
@@ -73,15 +74,19 @@ const isTrue = (v: string | undefined) => v === "1" || v === "true";
 function collapsedFlags(
   config: any,
   axis: "row" | "column",
-  marked: number[],
+  marked: Set<number>,
   hidden: Record<string, number>
 ) {
   const flags: Record<string, number> = {};
-  if (marked.length === 0) return flags;
-  const groups = getOutlineGroups(config, axis);
+  if (marked.size === 0) return flags;
+  const groups = new Map<number, ReturnType<typeof getOutlineGroups>>();
+  getOutlineGroups(config, axis).forEach((group) => {
+    const ending = groups.get(group.summary);
+    if (ending) ending.push(group);
+    else groups.set(group.summary, [group]);
+  });
   marked.forEach((s) => {
-    const g = groups.find((x) => {
-      if (x.summary !== s) return false;
+    const g = groups.get(s)?.find((x) => {
       for (let i = x.start; i <= x.end; i += 1)
         if (!(i in hidden)) return false;
       return true;
@@ -98,37 +103,38 @@ export function readOutline(ctx: SheetImportContext) {
   const { sheet } = ctx;
   const config: any = sheet.config || ((sheet as any).config = {});
 
-  const outlinePr = /<(?:\w+:)?outlinePr\b[^>]*>/.exec(xml)?.[0];
-  if (outlinePr) {
-    if (attr(outlinePr, "summaryBelow") === "0")
-      config.outlineSummaryBelow = false;
-    if (attr(outlinePr, "summaryRight") === "0")
-      config.outlineSummaryRight = false;
-  }
+  const outlinePr = xmlTag(xml, "outlinePr");
+  if (isXmlFalse(outlinePr?.summaryBelow)) config.outlineSummaryBelow = false;
+  if (isXmlFalse(outlinePr?.summaryRight)) config.outlineSummaryRight = false;
 
   const rowLevels: Record<string, number> = {};
-  const rowMarked: number[] = [];
-  (xml.match(/<(?:\w+:)?row\b[^>]*>/g) || []).forEach((tag) => {
-    const r = Number(attr(tag, "r")) - 1;
+  const rowMarked = new Set<number>();
+  xmlTags(xml, "row").forEach(({ attrs }) => {
+    const r = Number(attrs.r) - 1;
     if (!(r >= 0)) return;
-    const level = Math.min(MAX_LEVEL, Number(attr(tag, "outlineLevel")) || 0);
+    const level = Math.min(MAX_LEVEL, Number(attrs.outlineLevel) || 0);
     if (level > 0) rowLevels[r] = level;
-    if (isTrue(attr(tag, "collapsed"))) rowMarked.push(r);
+    if (isXmlTrue(attrs.collapsed)) rowMarked.add(r);
   });
 
   const colLevels: Record<string, number> = {};
-  const colMarked: number[] = [];
-  (xml.match(/<(?:\w+:)?col\b[^>]*>/g) || []).forEach((tag) => {
-    const min = Number(attr(tag, "min")) - 1;
-    const max = Number(attr(tag, "max")) - 1;
+  const colMarked = new Set<number>();
+  // runs are in order and do not overlap: no column is visited twice
+  let nextColumn = 0;
+  xmlTags(xml, "col").forEach(({ attrs }) => {
+    const min = Number(attrs.min) - 1;
+    const max = Number(attrs.max) - 1;
     if (!(min >= 0) || !(max >= min)) return;
-    const level = Math.min(MAX_LEVEL, Number(attr(tag, "outlineLevel")) || 0);
-    const collapsed = isTrue(attr(tag, "collapsed"));
+    const level = Math.min(MAX_LEVEL, Number(attrs.outlineLevel) || 0);
+    const collapsed = isXmlTrue(attrs.collapsed);
+    if (level <= 0 && !collapsed) return;
     // a <col> run can span the whole sheet: only the used part matters
-    for (let c = min; c <= Math.min(max, 16383); c += 1) {
+    const last = Math.min(max, 16383);
+    for (let c = Math.max(min, nextColumn); c <= last; c += 1) {
       if (level > 0) colLevels[c] = level;
-      if (collapsed) colMarked.push(c);
+      if (collapsed) colMarked.add(c);
     }
+    nextColumn = Math.max(nextColumn, last + 1);
   });
 
   if (Object.keys(rowLevels).length) config.rowOutlineLevel = rowLevels;

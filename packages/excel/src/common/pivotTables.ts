@@ -30,6 +30,23 @@ import type {
   PivotValueField,
 } from "@lofcz/tinysheet-core";
 import type { WorkbookImportContext } from "../ToFortuneSheet/importFeatures";
+import { escapeXmlText } from "../chart/xml";
+import {
+  decodeXstring,
+  isXmlFalse,
+  isXmlTrue,
+  xmlElement,
+  xmlElements,
+  xmlTag,
+  xmlTags,
+  type XmlTag,
+} from "../ToFortuneSheet/xmlScan";
+import {
+  internalRelationships,
+  readRelationships,
+  relsPathFor,
+  resolveTarget,
+} from "./relationships";
 
 const NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const NS_R =
@@ -48,40 +65,17 @@ const CT_CACHE_RECORDS = `${CT_BASE}.pivotCacheRecords+xml`;
 /* Small XML helpers                                                        */
 /* ------------------------------------------------------------------------ */
 
+/** Attribute text; characters an attribute cannot carry as `_xHHHH_`. */
 function esc(s: string) {
-  return String(s)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-function unesc(s: string) {
-  return s
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number(d)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) =>
-      String.fromCharCode(parseInt(h, 16))
-    )
-    .replace(/&amp;/g, "&");
-}
-
-function attr(tag: string, name: string): string | undefined {
-  const m = new RegExp(`\\s${name.replace(":", "\\:")}="([^"]*)"`).exec(tag);
-  return m ? unesc(m[1]) : undefined;
-}
-
-function tags(xml: string, name: string): string[] {
-  return xml.match(new RegExp(`<${name}\\b[^>]*?/?>`, "g")) || [];
-}
-
-/** Elements with their content: `<name ...>...</name>` or `<name .../>`. */
-function elements(xml: string, name: string): string[] {
-  const re = new RegExp(`<${name}\\b[^>]*?(?:/>|>[\\s\\S]*?</${name}>)`, "g");
-  return xml.match(re) || [];
+  return escapeXmlText(
+    String(s)
+      .replace(/_(?=x[0-9a-f]{4}_)/gi, "_x005F_")
+      .replace(
+        // eslint-disable-next-line no-control-regex
+        /[\u0000-\u001f]/g,
+        (ch) => `_x${ch.charCodeAt(0).toString(16).padStart(4, "0")}_`
+      )
+  );
 }
 
 function colName(c: number) {
@@ -122,35 +116,13 @@ function parseRef(
   const r1 = Number(m[2]) - 1;
   const c2 = m[3] ? colIndex(m[3]) : c1;
   const r2 = m[4] ? Number(m[4]) - 1 : r1;
+  const lastRow = Math.max(r1, r2);
+  const lastColumn = Math.max(c1, c2);
+  if (lastRow > 1048575 || lastColumn > 16383) return null;
   return {
-    row: [Math.min(r1, r2), Math.max(r1, r2)],
-    column: [Math.min(c1, c2), Math.max(c1, c2)],
+    row: [Math.min(r1, r2), lastRow],
+    column: [Math.min(c1, c2), lastColumn],
   };
-}
-
-type Rel = { id: string; type: string; target: string };
-
-function relsOf(xml: string | null | undefined): Rel[] {
-  return tags(xml ?? "", "Relationship").map((t) => ({
-    id: attr(t, "Id") ?? "",
-    type: attr(t, "Type") ?? "",
-    target: attr(t, "Target") ?? "",
-  }));
-}
-
-function resolvePath(from: string, target: string) {
-  if (target.startsWith("/")) return target.slice(1);
-  const parts = from.split("/").slice(0, -1);
-  target.split("/").forEach((seg) => {
-    if (seg === "..") parts.pop();
-    else if (seg !== "." && seg) parts.push(seg);
-  });
-  return parts.join("/");
-}
-
-function relsPathFor(part: string) {
-  const i = part.lastIndexOf("/");
-  return `${part.slice(0, i)}/_rels/${part.slice(i + 1)}.rels`;
 }
 
 function nextRid(xml: string | null) {
@@ -636,8 +608,8 @@ export async function addPivotTablesToZip(zip: JSZip, sheets: any[]) {
     ?.async("string");
   let types = await zip.file("[Content_Types].xml")?.async("string");
   if (!workbookXml || !workbookRels || !types) return;
-  const wbRels = relsOf(workbookRels);
-  const sheetTags = tags(workbookXml, "sheet");
+  const wbRels = readRelationships(workbookRels);
+  const sheetTags = xmlTags(workbookXml, "sheet");
   const existing = Object.keys(zip.files);
   let n = existing.filter((f) =>
     /^xl\/pivotTables\/pivotTable\d+\.xml$/.test(f)
@@ -648,12 +620,12 @@ export async function addPivotTablesToZip(zip: JSZip, sheets: any[]) {
 
   /* eslint-disable no-await-in-loop */
   for (let s = 0; s < sheetTags.length; s += 1) {
-    const tag = sheetTags[s];
-    const name = attr(tag, "name") ?? "";
+    const { attrs } = sheetTags[s];
+    const name = attrs.name ?? "";
     const sheet = sheets.find((x) => x?.name === name);
-    const rel = wbRels.find((r) => r.id === attr(tag, "r:id"));
+    const rel = wbRels.find((r) => r.id === attrs["r:id"]);
     if (!sheet?.pivotTables?.length || !rel) continue;
-    const sheetPath = resolvePath("xl/workbook.xml", rel.target);
+    const sheetPath = resolveTarget("xl", rel.target);
     const sheetRelsPath = relsPathFor(sheetPath);
     let sheetRels = (await zip.file(sheetRelsPath)?.async("string")) ?? null;
     for (let p = 0; p < sheet.pivotTables.length; p += 1) {
@@ -797,20 +769,18 @@ function isoToSerial(iso: string) {
   return ms / 86400000 + 25569;
 }
 
-function sharedValue(el: string): Val {
-  const name = /^<(\w+)/.exec(el)?.[1];
-  const v = attr(el, "v");
+function sharedValue({ name, attrs: { v } }: XmlTag): Val {
   switch (name) {
     case "n":
       return Number(v);
     case "b":
-      return v === "1" || v === "true";
+      return isXmlTrue(v);
     case "d":
       return v ? isoToSerial(v) : null;
     case "m":
       return null;
     default:
-      return v ?? "";
+      return decodeXstring(v ?? "");
   }
 }
 
@@ -823,29 +793,27 @@ type ImportCacheField = {
 };
 
 function parseCache(xml: string) {
-  const ws = tags(xml, "worksheetSource")[0];
-  const fields: ImportCacheField[] = elements(xml, "cacheField").map((el) => {
-    const open = /^<cacheField\b[^>]*>/.exec(el)?.[0] ?? el;
-    const shared = elements(el, "sharedItems")[0] ?? "";
-    const inner = shared.replace(/^<sharedItems\b[^>]*>/, "");
-    const items = (inner.match(/<(?:s|n|b|d|m|e)\b[^>]*\/?>/g) || []).map(
-      sharedValue
-    );
-    const groupTag = tags(el, "fieldGroup")[0];
-    const rangePr = tags(el, "rangePr")[0];
-    const by = rangePr ? GROUPS[attr(rangePr, "groupBy") ?? ""] : undefined;
-    const base = groupTag ? attr(groupTag, "base") : undefined;
-    return {
-      name: attr(open, "name") ?? "",
-      items,
-      group: by ? { base: base != null ? Number(base) : -1, by } : undefined,
-      database: attr(open, "databaseField") !== "0",
-    };
-  });
+  const ws = xmlTag(xml, "worksheetSource");
+  const fields: ImportCacheField[] = xmlElements(xml, "cacheField").map(
+    ({ attrs, inner }) => {
+      const by = GROUPS[xmlTag(inner, "rangePr")?.groupBy ?? ""];
+      const base = xmlTag(inner, "fieldGroup")?.base;
+      // the items of a grouped field are its groups, not the source values
+      const items =
+        (by && xmlElement(inner, "groupItems")) ||
+        xmlElement(inner, "sharedItems");
+      return {
+        name: decodeXstring(attrs.name ?? ""),
+        items: xmlTags(items?.inner ?? "", "s|n|b|d|m|e").map(sharedValue),
+        group: by ? { base: base != null ? Number(base) : -1, by } : undefined,
+        database: !isXmlFalse(attrs.databaseField),
+      };
+    }
+  );
   return {
-    ref: ws ? attr(ws, "ref") : undefined,
-    sheet: ws ? attr(ws, "sheet") : undefined,
-    tableName: ws ? attr(ws, "name") : undefined,
+    ref: ws?.ref,
+    sheet: ws?.sheet != null ? decodeXstring(ws.sheet) : undefined,
+    tableName: ws?.name != null ? decodeXstring(ws.name) : undefined,
     fields,
   };
 }
@@ -858,10 +826,10 @@ export function parsePivotTableXml(
   id: string
 ): PivotTable | null {
   const cache = parseCache(cacheXml);
-  const root = /<pivotTableDefinition\b[^>]*>/.exec(tableXml)?.[0];
-  const locTag = tags(tableXml, "location")[0];
-  if (!root || !locTag) return null;
-  const loc = parseRef(attr(locTag, "ref") ?? "");
+  const root = xmlTag(tableXml, "pivotTableDefinition");
+  const location = xmlTag(tableXml, "location");
+  if (!root || !location) return null;
+  const loc = parseRef(location.ref ?? "");
   if (!loc) return null;
   // field ids: base fields keep their name, grouped ones are "Field|years"
   const fieldIds = cache.fields.map((f, i) => {
@@ -918,31 +886,32 @@ export function parsePivotTableXml(
     return pivotItemKey(v);
   };
 
-  const pivotFields = elements(tableXml, "pivotField");
-  const layoutCompact = attr(root, "compact") !== "0";
-  const layoutOutline = attr(root, "outline") !== "0";
+  /** The items of a pivot field: indexes into the cache field's items. */
+  const itemsOf = (xml: string) =>
+    xmlTags(xml, "item")
+      .filter(({ attrs }) => attrs.x != null)
+      .map(({ attrs }) => ({ x: Number(attrs.x), hidden: isXmlTrue(attrs.h) }));
+  const pivotFields = xmlElements(tableXml, "pivotField").map((field) => ({
+    ...field,
+    items: itemsOf(field.inner),
+  }));
+  const layoutCompact = !isXmlFalse(root.compact);
+  const layoutOutline = !isXmlFalse(root.outline);
   let subtotalsOff = false;
   let subtotalsBottom = false;
   let anyAxis = false;
   const pageSelected = new Map<number, string[]>();
-  pivotFields.forEach((pf, i) => {
-    const open = /^<pivotField\b[^>]*>/.exec(pf)?.[0] ?? pf;
-    const axis = attr(open, "axis");
+  pivotFields.forEach(({ attrs, inner, items }, i) => {
+    const { axis } = attrs;
     const id = fieldIds[i];
     if (!id) return;
     const s: PivotFieldSettings = settings[id] ?? {};
-    const sortType = attr(open, "sortType");
-    if (sortType === "descending") s.sort = "desc";
-    const sortRef = /<reference field="4294967294"[\s\S]*?<x v="(\d+)"/.exec(
-      pf
+    if (attrs.sortType === "descending") s.sort = "desc";
+    const sortRef = xmlElements(inner, "reference").find(
+      (ref) => ref.attrs.field === "4294967294"
     );
-    if (sortRef) s.sortByValue = Number(sortRef[1]);
-    const items = tags(pf, "item")
-      .filter((it) => attr(it, "x") != null)
-      .map((it) => ({
-        x: Number(attr(it, "x")),
-        hidden: attr(it, "h") === "1" || attr(it, "h") === "true",
-      }));
+    const sortIndex = xmlTag(sortRef?.inner ?? "", "x")?.v;
+    if (sortIndex != null) s.sortByValue = Number(sortIndex);
     const hiddenKeys = items
       .filter((it) => it.hidden)
       .map((it) => keyOf(i, cache.fields[i]?.items[it.x] ?? null));
@@ -960,17 +929,17 @@ export function parsePivotTableXml(
     }
     if (axis === "axisRow" || axis === "axisCol") {
       anyAxis = true;
-      if (attr(open, "defaultSubtotal") === "0") {
+      if (isXmlFalse(attrs.defaultSubtotal)) {
         subtotalsOff = true;
       }
-      if (attr(open, "subtotalTop") === "0") subtotalsBottom = true;
+      if (isXmlFalse(attrs.subtotalTop)) subtotalsBottom = true;
     }
     if (Object.keys(s).length) settings[id] = s;
   });
 
   const axisOf = (name: string) => {
-    const el = elements(tableXml, name)[0] ?? "";
-    return tags(el, "field").map((t) => Number(attr(t, "x")));
+    const el = xmlElement(tableXml, name);
+    return xmlTags(el?.inner ?? "", "field").map((t) => Number(t.attrs.x));
   };
   const rowXs = axisOf("rowFields");
   const colXs = axisOf("colFields");
@@ -982,40 +951,36 @@ export function parsePivotTableXml(
     .filter((x) => x >= 0)
     .map((x) => fieldIds[x])
     .filter(Boolean);
-  const pageEl = elements(tableXml, "pageFields")[0] ?? "";
-  const filters = tags(pageEl, "pageField").map((t) => {
-    const fld = Number(attr(t, "fld"));
-    const item = attr(t, "item");
+  const pageEl = xmlElement(tableXml, "pageFields");
+  const filters = xmlTags(pageEl?.inner ?? "", "pageField").map(({ attrs }) => {
+    const fld = Number(attrs.fld);
+    const { item } = attrs;
     const field = fieldIds[fld];
     let selected = pageSelected.get(fld);
     if (item != null) {
-      const pf = pivotFields[fld] ?? "";
-      const xs = tags(pf, "item")
-        .filter((it) => attr(it, "x") != null)
-        .map((it) => Number(attr(it, "x")));
-      const x = xs[Number(item)] ?? Number(item);
+      const x = pivotFields[fld]?.items[Number(item)]?.x ?? Number(item);
       selected = [keyOf(fld, cache.fields[fld]?.items[x] ?? null)];
     }
     return selected ? { field, selected } : { field };
   });
-  const dataEl = elements(tableXml, "dataFields")[0] ?? "";
-  const values: PivotValueField[] = tags(dataEl, "dataField").map((t) => {
-    const fld = Number(attr(t, "fld"));
-    const subtotal = attr(t, "subtotal") ?? "sum";
+  const dataEl = xmlElement(tableXml, "dataFields");
+  const values = xmlTags(dataEl?.inner ?? "", "dataField").map(({ attrs }) => {
+    const fld = Number(attrs.fld);
+    const subtotal = attrs.subtotal ?? "sum";
     const v: PivotValueField = {
       field: cache.fields[fld]?.name ?? "",
       aggregate: (AGGREGATES.has(subtotal)
         ? subtotal
         : "sum") as PivotAggregate,
     };
-    const name = attr(t, "name");
+    const name = attrs.name && decodeXstring(attrs.name);
     if (name && name.trim() !== defaultCaption(v)) v.name = name;
-    const showAs = SHOW_AS_MODEL[attr(t, "showDataAs") ?? ""];
+    const showAs = SHOW_AS_MODEL[attrs.showDataAs ?? ""];
     if (showAs) {
       v.showAs = showAs;
       if (showAs === "difference" || showAs === "percentDifference") {
-        const bf = Number(attr(t, "baseField") ?? 0);
-        const bi = Number(attr(t, "baseItem") ?? BASE_PREVIOUS);
+        const bf = Number(attrs.baseField ?? 0);
+        const bi = Number(attrs.baseItem ?? BASE_PREVIOUS);
         v.baseField = fieldIds[bf];
         if (bi === BASE_PREVIOUS) v.baseItem = "(previous)";
         else if (bi === BASE_NEXT) v.baseItem = "(next)";
@@ -1042,18 +1007,15 @@ export function parsePivotTableXml(
   let layout: "compact" | "outline" | "tabular" = "compact";
   if (!layoutOutline) layout = "tabular";
   else if (!layoutCompact) layout = "outline";
-  const firstField = pivotFields[rowXs.find((x) => x >= 0) ?? -1] ?? "";
-  if (/^<pivotField\b[^>]*\boutline="0"/.test(firstField)) layout = "tabular";
-  else if (
-    /^<pivotField\b[^>]*\bcompact="0"/.test(firstField) &&
-    layout === "compact"
-  ) {
+  const firstField = pivotFields[rowXs.find((x) => x >= 0) ?? -1]?.attrs;
+  if (isXmlFalse(firstField?.outline)) layout = "tabular";
+  else if (isXmlFalse(firstField?.compact) && layout === "compact") {
     layout = "outline";
   }
-  const missing = attr(root, "missingCaption");
+  const missing = root.missingCaption;
   const pivot: PivotTable = {
     id,
-    name: attr(root, "name") ?? "PivotTable1",
+    name: root.name ? decodeXstring(root.name) : "PivotTable1",
     source: cache.tableName
       ? { table: cache.tableName }
       : {
@@ -1069,21 +1031,23 @@ export function parsePivotTableXml(
       layout,
       subtotals:
         subtotalsOff && anyAxis ? "off" : subtotalsBottom ? "bottom" : "top",
-      grandTotalRow: attr(root, "colGrandTotals") !== "0",
-      grandTotalColumn: attr(root, "rowGrandTotals") !== "0",
-      preserveFormatting: attr(root, "preserveFormatting") !== "0",
+      grandTotalRow: !isXmlFalse(root.colGrandTotals),
+      grandTotalColumn: !isXmlFalse(root.rowGrandTotals),
+      preserveFormatting: !isXmlFalse(root.preserveFormatting),
       autoRefresh: false,
     },
     output,
   };
-  if (attr(root, "dataOnRows") === "1") pivot.options.valuesOnRows = true;
-  if (missing && attr(root, "showMissing") !== "0") {
-    pivot.options.emptyText = missing;
+  if (isXmlTrue(root.dataOnRows)) pivot.options.valuesOnRows = true;
+  if (missing && !isXmlFalse(root.showMissing)) {
+    pivot.options.emptyText = decodeXstring(missing);
   }
-  const rowCaption = attr(root, "rowHeaderCaption");
-  if (rowCaption) pivot.rowHeaderCaption = rowCaption;
-  const colCaption = attr(root, "colHeaderCaption");
-  if (colCaption) pivot.colHeaderCaption = colCaption;
+  if (root.rowHeaderCaption) {
+    pivot.rowHeaderCaption = decodeXstring(root.rowHeaderCaption);
+  }
+  if (root.colHeaderCaption) {
+    pivot.colHeaderCaption = decodeXstring(root.colHeaderCaption);
+  }
   if (Object.keys(settings).length) pivot.fields = settings;
   return pivot;
 }
@@ -1092,37 +1056,38 @@ export function parsePivotTableXml(
 export function readPivotTables(ctx: WorkbookImportContext) {
   const { files, sheets } = ctx;
   const workbookXml = files["xl/workbook.xml"];
-  const wbRels = relsOf(files["xl/_rels/workbook.xml.rels"]);
   if (!workbookXml) return;
-  const sheetTags = tags(workbookXml, "sheet");
-  const idByName = new Map<string, string>();
-  sheets.forEach((s: any) => idByName.set(String(s.name), String(s.id)));
+  const wbRels = new Map(
+    internalRelationships(files, "xl/workbook.xml").map((r) => [r.id, r])
+  );
+  const byName = new Map<string, any>();
+  sheets.forEach((s: any) => {
+    if (!byName.has(String(s.name))) byName.set(String(s.name), s);
+  });
   let counter = 0;
-  sheetTags.forEach((tag) => {
-    const name = attr(tag, "name") ?? "";
-    const rel = wbRels.find((r) => r.id === attr(tag, "r:id"));
-    const sheet = sheets.find((s: any) => s.name === name) as any;
+  xmlTags(workbookXml, "sheet").forEach(({ attrs }) => {
+    const rel = wbRels.get(attrs["r:id"]);
+    const sheet = byName.get(attrs.name ?? "");
     if (!rel || !sheet) return;
-    const sheetPath = resolvePath("xl/workbook.xml", rel.target);
     const pivots: PivotTable[] = [];
-    relsOf(files[relsPathFor(sheetPath)])
-      .filter((r) => r.type === REL_PIVOT_TABLE)
+    internalRelationships(files, rel.target)
+      .filter((r) => /\/pivotTable$/.test(r.type))
       .forEach((r) => {
-        const tablePath = resolvePath(sheetPath, r.target);
-        const tableXml = files[tablePath];
-        const cacheRel = relsOf(files[relsPathFor(tablePath)]).find(
-          (x) => x.type === REL_CACHE_DEF
+        const tableXml = files[r.target];
+        const cacheRel = internalRelationships(files, r.target).find((x) =>
+          /\/pivotCacheDefinition$/.test(x.type)
         );
-        const cacheXml = cacheRel
-          ? files[resolvePath(tablePath, cacheRel.target)]
-          : undefined;
+        const cacheXml = cacheRel ? files[cacheRel.target] : undefined;
         if (!tableXml || !cacheXml) return;
         counter += 1;
         try {
           const pivot = parsePivotTableXml(
             tableXml,
             cacheXml,
-            (n) => (n == null ? sheet.id : idByName.get(n)),
+            (n) => {
+              const source = n == null ? sheet : byName.get(n);
+              return source && String(source.id);
+            },
             `xlsx-pivot-${counter}`
           );
           if (pivot) pivots.push(pivot);

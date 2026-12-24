@@ -1,3 +1,10 @@
+import {
+  decodeXmlEntities,
+  parseAttributes,
+  startTagEnds,
+  stripXmlSections,
+} from "../ToFortuneSheet/xmlScan";
+
 /**
  * Minimal XML tree parser for DrawingML chart parts. Namespace prefixes are
  * dropped (`c:barChart` and a default-namespace `barChart` both become
@@ -11,66 +18,29 @@ export type XmlNode = {
   text: string;
 };
 
-const ENTITIES: Record<string, string> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-};
+export { decodeXmlEntities };
 
-export function decodeXmlEntities(value: string) {
-  return value.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (whole, code: string) => {
-    if (code[0] === "#") {
-      const n =
-        code[1] === "x" || code[1] === "X"
-          ? parseInt(code.slice(2), 16)
-          : parseInt(code.slice(1), 10);
-      return Number.isFinite(n) ? String.fromCodePoint(n) : whole;
-    }
-    return ENTITIES[code] ?? whole;
-  });
-}
+/**
+ * Elements nested deeper are left out: readers walk the tree recursively,
+ * and no valid drawing comes close (MSXML 6 has the same default limit).
+ */
+const MAX_DEPTH = 256;
 
 function localName(name: string) {
   const i = name.indexOf(":");
   return i >= 0 ? name.slice(i + 1) : name;
 }
 
-/**
- * Replaces every `open … close` section. An opening without a closing ends
- * the scan: nothing after it can be closed either, so the time stays linear.
- */
-function replaceSections(
-  xml: string,
-  open: string,
-  close: string,
-  replace: (inner: string) => string
-) {
-  let out = "";
-  let at = 0;
-  for (;;) {
-    const start = xml.indexOf(open, at);
-    if (start < 0) break;
-    const end = xml.indexOf(close, start + open.length);
-    if (end < 0) break;
-    out += xml.slice(at, start) + replace(xml.slice(start + open.length, end));
-    at = end + close.length;
-  }
-  return at === 0 ? xml : out + xml.slice(at);
-}
-
-function parseAttributes(source: string) {
+function localAttributes(source: string) {
+  const written = parseAttributes(source);
   const attrs: Record<string, string> = {};
-  // The value is optional so that a name without one is consumed whole
-  // instead of being tried again from each of its characters.
-  const re = /([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?/g;
-  let m = re.exec(source);
-  while (m) {
-    const value = m[2] ?? m[3];
-    if (value != null) attrs[localName(m[1])] = decodeXmlEntities(value);
-    m = re.exec(source);
-  }
+  Object.keys(written).forEach((name) => {
+    const local = localName(name);
+    // `id` and `r:id` on one element: the unprefixed one keeps the name
+    if (local === name || written[local] === undefined) {
+      attrs[local] = decodeXmlEntities(written[name]);
+    }
+  });
   return attrs;
 }
 
@@ -81,51 +51,53 @@ function parseAttributes(source: string) {
 export function parseXml(xml: string): XmlNode {
   const root: XmlNode = { name: "#root", attrs: {}, children: [], text: "" };
   const stack: XmlNode[] = [root];
-  let source = replaceSections(xml, "<?", "?>", () => "");
-  source = replaceSections(source, "<!--", "-->", () => "");
-  source = replaceSections(source, "<![CDATA[", "]]>", (text) =>
-    text.replace(/&/g, "&amp;").replace(/</g, "&lt;")
-  );
-  const tagName = /(\/?)([^\s/>]+)/y;
+  /** Open elements below MAX_DEPTH. */
+  let tooDeep = 0;
+  const source = stripXmlSections(xml);
+  const tagEnd = startTagEnds(source);
+  const tagName = /(\/?)([^\s/<>]+)/y;
+  const addText = (from: number, to: number) => {
+    if (tooDeep === 0 && to > from) {
+      stack[stack.length - 1].text += decodeXmlEntities(source.slice(from, to));
+    }
+  };
   let at = 0;
-  let tagEnd = -1;
   while (at < source.length) {
-    const parent = stack[stack.length - 1];
-    if (source[at] !== "<") {
-      const next = source.indexOf("<", at);
-      const end = next < 0 ? source.length : next;
-      parent.text += decodeXmlEntities(source.slice(at, end));
-      at = end;
-      continue;
+    const start = source.indexOf("<", at);
+    const end = start < 0 ? -1 : tagEnd(start);
+    if (end < 0) {
+      // no tag ends any more: what is left is text
+      addText(at, start < 0 ? source.length : start);
+      break;
     }
-    // One search per ">": it is only looked up again once it is behind.
-    if (tagEnd < at) {
-      tagEnd = source.indexOf(">", at);
-      if (tagEnd < 0) tagEnd = source.length;
-    }
-    tagName.lastIndex = at + 1;
-    const m = tagEnd < source.length ? tagName.exec(source) : null;
-    if (!m) {
-      at += 1; // a stray "<"
+    addText(at, start);
+    at = end;
+    tagName.lastIndex = start + 1;
+    const m = tagName.exec(source);
+    if (source.charCodeAt(end - 1) !== 62 || !m || tagName.lastIndex >= end) {
+      addText(start + 1, end); // a stray "<"
       continue;
     }
     if (m[1]) {
-      if (stack.length > 1) stack.pop();
-    } else {
-      const selfClosing =
-        source[tagEnd - 1] === "/" && tagName.lastIndex < tagEnd;
-      const node: XmlNode = {
-        name: localName(m[2]),
-        attrs: parseAttributes(
-          source.slice(tagName.lastIndex, selfClosing ? tagEnd - 1 : tagEnd)
-        ),
-        children: [],
-        text: "",
-      };
-      parent.children.push(node);
-      if (!selfClosing) stack.push(node);
+      if (tooDeep > 0) tooDeep -= 1;
+      else if (stack.length > 1) stack.pop();
+      continue;
     }
-    at = tagEnd + 1;
+    const selfClosing = source.charCodeAt(end - 2) === 47;
+    if (tooDeep > 0 || stack.length > MAX_DEPTH) {
+      if (!selfClosing) tooDeep += 1;
+      continue;
+    }
+    const node: XmlNode = {
+      name: localName(m[2]),
+      attrs: localAttributes(
+        source.slice(tagName.lastIndex, selfClosing ? end - 2 : end - 1)
+      ),
+      children: [],
+      text: "",
+    };
+    stack[stack.length - 1].children.push(node);
+    if (!selfClosing) stack.push(node);
   }
   return root;
 }

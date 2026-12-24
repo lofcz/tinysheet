@@ -10,6 +10,13 @@
  * skipped.
  */
 
+import {
+  decodeXmlEntities,
+  decodeXstring,
+  isXmlTrue,
+  xmlElements,
+} from "../ToFortuneSheet/xmlScan";
+
 export type DefinedNameModel = {
   name: string;
   refersTo: string;
@@ -24,19 +31,9 @@ export type XlsxDefinedName = {
   localSheetId?: number;
   hidden?: boolean;
   comment?: string;
-  /** formula text without "=" as stored in the file */
+  /** formula text without "=" as stored in the file, entities decoded */
   text: string;
 };
-
-function unescapeXml(text: string) {
-  return text
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_m, d) => String.fromCharCode(parseInt(d, 10)))
-    .replace(/&amp;/g, "&");
-}
 
 /** Apply `fn` to the parts of a formula outside string literals. */
 function mapOutsideStrings(text: string, fn: (part: string) => string) {
@@ -60,35 +57,35 @@ export function addFutureFunctionPrefixes(text: string) {
   if (!/\b(LAMBDA|LET)\s*\(/i.test(text)) return text;
   // parameter / variable names: LAMBDA(a, b, body), LET(a, 1, b, 2, body)
   const params = new Set<string>();
-  const callRe = /\b(LAMBDA|LET)\s*\(/gi;
-  let m: RegExpExecArray | null = callRe.exec(text);
-  while (m) {
-    const isLet = m[1].toUpperCase() === "LET";
-    let depth = 0;
-    let arg = 0;
-    let start = callRe.lastIndex;
-    for (let i = callRe.lastIndex; i < text.length; i += 1) {
-      const ch = text[i];
-      if (ch === '"') {
-        i = text.indexOf('"', i + 1);
-        if (i < 0) break;
-      } else if (ch === "(" || ch === "{") depth += 1;
-      else if (ch === ")" || ch === "}") {
-        if (depth === 0) break;
-        depth -= 1;
-      } else if (ch === "," && depth === 0) {
-        const name = text.slice(start, i).trim();
-        if (
-          (!isLet || arg % 2 === 0) &&
-          /^[A-Za-z_][A-Za-z0-9_.]*$/.test(name)
-        ) {
-          params.add(name.toUpperCase());
-        }
-        arg += 1;
-        start = i + 1;
+  /** Open brackets; `arg` counts the arguments of LAMBDA / LET calls. */
+  const open: { call?: string; arg: number; start: number }[] = [];
+  const token = /"[^"]*"?|\b(?:(LAMBDA|LET)\s*)?\(|[({})]|,/gi;
+  for (let m = token.exec(text); m; m = token.exec(text)) {
+    const mark = m[0][m[0].length - 1];
+    if (m[0][0] === '"') continue;
+    if (mark === "(" || mark === "{") {
+      open.push({
+        call: m[1]?.toUpperCase(),
+        arg: 0,
+        start: token.lastIndex,
+      });
+    } else if (mark !== ",") {
+      open.pop();
+    } else {
+      const top = open[open.length - 1];
+      if (!top?.call) continue;
+      // a longer argument is no name (names have up to 255 characters)
+      const name =
+        m.index - top.start < 1024 ? text.slice(top.start, m.index).trim() : "";
+      if (
+        (top.call === "LAMBDA" || top.arg % 2 === 0) &&
+        /^[A-Za-z_][A-Za-z0-9_.]*$/.test(name)
+      ) {
+        params.add(name.toUpperCase());
       }
+      top.arg += 1;
+      top.start = token.lastIndex;
     }
-    m = callRe.exec(text);
   }
   return mapOutsideStrings(text, (part) =>
     part.replace(
@@ -117,7 +114,7 @@ export function importDefinedNames(
   const out = new Map<string, DefinedNameModel[]>();
   names.forEach((n) => {
     if (!n.name || /^_xlnm\./i.test(n.name)) return;
-    const text = stripFutureFunctionPrefixes(unescapeXml(n.text ?? "").trim());
+    const text = stripFutureFunctionPrefixes((n.text ?? "").trim());
     if (!text) return;
     const local = n.localSheetId != null && !Number.isNaN(n.localSheetId);
     const sheetName = local ? sheetNames[n.localSheetId!] : sheetNames[0];
@@ -125,7 +122,7 @@ export function importDefinedNames(
     const entry: DefinedNameModel = { name: n.name, refersTo: `=${text}` };
     if (local) entry.local = true;
     if (n.hidden) entry.hidden = true;
-    if (n.comment) entry.comment = unescapeXml(n.comment);
+    if (n.comment) entry.comment = n.comment;
     const list = out.get(sheetName) ?? [];
     list.push(entry);
     out.set(sheetName, list);
@@ -135,32 +132,18 @@ export function importDefinedNames(
 
 /** Reads the <definedName> elements of xl/workbook.xml. */
 export function readDefinedNamesXml(workbookXml: string): XlsxDefinedName[] {
-  const out: XlsxDefinedName[] = [];
-  const re = /<definedName\b([^>]*?)(?:\/>|>([\s\S]*?)<\/definedName>)/g;
-  let m: RegExpExecArray | null = re.exec(workbookXml);
-  while (m) {
-    const attrs: Record<string, string> = {};
-    const attrRe = /([A-Za-z_:][A-Za-z0-9_:.-]*)\s*=\s*"([^"]*)"/g;
-    let a: RegExpExecArray | null = attrRe.exec(m[1]);
-    while (a) {
-      attrs[a[1]] = unescapeXml(a[2]);
-      a = attrRe.exec(m[1]);
-    }
-    if (attrs.name) {
-      out.push({
-        name: attrs.name,
-        localSheetId:
-          attrs.localSheetId != null
-            ? parseInt(attrs.localSheetId, 10)
-            : undefined,
-        hidden: attrs.hidden === "1" || attrs.hidden === "true",
-        comment: attrs.comment,
-        text: m[2] ?? "",
-      });
-    }
-    m = re.exec(workbookXml);
-  }
-  return out;
+  return xmlElements(workbookXml, "definedName")
+    .filter(({ attrs }) => attrs.name)
+    .map(({ attrs, inner }) => ({
+      name: decodeXstring(attrs.name),
+      localSheetId:
+        attrs.localSheetId != null
+          ? parseInt(attrs.localSheetId, 10)
+          : undefined,
+      hidden: isXmlTrue(attrs.hidden),
+      comment: attrs.comment != null ? decodeXstring(attrs.comment) : undefined,
+      text: decodeXstring(decodeXmlEntities(inner)),
+    }));
 }
 
 /**

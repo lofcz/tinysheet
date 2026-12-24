@@ -13,27 +13,24 @@
  * hides. Colour and icon filters, pivot-table slicers and timeline slicers
  * are skipped.
  */
-import { escapeCharacter } from "../common/method";
 import { fromExcelFormula } from "../common/formulaText";
 import { unqualifyStructuredReferences } from "../common/structuredRefs";
 import type { IuploadfileList } from "../common/ICommon";
+import {
+  decodeXstring,
+  isXmlFalse,
+  isXmlTrue,
+  xmlElement,
+  xmlElements,
+  xmlTag,
+  xmlTags,
+  xmlText,
+  type XmlElement,
+  type XmlTag,
+} from "./xmlScan";
 import { peekCell, type CellMatrix } from "@lofcz/tinysheet-core";
 
 const EMU_PER_PX = 9525;
-
-function xmlAttrs(tag: string) {
-  const attrs: Record<string, string> = {};
-  const re = /([\w:]+)="([^"]*)"/g;
-  let m = re.exec(tag);
-  while (m) {
-    attrs[m[1]] = escapeCharacter(m[2]);
-    m = re.exec(tag);
-  }
-  return attrs;
-}
-
-const openTag = (xml: string, name: string) =>
-  new RegExp(`<(?:\\w+:)?${name}\\b[^>]*>`).exec(xml)?.[0];
 
 /* ------------------------------------------------------------------------ */
 /* Table part                                                               */
@@ -44,6 +41,8 @@ export type RawTableFilter = {
   condition: any;
   /** value lists: the shown texts and whether blanks are shown */
   shown?: string[];
+  /** shown date groups: "2024", "2024-3", "2024-3-15", ... */
+  dates?: string[];
   blank?: boolean;
 };
 
@@ -58,6 +57,8 @@ export type TablePartExtras = {
   totals: Record<number, string>;
 };
 
+const DATE_PARTS = ["year", "month", "day", "hour", "minute", "second"];
+
 const OPERATORS: Record<string, string> = {
   equal: "equals",
   notEqual: "notEquals",
@@ -68,47 +69,52 @@ const OPERATORS: Record<string, string> = {
 };
 
 /** A custom criterion (`equal` with wildcards -> beginsWith, ...). */
-function criterion(tag: string) {
-  const a = xmlAttrs(tag);
+function criterion({ attrs: a }: XmlTag) {
   const op = OPERATORS[a.operator ?? "equal"] ?? "equals";
-  const val = a.val ?? "";
-  if (op === "equals" || op === "notEquals") {
+  const value = decodeXstring(a.val ?? "");
+  // "~" escapes a wildcard: such a text stays a pattern for equals
+  const affix = /^(\*?)([^*?~]+)(\*?)$/.exec(value);
+  if ((op === "equals" || op === "notEquals") && (affix?.[1] || affix?.[3])) {
     const not = op === "notEquals";
-    const inner = /^\*(.+)\*$/.exec(val);
-    if (inner && !/[*?]/.test(inner[1])) {
-      return { op: not ? "notContains" : "contains", value: inner[1] };
+    const [, before, text, after] = affix;
+    if (before && after) {
+      return { op: not ? "notContains" : "contains", value: text };
     }
-    const begins = /^([^*?]+)\*$/.exec(val);
-    if (begins) {
-      return { op: not ? "notBeginsWith" : "beginsWith", value: begins[1] };
-    }
-    const ends = /^\*([^*?]+)$/.exec(val);
-    if (ends) return { op: not ? "notEndsWith" : "endsWith", value: ends[1] };
+    return after
+      ? { op: not ? "notBeginsWith" : "beginsWith", value: text }
+      : { op: not ? "notEndsWith" : "endsWith", value: text };
   }
-  return { op, value: val };
+  return { op, value };
 }
 
 /** One `<filterColumn>` as a TinySheet condition, or null. */
-export function parseFilterColumn(xml: string): RawTableFilter | null {
-  const colId = Number(xmlAttrs(openTag(xml, "filterColumn") ?? "").colId);
-  if (!Number.isFinite(colId)) return null;
-  const filters = openTag(xml, "filters");
+export function parseFilterColumn({
+  attrs,
+  inner,
+}: XmlElement): RawTableFilter | null {
+  const colId = Number(attrs.colId);
+  if (!Number.isInteger(colId) || colId < 0) return null;
+  const filters = xmlTag(inner, "filters");
   if (filters) {
-    const shown = (xml.match(/<(?:\w+:)?filter\b[^>]*>/g) || []).map(
-      (tag) => xmlAttrs(tag).val ?? ""
+    const dates = xmlTags(inner, "dateGroupItem").map((item) =>
+      DATE_PARTS.map((part) => item.attrs[part])
+        .slice(0, DATE_PARTS.indexOf(item.attrs.dateTimeGrouping) + 1)
+        .map(Number)
+        .join("-")
     );
     return {
       colId,
       condition: { type: "values" },
-      shown,
-      blank: xmlAttrs(filters).blank === "1",
+      shown: xmlTags(inner, "filter").map((item) =>
+        decodeXstring(item.attrs.val ?? "")
+      ),
+      ...(dates.length ? { dates } : {}),
+      blank: isXmlTrue(filters.blank),
     };
   }
-  const custom = openTag(xml, "customFilters");
+  const custom = xmlTag(inner, "customFilters");
   if (custom) {
-    const items = (xml.match(/<(?:\w+:)?customFilter\b[^>]*>/g) || []).map(
-      criterion
-    );
+    const items = xmlTags(inner, "customFilter", 2).map(criterion);
     if (items.length === 0) return null;
     const condition: any = {
       type: "custom",
@@ -116,23 +122,22 @@ export function parseFilterColumn(xml: string): RawTableFilter | null {
       value1: items[0].value,
     };
     if (items[1]) {
-      condition.join = xmlAttrs(custom).and === "1" ? "and" : "or";
+      condition.join = isXmlTrue(custom.and) ? "and" : "or";
       condition.op2 = items[1].op;
       condition.value2 = items[1].value;
     }
     return { colId, condition };
   }
-  const top = openTag(xml, "top10");
+  const top = xmlTag(inner, "top10");
   if (top) {
-    const a = xmlAttrs(top);
-    const condition: any = { type: "top10", count: Number(a.val) || 10 };
-    if (a.top === "0") condition.bottom = true;
-    if (a.percent === "1") condition.percent = true;
+    const condition: any = { type: "top10", count: Number(top.val) || 10 };
+    if (isXmlFalse(top.top)) condition.bottom = true;
+    if (isXmlTrue(top.percent)) condition.percent = true;
     return { colId, condition };
   }
-  const dynamic = openTag(xml, "dynamicFilter");
+  const dynamic = xmlTag(inner, "dynamicFilter");
   if (dynamic) {
-    const type = xmlAttrs(dynamic).type ?? "";
+    const type = dynamic.type ?? "";
     if (type === "aboveAverage") {
       return { colId, condition: { type: "average" } };
     }
@@ -144,53 +149,34 @@ export function parseFilterColumn(xml: string): RawTableFilter | null {
   return null;
 }
 
-function elementText(xml: string, name: string) {
-  const m = new RegExp(
-    `<(?:\\w+:)?${name}\\b[^>]*>([\\s\\S]*?)</(?:\\w+:)?${name}>`
-  ).exec(xml);
-  return m ? escapeCharacter(m[1]) : null;
-}
-
 /** The extras of a table part (filters, formulas, ids). */
 export function parseTablePartExtras(
   xml: string,
   tableName: string
 ): TablePartExtras {
-  const open = openTag(xml, "table") ?? "";
-  const af =
-    /<(?:\w+:)?autoFilter\b[^>]*?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?autoFilter>)/.exec(
-      xml
-    );
-  const filters: RawTableFilter[] = [];
-  (
-    af?.[1]?.match(
-      /<(?:\w+:)?filterColumn\b[^>]*?(?:\/>|>[\s\S]*?<\/(?:\w+:)?filterColumn>)/g
-    ) || []
-  )
+  const autoFilter = xmlElement(xml, "autoFilter");
+  const filters = xmlElements(autoFilter?.inner ?? "", "filterColumn")
     .map(parseFilterColumn)
-    .forEach((f) => {
-      if (f) filters.push(f);
-    });
+    .filter((f): f is RawTableFilter => f != null);
   const columnIds: string[] = [];
   const calculated: Record<number, string> = {};
   const totals: Record<number, string> = {};
   const formula = (text: string) =>
-    unqualifyStructuredReferences(fromExcelFormula(text), tableName);
-  (
-    xml.match(
-      /<(?:\w+:)?tableColumn\b[^>]*?(?:\/>|>[\s\S]*?<\/(?:\w+:)?tableColumn>)/g
-    ) || []
-  ).forEach((el, i) => {
-    columnIds.push(xmlAttrs(openTag(el, "tableColumn") ?? "").id ?? "");
-    const calc = elementText(el, "calculatedColumnFormula");
+    unqualifyStructuredReferences(
+      fromExcelFormula(decodeXstring(text)),
+      tableName
+    );
+  xmlElements(xml, "tableColumn").forEach(({ attrs, inner }, i) => {
+    columnIds.push(attrs.id ?? "");
+    const calc = xmlText(inner, "calculatedColumnFormula");
     if (calc) calculated[i] = formula(calc);
-    const total = elementText(el, "totalsRowFormula");
+    const total = xmlText(inner, "totalsRowFormula");
     if (total) totals[i] = formula(total);
   });
   return {
-    id: xmlAttrs(open).id ?? "",
+    id: xmlTag(xml, "table")?.id ?? "",
     columnIds,
-    hasAutoFilter: !!af,
+    hasAutoFilter: !!autoFilter,
     filters,
     calculated,
     totals,
@@ -211,6 +197,22 @@ function cellText(v: any) {
   return t == null ? "" : String(t);
 }
 
+/** The date groups ("2024", "2024-3", ...) the date of a cell belongs to. */
+function dateGroupsOf(v: any): string[] {
+  const serial = v != null && typeof v === "object" ? v.v : v;
+  if (typeof serial !== "number" || !Number.isFinite(serial)) return [];
+  const date = new Date(Math.round((serial - 25569) * 86400) * 1000);
+  const parts = [
+    date.getUTCFullYear(),
+    date.getUTCMonth() + 1,
+    date.getUTCDate(),
+    date.getUTCHours(),
+    date.getUTCMinutes(),
+    date.getUTCSeconds(),
+  ];
+  return parts.map((_part, i) => parts.slice(0, i + 1).join("-"));
+}
+
 /**
  * The table's filters (`table.filters`) from the raw filter columns: value
  * lists hide the rows whose text is not shown; other criteria keep the
@@ -226,27 +228,33 @@ export function tableFiltersFromXlsx(
   const dataStart = r1 + (table.headerRow !== false ? 1 : 0);
   const dataEnd = r2 - (table.totalRow ? 1 : 0);
   const c1 = table.range.column[0];
-  const texts = new Map<string, string>();
+  const values = new Map<string, any>();
   (sheet.data ? [] : (sheet.celldata ?? [])).forEach((cell) => {
     if (cell.r >= dataStart && cell.r <= dataEnd) {
-      texts.set(`${cell.r}_${cell.c}`, cellText(cell.v));
+      values.set(`${cell.r}_${cell.c}`, cell.v);
     }
   });
   const sheetHidden = sheet.config?.rowhidden ?? {};
   const out: Record<string, any> = {};
-  raw.forEach((f) => {
+  // one filter per column: of several the last counts
+  new Map(raw.map((f) => [f.colId, f])).forEach((f) => {
     if (f.colId < 0 || f.colId >= table.columns.length) return;
     const c = c1 + f.colId;
     const rowhidden: Record<string, number> = {};
     if (f.condition.type === "values") {
       const shown = new Set(f.shown ?? []);
       if (f.blank) shown.add("");
+      const dates = f.dates && new Set(f.dates);
       const hidden = new Set<string>();
       for (let r = dataStart; r <= dataEnd; r += 1) {
-        const text = sheet.data
-          ? cellText(peekCell(sheet.data, r, c))
-          : (texts.get(`${r}_${c}`) ?? "");
-        if (!shown.has(text)) {
+        const value = sheet.data
+          ? peekCell(sheet.data, r, c)
+          : values.get(`${r}_${c}`);
+        const text = cellText(value);
+        if (
+          !shown.has(text) &&
+          !(dates && dateGroupsOf(value).some((group) => dates.has(group)))
+        ) {
           hidden.add(text);
           rowhidden[r] = 0;
         }
@@ -284,12 +292,9 @@ export function readSlicerCaches(files: IuploadfileList) {
     .filter((path) => /^xl\/slicerCaches\/[^/]+\.xml$/.test(path))
     .forEach((path) => {
       const xml = files[path];
-      const def = openTag(xml, "slicerCacheDefinition");
-      const tsc = openTag(xml, "tableSlicerCache");
-      if (!def || !tsc) return;
-      const d = xmlAttrs(def);
-      const t = xmlAttrs(tsc);
-      if (!d.name) return;
+      const d = xmlTag(xml, "slicerCacheDefinition");
+      const t = xmlTag(xml, "tableSlicerCache");
+      if (!d?.name || !t) return;
       caches.set(d.name.toUpperCase(), {
         name: d.name,
         tableId: t.tableId ?? "",
@@ -315,58 +320,47 @@ export type SlicerAnchor = {
 /** Anchors of the slicer shapes of a drawing part, by shape name. */
 export function readSlicerAnchors(drawingXml: string) {
   const out = new Map<string, SlicerAnchor>();
-  (
-    drawingXml.match(
-      /<xdr:(?:twoCellAnchor|oneCellAnchor)\b[\s\S]*?<\/xdr:(?:twoCellAnchor|oneCellAnchor)>/g
-    ) || []
-  ).forEach((anchor) => {
-    const slicer = /<(?:\w+:)?slicer\b[^>]*\bname="([^"]*)"/.exec(anchor);
-    if (!slicer) return;
-    const pos = (tag: string) => {
-      const m = new RegExp(`<xdr:${tag}>([\\s\\S]*?)</xdr:${tag}>`).exec(
-        anchor
-      );
-      if (!m) return null;
-      const num = (name: string) =>
-        Number(
-          new RegExp(`<xdr:${name}>(-?\\d+)</xdr:${name}>`).exec(m[1])?.[1] ?? 0
-        );
-      return {
-        col: num("col"),
-        colOff: num("colOff") / EMU_PER_PX,
-        row: num("row"),
-        rowOff: num("rowOff") / EMU_PER_PX,
+  xmlElements(drawingXml, "twoCellAnchor|oneCellAnchor").forEach(
+    ({ inner }) => {
+      const name = xmlTag(inner, "slicer")?.name;
+      if (name == null) return;
+      const pos = (tag: string) => {
+        const marker = xmlElement(inner, tag);
+        if (!marker) return null;
+        const num = (part: string) =>
+          Number(xmlText(marker.inner, part) ?? 0) || 0;
+        return {
+          col: num("col"),
+          colOff: num("colOff") / EMU_PER_PX,
+          row: num("row"),
+          rowOff: num("rowOff") / EMU_PER_PX,
+        };
       };
-    };
-    const from = pos("from");
-    if (!from) return;
-    const to = pos("to");
-    const ext = /<a:ext\b[^>]*\bcx="(\d+)"[^>]*\bcy="(\d+)"/g;
-    let size: [number, number] | null = null;
-    let m = ext.exec(anchor);
-    while (m) {
-      if (Number(m[1]) > 0 && Number(m[2]) > 0) {
-        size = [Number(m[1]) / EMU_PER_PX, Number(m[2]) / EMU_PER_PX];
-      }
-      m = ext.exec(anchor);
+      const from = pos("from");
+      if (!from) return;
+      const to = pos("to");
+      const size = xmlTags(inner, "ext")
+        .map(({ attrs }) => [Number(attrs.cx), Number(attrs.cy)])
+        .filter(([cx, cy]) => cx > 0 && cy > 0)
+        .pop();
+      out.set(name.toUpperCase(), {
+        r: from.row,
+        c: from.col,
+        offsetX: Math.round(from.colOff),
+        offsetY: Math.round(from.rowOff),
+        width: size ? Math.round(size[0] / EMU_PER_PX) : undefined,
+        height: size ? Math.round(size[1] / EMU_PER_PX) : undefined,
+        toR: to?.row,
+        toC: to?.col,
+      });
     }
-    out.set(escapeCharacter(slicer[1]).toUpperCase(), {
-      r: from.row,
-      c: from.col,
-      offsetX: Math.round(from.colOff),
-      offsetY: Math.round(from.rowOff),
-      width: size ? Math.round(size[0]) : undefined,
-      height: size ? Math.round(size[1]) : undefined,
-      toR: to?.row,
-      toC: to?.col,
-    });
-  });
+  );
   return out;
 }
 
 /** The `<slicer>` elements of a slicers part. */
 export function readSlicerPart(xml: string) {
-  return (xml.match(/<(?:\w+:)?slicer\b[^>]*>/g) || [])
-    .map((tag) => xmlAttrs(tag))
+  return xmlTags(xml, "slicer")
+    .map(({ attrs }) => attrs)
     .filter((a) => a.name && a.cache);
 }

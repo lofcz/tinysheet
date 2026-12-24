@@ -11,6 +11,8 @@
 import type JSZip from "jszip";
 import type { WorkbookExportContext } from "../ToExcel/buildWorkbook";
 import type { WorkbookImportContext } from "../ToFortuneSheet/importFeatures";
+import { escapeXmlText } from "../chart/xml";
+import { elementSpans, isXmlTrue, xmlTag } from "../ToFortuneSheet/xmlScan";
 
 export type CalcSettingsModel = {
   mode?: "auto" | "autoNoTable" | "manual";
@@ -22,31 +24,22 @@ export type CalcSettingsModel = {
 
 const MODES = ["auto", "autoNoTable", "manual"];
 
-function attr(el: string, name: string) {
-  return new RegExp(`\\b${name}="([^"]*)"`).exec(el)?.[1];
-}
-
-const isTrue = (v: string | undefined) => v === "1" || v === "true";
-
 /** `<calcPr>` of a workbook.xml as calculation options (null: defaults). */
 export function readCalcPr(workbookXml: string): CalcSettingsModel | null {
-  const el = /<(?:\w+:)?calcPr\b[^>]*>/.exec(workbookXml)?.[0];
+  const el = xmlTag(workbookXml, "calcPr");
   if (!el) return null;
   const out: CalcSettingsModel = {};
-  const mode = attr(el, "calcMode");
-  if (mode && MODES.includes(mode) && mode !== "auto") {
-    out.mode = mode as CalcSettingsModel["mode"];
+  if (MODES.includes(el.calcMode) && el.calcMode !== "auto") {
+    out.mode = el.calcMode as CalcSettingsModel["mode"];
   }
-  if (isTrue(attr(el, "iterate"))) out.iterate = true;
-  const count = Number(attr(el, "iterateCount"));
-  if (attr(el, "iterateCount") != null && Number.isFinite(count)) {
-    out.maxIterations = count;
+  if (isXmlTrue(el.iterate)) out.iterate = true;
+  if (el.iterateCount != null && Number.isFinite(Number(el.iterateCount))) {
+    out.maxIterations = Number(el.iterateCount);
   }
-  const delta = Number(attr(el, "iterateDelta"));
-  if (attr(el, "iterateDelta") != null && Number.isFinite(delta)) {
-    out.maxChange = delta;
+  if (el.iterateDelta != null && Number.isFinite(Number(el.iterateDelta))) {
+    out.maxChange = Number(el.iterateDelta);
   }
-  if (isTrue(attr(el, "fullCalcOnLoad"))) out.fullCalcOnLoad = true;
+  if (isXmlTrue(el.fullCalcOnLoad)) out.fullCalcOnLoad = true;
   return Object.keys(out).length > 0 ? out : null;
 }
 
@@ -67,12 +60,14 @@ export function calcPrElement(s: CalcSettingsModel, calcId = "191029") {
 
 /** Replace (or add) the `<calcPr>` element of a workbook.xml. */
 export function writeCalcPr(workbookXml: string, s: CalcSettingsModel) {
-  const existing = /<calcPr\b[^>]*\/>|<calcPr\b[^>]*>[\s\S]*?<\/calcPr>/.exec(
-    workbookXml
-  );
+  const [existing] = elementSpans(workbookXml, "calcPr", { first: true });
   if (existing) {
-    const calcId = attr(existing[0], "calcId");
-    return workbookXml.replace(existing[0], calcPrElement(s, calcId));
+    const calcId = xmlTag(workbookXml, "calcPr")?.calcId;
+    return (
+      workbookXml.slice(0, existing.start) +
+      calcPrElement(s, calcId && escapeXmlText(calcId)) +
+      workbookXml.slice(existing.end)
+    );
   }
   const at = workbookXml.lastIndexOf("</workbook>");
   if (at < 0) return workbookXml;

@@ -5,9 +5,7 @@ import {
 } from "../common/ICommon";
 import { indexedColors } from "../common/constant";
 import { LightenDarkenColor } from "../common/method";
-
-/** Compiled tag patterns, shared by every reader (they are stateless). */
-const tagPatternCache = new Map<string, RegExp>();
+import { elementSpans, parseAttributes, startTagEnds } from "./xmlScan";
 
 /**
  * OOXML writers disagree on prefixes: Excel uses `xdr:`/`c:`, openpyxl often
@@ -25,39 +23,17 @@ function tagMatchNames(tag: string): string[] {
   return names;
 }
 
-function tagPattern(tag: string): string {
-  return tagMatchNames(tag)
-    .map(
-      (t) =>
-        "<" +
-        t +
-        "\\s[^>]*?[^/]>[\\s\\S]*?</" +
-        t +
-        ">|<" +
-        t +
-        "\\s[^>]*?/>|<" +
-        t +
-        ">[\\s\\S]*?</" +
-        t +
-        ">|<" +
-        t +
-        "/>"
-    )
-    .join("|");
-}
+/** The names to look for, per searched tag ("a|b" for alternatives). */
+const tagNames = new Map<string, { opened: string[]; names: string }>();
 
-/** The global regular expression matching `tag` ("a|b" for alternatives). */
-function tagRegExp(tag: string): RegExp {
-  let re = tagPatternCache.get(tag);
-  if (!re) {
-    const source =
-      tag.indexOf("|") > -1
-        ? tag.split("|").map(tagPattern).join("|")
-        : tagPattern(tag);
-    re = new RegExp(source, "g");
-    tagPatternCache.set(tag, re);
+function searchedNames(tag: string) {
+  let found = tagNames.get(tag);
+  if (!found) {
+    const names = tag.split("|").flatMap(tagMatchNames);
+    found = { opened: names.map((name) => "<" + name), names: names.join("|") };
+    tagNames.set(tag, found);
   }
-  return re;
+  return found;
 }
 
 class xmloperation {
@@ -68,21 +44,12 @@ class xmloperation {
    */
   protected getElementsByOneTag(tag: string, file: string): string[] {
     if (!file) return [];
+    const { opened, names } = searchedNames(tag);
     // cheap pre-check: none of the names occurs at all
-    const names = tag.split("|");
-    let present = false;
-    for (let i = 0; i < names.length && !present; i++) {
-      const candidates = tagMatchNames(names[i]);
-      for (let j = 0; j < candidates.length; j++) {
-        if (file.indexOf("<" + candidates[j]) > -1) {
-          present = true;
-          break;
-        }
-      }
-    }
-    if (!present) return [];
-    const ret = file.match(tagRegExp(tag));
-    return ret == null ? [] : ret;
+    if (!opened.some((name) => file.includes(name))) return [];
+    return elementSpans(file, names, { prefixed: false }).map((span) =>
+      file.slice(span.start, span.end)
+    );
   }
 }
 
@@ -108,9 +75,10 @@ export class ReadXml extends xmloperation {
       } else {
         if (ret instanceof Array) {
           let items: string[] = [];
-          for (let key in ret) {
-            let item = ret[key];
-            items = items.concat(this.getElementsByOneTag(path, item));
+          for (const item of ret) {
+            for (const found of this.getElementsByOneTag(path, item)) {
+              items.push(found);
+            }
           }
           ret = items;
         } else {
@@ -152,28 +120,46 @@ export class ReadXml extends xmloperation {
   }
 }
 
-const ATTRIBUTE_RE = /([^\s=/<>"']+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-
 export class Element extends xmloperation {
   elementString: string;
-  attributeList: IattributeList;
-  value: string;
-  container: string;
+  /** Just past the start tag; read on demand, as many elements are only searched. */
+  private openEnd = -1;
+  private attributes: IattributeList;
+
   constructor(str: string) {
     super();
     this.elementString = str;
-    this.setValue();
-    this.attributeList = {};
-    const container = this.container ?? "";
-    // attributes of the start tag (not of its name)
-    const nameEnd = container.search(/[\s/>]/);
-    ATTRIBUTE_RE.lastIndex = nameEnd > 0 ? nameEnd : 0;
-    let m = ATTRIBUTE_RE.exec(container);
-    while (m) {
-      const value = m[2] !== undefined ? m[2] : m[3];
-      if (m[1].length > 0) this.attributeList[m[1]] = value;
-      m = ATTRIBUTE_RE.exec(container);
+  }
+
+  private startTagEnd() {
+    if (this.openEnd < 0) {
+      const str = this.elementString;
+      const end = str.endsWith("/>") ? str.length : startTagEnds(str)(0);
+      this.openEnd = end < 0 ? str.length : end;
     }
+    return this.openEnd;
+  }
+
+  /** The start tag. */
+  get container(): string {
+    return this.elementString.slice(0, this.startTagEnd());
+  }
+
+  /** The XML between the start and the end tag. */
+  get value(): string {
+    const end = this.startTagEnd();
+    const close = this.elementString.lastIndexOf("</");
+    return close >= end ? this.elementString.slice(end, close) : "";
+  }
+
+  get attributeList(): IattributeList {
+    if (!this.attributes) {
+      const { container } = this;
+      // attributes of the start tag (not of its name)
+      const nameEnd = container.search(/[\s/>]/);
+      this.attributes = parseAttributes(container.slice(Math.max(0, nameEnd)));
+    }
+    return this.attributes;
   }
 
   /**
@@ -201,40 +187,6 @@ export class Element extends xmloperation {
       return null;
     }
     return elements;
-  }
-
-  /**
-   * @desc get xml dom value and container, <container>value</container>
-   */
-  private setValue() {
-    const str = this.elementString;
-    if (str.substr(str.length - 2, 2) == "/>") {
-      this.value = "";
-      this.container = str;
-      return;
-    }
-    // the start tag ends at the first ">" outside quotes
-    let quote = 0;
-    let end = -1;
-    for (let i = 0; i < str.length; i++) {
-      const ch = str.charCodeAt(i);
-      if (quote) {
-        if (ch === quote) quote = 0;
-      } else if (ch === 34 || ch === 39) {
-        quote = ch;
-      } else if (ch === 62) {
-        end = i + 1;
-        break;
-      }
-    }
-    if (end < 0) {
-      this.container = str;
-      this.value = "";
-      return;
-    }
-    this.container = str.slice(0, end);
-    const close = str.lastIndexOf("</");
-    this.value = close >= end ? str.slice(end, close) : "";
   }
 }
 

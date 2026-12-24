@@ -13,7 +13,24 @@
 import { applyTableFormatting } from "@lofcz/tinysheet-core";
 import { ReadXml, Element, IStyleCollections } from "./ReadXml";
 import { IuploadfileList } from "../common/ICommon";
-import { escapeCharacter, getcellrange } from "../common/method";
+import { getcellrange } from "../common/method";
+import {
+  partFolder,
+  readRelationships,
+  relsPathFor,
+  resolveTarget,
+} from "../common/relationships";
+import {
+  decodeXmlEntities,
+  decodeXstring,
+  isXmlFalse,
+  isXmlTrue,
+  xmlElement,
+  xmlElements,
+  xmlTag,
+  xmlTags,
+  xmlText,
+} from "./xmlScan";
 import { unqualifyStructuredReferences } from "../common/structuredRefs";
 import type { FortuneSheet } from "./FortuneSheet";
 import { readThreadedComments, threadedCommentCells } from "./threadedComments";
@@ -77,13 +94,7 @@ export type WorkbookImportFeature = {
 export type PartRelationship = { id: string; type: string; target: string };
 
 export function resolvePartPath(baseDir: string, target: string) {
-  if (target.startsWith("/")) return target.slice(1);
-  const parts = baseDir.split("/").filter(Boolean);
-  target.split("/").forEach((seg) => {
-    if (seg === "..") parts.pop();
-    else if (seg !== "." && seg !== "") parts.push(seg);
-  });
-  return parts.join("/");
+  return resolveTarget(baseDir, target);
 }
 
 /** Relationships of a part ("xl/worksheets/sheet1.xml" -> its .rels), targets resolved to zip paths. */
@@ -91,59 +102,24 @@ export function partRelationships(
   files: IuploadfileList,
   partPath: string
 ): PartRelationship[] {
-  const slash = partPath.lastIndexOf("/");
-  const dir = partPath.slice(0, slash);
-  const relsPath = `${dir}/_rels/${partPath.slice(slash + 1)}.rels`;
-  const xml = files[relsPath];
-  if (!xml) return [];
-  const rels: PartRelationship[] = [];
-  (xml.match(/<Relationship\b[^>]*>/g) || []).forEach((el) => {
-    const id = /\bId="([^"]*)"/.exec(el)?.[1];
-    const type = /\bType="([^"]*)"/.exec(el)?.[1];
-    const target = /\bTarget="([^"]*)"/.exec(el)?.[1];
-    if (!id || !type || !target) return;
-    if (/TargetMode="External"/.test(el)) {
-      rels.push({ id, type, target: escapeCharacter(target) });
-      return;
-    }
-    rels.push({ id, type, target: resolvePartPath(dir, target) });
-  });
-  return rels;
+  const folder = partFolder(partPath);
+  return readRelationships(files[relsPathFor(partPath)])
+    .filter((rel) => rel.id && rel.type && rel.target)
+    .map(({ id, type, target, external }) => ({
+      id,
+      type,
+      target: external ? target : resolveTarget(folder, target),
+    }));
 }
 
 function textOf(element: Element) {
   const ts = element.getInnerElements("t") || [];
   const text = ts.map((t) => t.value || "").join("");
-  return escapeCharacter(text)
-    .replace(/_x000D_/g, "")
-    .replace(/\r\n/g, "\n");
+  return decodeXstring(decodeXmlEntities(text));
 }
 
-function setNote(
-  sheet: FortuneSheet,
-  ref: string,
-  value: string,
-  shown: Set<string>
-) {
-  const range = getcellrange(ref);
-  if (range == null) return;
-  const r = range.row[0];
-  const c = range.column[0];
-  let cell = sheet.celldata.find((item) => item.r === r && item.c === c);
-  if (cell == null) {
-    cell = { r, c, v: {} as any };
-    sheet.celldata.push(cell);
-  }
-  if (cell.v == null || typeof cell.v !== "object") cell.v = {} as any;
-  (cell.v as any).ps = {
-    left: null,
-    top: null,
-    width: null,
-    height: null,
-    value,
-    isShow: shown.has(`${r}_${c}`),
-  };
-}
+const MAX_ROWS = 1048576;
+const MAX_COLUMNS = 16384;
 
 const COMMENTS_REL = /\/comments$/;
 const VML_REL = /\/vmlDrawing$/;
@@ -151,12 +127,15 @@ const VML_REL = /\/vmlDrawing$/;
 /** Cells ("r_c", 0-based) whose note shape is visible (`<x:Visible/>`). */
 export function visibleVmlNotes(vml: string): Set<string> {
   const out = new Set<string>();
-  (vml.match(/<v:shape\b[\s\S]*?<\/v:shape>/g) || []).forEach((shape) => {
-    if (!/ObjectType="Note"/.test(shape) || !/<x:Visible\s*\/?>/.test(shape))
-      return;
-    const row = /<x:Row>\s*(\d+)\s*<\/x:Row>/.exec(shape)?.[1];
-    const col = /<x:Column>\s*(\d+)\s*<\/x:Column>/.exec(shape)?.[1];
-    if (row != null && col != null) out.add(`${row}_${col}`);
+  xmlElements(vml, "shape").forEach(({ inner }) => {
+    const data = xmlElement(inner, "ClientData");
+    if (data?.attrs.ObjectType !== "Note") return;
+    // an empty element says "true"
+    const visible = xmlText(data.inner, "Visible");
+    if (visible == null || /^\s*f/i.test(visible)) return;
+    const row = xmlText(data.inner, "Row");
+    const col = xmlText(data.inner, "Column");
+    if (row != null && col != null) out.add(`${row.trim()}_${col.trim()}`);
   });
   return out;
 }
@@ -201,7 +180,33 @@ export function readNotes(ctx: SheetImportContext) {
       visibleVmlNotes(ctx.files[rel.target]).forEach((k) => shown.add(k));
     });
 
-  notes.forEach((value, ref) => setNote(ctx.sheet, ref, value, shown));
+  if (notes.size === 0) return;
+  const cells = new Map(
+    ctx.sheet.celldata.map((cell) => [`${cell.r}_${cell.c}`, cell])
+  );
+  notes.forEach((value, ref) => {
+    const range = getcellrange(ref);
+    if (range == null) return;
+    const r = range.row[0];
+    const c = range.column[0];
+    if (!(r >= 0 && r < MAX_ROWS && c >= 0 && c < MAX_COLUMNS)) return;
+    const key = `${r}_${c}`;
+    let cell = cells.get(key);
+    if (cell == null) {
+      cell = { r, c, v: {} as any };
+      cells.set(key, cell);
+      ctx.sheet.celldata.push(cell);
+    }
+    if (cell.v == null || typeof cell.v !== "object") cell.v = {} as any;
+    (cell.v as any).ps = {
+      left: null,
+      top: null,
+      width: null,
+      height: null,
+      value,
+      isShow: shown.has(key),
+    };
+  });
 }
 
 const TABLE_REL = /\/table$/;
@@ -218,48 +223,41 @@ const TOTAL_FUNCTIONS = new Set([
   "custom",
 ]);
 
-function xmlAttrs(tag: string) {
-  const attrs: Record<string, string> = {};
-  const re = /([\w:]+)="([^"]*)"/g;
-  let m = re.exec(tag);
-  while (m) {
-    attrs[m[1]] = escapeCharacter(m[2]);
-    m = re.exec(tag);
-  }
-  return attrs;
-}
-
-const isOn = (v: string | undefined) => v === "1" || v === "true";
-
 /** One table part (xl/tables/tableN.xml) as a TinySheet table, or null. */
 export function parseTablePart(xml: string) {
-  const open = /<(?:\w+:)?table\b[^>]*>/.exec(xml)?.[0];
-  if (!open) return null;
-  const attrs = xmlAttrs(open);
+  const attrs = xmlTag(xml, "table");
+  if (!attrs) return null;
   const range = getcellrange(attrs.ref ?? "");
-  const name = attrs.displayName || attrs.name;
+  const name = decodeXstring(attrs.displayName || attrs.name || "");
   if (!range || !name) return null;
-  const columns = (xml.match(/<(?:\w+:)?tableColumn\b[^>]*>/g) || []).map(
-    (tag) => {
-      const a = xmlAttrs(tag);
-      const fn = TOTAL_FUNCTIONS.has(a.totalsRowFunction)
-        ? a.totalsRowFunction
-        : "none";
-      const col: Record<string, any> = {
-        name: a.name ?? "",
-        totalFunction: fn,
-      };
-      if (a.totalsRowLabel) col.totalLabel = a.totalsRowLabel;
-      return col;
-    }
-  );
-  const styleTag = /<(?:\w+:)?tableStyleInfo\b[^>]*>/.exec(xml)?.[0];
-  const style = styleTag ? xmlAttrs(styleTag) : {};
+  if (
+    !(range.row[0] >= 0 && range.row[1] < MAX_ROWS) ||
+    !(range.column[0] >= 0 && range.column[1] < MAX_COLUMNS)
+  ) {
+    return null;
+  }
+  const columns = xmlTags(xml, "tableColumn").map(({ attrs: a }) => {
+    const fn = TOTAL_FUNCTIONS.has(a.totalsRowFunction)
+      ? a.totalsRowFunction
+      : "none";
+    const col: Record<string, any> = {
+      name: decodeXstring(a.name ?? ""),
+      totalFunction: fn,
+    };
+    if (a.totalsRowLabel) col.totalLabel = decodeXstring(a.totalsRowLabel);
+    return col;
+  });
+  const style = xmlTag(xml, "tableStyleInfo") ?? {};
   const headerRow = attrs.headerRowCount !== "0";
   const totalRow = Number(attrs.totalsRowCount ?? 0) > 0;
   let lastRow = range.row[1];
   // Excel's empty "insert row" of a table without data rows is not data
-  if (isOn(attrs.insertRow) && headerRow && !totalRow && lastRow > range.row[0])
+  if (
+    isXmlTrue(attrs.insertRow) &&
+    headerRow &&
+    !totalRow &&
+    lastRow > range.row[0]
+  )
     lastRow -= 1;
   return {
     name,
@@ -269,10 +267,10 @@ export function parseTablePart(xml: string) {
     },
     headerRow,
     totalRow,
-    bandedRows: isOn(style.showRowStripes),
-    bandedColumns: isOn(style.showColumnStripes),
-    firstColumn: isOn(style.showFirstColumn),
-    lastColumn: isOn(style.showLastColumn),
+    bandedRows: isXmlTrue(style.showRowStripes),
+    bandedColumns: isXmlTrue(style.showColumnStripes),
+    firstColumn: isXmlTrue(style.showFirstColumn),
+    lastColumn: isXmlTrue(style.showLastColumn),
     style: style.name || "TableStyleMedium2",
     columns,
   };
@@ -368,10 +366,10 @@ function readTableSlicers(
       if (!column) return;
       const anchor = anchors.get(a.name.toUpperCase());
       const slicer: Record<string, any> = {
-        name: cache.name,
+        name: decodeXstring(cache.name),
         column: column.name,
-        caption: a.caption ?? column.name,
-        showCaption: a.showCaption !== "0",
+        caption: a.caption != null ? decodeXstring(a.caption) : column.name,
+        showCaption: !isXmlFalse(a.showCaption),
         r: anchor?.r ?? entry.table.range.row[0],
         c: anchor?.c ?? entry.table.range.column[1] + 2,
         offsetX: anchor?.offsetX ?? 0,
@@ -392,7 +390,7 @@ function readTableSlicers(
       if (cache.crossFilter === "showItemsWithNoData") {
         slicer.noDataLast = false;
       }
-      entry.table.slicers = [...(entry.table.slicers ?? []), slicer];
+      (entry.table.slicers ??= []).push(slicer);
     });
   });
 }
