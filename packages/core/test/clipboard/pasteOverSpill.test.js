@@ -77,3 +77,23 @@ test("an array turned into its values", () => {
   expect(val(host.ctx, "G1")).toBe(406);
   expect(val(host.ctx, "G2")).toBe(103);
 });
+
+test("a merged area a paste takes away stays away when the sheet grows", () => {
+  const host = makeHost();
+  type(host, "A1", "=SEQUENCE(1,4)");
+  host.act((d) => {
+    d.luckysheetfile[0].config.merge = { "2_6": { r: 2, c: 6, rs: 1, cs: 2 } };
+    d.config = d.luckysheetfile[0].config;
+    d.luckysheetfile[0].data[2][6] = { mc: { r: 2, c: 6, rs: 1, cs: 2 } };
+    d.luckysheetfile[0].data[2][7] = { mc: { r: 2, c: 6 } };
+  });
+  copy(host, "A1", "B1");
+  host.select("G3", "H3");
+  host.act((d) => pasteClipboardContent(d, clip.html, clip.text));
+  const sheet = host.ctx.luckysheetfile[0];
+  expect(sheet.data[0].length).toBeGreaterThan(8);
+  expect(sheet.config.merge).toEqual({});
+  expect(host.ctx.config.merge).toEqual({});
+  expect(cellAt(host.ctx, "G3")).not.toHaveProperty("mc");
+  expect(["G3", "H3", "J3"].map((a) => val(host.ctx, a))).toEqual([1, 2, 4]);
+});

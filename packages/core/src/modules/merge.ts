@@ -6,7 +6,12 @@ import { cellToolsLocale } from "../locale/cellTools";
 import type { Cell, Range } from "../types";
 import { getSheetIndex } from "../utils";
 import { dataTableBody } from "./dataTableMoves";
-import { delFunctionGroup, insertUpdateFunctionGroup } from "./formula";
+import { setCellValue } from "./cell";
+import {
+  delFunctionGroup,
+  execfunction,
+  insertUpdateFunctionGroup,
+} from "./formula";
 import { recalculate, setFormulaCellInfoList } from "./formulaHelper";
 import { isInlineStringCT } from "./inline-string";
 import { STYLE_KEYS } from "./pasteSpecial";
@@ -200,6 +205,11 @@ export function mergeCells(
     ctx.currentSheetId = sheetId;
     try {
       setFormulaCellInfoList(ctx, movedFormulas, d);
+      // =ROW() gives another value there
+      movedFormulas.forEach(({ r, c }) => {
+        const [, v, f] = execfunction(ctx, d[r][c]!.f!, r, c, sheetId);
+        setCellValue(ctx, r, c, d, { v, f });
+      });
       recalculate(ctx, changed, null);
     } finally {
       ctx.currentSheetId = shown;

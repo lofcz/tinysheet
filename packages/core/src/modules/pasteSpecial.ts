@@ -793,7 +793,11 @@ export function pasteSpecial(
     }
   }
 
-  // evaluate pasted formulas, then recalculate their dependents
+  dstFile.config = cfg;
+  if (dstId === ctx.currentSheetId) ctx.config = cfg;
+
+  // evaluate pasted formulas (the sheet may grow for their values), then
+  // recalculate their dependents
   formulaCells.forEach(({ r, c }) => {
     const cell = d[r][c];
     if (!cell?.f) return;
@@ -801,9 +805,6 @@ export function pasteSpecial(
     [, cell.v, cell.f] = res;
     refreshDisplay(cell);
   });
-
-  dstFile.config = cfg;
-  if (dstId === ctx.currentSheetId) ctx.config = cfg;
 
   last.row = [minh, maxh];
   last.column = [minc, maxc];
