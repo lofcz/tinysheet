@@ -406,7 +406,8 @@ export function pasteSpecial(
   const srcBorders = needBorders
     ? getBorderInfoCompute(
         ctx,
-        block.sheetId === ctx.currentSheetId ? undefined : block.sheetId
+        block.sheetId === ctx.currentSheetId ? undefined : block.sheetId,
+        true
       )
     : {};
   // snapshot everything read from the source: it may overlap the target

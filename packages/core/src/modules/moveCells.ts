@@ -17,6 +17,7 @@ import { normalizeSelection } from "./selection";
 import { getSheetIndex, isAllowEdit } from "../utils";
 import { Cell, GlobalCache, Sheet } from "../types";
 import { checkEditGuards } from "./extensions";
+import { peek } from "./dependencyGraph";
 import { reconcileSpillsAfterMove } from "./spill";
 import { checkDataTables, checkDataTablesInRange } from "./dataTableMoves";
 import { cfRangesIntersect } from "./cfRules";
@@ -28,6 +29,7 @@ import {
   rewriteFormula,
 } from "./refAdjust";
 import type { ReferenceChange } from "./refAdjust";
+import { latestRow, writeRowCells } from "./rowWrites";
 import { editGroupedSheets, expandRowsAndColumns } from "./sheet";
 // eslint-disable-next-line import/no-cycle
 import { deleteCells, insertCells } from "./shiftCells";
@@ -575,16 +577,17 @@ export function moveCellRange(
   // 2. snapshot the source block
   const cells: (Cell | null)[][] = [];
   for (let i = 0; i < h; i += 1) {
+    const from = latestRow(srcData, range.row[0] + i);
     const row: (Cell | null)[] = [];
     for (let j = 0; j < w; j += 1) {
-      const cell = srcData[range.row[0] + i]?.[range.column[0] + j];
-      row.push(cell == null ? null : _.cloneDeep(cell));
+      row.push(from?.[range.column[0] + j] ?? null);
     }
     cells.push(row);
   }
   const borders = getBorderInfoCompute(
     ctx,
-    source.sheetId === ctx.currentSheetId ? undefined : source.sheetId
+    source.sheetId === ctx.currentSheetId ? undefined : source.sheetId,
+    true
   );
   const takeKeyed = (obj: Record<string, any> | undefined) => {
     const moved: Record<string, any> = {};
@@ -610,9 +613,15 @@ export function moveCellRange(
 
   // 3. clear the source
   for (let r = range.row[0]; r <= range.row[1]; r += 1) {
-    for (let c = range.column[0]; c <= range.column[1]; c += 1) {
-      if (srcData[r]?.[c] !== undefined) srcData[r][c] = null;
-    }
+    const from = latestRow(srcData, r);
+    if (!from) continue;
+    const width = Math.min(range.column[1] + 1, from.length) - range.column[0];
+    writeRowCells(
+      srcData,
+      r,
+      range.column[0],
+      _.times(width, () => null)
+    );
   }
   srcCfg.borderInfo = stripBorders(srcCfg.borderInfo, range);
 
@@ -634,13 +643,13 @@ export function moveCellRange(
   const movedBorders: any[] = [];
   for (let i = 0; i < h; i += 1) {
     for (let j = 0; j < w; j += 1) {
-      const cell = cells[i][j];
+      const cell = peek(cells[i][j]);
       if (cell?.mc) {
-        cell.mc = { ...cell.mc, r: cell.mc.r + dr, c: cell.mc.c + dc };
+        const { mc } = cell;
+        cells[i][j] = { ...cell, mc: { ...mc, r: mc.r + dr, c: mc.c + dc } };
       }
       const r = dest.row[0] + i;
       const c = dest.column[0] + j;
-      dstData[r][c] = cell;
       movedBorders.push(
         ...borderEntriesForCell(
           borders[`${range.row[0] + i}_${range.column[0] + j}`],
@@ -649,6 +658,7 @@ export function moveCellRange(
         )
       );
     }
+    writeRowCells(dstData, dest.row[0] + i, dest.column[0], cells[i]);
   }
   if (movedBorders.length > 0) {
     dstCfg.borderInfo = [...(dstCfg.borderInfo || []), ...movedBorders];

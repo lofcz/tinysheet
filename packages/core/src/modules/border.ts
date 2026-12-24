@@ -117,7 +117,9 @@ export function getBorderInfoComputeRange(
   dataset_col_st: number,
   dataset_col_ed: number,
   sheetId?: string,
-  withHidden = false
+  withHidden = false,
+  /** only the lines a cell has itself, not those of the cells next to it */
+  own = false
 ) {
   const computed: Record<string, any> = {};
 
@@ -181,7 +183,7 @@ export function getBorderInfoComputeRange(
     if (!inWindow(r, c) || rowHidden(r) || !isEdge(r, c, side)) return;
     entryOf(r, c)[side] = { ...line };
     const [dr, dc, facing] = ACROSS[side];
-    const next = computed[`${r + dr}_${c + dc}`];
+    const next = own ? null : computed[`${r + dr}_${c + dc}`];
     if (next && isEdge(r + dr, c + dc, facing)) next[facing] = { ...line };
   };
 
@@ -288,7 +290,11 @@ export function getBorderInfoComputeRange(
 }
 
 /** The borders of every cell of a sheet, those of hidden rows included. */
-export function getBorderInfoCompute(ctx: Context, sheetId?: string) {
+export function getBorderInfoCompute(
+  ctx: Context,
+  sheetId?: string,
+  own = false
+) {
   const index = sheetId === undefined ? null : getSheetIndex(ctx, sheetId);
   const data =
     index == null ? getFlowdata(ctx) : ctx.luckysheetfile[index].data;
@@ -300,6 +306,7 @@ export function getBorderInfoCompute(ctx: Context, sheetId?: string) {
     0,
     data[0].length - 1,
     sheetId,
-    true
+    true,
+    own
   );
 }
