@@ -50,7 +50,7 @@
       "name": "@lofcz/tinysheet-core",
       "version": "3.3.1",
       "dependencies": {
-        "@lofcz/formulajs": "5.1.0",
+        "@lofcz/formulajs": "6.0.0",
         "@lofcz/tinysheet-formula-parser": "^3.3.1",
         "dayjs": "^1.11.0",
         "immer": "^9.0.12",
@@ -90,7 +90,7 @@
       "name": "@lofcz/tinysheet-formula-parser",
       "version": "3.3.1",
       "dependencies": {
-        "@lofcz/formulajs": "5.1.0",
+        "@lofcz/formulajs": "6.0.0",
         "chevrotain": "^11.0.3",
         "tiny-emitter": "^2.1.0",
       },
@@ -656,7 +656,7 @@
 
     "@lerna/write-log-file": ["@lerna/write-log-file@4.0.0", "", { "dependencies": { "npmlog": "^4.1.2", "write-file-atomic": "^3.0.3" } }, "sha512-XRG5BloiArpXRakcnPHmEHJp+4AtnhRtpDIHSghmXD5EichI1uD73J7FgPp30mm2pDRq3FdqB0NbwSEsJ9xFQg=="],
 
-    "@lofcz/formulajs": ["@lofcz/formulajs@5.1.0", "", { "bin": { "formulajs": "bin/cli.js" } }, "sha512-t8bb6PJ0wQt8EcWfpnADmc6nw28TwqX4vdfCWk+Xt17k3/ZBn3uJZ1AD3wkDJkcJpyQfY+fvnQoBXjjQsgAE4g=="],
+    "@lofcz/formulajs": ["@lofcz/formulajs@6.0.0", "", { "bin": { "formulajs": "bin/cli.js" } }, "sha512-38Bt37psWpWUozfQSMBnN6Ic1/CYysocemljuBhskkBJog+q1W807aW7F4KVgU2L7TfWiREx8uXfZVWNxh9acA=="],
 
     "@lofcz/tinysheet-core": ["@lofcz/tinysheet-core@workspace:packages/core"],
 
