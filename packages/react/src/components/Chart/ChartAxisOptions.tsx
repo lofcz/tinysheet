@@ -566,13 +566,16 @@ export const SeriesShape: React.FC<Props & { series: ChartSeries }> = ({
   const { context } = useContext(WorkbookContext);
   const { shape } = locale(context);
   const lines = chartSeriesIsLine(chart, series) && series.lines !== false;
-  const marked = kind === "line" || kind === "scatter";
+  const marked =
+    kind === "line" ||
+    kind === "scatter" ||
+    (kind === "radar" && (chart.radarStyle ?? "marker") === "marker");
   const marker = series.marker ?? {};
   const hasMarkers =
-    kind === "radar"
-      ? (chart.radarStyle ?? "marker") === "marker"
-      : (series.markers ??
-        (chart.markers !== false || (kind === "scatter" && !lines)));
+    series.markers ??
+    (kind === "radar" ||
+      chart.markers !== false ||
+      (kind === "scatter" && !lines));
   const at = chart.series.indexOf(series);
   const set = (recipe: (s: ChartSeries) => void) =>
     update((c) => {
@@ -625,7 +628,7 @@ export const SeriesShape: React.FC<Props & { series: ChartSeries }> = ({
           }
         />
       )}
-      {(marked || (kind === "radar" && lines)) && hasMarkers && (
+      {marked && hasMarkers && (
         <div className="fortune-chart-editor-sub">
           <NumberField
             label={`${tt.names.markerSize} (pt)`}

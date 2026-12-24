@@ -4,6 +4,7 @@ import {
   chartSecondaryXHasValues,
   applyChartElement,
   renderChartSvg,
+  setChartSeriesSecondary,
   setChartSeriesType,
 } from "../../src";
 
@@ -226,4 +227,93 @@ test("markers have their shape, size, fill and line", () => {
   );
   const radar = marked({ symbol: "square" }, { type: "radar" });
   expect(count(radar)).toBe(0);
+});
+
+test("the series of the primary axes are drawn first", () => {
+  const svg = draw({ series: [line(), bars({ secondary: true })] });
+  expect(svg.indexOf('stroke="#000002"')).toBeLessThan(
+    svg.indexOf('fill="#000001"')
+  );
+  expect(texts(svg, "valueAxis").every((t) => t.x < plotOf(svg).x)).toBe(true);
+  expect(
+    texts(svg, "secondaryValueAxis").every((t) => t.y < plotOf(svg).y)
+  ).toBe(true);
+});
+
+test("groups stay stacked as they were when a series moves", () => {
+  const make = () => ({
+    type: "combo",
+    grouping: "stacked",
+    groupings: { line: "clustered" },
+    series: ["column", "column", "line", "line"].map((type) => ({
+      type,
+      values: null,
+    })),
+  });
+  const moved = make();
+  setChartSeriesSecondary(moved, 2, true);
+  expect(moved.groupings).toEqual({
+    line: "clustered",
+    secondaryLine: "clustered",
+  });
+  const barred = make();
+  setChartSeriesType(barred, 0, "bar", "percentStacked");
+  // the bars have the primary axes, the others the secondary ones
+  expect(barred.grouping).toBe("percentStacked");
+  expect(barred.groupings).toEqual({
+    secondaryColumn: "stacked",
+    secondaryLine: "clustered",
+  });
+});
+
+test("bar charts have a data table", () => {
+  // Microsoft: "data tables can be displayed in line, area, column, and bar
+  // charts"
+  const chart = (extra) =>
+    draw({
+      type: "bar",
+      dataTable: { legendKeys: true },
+      series: [bars({ type: undefined })],
+      ...extra,
+    });
+  const svg = chart();
+  const table = texts(svg, "dataTable").map((t) => t.text);
+  expect(table).toEqual([...CATS, "b", "5", "9", "3", "12", "7"]);
+  const top = Math.min(...texts(svg, "dataTable").map((t) => t.y));
+  expect(texts(svg, "valueAxis").every((t) => t.y < top)).toBe(true);
+  const combined = chart({
+    type: "combo",
+    series: [bars(), line({ secondary: true })],
+  });
+  expect(texts(combined, "dataTable").map((t) => t.text)).toContain("350");
+});
+
+test("points and series of a radar can have markers of their own", () => {
+  const pointMarkers = { 1: { symbol: "square", size: 9 }, 2: null };
+  const svg = draw({
+    type: "line",
+    series: [line({ type: undefined, pointMarkers })],
+  });
+  expect(all(svg, "circle", "#000002")).toHaveLength(3);
+  expect(
+    all(svg, "path", "#000002").filter((p) => p.fill !== "none")
+  ).toHaveLength(1);
+  // they follow their points when some are hidden
+  const less = draw({
+    type: "line",
+    hiddenPoints: [true],
+    series: [line({ type: undefined, pointMarkers })],
+  });
+  expect(all(less, "circle", "#000002")).toHaveLength(2);
+  const radar = draw({
+    type: "radar",
+    series: [
+      line({ type: undefined, markers: false }),
+      points({ type: undefined, xValues: undefined, lines: false }),
+    ],
+  });
+  expect(all(radar, "circle", "#000002")).toHaveLength(0);
+  expect(all(radar, "path", "#000002")).toHaveLength(1);
+  expect(all(radar, "circle", "#000003")).toHaveLength(5);
+  expect(all(radar, "path", "#000003")).toHaveLength(0);
 });

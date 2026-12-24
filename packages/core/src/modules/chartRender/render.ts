@@ -62,6 +62,7 @@ import {
   labelVisible,
   linePath,
   LinePoint,
+  markerOf,
   markerSvg,
   widestText,
 } from "./svg";
@@ -353,7 +354,11 @@ function legendItems(model: ChartRenderModel): LegendItem[] {
       let kind: LegendKind = "line";
       if (style === "filled") kind = "box";
       else if (style === "marker") kind = "lineMarker";
-      return model.series.map((s) => seriesItem(s, kind));
+      return model.series.map((s) => {
+        if (kind !== "lineMarker") return seriesItem(s, kind);
+        if (s.lines === false) return seriesItem(s, "marker");
+        return seriesItem(s, s.markers === false ? "line" : kind);
+      });
     }
     case "scatter":
       return [
@@ -685,13 +690,19 @@ function stackGroup(
   }
 }
 
+type BelowOptions = OverPlot & {
+  /** Others that the value axis reaches. */
+  values?: number[];
+  /** Least room on the left of the plot. */
+  minLeft?: number;
+};
+
 function renderCategory(
   model: ChartRenderModel,
   area: Rect,
   theme: ChartTheme,
   out: string[],
-  /** `values`: others that the value axis reaches. */
-  o: OverPlot & { values?: number[] } = {}
+  o: BelowOptions = {}
 ) {
   const style = model.style ?? {};
   // a secondary category axis that is shown has its own categories
@@ -791,19 +802,7 @@ function renderCategory(
   const catOptions = model.categoryAxisOptions;
   // Data table: a row of categories and a row per series under the plot
   const table = model.dataTable && !horizontal ? model.dataTable : null;
-  const rowH = LABEL_SIZE + 6;
-  const keyW = table?.legendKeys ? 12 : 0;
-  const tableNameW = table
-    ? Math.min(
-        area.width * 0.3,
-        Math.max(
-          ...model.series.map((s) => estimateTextWidth(s.name, LABEL_SIZE)),
-          10
-        ) +
-          keyW +
-          10
-      )
-    : 0;
+  const tableSize = dataTableSize(model, area);
   const frame = layoutCategoryFrame(area, theme, {
     count,
     labels,
@@ -839,17 +838,16 @@ function renderCategory(
     over: o.over,
     ...(table
       ? {
-          bottomReserve: rowH * (model.series.length + 1) + 4,
-          minLeft: tableNameW,
+          bottomReserve: tableSize.rowH * (model.series.length + 1) + 4,
+          minLeft: tableSize.nameW,
         }
-      : {}),
+      : { minLeft: o.minLeft }),
   });
   out.push(...frame.pre);
   if (table) {
     out.push(
       renderDataTable(model, frame, theme, area, {
-        rowH,
-        keyW,
+        ...tableSize,
         count,
         labels,
       })
@@ -1067,10 +1065,11 @@ function renderCategory(
         if (parts.markers) {
           for (let i = 0; i < points; i += 1) {
             const span = spans[i];
-            if (!span || !finite(s.values[i])) continue;
+            const marker = markerOf(s, i);
+            if (!span || !finite(s.values[i]) || marker === null) continue;
             marks.push(
               markerSvg(
-                s.marker,
+                marker,
                 xAt(i),
                 vPos(span[1]),
                 markerR,
@@ -1183,23 +1182,51 @@ const SECONDARY_TAGS = new RegExp(
   "g"
 );
 
-/** A category chart, or the two that a combination is drawn as. */
-function renderCombination(
+/** Horizontal bars have their data table below the labels of their values. */
+function renderBarTable(
   model: ChartRenderModel,
   area: Rect,
   theme: ChartTheme,
   out: string[]
 ) {
+  const size = dataTableSize(model, area);
+  const height = size.rowH * (model.series.length + 1) + 4;
+  const { plot } = renderCombination(
+    { ...model, dataTable: undefined },
+    // (a title of the values stands above the table, not on it)
+    { ...area, height: area.height - height - 4 },
+    theme,
+    out,
+    size.nameW
+  );
+  const count = categoryCount(model);
+  const labels = Array.from({ length: count }, (_, i) =>
+    categoryLabel(model, i)
+  );
+  const bottom = area.y + area.height - height;
+  out.push(
+    renderDataTable(
+      model,
+      { plot: { ...plot, y: bottom, height: 0 }, band: plot.width / count },
+      theme,
+      area,
+      { ...size, count, labels }
+    )
+  );
+}
+
+/** A category chart, or the two that a combination is drawn as. */
+function renderCombination(
+  model: ChartRenderModel,
+  area: Rect,
+  theme: ChartTheme,
+  out: string[],
+  minLeft?: number
+): { plot: Rect } {
   const parts = splitCombination(model);
-  if (!parts) {
-    renderCategory(model, area, theme, out);
-    return;
-  }
+  if (!parts) return renderCategory(model, area, theme, out, { minLeft });
   const { base, over } = parts;
-  if (!over) {
-    renderCategory(base.model, area, theme, out);
-    return;
-  }
+  if (!over) return renderCategory(base.model, area, theme, out, { minLeft });
   const values: number[] = [];
   over.model.series.forEach((s) =>
     s.values.forEach((y, i) => {
@@ -1227,6 +1254,7 @@ function renderCombination(
     const frame = renderCategory(base.model, area, theme, below, {
       plot,
       values,
+      minLeft,
     });
     const place: XYPlace = { plot, over: true };
     // the shared scale, crossed where the axes of these series cross
@@ -1238,32 +1266,56 @@ function renderCombination(
     const other = over.xy
       ? renderXY(over.model, area, theme, above, place)
       : renderCategory(over.model, area, theme, above, { plot, over: true });
-    // the gridlines of both are under the marks
-    const grids = above.splice(0, other.pre.length);
-    below.splice(frame.pre.length, 0, ...named(over.secondary, grids));
-    return { below, above, plots: [frame.plot, other.plot] };
+    // the plot area, the gridlines of both, then the marks: those of the
+    // primary axes first
+    const marks = [
+      named(base.secondary, below.splice(frame.pre.length)),
+      named(over.secondary, above.splice(other.pre.length)),
+    ];
+    if (base.secondary) marks.reverse();
+    return {
+      svg: [
+        ...named(base.secondary, below),
+        ...named(over.secondary, above),
+        ...marks.flat(),
+      ],
+      plots: [frame.plot, other.plot],
+    };
   };
   // both leave room for their axes; the plot area is what is left by both
   const [a, b] = draw().plots;
   const x = Math.max(a.x, b.x);
   const y = Math.max(a.y, b.y);
-  const { below, above } = draw({
+  const plot: Rect = {
     x,
     y,
     width: Math.max(10, Math.min(a.x + a.width, b.x + b.width) - x),
     height: Math.max(10, Math.min(a.y + a.height, b.y + b.height) - y),
-  });
-  pushAll(out, named(base.secondary, below));
-  pushAll(out, named(over.secondary, above));
+  };
+  pushAll(out, draw(plot).svg);
+  return { plot };
+}
+
+type TableSize = { rowH: number; keyW: number; nameW: number };
+
+/** Rows of a data table and its columns for the keys and names of series. */
+function dataTableSize(model: ChartRenderModel, area: Rect): TableSize {
+  const keyW = model.dataTable?.legendKeys ? 12 : 0;
+  const names = model.series.map((s) => estimateTextWidth(s.name, LABEL_SIZE));
+  return {
+    rowH: LABEL_SIZE + 6,
+    keyW,
+    nameW: Math.min(area.width * 0.3, Math.max(...names, 10) + keyW + 10),
+  };
 }
 
 /** The data table under a category chart's plot (Add Chart Element). */
 function renderDataTable(
   model: ChartRenderModel,
-  frame: CategoryFrame,
+  frame: Pick<CategoryFrame, "plot" | "band">,
   theme: ChartTheme,
   area: Rect,
-  o: { rowH: number; keyW: number; count: number; labels: string[] }
+  o: TableSize & { count: number; labels: string[] }
 ) {
   const { plot } = frame;
   const { rowH, keyW, count } = o;
@@ -1498,10 +1550,12 @@ function renderXY(
         );
       }
       if (parts.markers) {
-        pts.forEach(([x, y]) => {
+        pts.forEach(([x, y, i]) => {
+          const marker = markerOf(s, i);
+          if (marker === null) return;
           marks.push(
             markerSvg(
-              s.marker,
+              marker,
               x,
               y,
               style.markerSize ?? 3.5,
@@ -1721,6 +1775,13 @@ function pickPoints(
   order.forEach((from, to) => {
     newIndex[from] = to;
   });
+  const pickOwn = <T>(own: Record<number, T> | undefined) =>
+    own &&
+    (Object.fromEntries(
+      Object.entries(own)
+        .map(([k, v]) => [newIndex[Number(k)], v] as const)
+        .filter(([k]) => k != null)
+    ) as Record<number, T>);
   return {
     ...model,
     ...(axis !== "secondary"
@@ -1751,13 +1812,8 @@ function pickPoints(
             labels: pick(s.labels),
             xValues: pick(s.xValues),
             pointColors: pick(s.pointColors),
-            pointOutlines: s.pointOutlines
-              ? Object.fromEntries(
-                  Object.entries(s.pointOutlines)
-                    .map(([k, v]) => [newIndex[Number(k)], v] as const)
-                    .filter(([k]) => k != null)
-                )
-              : undefined,
+            pointOutlines: pickOwn(s.pointOutlines),
+            pointMarkers: pickOwn(s.pointMarkers),
             sizes: pick(s.sizes),
             connect: pick(s.connect),
             errorBars: s.errorBars
@@ -1919,7 +1975,12 @@ export function renderChartSvg(
       out.push(tagged("legend", out.splice(legendStart)));
     }
     const { type } = model;
-    if (isCategoryChart(type)) renderCombination(model, area, theme, out);
+    const lying =
+      type === "bar" ||
+      (type === "combo" && model.series.some((s) => s.type === "bar"));
+    if (lying && model.dataTable && categoryCount(model) > 0)
+      renderBarTable(model, area, theme, out);
+    else if (isCategoryChart(type)) renderCombination(model, area, theme, out);
     else if (type === "scatter" || type === "bubble")
       renderXY(model, area, theme, out);
     else if (type === "radar") renderRadar(model, area, theme, out);

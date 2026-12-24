@@ -1276,6 +1276,7 @@ export function keepSeriesFormat(series: ChartSeries, old: ChartSeries) {
   keep("lines");
   keep("markers");
   keep("marker");
+  keep("pointMarkers");
   keep("lineWidth");
   keep("lineDash");
   keep("trendlines");
@@ -1747,6 +1748,7 @@ export function resolveChartModel(
       ...(s.lines !== undefined ? { lines: s.lines } : {}),
       ...(s.markers !== undefined ? { markers: s.markers } : {}),
       ...(s.marker ? { marker: s.marker } : {}),
+      ...(s.pointMarkers ? { pointMarkers: s.pointMarkers } : {}),
       ...(s.lineWidth !== undefined ? { lineWidth: s.lineWidth } : {}),
       ...(s.lineDash ? { lineDash: s.lineDash } : {}),
       ...(s.legendHidden ? { legendHidden: true } : {}),

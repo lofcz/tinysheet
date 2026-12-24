@@ -18,6 +18,7 @@ import {
   chartTitleLink,
   ChartTitleKey,
   setChartTitle,
+  setChartSeriesSecondary,
   setChartSeriesType,
   setLegendEntry,
   chartColor,
@@ -613,10 +614,7 @@ const ChartEditor: React.FC = () => {
             // horizontal bars and other types have axes of their own
             disabled={readonly || (chartCombinesBars(chart) && !s.scatter)}
             onChange={(on) =>
-              upd((x) => {
-                if (on) x.secondary = true;
-                else delete x.secondary;
-              })
+              update((_ctx, c) => setChartSeriesSecondary(c, i, on))
             }
           />
         )}

@@ -36,6 +36,7 @@ import {
   truncateText,
   widestText,
   dashAttr,
+  markerOf,
   markerSvg,
 } from "./svg";
 import type { ChartRenderModel, ChartRenderSeries, ChartTheme } from "./types";
@@ -202,7 +203,7 @@ export function renderRadar(
           fillOpacity: model.style?.fillOpacity ?? 0.6,
         })}/>`
       );
-    } else {
+    } else if (s.lines !== false || style !== "marker") {
       out.push(
         `<path d="${d}" fill="none" stroke="${escapeXml(
           s.color
@@ -214,11 +215,12 @@ export function renderRadar(
         )}/>`
       );
     }
-    if (style === "marker") {
+    if (style === "marker" && s.markers !== false) {
       pts.forEach(([x, y, i]) => {
-        if (finite(s.values[i]))
+        const marker = markerOf(s, i);
+        if (finite(s.values[i]) && marker !== null)
           out.push(
-            markerSvg(s.marker, x, y, model.style?.markerSize ?? 3.5, s.color)
+            markerSvg(marker, x, y, model.style?.markerSize ?? 3.5, s.color)
           );
       });
     }

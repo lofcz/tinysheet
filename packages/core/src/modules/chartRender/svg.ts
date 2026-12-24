@@ -370,3 +370,9 @@ export function markerSvg(
       return circle(x, y, r, inside, outline);
   }
 }
+
+/** The marker of a point; null: it has none. */
+export function markerOf(s: ChartRenderSeries, i: number) {
+  const own = s.pointMarkers?.[i];
+  return own === undefined ? s.marker : own;
+}

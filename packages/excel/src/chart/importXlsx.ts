@@ -311,29 +311,43 @@ const AUTO_MARKERS: ChartMarkerSymbol[] = [
   "dash",
 ];
 
-/** A c:marker; what is as the series has it anyway is left out. */
+/** What a c:marker says; `automatic`: its symbol if it does not say one. */
 function readMarker(
   node: XmlNode | undefined,
+  automatic: ChartMarkerSymbol | undefined,
   color: string | undefined,
   theme: ThemeColors
 ): ChartMarker {
   const out: ChartMarker = {};
   const symbol = val(node, "symbol") ?? "";
   if (MARKERS.has(symbol)) out.symbol = symbol as ChartMarkerSymbol;
+  else if (automatic) out.symbol = automatic;
   const size = numberVal(node, "size");
-  if (size != null && size !== 5) out.size = Math.min(72, Math.max(2, size));
+  if (size != null) out.size = Math.min(72, Math.max(2, size));
   const spPr = child(node, "spPr");
-  const same = (c: string) => c.toUpperCase() === color?.toUpperCase();
-  const fill = colorIn(child(spPr, "solidFill"), theme)?.color;
-  if (child(spPr, "noFill")) out.fill = null;
-  else if (fill && !same(fill)) out.fill = fill;
   const ln = child(spPr, "ln");
+  const fill = colorIn(child(spPr, "solidFill"), theme)?.color;
   const line = colorIn(child(ln, "solidFill"), theme)?.color;
+  if (child(spPr, "noFill")) out.fill = null;
+  else if (fill) out.fill = fill;
   if (child(ln, "noFill")) out.line = null;
-  else if (line && (!same(line) || out.fill !== undefined)) out.line = line;
+  else if (line) out.line = line;
   const width = Number(ln?.attrs.w) / 12700;
-  if (out.line && width > 0 && Math.abs(width - 0.75) > 0.005)
+  if (out.line && width > 0)
     out.lineWidth = Math.min(1584, Math.round(width * 100) / 100);
+  return out;
+}
+
+/** Without what markers have anyway: a circle in the colour of the series. */
+function withoutUsual(marker: ChartMarker, color: string | undefined) {
+  const out = { ...marker };
+  const same = (c: string | null | undefined) =>
+    !!c && c.toUpperCase() === color?.toUpperCase();
+  if (out.symbol === "circle") delete out.symbol;
+  if (out.size === 5) delete out.size;
+  if (same(out.fill)) delete out.fill;
+  if (same(out.line) && out.fill === undefined) delete out.line;
+  if (!out.line || out.lineWidth === 0.75) delete out.lineWidth;
   return out;
 }
 
@@ -432,14 +446,27 @@ function readSeries(
   if (lineLike) {
     const look = child(ser, "marker");
     const symbol = val(look, "symbol");
+    // Excel chooses by the number of the series where the file does not say
+    const automatic = AUTO_MARKERS[Number(val(ser, "idx") ?? 0) % 9];
+    const { color } = series;
+    const marker = readMarker(look, automatic, color, opts.theme);
     series.markers = symbol !== "none";
     if (series.markers) {
-      const marker = readMarker(look, series.color, opts.theme);
-      // Excel chooses by the number of the series where the file does not say
-      if (symbol == null || symbol === "auto")
-        marker.symbol = AUTO_MARKERS[Number(val(ser, "idx") ?? 0) % 9];
-      if (marker.symbol === "circle") delete marker.symbol;
-      if (Object.keys(marker).length) series.marker = marker;
+      const own = withoutUsual(marker, color);
+      if (Object.keys(own).length) series.marker = own;
+      const pointMarkers: Record<number, ChartMarker | null> = {};
+      children(ser, "dPt").forEach((dPt) => {
+        const idx = pointIndex(val(dPt, "idx"));
+        const node = child(dPt, "marker");
+        if (idx == null || !node) return;
+        const point =
+          val(node, "symbol") === "none"
+            ? null
+            : { ...marker, ...readMarker(node, undefined, color, opts.theme) };
+        if (JSON.stringify(point) !== JSON.stringify(marker))
+          pointMarkers[idx] = point && withoutUsual(point, color);
+      });
+      if (Object.keys(pointMarkers).length) series.pointMarkers = pointMarkers;
     }
   }
 
@@ -859,6 +886,10 @@ export function importChartXml(
   let anyLines = false;
   // columns and areas of a combination have neither
   const lined = all.filter((s) => !combo || s.type === "line");
+  const webbed =
+    type === "radar" &&
+    val(first, "radarStyle") !== "filled" &&
+    lined.length > 0;
   lined.forEach((s) => {
     if (s.markers !== false) anyMarker = true;
     if (s.lines !== false) anyLines = true;
@@ -889,7 +920,7 @@ export function importChartXml(
   if (type === "line" || type === "combo")
     out.markers = lined.length === 0 || anyMarker;
   // what a series has unlike the others
-  if (type === "line" || type === "combo" || type === "scatter") {
+  if (type === "line" || type === "combo" || type === "scatter" || webbed) {
     if (type === "scatter") {
       out.markers = anyMarker;
       out.scatterLines = anyLines;
@@ -898,7 +929,8 @@ export function importChartXml(
     all.forEach((s, i) => {
       if (!lined.includes(s)) return;
       const markers = s.markers !== false;
-      if (markers !== out.markers) out.series[i].markers = markers;
+      const usual = webbed ? anyMarker : out.markers;
+      if (markers !== usual) out.series[i].markers = markers;
       if (lines && s.lines === false) out.series[i].lines = false;
     });
   }

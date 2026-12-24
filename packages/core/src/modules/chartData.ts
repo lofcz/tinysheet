@@ -1092,23 +1092,54 @@ export function setChartSeriesType(
 ) {
   const s = chart.series[index];
   if (!s || chart.type !== "combo") return;
-  if (type === "scatter") {
-    s.type = "line";
-    s.scatter = true;
+  regroup(chart, index, type === "scatter" ? undefined : grouping, () => {
+    s.type = type === "scatter" ? "line" : type;
+    if (type === "scatter") s.scatter = true;
+    else delete s.scatter;
     separateBars(chart);
-    return;
-  }
-  s.type = type;
-  delete s.scatter;
-  separateBars(chart);
-  // what each group had, but the one that is set
-  const all: NonNullable<Chart["groupings"]> = {};
-  chart.series.forEach((x, i) => {
-    if (!x.scatter)
-      all[seriesGroupKey(chart, x)] = chartSeriesGrouping(chart, i);
   });
-  all[seriesGroupKey(chart, s)] = grouping;
+}
+
+/** Moves a series to the secondary axes or back, stacked as it was. */
+export function setChartSeriesSecondary(
+  chart: Chart,
+  index: number,
+  secondary: boolean
+) {
+  const s = chart.series[index];
+  if (!s) return;
+  regroup(chart, index, undefined, () => {
+    if (secondary) s.secondary = true;
+    else delete s.secondary;
+  });
+}
+
+/**
+ * Changes series that then belong to other groups. Every group is stacked as
+ * its series were; `grouping` is what the group of the series at `index` gets.
+ */
+function regroup(
+  chart: Chart,
+  index: number,
+  grouping: ChartGrouping | undefined,
+  change: () => void
+) {
+  const had = chart.series.map((x, i) =>
+    x.scatter ? undefined : chartSeriesGrouping(chart, i)
+  );
+  change();
+  if (!chartHasGrouping(chart.type)) return;
+  const all: NonNullable<Chart["groupings"]> = {};
+  const join = (i: number, g: ChartGrouping | undefined) => {
+    const x = chart.series[i];
+    if (g && !x.scatter) all[seriesGroupKey(chart, x)] = g;
+  };
+  had.forEach((g, i) => join(i, g));
+  // the changed series joins a group that is there as that one is
+  had.forEach((g, i) => i !== index && join(i, g));
+  if (grouping) join(index, grouping);
   const [first] = Object.values(all);
+  if (!first) return;
   chart.grouping = first;
   const others = Object.entries(all).filter(([, g]) => g !== first);
   if (others.length) chart.groupings = Object.fromEntries(others);
@@ -1184,10 +1215,7 @@ export function chartElementAvailable(chart: Chart, el: ChartElementName) {
     case "gridlines":
       return axes;
     case "dataTable":
-      return (
-        ["column", "bar", "line", "area", "combo"].includes(chart.type) &&
-        chart.type !== "bar"
-      );
+      return ["column", "bar", "line", "area", "combo"].includes(chart.type);
     case "errorBars":
     case "trendline":
       return (
@@ -1905,6 +1933,7 @@ function clearSeriesFormat(s: ChartSeries) {
   delete s.lines;
   delete s.markers;
   delete s.marker;
+  delete s.pointMarkers;
   delete s.lineWidth;
   delete s.lineDash;
 }

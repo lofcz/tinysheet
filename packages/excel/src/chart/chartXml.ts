@@ -481,11 +481,7 @@ function markerXml(marker: ChartMarker | undefined, color: string) {
     fill === null ? "<a:noFill/>" : solidFill(hex(fill ?? undefined, color));
   let ln = "";
   if (line === null) ln = "<a:ln><a:noFill/></a:ln>";
-  else if (
-    line ||
-    fill !== undefined ||
-    ["x", "star", "plus"].includes(known)
-  ) {
+  else if (line || ["x", "star", "plus"].includes(known)) {
     const width = Math.min(
       1584,
       Math.max(0, Number(marker?.lineWidth ?? 0.75))
@@ -526,7 +522,7 @@ function seriesXml(
     (kind === "line" && s.lines !== false) ||
     (kind === "scatter" &&
       (s.lines ?? (chart.type === "combo" || chart.scatterLines))) ||
-    (kind === "radar" && chart.radarStyle !== "filled");
+    (kind === "radar" && chart.radarStyle !== "filled" && s.lines !== false);
   const effects = effectsXml(
     s.effects ?? (s.shadow ? legacyShadowEffects() : undefined)
   );
@@ -541,7 +537,11 @@ function seriesXml(
         ? `<a:prstDash val="${s.lineDash}"/>`
         : ""
     }<a:round/></a:ln>${effects}</c:spPr>`;
-  } else if (kind === "scatter" || kind === "line") {
+  } else if (
+    kind === "scatter" ||
+    kind === "line" ||
+    (kind === "radar" && chart.radarStyle !== "filled")
+  ) {
     x += `<c:spPr><a:ln w="25400"><a:noFill/></a:ln>${effects}</c:spPr>`;
   } else {
     let ln =
@@ -559,7 +559,7 @@ function seriesXml(
   if (kind === "line" || kind === "scatter" || kind === "radar") {
     const markers =
       kind === "radar"
-        ? (chart.radarStyle ?? "marker") === "marker"
+        ? (chart.radarStyle ?? "marker") === "marker" && s.markers !== false
         : (s.markers ??
           (chart.markers !== false || (kind === "scatter" && !lineLike)));
     x += !markers
@@ -582,6 +582,11 @@ function seriesXml(
     m.pointColors.forEach((_c, p) => pointIdx.add(p));
   s.pointColors?.forEach((c, p) => c && pointIdx.add(p));
   Object.keys(outlines).forEach((k) => pointIdx.add(Number(k)));
+  const marked = kind === "line" || kind === "scatter" || kind === "radar";
+  const pointMarkers = (marked && m.pointMarkers) || {};
+  Object.keys(pointMarkers).forEach((k) => {
+    if (Number(k) < m.values.length) pointIdx.add(Number(k));
+  });
   Array.from(pointIdx)
     .sort((a, b) => a - b)
     .forEach((p) => {
@@ -596,10 +601,19 @@ function seriesXml(
             ? "<a:ln><a:noFill/></a:ln>"
             : `<a:ln w="9525">${solidFill(hex(line, "000000"))}</a:ln>`;
       }
+      const marker = pointMarkers[p];
+      let markerNode = "";
+      if (marker === null)
+        markerNode = '<c:marker><c:symbol val="none"/></c:marker>';
+      else if (marker) markerNode = markerXml(marker, color);
+      if (markerNode && !s.pointColors?.[p]) {
+        x += `<c:dPt><c:idx val="${p}"/>${markerNode}<c:bubble3D val="0"/></c:dPt>`;
+        return;
+      }
       x += `<c:dPt><c:idx val="${p}"/>${
         kind === "pie" || kind === "doughnut"
           ? '<c:bubble3D val="0"/>'
-          : '<c:invertIfNegative val="0"/><c:bubble3D val="0"/>'
+          : `<c:invertIfNegative val="0"/>${markerNode}<c:bubble3D val="0"/>`
       }<c:spPr>${solidFill(hex(pc, chartColor(chart, p)))}${ln}</c:spPr></c:dPt>`;
     });
   x += lastPointLabelsXml(chart, kind, m.values);

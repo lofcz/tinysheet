@@ -834,3 +834,54 @@ test("markers are kept, and those of a file that does not say are Excel's", () =
     ["diamond", "square", "triangle"]
   );
 });
+
+test("points and series of a radar keep their own markers", () => {
+  const pointMarkers = {
+    1: { symbol: "square", size: 9, fill: "#FF0000" },
+    2: null,
+    3: {},
+  };
+  const marker = { symbol: "diamond", size: 8 };
+  ["line", "scatter", "radar"].forEach((type) => {
+    const back = read(
+      xmlOf({
+        type,
+        scatterLines: true,
+        series: [
+          { name: "a", values: range(1), marker, pointMarkers },
+          { name: "b", values: range(1), markers: false },
+          { name: "c", values: range(1), lines: false },
+        ],
+      })
+    );
+    assert.deepEqual(back.series[0].marker, marker, type);
+    assert.deepEqual(Object.keys(back.series[0].pointMarkers).length > 1, true);
+    assert.equal(back.series[0].pointMarkers[2], null, type);
+    assert.deepEqual(back.series[0].pointMarkers[1], pointMarkers[1], type);
+    assert.equal(back.series[1].markers, false, type);
+    assert.equal(back.series[2].lines, false, type);
+  });
+});
+
+test("bars, columns or lines may be the ones on the secondary axes", () => {
+  [
+    [{ type: "line" }, { type: "bar", secondary: true }],
+    [{ type: "line" }, { type: "column", secondary: true }],
+    [{ type: "bar" }, { type: "column", secondary: true }],
+    [{ type: "column" }, { type: "bar", secondary: true }],
+  ].forEach((kinds) => {
+    const series = kinds.map((k) => ({
+      name: k.type,
+      categories: range(0),
+      values: range(1),
+      ...k,
+    }));
+    const xml = xmlOf({ type: "combo", series });
+    const back = read(xml);
+    assert.equal(back.type, "combo");
+    assert.deepEqual(
+      back.series.map((s) => [s.name, s.type, !!s.secondary]),
+      series.map((s) => [s.name, s.type, !!s.secondary])
+    );
+  });
+});

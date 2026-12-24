@@ -62,6 +62,9 @@ function axisGroup(
     secondaryCategories: undefined,
     secondaryCategoryDates: undefined,
     secondaryValueAxisTitle: undefined,
+    dataTable: undefined,
+    // (that is for a chart with a single series)
+    varyColors: false,
     secondaryGridlines: undefined,
     secondaryMinorGridlines: undefined,
     hideSecondaryValueAxis: undefined,
@@ -103,7 +106,6 @@ function axisGroup(
     ...alone,
     formats,
     groupings,
-    dataTable: undefined,
     categories: (shown && model.secondaryCategories) || model.categories,
     categoryDates: shown ? model.secondaryCategoryDates : model.categoryDates,
     valueAxis: {

@@ -334,6 +334,8 @@ export type ChartSeriesLine = {
   /** Whether the points have markers. Absent: as the chart has it. */
   markers?: boolean;
   marker?: ChartMarker;
+  /** Points whose marker is another one, or none (null), by their index. */
+  pointMarkers?: Record<number, ChartMarker | null>;
   /** Width in points (default 2.25). */
   lineWidth?: number;
   lineDash?: ChartLineDash;
@@ -405,6 +407,7 @@ export type ChartRenderSeries = {
   lines?: ChartSeriesLine["lines"];
   markers?: ChartSeriesLine["markers"];
   marker?: ChartMarker;
+  pointMarkers?: ChartSeriesLine["pointMarkers"];
   lineWidth?: ChartSeriesLine["lineWidth"];
   lineDash?: ChartSeriesLine["lineDash"];
   /** Not listed in the legend. */
