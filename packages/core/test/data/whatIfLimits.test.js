@@ -128,6 +128,21 @@ describe("protected and read-only sheets", () => {
     expect(value(ctx, "B1")).toBeCloseTo(2);
   });
 
+  test("nor over merged cells", () => {
+    const options = { range: table, colInput: { r: 0, c: 1 } };
+    const merge = (r, c, rs, cs) => {
+      const ctx = tableSheet();
+      ctx.config = { merge: { [`${r}_${c}`]: { r, c, rs, cs } } };
+      ctx.luckysheetfile[0].config = ctx.config;
+      return ctx;
+    };
+    const ctx = merge(4, 1, 2, 1);
+    expect(createDataTable(ctx, options)).toBe("notAllowed");
+    expect(ctx.warnDialog).toBeTruthy();
+    expect(ctx.luckysheetfile[0].dataTables).toBeUndefined();
+    expect(createDataTable(merge(3, 2, 2, 1), options)).toBeNull();
+  });
+
   test("a data table is not written over locked cells", () => {
     const options = { range: table, colInput: { r: 0, c: 1 } };
     let ctx = tableSheet();

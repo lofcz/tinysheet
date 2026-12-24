@@ -539,7 +539,20 @@ export function createDataTable(
   const data = getFlowdata(ctx);
   const sheet = sheetById(ctx);
   if (!data || !sheet) return "tooSmall";
-  if (!mayWrite(ctx, bodyOf(options))) return "notAllowed";
+  const body = bodyOf(options);
+  if (!mayWrite(ctx, body)) return "notAllowed";
+  const merged = Object.values(ctx.config.merge ?? {}).some(
+    ({ r, c, rs, cs }) =>
+      rs * cs > 1 &&
+      r <= body.row[1] &&
+      r + rs > body.row[0] &&
+      c <= body.column[1] &&
+      c + cs > body.column[0]
+  );
+  if (merged) {
+    ctx.warnDialog = locale(ctx).sort.mergeError;
+    return "notAllowed";
+  }
   const spec: DataTableSpec = {
     id: `dt_${Date.now().toString(36)}_${nextTableId}`,
     range: {
