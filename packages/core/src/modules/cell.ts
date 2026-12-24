@@ -200,26 +200,28 @@ function formatLookup(
  * Store a formula's computed value and its display text on the cell. A
  * General cell takes the format Excel infers from the formula: =A1+7 over
  * a date is a date, =SUM(B1:B9) over currency is currency (see
- * formatInference.ts for the rule table).
+ * formatInference.ts for the rule table). Text stays text, also when it looks
+ * like a number (="007").
  */
 function setFormulaResult(cell: Cell, value: any, lookup?: FormatLookup) {
   let fa = cell.ct?.fa || "General";
-  if (fa === "General" && isRealNum(value)) {
+  const isNumber = typeof value === "number";
+  if (cell.f && fa === "General" && isNumber) {
     fa =
       (lookup
         ? inferFormulaFormat(cell.f, lookup)
         : formulaResultFormat(cell.f)) || fa;
   }
-  if (_.isBoolean(value) || /^(true|false)$/i.test(`${value}`)) {
-    cell.v = _.isBoolean(value) ? value : `${value}`.toUpperCase() === "TRUE";
-    cell.m = cell.v ? "TRUE" : "FALSE";
+  if (_.isBoolean(value)) {
+    cell.v = value;
+    cell.m = value ? "TRUE" : "FALSE";
     cell.ct = { fa, t: "b" };
   } else if (valueIsError(value)) {
     cell.v = value;
     cell.m = `${value}`;
     cell.ct = { fa, t: "e" };
-  } else if (isRealNum(value)) {
-    cell.v = parseFloat(value);
+  } else if (isNumber) {
+    cell.v = value;
     if (fa !== "@") {
       cell.ct = { fa, t: is_date(fa) ? "d" : "n" };
     }
@@ -229,6 +231,24 @@ function setFormulaResult(cell: Cell, value: any, lookup?: FormatLookup) {
     cell.m = formatValue(fa, `${value}`);
     cell.ct = fa === "@" ? { fa, t: "s" } : { fa, t: "g" };
   }
+}
+
+/** Store what the formula of another cell spills into this one. */
+export function setSpilledValue(
+  ctx: Context,
+  r: number,
+  c: number,
+  d: CellMatrix,
+  v: any
+) {
+  if (isImageValue(v)) {
+    setCellValue(ctx, r, c, d, { v });
+    return;
+  }
+  const cell = d[r][c] ?? {};
+  delete cell.img;
+  setFormulaResult(cell, v);
+  d[r][c] = cell;
 }
 
 export function setCellValue(

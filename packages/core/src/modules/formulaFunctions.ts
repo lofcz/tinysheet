@@ -42,7 +42,7 @@ import { getFlowdata } from "../context";
 import type { Cell, CellMatrix, FormulaDependency } from "../types";
 import { columnCharToIndex, getSheetIndex, indexToColumnChar } from "../utils";
 import { error as ERRORS, isRealNull, valueIsError } from "./validation";
-import { setCellValue } from "./cell";
+import { setSpilledValue } from "./cell";
 import {
   getSheetDataCached,
   peek,
@@ -2071,12 +2071,8 @@ export function applySpillRefreshItem(
     return true;
   }
   if (cell?.ct?.t === "inlineStr") delete cell.ct;
-  setCellValue(ctx, r, c, data, { v: item.v });
-  let next = data[r][c] as SpillCell | null;
-  if (!next) {
-    next = {};
-    data[r][c] = next;
-  }
+  setSpilledValue(ctx, r, c, data, item.v);
+  const next = data[r][c] as SpillCell;
   next.spillFrom = { dr: r - ar, dc: c - ac };
   return true;
 }
