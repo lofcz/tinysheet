@@ -4,11 +4,12 @@
  * Change Chart Type (the Insert Chart dialog on the chart), Move Chart and
  * Excel's "Add … based on Series" pickers. Mounted once per workbook.
  */
-import React, { useCallback, useContext, useState } from "react";
+import React, { useCallback, useContext, useRef, useState } from "react";
 import _ from "lodash";
 import {
   applyChartElement,
   Chart,
+  chartSeriesStacked,
   chartToolsLocale,
   findChart,
   getChartDataRange,
@@ -18,6 +19,8 @@ import {
   renameSheet,
   resolveChartModel,
   setChartType,
+  sheetNameErrorMessage,
+  validateSheetName,
 } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../../context";
 import { ModalContext } from "../../../context/modal";
@@ -69,22 +72,25 @@ export function useChangeChartTypeDialog() {
       if (!found) return;
       const t = chartToolsLocale(context);
       const { chart } = found;
+      const current = chartTypeOptionFor(chart).key as string;
       showModal(
         <InsertChartDialog
           initialTab="all"
-          initialKey={chartTypeOptionFor(chart).key as string}
+          initialKey={current}
           onClose={hideModal}
           change={{
             title: t.changeType.title,
             source: getChartDataRange(chart) ?? chart.source ?? null,
             previewFor: (key, width, height) => ({
-              ...chartAsType(context, chart, key),
+              // a combination may be finer than its variant
+              ...(key === current ? chart : chartAsType(context, chart, key)),
               left: 0,
               top: 0,
               width,
               height,
             }),
             onPick: (key) =>
+              key !== current &&
               setContext((ctx) => {
                 const f = findChart(ctx, chartId);
                 if (!f) return;
@@ -107,9 +113,6 @@ const MoveChartDialog: React.FC<{ chartId: string }> = ({ chartId }) => {
   const found = findChart(context, chartId);
   // a chart on a chart sheet: New sheet is chosen with its name (Excel)
   const onSheet = !!found && isChartSheet(found.sheet);
-  const names = context.luckysheetfile
-    .filter((s) => !(onSheet && s.id === found?.sheet.id))
-    .map((s) => s.name);
   const [mode, setMode] = useState<"new" | "object">(
     onSheet ? "new" : "object"
   );
@@ -117,7 +120,7 @@ const MoveChartDialog: React.FC<{ chartId: string }> = ({ chartId }) => {
     if (onSheet && found) return found.sheet.name;
     for (let n = 1; ; n += 1) {
       const candidate = t.moveChart.defaultName.replace("{n}", String(n));
-      if (!names.includes(candidate)) return candidate;
+      if (!validateSheetName(context, candidate)) return candidate;
     }
   });
   const worksheets = context.luckysheetfile.filter(
@@ -127,11 +130,18 @@ const MoveChartDialog: React.FC<{ chartId: string }> = ({ chartId }) => {
     onSheet ? (worksheets[0]?.id ?? "") : (found?.sheet.id ?? "")
   );
   if (!found) return null;
-  const taken = mode === "new" && names.includes(name.trim());
+  const nameError =
+    mode === "new" && name.trim()
+      ? validateSheetName(
+          context,
+          name.trim(),
+          onSheet ? found.sheet.id : undefined
+        )
+      : null;
   const ok = () => {
     if (mode === "new") {
       const sheetName = name.trim();
-      if (!sheetName || taken) return;
+      if (!sheetName || nameError) return;
       setContext((ctx) => {
         const current = findChart(ctx, chartId);
         if (current && isChartSheet(current.sheet)) {
@@ -146,7 +156,7 @@ const MoveChartDialog: React.FC<{ chartId: string }> = ({ chartId }) => {
       });
     } else if (target && target !== found.sheet.id) {
       setContext((ctx) => {
-        moveChartToObject(ctx, chartId, target);
+        if (!moveChartToObject(ctx, chartId, target)) return;
         activateSheetTab(ctx, target, refs.globalCache);
         ctx.activeChart = chartId;
       });
@@ -164,7 +174,7 @@ const MoveChartDialog: React.FC<{ chartId: string }> = ({ chartId }) => {
       footer={
         <>
           <Button onClick={closeChartDialog}>{t.selectData.cancel}</Button>
-          <Button variant="primary" onClick={ok} disabled={taken}>
+          <Button variant="primary" onClick={ok} disabled={!!nameError}>
             {t.selectData.ok}
           </Button>
         </>
@@ -184,7 +194,7 @@ const MoveChartDialog: React.FC<{ chartId: string }> = ({ chartId }) => {
             className="ts-input"
             aria-label={t.moveChart.newSheet}
             value={name}
-            aria-invalid={taken || undefined}
+            aria-invalid={!!nameError || undefined}
             onMouseDown={() => setMode("new")}
             onChange={(e) => {
               setMode("new");
@@ -210,9 +220,11 @@ const MoveChartDialog: React.FC<{ chartId: string }> = ({ chartId }) => {
           />
         </div>
       </div>
-      {taken && (
+      {nameError && (
         <p className="ts-chart-data-error" role="alert">
-          {t.moveChart.nameTaken}
+          {nameError === "duplicate"
+            ? t.moveChart.nameTaken
+            : sheetNameErrorMessage(context, nameError)}
         </p>
       )}
     </Dialog>
@@ -228,9 +240,26 @@ const SeriesPickerDialog: React.FC<{
   const { context, setContext } = useContext(WorkbookContext);
   const t = chartToolsLocale(context);
   const found = findChart(context, chartId);
-  const [picked, setPicked] = useState(0);
+  // stacked series have neither trendlines nor error bars
+  const eligible = found
+    ? resolveChartModel(context, found.chart)
+        .series.map((s, i) => ({ name: s.name, i }))
+        .filter(
+          ({ i }) =>
+            !found.chart.series[i]?.filtered &&
+            !chartSeriesStacked(found.chart, i)
+        )
+    : [];
+  const [chosen, setPicked] = useState<number | null>(null);
+  const list = useRef<HTMLDivElement>(null);
   if (!found) return null;
-  const model = resolveChartModel(context, found.chart);
+  const picked = chosen ?? eligible[0]?.i ?? 0;
+  const move = (step: number) => {
+    const at = eligible.findIndex((s) => s.i === picked) + step;
+    if (!eligible[at]) return;
+    setPicked(eligible[at].i);
+    (list.current?.children[at] as HTMLElement | undefined)?.focus();
+  };
   const ok = () => {
     setContext((ctx) => {
       const f = findChart(ctx, chartId);
@@ -267,11 +296,15 @@ const SeriesPickerDialog: React.FC<{
       <div
         className="ts-chart-data-list"
         role="listbox"
-        aria-label={t.elements.basedOnSeries}
+        ref={list}
+        aria-label={
+          element === "trendline"
+            ? t.elements.basedOnSeries
+            : t.elements.errorBarsBasedOnSeries
+        }
       >
-        {model.series.map((s, i) => (
+        {eligible.map(({ name, i }) => (
           <div
-            // eslint-disable-next-line react/no-array-index-key
             key={i}
             role="option"
             aria-selected={i === picked}
@@ -280,12 +313,12 @@ const SeriesPickerDialog: React.FC<{
             onClick={() => setPicked(i)}
             onDoubleClick={ok}
             onKeyDown={(e) => {
-              if (e.key === "ArrowDown")
-                setPicked(Math.min(model.series.length - 1, i + 1));
-              if (e.key === "ArrowUp") setPicked(Math.max(0, i - 1));
+              if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+              e.preventDefault();
+              move(e.key === "ArrowDown" ? 1 : -1);
             }}
           >
-            <span className="ts-chart-data-item-label">{s.name}</span>
+            <span className="ts-chart-data-item-label">{name}</span>
           </div>
         ))}
       </div>

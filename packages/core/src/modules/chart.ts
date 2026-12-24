@@ -9,6 +9,7 @@
 import type { Context } from "../context";
 import type { ChartShape } from "./chartShapes";
 import { checkProtection } from "./protection";
+import { dissolveLoneGroups } from "./shapes";
 import type { Cell, CellMatrix, Sheet } from "../types";
 import { getSheetIndex, indexToColumnChar } from "../utils";
 import { chartLocales } from "../locale/chart";
@@ -241,7 +242,10 @@ export type Chart = {
   /** Chart Title › Centered Overlay: the title does not shrink the plot. */
   titleOverlay?: boolean;
   /** Add Chart Element › Axes: `false` hides an axis (c:delete). */
-  axes?: { category?: boolean; value?: boolean };
+  axes?: { category?: boolean; value?: boolean; secondaryValue?: boolean };
+  /** Major and minor gridlines of the secondary value axis. */
+  secondaryGridlines?: boolean;
+  secondaryMinorGridlines?: boolean;
   /** Major gridlines of the category axis (vertical in a column chart). */
   categoryGridlines?: boolean;
   /** Minor gridlines of the value / category axis. */
@@ -1119,6 +1123,7 @@ export function setChartPlacement(
   id: string,
   placement: ChartPlacement
 ) {
+  if (!checkProtection(ctx, "editObjects")) return;
   const found = findChart(ctx, id);
   if (!found) return;
   const box = getChartBox(ctx, found.sheet.id!, found.chart);
@@ -1132,8 +1137,10 @@ export function deleteChart(ctx: Context, id?: string) {
   const found = findChart(ctx, target);
   if (!found) return;
   found.sheet.charts = found.sheet.charts!.filter((c) => c.id !== target);
+  dissolveLoneGroups(found.sheet);
   if (ctx.activeChart === target) {
     ctx.activeChart = undefined;
+    ctx.chartElement = undefined;
     ctx.chartEditorOpen = false;
   }
 }
@@ -1152,6 +1159,7 @@ export function moveChartToSheet(
   const found = findChart(ctx, id);
   const target = ctx.luckysheetfile.find((s) => s.id === sheetId);
   if (!found || !target) return null;
+  if (!checkProtection(ctx, "editObjects", null, sheetId)) return null;
   const at = box ?? getChartBox(ctx, found.sheet.id!, found.chart);
   if (found.sheet.id === sheetId) {
     if (box) setChartBox(ctx, sheetId, found.chart, box);
@@ -1159,6 +1167,9 @@ export function moveChartToSheet(
   }
   found.sheet.charts = found.sheet.charts!.filter((c) => c.id !== id);
   const chart = found.chart;
+  delete chart.group;
+  delete chart.ungroupedFrom;
+  dissolveLoneGroups(found.sheet);
   delete chart.anchor;
   target.charts = [...(target.charts ?? []), chart];
   setChartBox(ctx, sheetId, chart, at);
@@ -1171,6 +1182,7 @@ export function reorderChart(
   id: string,
   to: "forward" | "backward" | "front" | "back"
 ) {
+  if (!checkProtection(ctx, "editObjects")) return;
   const found = findChart(ctx, id);
   if (!found?.sheet.charts) return;
   const list = [...found.sheet.charts];
@@ -1196,6 +1208,9 @@ export function pasteChart(
   if (sheetIndex == null) return null;
   const copy: Chart = JSON.parse(JSON.stringify(chart));
   copy.id = generateChartId();
+  // a copy is not in the group of its original
+  delete copy.group;
+  delete copy.ungroupedFrom;
   if (position) {
     copy.left = position.left;
     copy.top = position.top;
@@ -1346,6 +1361,12 @@ export function setChartType(
       delete s.secondary;
     });
   }
+  // an X value is not the number of a category
+  if (isXYType(prev) !== isXYType(type) && chart.categoryAxisOptions) {
+    const { crossesAt, ...rest } = chart.categoryAxisOptions;
+    if (Object.keys(rest).length) chart.categoryAxisOptions = rest;
+    else delete chart.categoryAxisOptions;
+  }
   // Scatter and bubble read X values from the first column (and bubble
   // sizes from every second one); re-detect when crossing.
   const { source } = chart;
@@ -1435,6 +1456,46 @@ function datesOfTexts(texts: string[]) {
     : undefined;
 }
 
+function categoryCells(
+  ctx: Pick<Context, "luckysheetfile">,
+  chart: Chart,
+  secondary: boolean
+) {
+  const range = chart.series.find(
+    (s) => s.categories && (!secondary || s.secondary)
+  )?.categories;
+  return readChartRange(ctx, range).filter((c) => c.display !== "");
+}
+
+/** Whether a category axis has dates to be placed at (Excel's Axis Type). */
+export function chartCategoriesAreDates(
+  ctx: Pick<Context, "luckysheetfile">,
+  chart: Chart,
+  secondary = false
+) {
+  const cells = categoryCells(ctx, chart, secondary);
+  return cells.length > 0 && cells.every((c) => c.date);
+}
+
+/** The number format of a category axis' cells, if they are numbers. */
+export function chartCategoryFormat(
+  ctx: Pick<Context, "luckysheetfile">,
+  chart: Chart,
+  secondary = false
+) {
+  return categoryCells(ctx, chart, secondary).find((c) => c.numeric != null)
+    ?.format;
+}
+
+/** The numbers of a category axis' cells: the dates of a date axis. */
+export function chartCategoryDates(
+  ctx: Pick<Context, "luckysheetfile">,
+  chart: Chart,
+  secondary = false
+) {
+  return categoryCells(ctx, chart, secondary).flatMap((c) => c.numeric ?? []);
+}
+
 /** Resolve a chart's references into the renderer's model. */
 export function resolveChartModel(
   ctx: Pick<Context, "luckysheetfile"> & {
@@ -1482,15 +1543,21 @@ export function resolveChartModel(
       (s) => s.secondary && (s.categories || s.cache?.categories)
     );
     const cells = own?.categories && readChartRange(ctx, own.categories);
+    const code = effectiveAxisFormat(chart.secondaryCategoryAxis, undefined);
     secondaryCategories =
-      cells?.map((c) => c.display) ?? own?.cache?.categories?.slice();
+      cells?.map((c) =>
+        code && c.numeric != null ? formatWithCode(code, c.numeric) : c.display
+      ) ?? own?.cache?.categories?.slice();
     if (chart.secondaryCategoryAxis.date && secondaryCategories) {
       const values = cells
         ? datesOfCells(cells)
         : datesOfTexts(secondaryCategories);
       const format = cells?.find((c) => c.numeric != null)?.format;
       if (values)
-        secondaryCategoryDates = { values, format: format ?? "m/d/yyyy" };
+        secondaryCategoryDates = {
+          values,
+          format: code ?? format ?? "m/d/yyyy",
+        };
     }
   }
   const pie = chart.type === "pie" || chart.type === "doughnut";
@@ -1684,6 +1751,11 @@ export function resolveChartModel(
     ...(chart.titleOverlay ? { titleOverlay: true } : {}),
     ...(chart.axes?.category === false ? { hideCategoryAxis: true } : {}),
     ...(chart.axes?.value === false ? { hideValueAxis: true } : {}),
+    ...(chart.axes?.secondaryValue === false
+      ? { hideSecondaryValueAxis: true }
+      : {}),
+    ...(chart.secondaryGridlines ? { secondaryGridlines: true } : {}),
+    ...(chart.secondaryMinorGridlines ? { secondaryMinorGridlines: true } : {}),
     ...(chart.categoryGridlines ? { categoryGridlines: true } : {}),
     ...(chart.minorGridlines ? { minorGridlines: true } : {}),
     ...(chart.minorCategoryGridlines ? { minorCategoryGridlines: true } : {}),
@@ -1715,8 +1787,16 @@ export function chartAxisFormats(
   chart: Chart,
   categoryCellFormat?: string
 ): ChartRenderModel["axisFormats"] {
-  // counts and bins, not the source values
-  if (chart.type === "histogram" || chart.type === "pareto") return undefined;
+  // counts and bins, not the source values: only formats of their own
+  if (chart.type === "histogram" || chart.type === "pareto") {
+    const own = Object.fromEntries(
+      Object.entries({
+        value: effectiveAxisFormat(chart.valueAxis, undefined),
+        category: effectiveAxisFormat(chart.categoryAxisFormat, undefined),
+      }).filter(([, code]) => code)
+    );
+    return Object.keys(own).length ? own : undefined;
+  }
   const firstFormat = (secondary: boolean) => {
     const s = chart.series.find(
       (x) =>

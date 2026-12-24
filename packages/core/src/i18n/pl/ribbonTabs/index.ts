@@ -121,6 +121,8 @@ const pl = {
         "Wykres liniowy ze znacznikami służy do wyświetlania trendów, gdy jest tylko kilka punktów danych.",
       lineStacked:
         "Skumulowany wykres liniowy pokazuje, jak każda część przyczynia się do sumy w czasie.",
+      linePercent:
+        "Skumulowany wykres liniowy 100% pokazuje, jak w czasie zmienia się procentowy udział poszczególnych części.",
       area: "Wykres warstwowy służy do wyświetlania trendów w czasie lub kategorii oraz do zwrócenia uwagi na wartość całkowitą.",
       areaStacked:
         "Skumulowany wykres warstwowy pokazuje trend udziału każdej wartości w czasie.",

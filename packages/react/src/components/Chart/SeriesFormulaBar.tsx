@@ -12,6 +12,7 @@ import {
   moveChartSeries,
   parseSeriesFormula,
   seriesFormula,
+  objectsReadOnly,
 } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
 
@@ -40,7 +41,7 @@ export const SeriesFormulaBar: React.FC<{
     setText(formula);
     setInvalid(false);
   }, [formula]);
-  const readonly = context.allowEdit === false;
+  const readonly = objectsReadOnly(context);
   const commit = () => {
     const parsed = parseSeriesFormula(context, text, sheetId);
     if (!parsed) {

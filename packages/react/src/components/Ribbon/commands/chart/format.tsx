@@ -46,11 +46,11 @@ import {
   chartToolsLocale,
   Context,
   distributeObjects,
-  findChart,
   getSheetIndex,
   groupObjects,
   insertChartShape,
   locale,
+  objectsReadOnly,
   regroupObjects,
   rotateObjects,
   selectedObjects,
@@ -154,22 +154,16 @@ const ShapeGallery: React.FC<{
 /** Insert a shape into the chart now (keyboard: in the middle). */
 function insertNow(
   update: ReturnType<typeof useChartTools>["update"],
-  setContext: (recipe: (ctx: Context) => void) => void,
-  chartId: string,
   key: string
 ) {
-  update((c) => {
-    insertChartShape(c, key);
-  });
-  setContext((ctx) => {
-    const f = findChart(ctx, chartId);
-    const last = f?.chart.shapes?.[f.chart.shapes.length - 1];
-    if (last) ctx.chartElement = `shape:${last.id}`;
+  update((c, ctx) => {
+    const shape = insertChartShape(c, key);
+    if (shape) ctx.chartElement = `shape:${shape.id}`;
   });
 }
 
 export const InsertShapesCommand: React.FC<RibbonCommandProps> = ({ size }) => {
-  const { chart, t, readonly, update, setContext } = useChartTools();
+  const { chart, t, readonly, update } = useChartTools();
   const pending = usePendingChartShape();
   return (
     <RibbonButton
@@ -185,7 +179,7 @@ export const InsertShapesCommand: React.FC<RibbonCommandProps> = ({ size }) => {
             label={t.format.shapes}
             onPick={(key, byKeyboard) => {
               close();
-              if (byKeyboard) insertNow(update, setContext, chart.id, key);
+              if (byKeyboard) insertNow(update, key);
               else setPendingChartShape(key);
             }}
           />
@@ -516,7 +510,7 @@ function useObjects() {
   const { context, setContext } = useContext(WorkbookContext);
   const t = chartToolsLocale(context);
   const refs = selectedObjects(context);
-  const readonly = context.allowEdit === false;
+  const readonly = objectsReadOnly(context);
   const run = (recipe: (ctx: Context) => void) =>
     !readonly && setContext(recipe);
   return { context, setContext, t, refs, readonly, run };
@@ -592,7 +586,7 @@ export const AlignCommand: React.FC<RibbonCommandProps> = ({ size }) => {
       id: "viewGridlines",
       label: f.viewGridlines,
       checked: sheetShowsGridLines(sheet),
-      disabled: readonly,
+      disabled: context.allowEdit === false,
       onSelect: () =>
         setContext((ctx) => setShowGridLines(ctx, !sheetShowsGridLines(sheet))),
     },

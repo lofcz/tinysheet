@@ -230,4 +230,86 @@ describe("chart UI, round 2", () => {
       expect(container.querySelector(".fortune-chart-box")).toBeNull()
     );
   });
+
+  const open = async () => {
+    const book = renderBook();
+    const box = await waitFor(() => {
+      const el = book.container.querySelector(".fortune-chart-box");
+      expect(el).toBeTruthy();
+      return el as HTMLElement;
+    });
+    fireEvent.doubleClick(box);
+    return book;
+  };
+  const pickElement = (container: HTMLElement, label: string) => {
+    const box = container.querySelector(
+      ".fortune-chart-editor-element [role=combobox], .fortune-chart-editor-element button"
+    ) as HTMLElement;
+    fireEvent.click(box);
+    const option = Array.from(
+      document.querySelectorAll("[role=menuitemradio]")
+    ).find((el) => el.textContent?.includes(label)) as HTMLElement;
+    expect(option).toBeTruthy();
+    fireEvent.click(option);
+  };
+  const field = (container: HTMLElement, label: string) => {
+    const found = Array.from(
+      container.querySelectorAll(".fortune-chart-editor label")
+    ).find((l) => l.textContent?.startsWith(label)) as HTMLLabelElement;
+    expect(found).toBeTruthy();
+    return (found.querySelector("input, select") ??
+      document.getElementById(found.htmlFor)) as HTMLInputElement;
+  };
+
+  it("the pane has the axis type and its dates", async () => {
+    const { container, ref } = await open();
+    pickElement(container, "Horizontal (Category) Axis");
+    const type = () => field(container, "Axis Type");
+    fireEvent.change(type(), { target: { value: "date" } });
+    expect(chartOf(ref).categoryAxisOptions).toEqual({ date: { auto: false } });
+    const least = field(container, "Minimum");
+    expect(least.type).toBe("date");
+    fireEvent.change(least, { target: { value: "2024-01-01" } });
+    fireEvent.blur(least);
+    expect(chartOf(ref).categoryAxisOptions.date.min).toBe(45292);
+    fireEvent.change(type(), { target: { value: "text" } });
+    expect(chartOf(ref).categoryAxisOptions).toEqual({ text: true });
+  });
+
+  it("the pane has the secondary axis of a series", async () => {
+    const { container, ref } = await open();
+    pickElement(container, "Share");
+    fireEvent.click(field(container, "Plot on secondary axis"));
+    expect(chartOf(ref).series[1].secondary).toBe(true);
+    pickElement(container, "Secondary Vertical (Value) Axis");
+    const max = field(container, "Maximum");
+    fireEvent.change(max, { target: { value: "2" } });
+    fireEvent.blur(max);
+    expect(chartOf(ref).secondaryValueAxis).toEqual({ max: 2 });
+    expect(chartOf(ref).valueAxis).toBeUndefined();
+  });
+
+  it("legend entries are deleted in the pane", async () => {
+    const { container, ref } = await open();
+    pickElement(container, "Legend");
+    fireEvent.click(field(container, "Share"));
+    expect(chartOf(ref).series.map((s: any) => !!s.legendHidden)).toEqual([
+      false,
+      true,
+    ]);
+  });
+
+  it("Delete takes the selected title away, then the chart", async () => {
+    const { container, ref } = await open();
+    const title = field(container, "Chart title");
+    fireEvent.change(title, { target: { value: "Sales" } });
+    fireEvent.blur(title);
+    expect(chartOf(ref).title).toBe("Sales");
+    pickElement(container, "Chart Title");
+    const box = container.querySelector(".fortune-chart-box") as HTMLElement;
+    fireEvent.keyDown(box, { key: "Delete" });
+    expect(chartOf(ref).title).toBeUndefined();
+    fireEvent.keyDown(box, { key: "Delete" });
+    expect((ref.current!.getSheet() as any).charts).toEqual([]);
+  });
 });

@@ -1,0 +1,243 @@
+import {
+  applyChartElement,
+  chartElementToggles,
+  chartLegendEntries,
+  chartSelectableElements,
+  chartSeriesGrouping,
+  deleteChartElement,
+  renderChartSvg,
+  setChartSeriesType,
+  setLegendEntry,
+} from "../../src";
+
+const draw = (extra) =>
+  renderChartSvg(
+    {
+      type: "column",
+      legend: "none",
+      categories: ["aa", "bb", "cc", "dd"],
+      series: [
+        { name: "s", color: "#000001", values: [1, 2, 3, 4] },
+        { name: "t", color: "#000002", values: [10, 20, 30, 40] },
+      ],
+      ...extra,
+    },
+    400,
+    300
+  );
+const secondary = [
+  { name: "s", color: "#000001", values: [1, 2, 3, 4] },
+  { name: "t", color: "#000002", values: [10, 20, 30, 40], secondary: true },
+];
+const group = (svg, el) =>
+  new RegExp(`<g data-chart-el="${el}"[^>]*>(.*?)</g>`, "s").exec(svg)?.[1] ??
+  "";
+const texts = (svg) =>
+  Array.from(
+    svg.matchAll(/<text [^>]*>(?:<title>[^<]*<\/title>)?([^<]*)</g)
+  ).map((m) => m[1]);
+const chart = (extra) => ({
+  id: "c",
+  type: "column",
+  series: [
+    { name: "s", values: null },
+    { name: "t", values: null, secondary: true },
+  ],
+  left: 0,
+  top: 0,
+  width: 400,
+  height: 300,
+  ...extra,
+});
+
+test("the secondary value axis has an element, a format and gridlines of its own", () => {
+  const svg = draw({
+    series: secondary,
+    secondaryGridlines: true,
+    formats: {
+      valueAxis: { text: "#ff0000" },
+      secondaryValueAxis: { text: "#00ff00" },
+    },
+  });
+  expect(texts(group(svg, "valueAxis"))).toContain("4");
+  expect(group(svg, "valueAxis")).toContain("#ff0000");
+  expect(texts(group(svg, "secondaryValueAxis"))).toContain("40");
+  expect(group(svg, "secondaryValueAxis")).toContain("#00ff00");
+  expect(group(svg, "secondaryValueAxis")).not.toContain("#ff0000");
+  // without one it looks like the primary axis
+  const same = draw({
+    series: secondary,
+    formats: { valueAxis: { text: "#ff0000" } },
+  });
+  expect(group(same, "secondaryValueAxis")).toContain("#ff0000");
+  const hidden = draw({ series: secondary, hideSecondaryValueAxis: true });
+  expect(texts(hidden)).not.toContain("40");
+  expect(texts(hidden)).toContain("4");
+});
+
+test("No line hides an axis line and gridlines", () => {
+  const lines = (formats, el) =>
+    group(draw({ formats }), el).match(/<line [^>]*>/g) ?? [];
+  const visible = (list) => list.filter((l) => !l.includes('stroke="none"'));
+  expect(visible(lines({}, "categoryAxis"))).not.toHaveLength(0);
+  expect(
+    visible(lines({ categoryAxis: { line: null } }, "categoryAxis"))
+  ).toHaveLength(0);
+  expect(visible(lines({}, "majorGridlines"))).not.toHaveLength(0);
+  expect(
+    visible(lines({ majorGridlines: { line: null } }, "majorGridlines"))
+  ).toHaveLength(0);
+});
+
+test("the interval between labels is the one that is set", () => {
+  const shown = (labelInterval) =>
+    texts(
+      group(draw({ categoryAxisOptions: { labelInterval } }), "categoryAxis")
+    );
+  expect(shown(undefined)).toEqual(["aa", "bb", "cc", "dd"]);
+  expect(shown(2)).toEqual(["aa", "cc"]);
+  expect(shown(3)).toEqual(["aa", "dd"]);
+});
+
+test("waterfall, histogram, Pareto and funnel charts follow their axis options", () => {
+  const values = [5, 9, 3, 12, 4, 7, 8, 15];
+  const one = (type, extra) =>
+    draw({
+      type,
+      categories: values.map((_, i) => `k${i}`),
+      series: [{ name: "s", color: "#000001", values }],
+      ...extra,
+    });
+  ["waterfall", "histogram", "pareto"].forEach((type) => {
+    const all = texts(one(type)).length;
+    expect(texts(group(one(type), "valueAxis"))).not.toHaveLength(0);
+    expect(texts(one(type, { hideValueAxis: true })).length).toBeLessThan(all);
+    expect(texts(one(type, { hideCategoryAxis: true })).length).toBeLessThan(
+      all
+    );
+    expect(one(type, { gridlines: false })).not.toBe(one(type));
+    expect(one(type, { categoryGridlines: true })).not.toBe(one(type));
+  });
+  const pareto = one("pareto");
+  expect(texts(pareto)).toContain("100%");
+  expect(texts(one("pareto", { hideSecondaryValueAxis: true }))).not.toContain(
+    "100%"
+  );
+  const funnel = one("funnel", { categoryAxisTitle: "Stage" });
+  expect(texts(funnel)).toEqual(expect.arrayContaining(["Stage", "k0"]));
+  expect(texts(one("funnel", { hideCategoryAxis: true }))).not.toContain("k0");
+});
+
+test("Add Chart Element has the secondary axes once a series is on them", () => {
+  const plain = chart({ series: [{ name: "s", values: null }] });
+  expect(chartElementToggles(plain, "axes")).toEqual({
+    horizontal: true,
+    vertical: true,
+  });
+  const c = chart();
+  expect(chartElementToggles(c, "axes")).toMatchObject({
+    secondaryHorizontal: false,
+    secondaryVertical: true,
+  });
+  applyChartElement(c, "axes", "secondaryVertical");
+  expect(c.axes).toEqual({ secondaryValue: false });
+  applyChartElement(c, "axes", "secondaryVertical");
+  expect(c.axes).toBeUndefined();
+  applyChartElement(c, "axes", "secondaryHorizontal");
+  applyChartElement(c, "axisTitles", "secondaryHorizontal");
+  applyChartElement(c, "gridlines", "secondaryMajorVertical");
+  expect(c.secondaryCategoryAxis).toEqual({
+    visible: true,
+    title: "Axis Title",
+    gridlines: true,
+  });
+  applyChartElement(c, "gridlines", "secondaryMajorHorizontal");
+  expect(c.secondaryGridlines).toBe(true);
+  expect(chartSelectableElements(c)).toEqual(
+    expect.arrayContaining([
+      "secondaryValueAxis",
+      "secondaryCategoryAxis",
+      "secondaryCategoryAxisTitle",
+    ])
+  );
+});
+
+test("Delete takes the selected element away", () => {
+  const c = chart({
+    title: "T",
+    legend: "right",
+    valueAxisTitle: "V",
+    secondaryValueAxisTitle: "W",
+    secondaryCategoryAxis: { visible: true, title: "X", reversed: true },
+  });
+  [
+    "title",
+    "legend",
+    "valueAxisTitle",
+    "secondaryValueAxisTitle",
+    "secondaryCategoryAxisTitle",
+    "secondaryCategoryAxis",
+    "valueAxis",
+    "majorGridlines",
+  ].forEach((el) => expect(deleteChartElement(c, el)).toBe(true));
+  expect(c).toMatchObject({
+    legend: "none",
+    axes: { value: false },
+    gridlines: false,
+    secondaryCategoryAxis: { reversed: true },
+  });
+  ["title", "valueAxisTitle", "secondaryValueAxisTitle"].forEach((key) =>
+    expect(c[key]).toBeUndefined()
+  );
+  expect(deleteChartElement(c, "series:0")).toBe(true);
+  expect(c.series.map((s) => s.name)).toEqual(["t"]);
+  // the chart itself
+  expect(deleteChartElement(c, "chartArea")).toBe(false);
+  expect(deleteChartElement(c, "plotArea")).toBe(false);
+});
+
+test("a series of a combination takes its type with a grouping", () => {
+  const c = chart({
+    type: "combo",
+    grouping: "stacked",
+    series: ["column", "column", "column"].map((type) => ({
+      type,
+      values: null,
+    })),
+  });
+  const all = () => c.series.map((_, i) => chartSeriesGrouping(c, i));
+  setChartSeriesType(c, 2, "line", "clustered");
+  expect(c.series[2].type).toBe("line");
+  expect(all()).toEqual(["stacked", "stacked", "clustered"]);
+  setChartSeriesType(c, 1, "line", "percentStacked");
+  expect(all()).toEqual(["stacked", "percentStacked", "percentStacked"]);
+  setChartSeriesType(c, 0, "line", "clustered");
+  expect(all()).toEqual(["clustered", "clustered", "clustered"]);
+  expect(c.groupings).toBeUndefined();
+});
+
+test("legend entries are listed, deleted and put back", () => {
+  const ctx = { luckysheetfile: [] };
+  const c = chart({
+    series: [
+      { name: "s", values: null, trendlines: [{ type: "linear" }] },
+      { name: "t", values: null },
+      { name: "u", values: null, filtered: true },
+    ],
+  });
+  const list = () => chartLegendEntries(ctx, c).map((e) => [e.id, e.hidden]);
+  expect(list()).toEqual([
+    ["series:0", false],
+    ["trendline:0:0", false],
+    ["series:1", false],
+  ]);
+  setLegendEntry(c, "trendline:0:0", false);
+  setLegendEntry(c, "series:1", false);
+  expect(list().map((e) => e[1])).toEqual([false, true, true]);
+  setLegendEntry(c, "series:1", true);
+  expect(c.series[1]).toEqual({ name: "t", values: null });
+  // the legend that is added again has them all
+  applyChartElement(c, "legend", "none");
+  applyChartElement(c, "legend", "right");
+  expect(list().map((e) => e[1])).toEqual([false, false, false]);
+});

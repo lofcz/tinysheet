@@ -30,11 +30,13 @@ import {
   keepSeriesFormat,
   parseChartRange,
   readChartRange,
+  resolveChartModel,
   splitChartArgs,
   stripChartParens,
 } from "./chart";
-import { chartGroupKey } from "./chartRender";
+import { chartGroupKey, trendlineName } from "./chartRender";
 import type {
+  ChartGrouping,
   ChartDataLabelPosition,
   ChartErrorBarType,
   ChartSeriesType,
@@ -989,7 +991,7 @@ export function chartAxisFor(
   chart: Pick<Chart, "type">,
   dir: ChartAxisDirection
 ): "category" | "value" {
-  const horizontalValue = chart.type === "bar";
+  const horizontalValue = chart.type === "bar" || chart.type === "funnel";
   if (dir === "horizontal") return horizontalValue ? "value" : "category";
   return horizontalValue ? "category" : "value";
 }
@@ -1011,16 +1013,114 @@ const LINE_LIKE = (chart: Chart) =>
   chart.type === "line" ||
   (chart.type === "combo" && chart.series.some((s) => s.type === "line"));
 
-/** Whether a series is part of a stack. */
-export function chartSeriesStacked(chart: Chart, index: number) {
-  const s = chart.series[index];
-  if (!s || !chartHasGrouping(chart.type)) return false;
+/** The chart group a series is in. */
+function seriesGroupKey(chart: Chart, s: ChartSeries) {
   let kind: ChartSeriesType = "column";
   if (chart.type === "line" || chart.type === "area") kind = chart.type;
   else if (chart.type === "combo") kind = s.type ?? "column";
   const secondary = !!s.secondary && chartSupportsSecondaryAxis(chart.type);
-  const own = chart.groupings?.[chartGroupKey(kind, secondary)];
-  return (own ?? chart.grouping ?? "clustered") !== "clustered";
+  return chartGroupKey(kind, secondary);
+}
+
+/** How the group of a series is stacked. */
+export function chartSeriesGrouping(
+  chart: Chart,
+  index: number
+): ChartGrouping {
+  const s = chart.series[index];
+  if (!s || !chartHasGrouping(chart.type)) return "clustered";
+  return (
+    chart.groupings?.[seriesGroupKey(chart, s)] ?? chart.grouping ?? "clustered"
+  );
+}
+
+/** Whether a series is part of a stack. */
+export function chartSeriesStacked(chart: Chart, index: number) {
+  return chartSeriesGrouping(chart, index) !== "clustered";
+}
+
+/**
+ * Changes the type of a series of a combination; its grouping is that of all
+ * series of the type on its axis (Excel's Change Chart Type › Combo).
+ */
+export function setChartSeriesType(
+  chart: Chart,
+  index: number,
+  type: ChartSeriesType,
+  grouping: ChartGrouping
+) {
+  const s = chart.series[index];
+  if (!s || chart.type !== "combo") return;
+  s.type = type;
+  // what each group had, but the one that is set
+  const all: NonNullable<Chart["groupings"]> = {};
+  chart.series.forEach((x, i) => {
+    all[seriesGroupKey(chart, x)] = chartSeriesGrouping(chart, i);
+  });
+  all[seriesGroupKey(chart, s)] = grouping;
+  const [first] = Object.values(all);
+  chart.grouping = first;
+  const others = Object.entries(all).filter(([, g]) => g !== first);
+  if (others.length) chart.groupings = Object.fromEntries(others);
+  else delete chart.groupings;
+}
+
+export type ChartLegendEntry = { id: string; name: string; hidden: boolean };
+
+/** What the legend can list: points, or series and their trendlines. */
+export function chartLegendEntries(
+  ctx: Pick<Context, "luckysheetfile">,
+  chart: Chart
+): ChartLegendEntry[] {
+  // the legends of Office 2016 charts have no entries to delete
+  if (["waterfall", "histogram", "pareto", "funnel"].includes(chart.type))
+    return [];
+  const model = resolveChartModel(ctx, chart);
+  const points =
+    chart.type === "pie" ||
+    chart.type === "doughnut" ||
+    (!!chart.varyColors &&
+      chart.series.length === 1 &&
+      (chart.type === "column" || chart.type === "bar"));
+  if (points) {
+    const count = Math.max(0, ...model.series.map((s) => s.values.length));
+    return Array.from({ length: Math.min(count, 200) }, (_, i) => ({
+      id: `point:${i}`,
+      name: model.categories[i] || String(i + 1),
+      hidden: !!chart.hiddenLegendPoints?.includes(i),
+    }));
+  }
+  return chart.series.flatMap((s, i) => {
+    if (s.filtered) return [];
+    const name = model.series[i]?.name ?? "";
+    return [
+      { id: `series:${i}`, name, hidden: !!s.legendHidden },
+      ...(chartSupportsTrendlines(chart.type) && !chartSeriesStacked(chart, i)
+        ? (s.trendlines ?? []).map((t, k) => ({
+            id: `trendline:${i}:${k}`,
+            name: trendlineName(t, name),
+            hidden: !!t.legendHidden,
+          }))
+        : []),
+    ];
+  });
+}
+
+/** Deletes an entry from the legend or puts it back. */
+export function setLegendEntry(chart: Chart, id: string, shown: boolean) {
+  const [kind, i, k] = id.split(":");
+  if (kind === "point") {
+    const hidden = (chart.hiddenLegendPoints ?? []).filter((p) => p !== +i);
+    if (!shown) hidden.push(+i);
+    if (hidden.length) chart.hiddenLegendPoints = hidden.sort((a, b) => a - b);
+    else delete chart.hiddenLegendPoints;
+    return;
+  }
+  const s = chart.series[+i];
+  const entry = kind === "series" ? s : s?.trendlines?.[+k];
+  if (!entry) return;
+  if (shown) delete entry.legendHidden;
+  else entry.legendHidden = true;
 }
 
 /** Elements a chart type offers (Excel greys the others). */
@@ -1029,6 +1129,8 @@ export function chartElementAvailable(chart: Chart, el: ChartElementName) {
   switch (el) {
     case "axes":
     case "axisTitles":
+      // a funnel has its categories only
+      return axes || chart.type === "funnel";
     case "gridlines":
       return axes;
     case "dataTable":
@@ -1135,16 +1237,37 @@ export function chartElementToggles(
 ): Record<string, boolean> {
   const h = chartAxisFor(chart, "horizontal");
   const v = chartAxisFor(chart, "vertical");
+  const second = chartHasSecondaryAxis(chart);
+  const across = chart.secondaryCategoryAxis;
+  if (chart.type === "funnel" && el !== "gridlines")
+    return {
+      vertical:
+        el === "axes"
+          ? chart.axes?.category !== false
+          : !!chart.categoryAxisTitle,
+    } as Record<string, boolean>;
   if (el === "axes") {
     return {
       horizontal: chart.axes?.[h] !== false,
       vertical: chart.axes?.[v] !== false,
+      ...(second &&
+        chart.type !== "pareto" && {
+          secondaryHorizontal: !!across?.visible,
+        }),
+      ...(second && {
+        secondaryVertical: chart.axes?.secondaryValue !== false,
+      }),
     };
   }
   if (el === "axisTitles") {
     const title = (a: "category" | "value") =>
       !!(a === "category" ? chart.categoryAxisTitle : chart.valueAxisTitle);
-    return { horizontal: title(h), vertical: title(v) };
+    return {
+      horizontal: title(h),
+      vertical: title(v),
+      ...(second && across?.visible && { secondaryHorizontal: !!across.title }),
+      ...(second && { secondaryVertical: !!chart.secondaryValueAxisTitle }),
+    };
   }
   const major = (a: "category" | "value") =>
     a === "value" ? chart.gridlines !== false : !!chart.categoryGridlines;
@@ -1155,6 +1278,15 @@ export function chartElementToggles(
     majorVertical: major(h),
     minorHorizontal: minor(v),
     minorVertical: minor(h),
+    ...(second && {
+      secondaryMajorHorizontal: !!chart.secondaryGridlines,
+      secondaryMinorHorizontal: !!chart.secondaryMinorGridlines,
+    }),
+    ...(second &&
+      across?.visible && {
+        secondaryMajorVertical: !!across.gridlines,
+        secondaryMinorVertical: !!across.minorGridlines,
+      }),
   };
 }
 
@@ -1191,7 +1323,13 @@ export function applyChartElement(
     case "gridlines": {
       const now = chartElementToggles(chart, el);
       const on = option === "all" ? true : !now[option];
-      const keys = option === "all" ? Object.keys(now) : [option];
+      const keys =
+        option === "all"
+          ? Object.keys(now).filter(
+              // nothing of the secondary axes that is not there by default
+              (k) => !/^secondary(Horizontal|M)/.test(k)
+            )
+          : [option];
       if (option === "none") {
         Object.keys(now).forEach((k) => setToggle(chart, el, k, false, labels));
         return;
@@ -1297,6 +1435,70 @@ export function applyChartElement(
   }
 }
 
+/** Whether a value axis stands across from the primary one. */
+export function chartHasSecondaryAxis(chart: Chart) {
+  return (
+    // the line of a Pareto chart is on one
+    chart.type === "pareto" ||
+    (chartSupportsSecondaryAxis(chart.type) &&
+      chart.series.some((s) => s.secondary && !s.filtered))
+  );
+}
+
+/** Changes the secondary category axis; what is unset leaves no trace. */
+export function patchSecondaryCategoryAxis(
+  chart: Chart,
+  patch: Partial<NonNullable<Chart["secondaryCategoryAxis"]>>
+) {
+  const next = Object.fromEntries(
+    Object.entries({ ...chart.secondaryCategoryAxis, ...patch }).filter(
+      ([, v]) => v !== undefined
+    )
+  );
+  if (Object.keys(next).length) chart.secondaryCategoryAxis = next;
+  else delete chart.secondaryCategoryAxis;
+}
+
+function setSecondaryToggle(
+  chart: Chart,
+  el: "axes" | "axisTitles" | "gridlines",
+  key: string,
+  on: boolean,
+  labels: { axisTitle: string }
+) {
+  const minor = key.startsWith("secondaryMinor");
+  // the horizontal axis; vertical gridlines are its lines
+  if (key.endsWith(el === "gridlines" ? "Vertical" : "Horizontal")) {
+    const own = on || undefined;
+    if (el === "axes") patchSecondaryCategoryAxis(chart, { visible: own });
+    else if (el === "axisTitles")
+      patchSecondaryCategoryAxis(chart, {
+        title: on
+          ? chart.secondaryCategoryAxis?.title || labels.axisTitle
+          : undefined,
+      });
+    else
+      patchSecondaryCategoryAxis(
+        chart,
+        minor ? { minorGridlines: own } : { gridlines: own }
+      );
+  } else if (el === "axes") {
+    const { secondaryValue, ...axes } = chart.axes ?? {};
+    const next = on ? axes : { ...axes, secondaryValue: false };
+    if (Object.keys(next).length) chart.axes = next;
+    else delete chart.axes;
+  } else if (el === "axisTitles") {
+    if (on)
+      chart.secondaryValueAxisTitle =
+        chart.secondaryValueAxisTitle || labels.axisTitle;
+    else delete chart.secondaryValueAxisTitle;
+  } else {
+    const field = minor ? "secondaryMinorGridlines" : "secondaryGridlines";
+    if (on) chart[field] = true;
+    else delete chart[field];
+  }
+}
+
 function setToggle(
   chart: Chart,
   el: "axes" | "axisTitles" | "gridlines",
@@ -1304,6 +1506,10 @@ function setToggle(
   on: boolean,
   labels: { axisTitle: string }
 ) {
+  if (key.startsWith("secondary")) {
+    setSecondaryToggle(chart, el, key, on, labels);
+    return;
+  }
   const dir: ChartAxisDirection = /horizontal$/i.test(key)
     ? "horizontal"
     : "vertical";
@@ -1537,7 +1743,7 @@ export function applyChartQuickLayout(
   if (l.title) chart.title = chart.title || labels.chartTitle;
   else delete chart.title;
   delete chart.titleOverlay;
-  chart.legend = l.legend ?? "right";
+  applyChartElement(chart, "legend", l.legend ?? "right", labels);
   if (l.labels) {
     chart.dataLabels = true;
     applyChartElement(chart, "dataLabels", l.labels, labels);
@@ -1601,7 +1807,7 @@ export function chartSelectableElements(chart: Chart): string[] {
   const v = chartAxisFor(chart, "vertical");
   const axisIds = (a: "category" | "value") => {
     const ids: string[] = [];
-    if (!axes) return ids;
+    if (!axes && !(chart.type === "funnel" && a === "category")) return ids;
     if (chart.axes?.[a] !== false) ids.push(`${a}Axis`);
     if (a === "value" && chart.gridlines !== false) ids.push("majorGridlines");
     if (a === "category" ? chart.categoryAxisTitle : chart.valueAxisTitle)
@@ -1615,9 +1821,75 @@ export function chartSelectableElements(chart: Chart): string[] {
     if (!s.filtered) out.push(`series:${i}`);
   });
   out.push(...axisIds(v));
+  if (chartHasSecondaryAxis(chart)) {
+    const across = chart.secondaryCategoryAxis;
+    if (across?.visible) {
+      out.push("secondaryCategoryAxis");
+      if (across.title) out.push("secondaryCategoryAxisTitle");
+    }
+    if (chart.axes?.secondaryValue !== false) out.push("secondaryValueAxis");
+    if (chart.secondaryValueAxisTitle) out.push("secondaryValueAxisTitle");
+  }
   // shapes drawn in the chart, in their order (Excel lists them by name)
   chart.shapes?.forEach((shape) => out.push(`shape:${shape.id}`));
   return out;
+}
+
+function clearSeriesFormat(s: ChartSeries) {
+  delete s.color;
+  delete s.outline;
+  delete s.shadow;
+  delete s.effects;
+  delete s.pointColors;
+  delete s.pointOutlines;
+}
+
+/**
+ * Deletes a selected element (the Delete key). False: it is the chart
+ * itself that goes, for the chart and plot area.
+ */
+export function deleteChartElement(chart: Chart, element: string): boolean {
+  const series = /^series:(\d+)$/.exec(element);
+  if (series) {
+    if (!chart.series[Number(series[1])]) return false;
+    chart.series.splice(Number(series[1]), 1);
+    return true;
+  }
+  const second = chart.secondaryCategoryAxis;
+  switch (element) {
+    case "title":
+      delete chart.title;
+      delete chart.titleOverlay;
+      return true;
+    case "legend":
+      applyChartElement(chart, "legend", "none");
+      return true;
+    case "categoryAxis":
+      chart.axes = { ...chart.axes, category: false };
+      return true;
+    case "valueAxis":
+      chart.axes = { ...chart.axes, value: false };
+      return true;
+    case "secondaryValueAxis":
+      chart.axes = { ...chart.axes, secondaryValue: false };
+      return true;
+    case "secondaryCategoryAxis":
+      patchSecondaryCategoryAxis(chart, { visible: undefined });
+      return true;
+    case "majorGridlines":
+      chart.gridlines = false;
+      return true;
+    case "categoryAxisTitle":
+    case "valueAxisTitle":
+    case "secondaryValueAxisTitle":
+      delete chart[element];
+      return true;
+    case "secondaryCategoryAxisTitle":
+      if (second) patchSecondaryCategoryAxis(chart, { title: undefined });
+      return true;
+    default:
+      return false;
+  }
 }
 
 /** Reset to Match Style: drop the element's own formatting. */
@@ -1626,20 +1898,14 @@ export function resetChartElementFormat(chart: Chart, element: string) {
   if (m) {
     const s = chart.series[Number(m[1])];
     if (s) {
-      delete s.color;
-      delete s.outline;
-      delete s.pointColors;
+      clearSeriesFormat(s);
     }
     return;
   }
   if (element === "chartArea") {
     // the chart area resets the whole chart (Excel)
     delete chart.formats;
-    chart.series.forEach((s) => {
-      delete s.color;
-      delete s.outline;
-      delete s.pointColors;
-    });
+    chart.series.forEach(clearSeriesFormat);
     return;
   }
   if (chart.formats) {

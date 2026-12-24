@@ -8,7 +8,13 @@ import {
   ChartRange,
   ChartSeries,
   ChartSeriesType,
+  applyChartElement,
   chartAxisFormats,
+  chartCategoryFormat,
+  chartLegendEntries,
+  chartSeriesGrouping,
+  setChartSeriesType,
+  setLegendEntry,
   chartColor,
   chartHasAxes,
   chartRangeToText,
@@ -27,12 +33,19 @@ import {
   setChartSource,
   setChartType,
   switchChartRowColumn,
+  objectsReadOnly,
+  deleteChartElement,
 } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
 import { Select } from "../ui";
 import { chartElementLabel, elementCaps, setElementFormat } from "./chartTools";
 import ColorField from "./ColorField";
-import { AxisPlacement, SeriesShape } from "./ChartAxisOptions";
+import {
+  AxisOptions,
+  isAxisElement,
+  patchAxis,
+  SeriesShape,
+} from "./ChartAxisOptions";
 import ChartNumberFormat from "./ChartNumberFormat";
 import { openChartDialog } from "./dialogs/store";
 import SVGIcon from "../SVGIcon";
@@ -42,6 +55,7 @@ import {
   CHART_TYPE_GROUPS,
   CHART_TYPE_OPTIONS,
   chartTypeOptionFor,
+  isCustomCombo,
 } from "./chartTypes";
 import {
   ChartGalleries,
@@ -51,6 +65,19 @@ import {
   SelectField,
   SeriesAnalysis,
 } from "./ChartEditorParts";
+
+type AxisTitleField =
+  | "categoryAxisTitle"
+  | "valueAxisTitle"
+  | "secondaryValueAxisTitle";
+
+/** The types and groupings a series of a combination can have (Excel). */
+const COMBO_TYPES = CHART_TYPE_OPTIONS.filter(
+  (o) =>
+    o.grouping &&
+    ["column", "line", "area"].includes(o.type) &&
+    o.key !== "lineMarkers"
+);
 
 function seriesNameText(ctx: Context, s: ChartSeries) {
   if (s.name != null) return s.name;
@@ -128,10 +155,11 @@ const ChartEditor: React.FC = () => {
   if (!found) return null;
   const { chart } = found;
   const sheetId = found.sheet.id as string;
-  const readonly = context.allowEdit === false;
+  const readonly = objectsReadOnly(context);
   const model = resolveChartModel(context, chart);
   const axes = chartHasAxes(chart.type);
   const option = chartTypeOptionFor(chart);
+  const custom = isCustomCombo(chart);
   const pieLike = chart.type === "pie" || chart.type === "doughnut";
 
   const update = (recipe: (ctx: Context, c: Chart) => void) => {
@@ -172,8 +200,7 @@ const ChartEditor: React.FC = () => {
   const elementName = chartElementLabel(context, chart, element, tt);
   let paneTitle = tt.names.format.replace("{element}", elementName);
   if (seriesMatch) paneTitle = tt.names.formatDataSeries;
-  else if (element === "categoryAxis" || element === "valueAxis")
-    paneTitle = tt.names.formatAxis;
+  else if (isAxisElement(element)) paneTitle = tt.names.formatAxis;
   else if (element.endsWith("AxisTitle")) paneTitle = tt.names.formatAxisTitle;
   else if (element === "majorGridlines") paneTitle = tt.names.formatGridlines;
 
@@ -288,16 +315,36 @@ const ChartEditor: React.FC = () => {
         </>
       );
     }
-    const axisKey =
-      element === "categoryAxis" || element === "valueAxis" ? element : null;
-    const xyChart = chart.type === "scatter" || chart.type === "bubble";
+    const axisKey = isAxisElement(element) ? element : null;
+    const legendEntries =
+      element === "legend" ? chartLegendEntries(context, chart) : [];
     // the source cells' formats (what "Linked to source" shows)
     const sourceFormats =
       chartAxisFormats(context, {
         ...chart,
         valueAxis: undefined,
+        secondaryValueAxis: undefined,
         categoryAxisFormat: undefined,
       }) ?? {};
+    const categorySource =
+      sourceFormats.category ?? chartCategoryFormat(context, chart);
+    const numbers =
+      axisKey &&
+      {
+        valueAxis: { value: chart.valueAxis, source: sourceFormats.value },
+        secondaryValueAxis: {
+          value: chart.secondaryValueAxis,
+          source: chart.type === "pareto" ? "0%" : sourceFormats.secondary,
+        },
+        categoryAxis: {
+          value: chart.categoryAxisFormat,
+          source: categorySource,
+        },
+        secondaryCategoryAxis: {
+          value: chart.secondaryCategoryAxis,
+          source: chartCategoryFormat(context, chart, true),
+        },
+      }[axisKey];
     return (
       <>
         {element === "title" && (
@@ -306,6 +353,7 @@ const ChartEditor: React.FC = () => {
             <CommitField
               label={tt.names.titleText}
               value={chart.title ?? ""}
+              disabled={readonly}
               onCommit={(text) => {
                 update((_ctx, c) => {
                   c.title = text;
@@ -343,114 +391,61 @@ const ChartEditor: React.FC = () => {
                     checked={(chart.legend ?? "right") === p}
                     disabled={readonly}
                     onChange={() =>
-                      update((_ctx, c) => {
-                        c.legend = p;
-                      })
+                      update((_ctx, c) => applyChartElement(c, "legend", p))
                     }
                   />
                   {tt.elements[p]}
                 </label>
               ))}
             </div>
+            {legendEntries.length > 0 && (
+              <div role="group" aria-label={tt.selectData.legendEntries}>
+                <span className="fortune-chart-editor-label">
+                  {tt.selectData.legendEntries}
+                </span>
+                {legendEntries.map((entry) => (
+                  <CheckField
+                    key={entry.id}
+                    label={entry.name}
+                    checked={!entry.hidden}
+                    disabled={readonly}
+                    onChange={(on) =>
+                      update((_ctx, c) => setLegendEntry(c, entry.id, on))
+                    }
+                  />
+                ))}
+              </div>
+            )}
           </section>
         )}
         {axisKey && (
           <section className="fortune-chart-editor-section">
             <h3>{tt.names.options.replace("{element}", elementName)}</h3>
-            <CheckField
-              label={tt.names.showAxis}
-              checked={
-                chart.axes?.[axisKey === "valueAxis" ? "value" : "category"] !==
-                false
-              }
-              disabled={readonly}
-              onChange={(on) =>
-                update((_ctx, c) => {
-                  const key = axisKey === "valueAxis" ? "value" : "category";
-                  const next = { ...c.axes };
-                  if (on) delete next[key];
-                  else next[key] = false;
-                  if (Object.keys(next).length) c.axes = next;
-                  else delete c.axes;
-                })
-              }
-            />
-            {axisKey === "valueAxis" && (
-              <div className="fortune-chart-editor-sub">
-                <span className="fortune-chart-editor-label">
-                  {tt.names.bounds}
-                </span>
-                <div className="fortune-chart-editor-row">
-                  <NumberField
-                    label={tt.names.minimum}
-                    value={chart.valueAxis?.min}
-                    disabled={readonly}
-                    onCommit={(min) =>
-                      update((_ctx, c) => {
-                        c.valueAxis = { ...c.valueAxis, min };
-                      })
-                    }
-                  />
-                  <NumberField
-                    label={tt.names.maximum}
-                    value={chart.valueAxis?.max}
-                    disabled={readonly}
-                    onCommit={(max) =>
-                      update((_ctx, c) => {
-                        c.valueAxis = { ...c.valueAxis, max };
-                      })
-                    }
-                  />
-                </div>
-                <NumberField
-                  label={tt.names.majorUnit}
-                  value={chart.valueAxis?.majorUnit}
-                  min={0}
-                  disabled={readonly}
-                  onCommit={(majorUnit) =>
-                    update((_ctx, c) => {
-                      c.valueAxis = { ...c.valueAxis, majorUnit };
-                    })
-                  }
-                />
-              </div>
-            )}
-            <AxisPlacement
+            <AxisOptions
               tt={tt}
               chart={chart}
-              axis={axisKey === "valueAxis" ? "value" : "category"}
+              element={axisKey}
               disabled={readonly}
               update={(recipe) => update((_ctx, c) => recipe(c))}
             />
           </section>
         )}
-        {axisKey && (axisKey === "valueAxis" || xyChart) && (
+        {axisKey && (
           <ChartNumberFormat
             context={context}
-            value={
-              axisKey === "valueAxis"
-                ? chart.valueAxis
-                : chart.categoryAxisFormat
-            }
-            source={
-              axisKey === "valueAxis"
-                ? sourceFormats.value
-                : sourceFormats.category
-            }
+            value={numbers?.value}
+            source={numbers?.source}
             disabled={readonly}
             onChange={(next) =>
               update((_ctx, c) => {
-                if (axisKey === "valueAxis") {
-                  const { numberFormat, sourceLinked, ...rest } =
-                    c.valueAxis ?? {};
-                  const merged = { ...rest, ...next };
-                  if (Object.keys(merged).length) c.valueAxis = merged;
-                  else delete c.valueAxis;
-                } else if (Object.keys(next).length) {
-                  c.categoryAxisFormat = next;
-                } else {
-                  delete c.categoryAxisFormat;
-                }
+                const cleared = {
+                  numberFormat: undefined,
+                  sourceLinked: undefined,
+                  ...next,
+                };
+                if (axisKey !== "categoryAxis") patchAxis(c, axisKey, cleared);
+                else if (Object.keys(next).length) c.categoryAxisFormat = next;
+                else delete c.categoryAxisFormat;
               })
             }
           />
@@ -461,14 +456,18 @@ const ChartEditor: React.FC = () => {
             <CommitField
               label={tt.names.titleText}
               value={
-                (element === "valueAxisTitle"
-                  ? chart.valueAxisTitle
-                  : chart.categoryAxisTitle) ?? ""
+                (element === "secondaryCategoryAxisTitle"
+                  ? chart.secondaryCategoryAxis?.title
+                  : chart[element as AxisTitleField]) ?? ""
               }
+              disabled={readonly}
               onCommit={(text) => {
                 update((_ctx, c) => {
-                  if (element === "valueAxisTitle") c.valueAxisTitle = text;
-                  else c.categoryAxisTitle = text;
+                  if (element === "secondaryCategoryAxisTitle")
+                    patchAxis(c, "secondaryCategoryAxis", {
+                      title: text || undefined,
+                    });
+                  else c[element as AxisTitleField] = text;
                 });
                 return undefined;
               }}
@@ -511,8 +510,9 @@ const ChartEditor: React.FC = () => {
             title={t.removeSeries}
             disabled={readonly}
             onClick={() =>
-              update((_ctx, c) => {
-                c.series.splice(i, 1);
+              update((ctx, c) => {
+                deleteChartElement(c, `series:${i}`);
+                if (seriesMatch) ctx.chartElement = "chartArea";
               })
             }
           >
@@ -522,6 +522,7 @@ const ChartEditor: React.FC = () => {
         <CommitField
           label={t.seriesName}
           value={seriesNameText(context, s)}
+          disabled={readonly}
           onCommit={(text) => {
             if (text.trim().startsWith("=")) {
               const range = parseRange(text);
@@ -542,6 +543,7 @@ const ChartEditor: React.FC = () => {
         <CommitField
           label={t.seriesValues}
           value={s.values ? chartRangeToText(context, s.values) : ""}
+          disabled={readonly}
           onCommit={(text) => {
             const range = parseRange(text);
             if (range === "invalid" || range === null) return t.invalidRange;
@@ -555,6 +557,7 @@ const ChartEditor: React.FC = () => {
           <CommitField
             label={t.bubbleSizes}
             value={s.sizes ? chartRangeToText(context, s.sizes) : ""}
+            disabled={readonly}
             onCommit={(text) => {
               const range = parseRange(text);
               if (range === "invalid") return t.invalidRange;
@@ -569,18 +572,30 @@ const ChartEditor: React.FC = () => {
         {chart.type === "combo" && (
           <SelectField
             label={t.seriesType}
-            value={s.type ?? "column"}
-            disabled={readonly}
-            options={[
-              { value: "column", label: t.seriesTypeColumn },
-              { value: "line", label: t.seriesTypeLine },
-              { value: "area", label: t.seriesTypeArea },
-            ]}
-            onChange={(v) =>
-              upd((x) => {
-                x.type = v as ChartSeriesType;
-              })
+            value={
+              COMBO_TYPES.find(
+                (o) =>
+                  o.type === (s.type ?? "column") &&
+                  o.grouping === chartSeriesGrouping(chart, i)
+              )?.key ?? ""
             }
+            disabled={readonly}
+            options={COMBO_TYPES.map((o) => ({
+              value: o.key,
+              label: t[o.key],
+            }))}
+            onChange={(key) => {
+              const next = COMBO_TYPES.find((o) => o.key === key);
+              if (!next) return;
+              update((_ctx, c) =>
+                setChartSeriesType(
+                  c,
+                  i,
+                  next.type as ChartSeriesType,
+                  next.grouping!
+                )
+              );
+            }}
           />
         )}
         {chartSupportsSecondaryAxis(chart.type) && (
@@ -646,7 +661,7 @@ const ChartEditor: React.FC = () => {
                   <span>{t.chartType}</span>
                   <select
                     id={`${idBase}-type`}
-                    value={option.key}
+                    value={custom ? "" : option.key}
                     disabled={readonly}
                     onChange={(e) => {
                       const next = CHART_TYPE_OPTIONS.find(
@@ -659,6 +674,7 @@ const ChartEditor: React.FC = () => {
                       });
                     }}
                   >
+                    {custom && <option value="">{t.comboCustom}</option>}
                     {CHART_TYPE_GROUPS.map((group) => (
                       <optgroup key={group} label={t[group]}>
                         {CHART_TYPE_OPTIONS.filter(
@@ -688,7 +704,8 @@ const ChartEditor: React.FC = () => {
                         c.gridlines = flags.gridlines;
                       if (flags?.dataLabels != null)
                         c.dataLabels = flags.dataLabels;
-                      if (flags?.legend) c.legend = flags.legend;
+                      if (flags?.legend)
+                        applyChartElement(c, "legend", flags.legend);
                     })
                   }
                   onPalette={(id) =>
@@ -709,6 +726,7 @@ const ChartEditor: React.FC = () => {
                 <CommitField
                   label={t.dataRange}
                   value={source ? chartRangeToText(context, source) : ""}
+                  disabled={readonly}
                   onCommit={(text) => {
                     const range = parseRange(text);
                     if (range === "invalid" || range === null)
@@ -748,6 +766,7 @@ const ChartEditor: React.FC = () => {
                       ? chartRangeToText(context, categoriesRef)
                       : ""
                   }
+                  disabled={readonly}
                   onCommit={(text) => {
                     const range = parseRange(text);
                     if (range === "invalid") return t.invalidRange;
@@ -790,6 +809,7 @@ const ChartEditor: React.FC = () => {
                 <CommitField
                   label={t.chartTitle}
                   value={chart.title ?? ""}
+                  disabled={readonly}
                   onCommit={(text) => {
                     update((_ctx, c) => {
                       c.title = text;
@@ -802,6 +822,7 @@ const ChartEditor: React.FC = () => {
                     <CommitField
                       label={t.categoryAxisTitle}
                       value={chart.categoryAxisTitle ?? ""}
+                      disabled={readonly}
                       onCommit={(text) => {
                         update((_ctx, c) => {
                           c.categoryAxisTitle = text;
@@ -812,6 +833,7 @@ const ChartEditor: React.FC = () => {
                     <CommitField
                       label={t.valueAxisTitle}
                       value={chart.valueAxisTitle ?? ""}
+                      disabled={readonly}
                       onCommit={(text) => {
                         update((_ctx, c) => {
                           c.valueAxisTitle = text;
@@ -823,6 +845,7 @@ const ChartEditor: React.FC = () => {
                       <CommitField
                         label={t.secondaryAxisTitle}
                         value={chart.secondaryValueAxisTitle ?? ""}
+                        disabled={readonly}
                         onCommit={(text) => {
                           update((_ctx, c) => {
                             c.secondaryValueAxisTitle = text;
@@ -851,9 +874,7 @@ const ChartEditor: React.FC = () => {
                       ],
                   }))}
                   onChange={(v) =>
-                    update((_ctx, c) => {
-                      c.legend = v as ChartLegendPosition;
-                    })
+                    update((_ctx, c) => applyChartElement(c, "legend", v))
                   }
                 />
                 <CheckField

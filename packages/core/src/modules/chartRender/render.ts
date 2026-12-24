@@ -8,6 +8,7 @@
  */
 import { computeErrorAmounts } from "./stats";
 import {
+  frameChrome,
   layoutCategoryFrame,
   layoutXYFrame,
   makeValueAxis,
@@ -79,6 +80,7 @@ import type {
   ChartSeriesType,
   ChartTheme,
   ChartType,
+  ChartTrendline,
 } from "./types";
 
 export { estimateTextWidth, formatChartNumber };
@@ -110,8 +112,16 @@ function elementFx(f: ChartElementFormat | undefined) {
  */
 function decorateElements(body: string, formats: ChartFormats) {
   let out = body;
-  (Object.keys(formats) as ChartFormatKey[]).forEach((key) => {
-    const f = formats[key];
+  // a secondary axis without a format looks like the primary one
+  const all: ChartFormats = {
+    ...(formats.categoryAxis && {
+      secondaryCategoryAxis: formats.categoryAxis,
+    }),
+    ...(formats.valueAxis && { secondaryValueAxis: formats.valueAxis }),
+    ...formats,
+  };
+  (Object.keys(all) as ChartFormatKey[]).forEach((key) => {
+    const f = all[key];
     if (!f) return;
     if (key === "chartArea") {
       const fx = effectsAttr(
@@ -237,12 +247,17 @@ function usesPointLegend(model: ChartRenderModel) {
   );
 }
 
+/** The legend entry of a trendline. */
+export function trendlineName(t: ChartTrendline, series: string) {
+  return t.name || `${trendlineTypeLabel(t)} (${series})`;
+}
+
 function trendLegendItems(model: ChartRenderModel): LegendItem[] {
   const out: LegendItem[] = [];
   model.series.forEach((s) => {
     s.trendlines?.forEach((t) => {
       out.push({
-        label: t.name || `${trendlineTypeLabel(t)} (${s.name})`,
+        label: trendlineName(t, s.name),
         color: t.color || s.color,
         kind: "dotted",
         hidden: t.legendHidden,
@@ -772,17 +787,8 @@ function renderCategory(
           (allArea ? "midCat" : "between")) === "midCat",
     },
     ...dateAxisOf(model.categoryDates, catOptions?.date),
-    categoryTitle: model.categoryAxisTitle,
-    valueTitle: model.valueAxisTitle,
-    secondaryTitle: model.secondaryValueAxisTitle,
-    gridlines: model.gridlines,
+    ...frameChrome(model),
     style,
-    hideValueAxis: model.hideValueAxis,
-    hideCategoryAxis: model.hideCategoryAxis,
-    categoryGridlines: model.categoryGridlines,
-    minorGridlines: model.minorGridlines,
-    minorCategoryGridlines: model.minorCategoryGridlines,
-    formats: model.formats,
     ...(table
       ? {
           bottomReserve: rowH * (model.series.length + 1) + 4,

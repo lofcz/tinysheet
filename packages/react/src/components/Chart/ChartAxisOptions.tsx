@@ -1,15 +1,26 @@
-import React from "react";
+import React, { useContext } from "react";
 import {
   Chart,
+  chartCategoriesAreDates,
+  chartCategoryDates,
+  ChartDateAxisOptions,
+  ChartSecondaryCategoryAxis,
   ChartSeries,
   ChartTickLabelPosition,
+  ChartTimeUnit,
   ChartToolsLocale,
   ChartType,
+  ChartValueAxisOptions,
   defaultTickLabelPosition,
 } from "@lofcz/tinysheet-core";
-import { CheckField, NumberField, SelectField } from "./ChartEditorParts";
+import WorkbookContext from "../../context";
+import {
+  CheckField,
+  DateField,
+  NumberField,
+  SelectField,
+} from "./ChartEditorParts";
 
-type Names = ChartToolsLocale["names"];
 type Update = (recipe: (chart: Chart) => void) => void;
 type Props = {
   tt: ChartToolsLocale;
@@ -18,22 +29,31 @@ type Props = {
   update: Update;
 };
 
-/** Types whose axes can be turned round and moved (not the cx: ones). */
-const FLEXIBLE: ChartType[] = [
-  "column",
-  "bar",
-  "line",
-  "area",
-  "combo",
-  "scatter",
-  "bubble",
-  "stock",
-];
+export type ChartAxisElement =
+  | "categoryAxis"
+  | "valueAxis"
+  | "secondaryCategoryAxis"
+  | "secondaryValueAxis";
 
-type AxisField = "valueAxis" | "categoryAxisOptions" | "categoryAxisScale";
+export const isAxisElement = (element: string): element is ChartAxisElement =>
+  /^(categoryAxis|valueAxis|secondaryCategoryAxis|secondaryValueAxis)$/.test(
+    element
+  );
+
+/** Office 2016 types: their axes have neither an order nor a crossing. */
+const UPRIGHT: ChartType[] = ["waterfall", "histogram", "pareto", "funnel"];
+
+const FIELDS = {
+  categoryAxis: "categoryAxisOptions",
+  valueAxis: "valueAxis",
+  secondaryCategoryAxis: "secondaryCategoryAxis",
+  secondaryValueAxis: "secondaryValueAxis",
+} as const;
+
+type AxisField = (typeof FIELDS)[ChartAxisElement] | "categoryAxisScale";
 
 /** Applies a change to an axis' options; what is unset leaves no trace. */
-function patchAxis<K extends AxisField>(
+export function patchAxis<K extends AxisField>(
   chart: Chart,
   key: K,
   patch: Partial<NonNullable<Chart[K]>>
@@ -47,41 +67,274 @@ function patchAxis<K extends AxisField>(
   else delete chart[key];
 }
 
-/** Format Axis › minor unit, crossing, position, labels, reverse order. */
-export const AxisPlacement: React.FC<
-  Props & { axis: "value" | "category" }
-> = ({ tt, chart, disabled, update, axis }) => {
-  if (!FLEXIBLE.includes(chart.type)) return null;
-  const names: Names = tt.names;
-  const value = axis === "value";
-  const xy = chart.type === "scatter" || chart.type === "bubble";
-  const key = value ? "valueAxis" : "categoryAxisOptions";
-  const unitKey = value ? "valueAxis" : "categoryAxisScale";
-  const options = chart[key];
-  const byCategory = !value && !xy;
-  // a date axis crosses at a date, which is not entered here
-  const byDate = byCategory && !!chart.categoryAxisOptions?.date;
-  const usualLabels = defaultTickLabelPosition(chart, axis);
-  let crossing: string = options?.crosses ?? "auto";
-  if (!options?.crosses && options?.crossesAt != null) crossing = "at";
-  const between =
-    chart.categoryAxisOptions?.crossBetween ??
-    (chart.type === "area" ? "midCat" : "between");
+/** Whether an axis is shown. */
+function axisShown(chart: Chart, element: ChartAxisElement) {
+  if (element === "secondaryCategoryAxis")
+    return !!chart.secondaryCategoryAxis?.visible;
+  return chart.axes?.[SHOWN[element]] !== false;
+}
+
+const SHOWN = {
+  categoryAxis: "category",
+  valueAxis: "value",
+  secondaryValueAxis: "secondaryValue",
+} as const;
+
+function showAxis(chart: Chart, element: ChartAxisElement, on: boolean) {
+  if (element === "secondaryCategoryAxis") {
+    patchAxis(chart, "secondaryCategoryAxis", { visible: on || undefined });
+    return;
+  }
+  const next = { ...chart.axes };
+  if (on) delete next[SHOWN[element]];
+  else next[SHOWN[element]] = false;
+  if (Object.keys(next).length) chart.axes = next;
+  else delete chart.axes;
+}
+
+/** Bounds, units and logarithmic scale of an axis of values. */
+const ValueScale: React.FC<
+  Props & {
+    field: "valueAxis" | "secondaryValueAxis" | "categoryAxisScale";
+  }
+> = ({ tt: { names }, chart, disabled, update, field }) => {
+  const scale: ChartValueAxisOptions = chart[field] ?? {};
+  const number = (
+    label: string,
+    key: "min" | "max" | "majorUnit" | "minorUnit"
+  ) => {
+    const unit = key.length > 3;
+    return (
+      <NumberField
+        label={label}
+        value={scale[key]}
+        min={unit ? 0 : undefined}
+        disabled={disabled}
+        onCommit={(v) =>
+          update((c) =>
+            patchAxis(c, field, { [key]: unit ? v || undefined : v })
+          )
+        }
+      />
+    );
+  };
   return (
     <>
-      {(value || xy) && (
-        <NumberField
-          label={names.minorUnit}
-          value={chart[unitKey]?.minorUnit}
-          min={0}
+      <div className="fortune-chart-editor-sub">
+        <span className="fortune-chart-editor-label">{names.bounds}</span>
+        <div className="fortune-chart-editor-row">
+          {number(names.minimum, "min")}
+          {number(names.maximum, "max")}
+        </div>
+        {number(names.majorUnit, "majorUnit")}
+        {scale.logBase == null && number(names.minorUnit, "minorUnit")}
+      </div>
+      {!UPRIGHT.includes(chart.type) && (
+        <CheckField
+          label={names.logarithmicScale}
+          checked={scale.logBase != null}
           disabled={disabled}
-          onCommit={(unit) =>
+          onChange={(on) =>
+            update((c) => patchAxis(c, field, { logBase: on ? 10 : undefined }))
+          }
+        />
+      )}
+      {scale.logBase != null && (
+        <NumberField
+          label={names.logarithmBase}
+          value={scale.logBase}
+          min={2}
+          max={1000}
+          disabled={disabled}
+          onCommit={(logBase) =>
+            update((c) => patchAxis(c, field, { logBase: logBase ?? 10 }))
+          }
+        />
+      )}
+    </>
+  );
+};
+
+/** Axis Type and, for a date axis, its bounds and units. */
+const DateScale: React.FC<
+  Props & { field: "categoryAxisOptions" | "secondaryCategoryAxis" }
+> = ({ tt: { names }, chart, disabled, update, field }) => {
+  const { context } = useContext(WorkbookContext);
+  const { date, text } = chart[field] ?? {};
+  const secondary = field === "secondaryCategoryAxis";
+  const patchDate = (patch: Partial<ChartDateAxisOptions>) =>
+    update((c) => {
+      const next = Object.fromEntries(
+        Object.entries({ ...c[field]?.date, ...patch }).filter(
+          ([, v]) => v !== undefined
+        )
+      );
+      patchAxis(c, field, { date: next });
+    });
+  let type = "auto";
+  if (text) type = "text";
+  else if (date?.auto === false) type = "date";
+  const units = (["days", "months", "years"] as ChartTimeUnit[]).map((u) => ({
+    value: u,
+    label: names[u as "days" | "months" | "years"],
+  }));
+  const unit = (key: "major" | "minor") => {
+    const label = names[`${key}Unit`];
+    const size = date?.[`${key}Unit`];
+    return (
+      <div className="fortune-chart-editor-row">
+        <NumberField
+          label={label}
+          value={size}
+          min={1}
+          disabled={disabled}
+          onCommit={(v) =>
+            patchDate({
+              [`${key}Unit`]: v == null ? undefined : Math.round(v),
+              ...(v == null ? { [`${key}TimeUnit`]: undefined } : {}),
+            })
+          }
+        />
+        <SelectField
+          label={names.timeUnit.replace("{unit}", label)}
+          value={date?.[`${key}TimeUnit`] ?? date?.baseUnit ?? "days"}
+          disabled={disabled || size == null}
+          options={units}
+          onChange={(v) =>
+            patchDate({ [`${key}TimeUnit`]: v as ChartTimeUnit })
+          }
+        />
+      </div>
+    );
+  };
+  return (
+    <>
+      <SelectField
+        label={names.axisType}
+        value={type}
+        disabled={disabled}
+        options={[
+          { value: "auto", label: names.automaticAxisType },
+          { value: "text", label: names.textAxis },
+          { value: "date", label: names.dateAxis },
+        ]}
+        onChange={(v) =>
+          update((c) => {
+            const { auto, ...rest } = c[field]?.date ?? {};
+            const dated =
+              v === "auto" && chartCategoriesAreDates(context, c, secondary);
+            let next: ChartDateAxisOptions | undefined;
+            if (v === "date") next = { ...rest, auto: false };
+            else if (dated) next = rest;
+            patchAxis(c, field, {
+              text: v === "text" || undefined,
+              date: next,
+              // the number of a category is not a date
+              ...(!next !== !c[field]?.date ? { crossesAt: undefined } : {}),
+            });
+          })
+        }
+      />
+      {date && (
+        <div className="fortune-chart-editor-sub">
+          <span className="fortune-chart-editor-label">{names.bounds}</span>
+          <div className="fortune-chart-editor-row">
+            <DateField
+              label={names.minimum}
+              value={date.min}
+              disabled={disabled}
+              onCommit={(min) => patchDate({ min })}
+            />
+            <DateField
+              label={names.maximum}
+              value={date.max}
+              disabled={disabled}
+              onCommit={(max) => patchDate({ max })}
+            />
+          </div>
+          <span className="fortune-chart-editor-label">{names.units}</span>
+          {unit("major")}
+          {unit("minor")}
+          <SelectField
+            label={names.baseUnit}
+            value={date.baseUnit ?? ""}
+            disabled={disabled}
+            options={[{ value: "", label: names.auto }, ...units]}
+            onChange={(v) =>
+              patchDate({ baseUnit: (v || undefined) as ChartTimeUnit })
+            }
+          />
+        </div>
+      )}
+      {!date && (
+        <NumberField
+          label={names.intervalBetweenLabels}
+          value={chart[field]?.labelInterval}
+          min={1}
+          disabled={disabled}
+          onCommit={(v) =>
             update((c) =>
-              patchAxis(c, unitKey, { minorUnit: unit || undefined })
+              patchAxis(c, field, {
+                labelInterval: v == null ? undefined : Math.round(v),
+              })
             )
           }
         />
       )}
+    </>
+  );
+};
+
+/** Where the axis across crosses this one, and the order of its values. */
+const Crossing: React.FC<Props & { element: ChartAxisElement }> = ({
+  tt: { names },
+  chart,
+  disabled,
+  update,
+  element,
+}) => {
+  const key = FIELDS[element];
+  const options: ChartSecondaryCategoryAxis | ChartValueAxisOptions =
+    chart[key] ?? {};
+  const value = element === "valueAxis" || element === "secondaryValueAxis";
+  const xy = chart.type === "scatter" || chart.type === "bubble";
+  const byCategory = !value && !xy;
+  const primary = chart.categoryAxisOptions;
+  const second = element === "secondaryCategoryAxis";
+  const date = byCategory
+    ? (options as ChartSecondaryCategoryAxis).date
+    : undefined;
+  // without a choice the secondary value axis is across from the primary one
+  let usual: "min" | "max" | undefined;
+  if (second) usual = primary?.crosses === "max" ? "min" : "max";
+  let crossing: string = options.crosses ?? usual ?? "auto";
+  if (!options.crosses && options.crossesAt != null) crossing = "at";
+  if (second && crossing === "min") crossing = "auto";
+  const reversed = options.reversed ?? (second && !!primary?.reversed);
+  const usualBetween =
+    (second && primary?.crossBetween) ||
+    (chart.type === "area" ? "midCat" : "between");
+  let atLabel: string = names.axisValue;
+  let maxLabel: string = names.maximumAxisValue;
+  let reverseLabel: string = names.valuesReversed;
+  if (date) {
+    atLabel = names.atDate;
+    maxLabel = names.atMaximumDate;
+    reverseLabel = names.datesReversed;
+  } else if (byCategory) {
+    atLabel = names.atCategoryNumber;
+    maxLabel = names.atMaximumCategory;
+    reverseLabel = names.categoriesReversed;
+  }
+  const { context } = useContext(WorkbookContext);
+  const firstDate = () =>
+    date?.min ??
+    chartCategoryDates(context, chart, second).reduce(
+      (a, b) => Math.min(a, b),
+      Infinity
+    );
+  return (
+    <>
       <SelectField
         label={
           value === (chart.type === "bar")
@@ -92,95 +345,154 @@ export const AxisPlacement: React.FC<
         disabled={disabled}
         options={[
           { value: "auto", label: names.auto },
-          ...(byDate && crossing !== "at"
-            ? []
-            : [
-                {
-                  value: "at",
-                  label:
-                    byCategory && !byDate
-                      ? names.atCategoryNumber
-                      : names.axisValue,
-                },
-              ]),
-          {
-            value: "max",
-            label: byCategory
-              ? names.atMaximumCategory
-              : names.maximumAxisValue,
-          },
+          { value: "at", label: atLabel },
+          { value: "max", label: maxLabel },
           // only files set it
           ...(crossing === "min"
             ? [{ value: "min", label: names.minimum }]
             : []),
         ]}
         onChange={(v) =>
-          update((c) =>
-            patchAxis(c, key, {
-              crosses: v === "max" || v === "min" ? v : undefined,
-              crossesAt: v === "at" ? Number(byCategory) : undefined,
-            })
-          )
+          update((c) => {
+            let crosses: "min" | "max" | undefined;
+            if (v === "max" || v === "min") crosses = v;
+            else if (v === "auto" && second) crosses = "min";
+            if (crosses === usual) crosses = undefined;
+            let at: number | undefined;
+            if (v === "at") {
+              at = Number(byCategory);
+              if (date) at = firstDate();
+              if (!Number.isFinite(at)) at = 1;
+            }
+            patchAxis(c, key, { crosses, crossesAt: at });
+          })
         }
       />
-      {crossing === "at" && (
-        <NumberField
-          label={
-            byCategory && !byDate ? names.atCategoryNumber : names.axisValue
-          }
-          value={options?.crossesAt}
-          min={byCategory ? 1 : undefined}
-          disabled={disabled}
-          onCommit={(crossesAt) =>
-            update((c) => patchAxis(c, key, { crossesAt }))
-          }
-        />
-      )}
+      {crossing === "at" &&
+        (date ? (
+          <DateField
+            label={atLabel}
+            value={options.crossesAt}
+            disabled={disabled}
+            onCommit={(crossesAt) =>
+              update((c) => patchAxis(c, key, { crossesAt }))
+            }
+          />
+        ) : (
+          <NumberField
+            label={atLabel}
+            value={options.crossesAt}
+            min={byCategory ? 1 : undefined}
+            disabled={disabled}
+            onCommit={(at) =>
+              update((c) =>
+                patchAxis(c, key, {
+                  crossesAt: byCategory && at != null ? Math.round(at) : at,
+                })
+              )
+            }
+          />
+        ))}
       {byCategory && (
         <SelectField
           label={names.axisPosition}
-          value={between}
+          value={
+            (options as ChartSecondaryCategoryAxis).crossBetween ?? usualBetween
+          }
           disabled={disabled}
           options={[
             { value: "midCat", label: names.onTickMarks },
             { value: "between", label: names.betweenTickMarks },
           ]}
           onChange={(v) =>
-            update((c) => {
-              const usual = c.type === "area" ? "midCat" : "between";
-              patchAxis(c, "categoryAxisOptions", {
-                crossBetween:
-                  v === usual ? undefined : (v as "midCat" | "between"),
-              });
-            })
+            update((c) =>
+              patchAxis(
+                c,
+                key as "categoryAxisOptions" | "secondaryCategoryAxis",
+                {
+                  crossBetween:
+                    v === usualBetween
+                      ? undefined
+                      : (v as "midCat" | "between"),
+                }
+              )
+            )
           }
         />
       )}
+      <CheckField
+        label={reverseLabel}
+        checked={reversed}
+        disabled={disabled}
+        onChange={(on) =>
+          update((c) =>
+            patchAxis(c, key, {
+              reversed: on === (second && !!primary?.reversed) ? undefined : on,
+            })
+          )
+        }
+      />
+    </>
+  );
+};
+
+/** Format Axis › Axis Options and Labels, for each axis what Excel offers. */
+export const AxisOptions: React.FC<Props & { element: ChartAxisElement }> = (
+  props
+) => {
+  const { tt, chart, disabled, update, element } = props;
+  const { names } = tt;
+  const key = FIELDS[element];
+  const value = element === "valueAxis" || element === "secondaryValueAxis";
+  const upright = UPRIGHT.includes(chart.type);
+  const xy = chart.type === "scatter" || chart.type === "bubble";
+  const usualLabels = element.startsWith("secondary")
+    ? "nextTo"
+    : defaultTickLabelPosition(chart, value ? "value" : "category");
+  const labels = chart[key]?.labelPosition;
+  let position: ChartTickLabelPosition = labels ?? usualLabels;
+  if (upright && position !== "none") position = "nextTo";
+  return (
+    <>
+      <CheckField
+        label={names.showAxis}
+        checked={axisShown(chart, element)}
+        disabled={disabled}
+        onChange={(on) => update((c) => showAxis(c, element, on))}
+      />
+      {(value || xy) && (
+        <ValueScale
+          {...props}
+          field={value ? (key as "valueAxis") : "categoryAxisScale"}
+        />
+      )}
+      {!value && !xy && !upright && (
+        <DateScale {...props} field={key as "categoryAxisOptions"} />
+      )}
+      {!upright && <Crossing {...props} />}
       <SelectField
         label={names.labelPosition}
-        value={options?.labelPosition ?? usualLabels}
+        value={position}
         disabled={disabled}
         options={[
           { value: "nextTo", label: names.nextToAxis },
-          { value: "high", label: names.labelsHigh },
-          { value: "low", label: names.labelsLow },
+          ...(upright
+            ? []
+            : [
+                { value: "high", label: names.labelsHigh },
+                { value: "low", label: names.labelsLow },
+              ]),
           { value: "none", label: names.noLabels },
         ]}
         onChange={(v) =>
           update((c) =>
             patchAxis(c, key, {
               labelPosition:
-                v === usualLabels ? undefined : (v as ChartTickLabelPosition),
+                v === usualLabels || (upright && v !== "none")
+                  ? undefined
+                  : (v as ChartTickLabelPosition),
             })
           )
-        }
-      />
-      <CheckField
-        label={byCategory ? names.categoriesReversed : names.valuesReversed}
-        checked={!!options?.reversed}
-        disabled={disabled}
-        onChange={(on) =>
-          update((c) => patchAxis(c, key, { reversed: on || undefined }))
         }
       />
     </>

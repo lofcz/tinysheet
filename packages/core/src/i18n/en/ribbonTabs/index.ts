@@ -119,6 +119,8 @@ const en = {
         "A line chart with markers is used to display trends when there are only a few data points.",
       lineStacked:
         "A stacked line chart shows how each part contributes to a total over time.",
+      linePercent:
+        "A 100% stacked line chart shows how the percentage each part contributes changes over time.",
       area: "An area chart is used to display trends over time or categories and to draw attention to the total value.",
       areaStacked:
         "A stacked area chart shows the trend of the contribution of each value over time.",

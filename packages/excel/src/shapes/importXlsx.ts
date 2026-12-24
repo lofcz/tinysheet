@@ -11,6 +11,7 @@
  * custom geometry stay static pictures (FortuneSheet renders them).
  */
 import {
+  anchorsToBox,
   anchorToPoint,
   AxisGeometry,
   boxToAnchors,
@@ -402,6 +403,14 @@ function anchorBox(anchor: XmlNode, geo: AxisGeometry): ShapeBox | null {
   return null;
 }
 
+/** How the objects of an anchor follow their cells (undefined: fully). */
+function anchorPlacement(anchor: XmlNode): Shape["placement"] {
+  if (anchor.name === "oneCellAnchor") return "oneCell";
+  if (anchor.name === "absoluteAnchor") return "absolute";
+  const { editAs } = anchor.attrs;
+  return editAs === "oneCell" || editAs === "absolute" ? editAs : undefined;
+}
+
 /** Whether an anchor's XML holds custom geometry (kept as a picture). */
 export function hasCustomGeometry(anchorXml: string) {
   return /<(?:\w+:)?custGeom[\s/>]/.test(anchorXml);
@@ -420,6 +429,16 @@ export function readDrawingShapes(
   root?.children.forEach((anchor) => {
     const box = anchorBox(anchor, geo);
     if (!box) return;
+    const placement = anchorPlacement(anchor);
+    const add = (shapes: Shape[]) => {
+      if (placement)
+        shapes.forEach((s) => {
+          const own = anchorsToBox(geo, s.from, s.to);
+          s.placement = placement;
+          s.box = own;
+        });
+      out.push(...shapes);
+    };
     if (find(anchor, "custGeom")) return;
     anchor.children.forEach((node) => {
       if (node.name === "sp" || node.name === "cxnSp") {
@@ -437,7 +456,7 @@ export function readDrawingShapes(
           shape.from = cellAnchor(child(anchor, "from"));
           shape.to = cellAnchor(child(anchor, "to"));
         }
-        out.push(shape);
+        add([shape]);
       } else if (node.name === "grpSp") {
         groupSeed += 1;
         const members: Shape[] = [];
@@ -451,7 +470,7 @@ export function readDrawingShapes(
           members
         );
         if (members.length === 1) delete members[0].group;
-        out.push(...members);
+        add(members);
       }
     });
   });

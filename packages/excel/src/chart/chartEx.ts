@@ -7,7 +7,9 @@
  */
 import {
   Chart,
+  ChartAxisNumberFormat,
   chartColor,
+  ChartElementFormat,
   chartRangeToText,
   ChartHistogramBinning,
   ChartLegendPosition,
@@ -16,9 +18,26 @@ import {
   ChartType,
   resolveChartModel,
 } from "@lofcz/tinysheet-core";
-import { colorIn, DEFAULT_THEME_COLORS } from "../shapes/color";
-import { hex, NS_A, NS_R, SheetsCtx, solidFill } from "./chartXml";
-import type { ImportChartOptions, ImportedChart } from "./importXlsx";
+import { colorIn, DEFAULT_THEME_COLORS, ThemeColors } from "../shapes/color";
+import {
+  chartAreaFormat,
+  hex,
+  NS_A,
+  NS_R,
+  SheetsCtx,
+  solidFill,
+} from "./chartXml";
+import {
+  shapeFormat,
+  shapeProps,
+  textFormat,
+  textProps,
+} from "./elementFormats";
+import {
+  type ImportChartOptions,
+  type ImportedChart,
+  readChartAreaFormat,
+} from "./importXlsx";
 import { BlankBudget, blankBudget, pointIndex, pointList } from "./pointList";
 import {
   child,
@@ -142,25 +161,73 @@ export function chartExToXml(ctx: SheetsCtx, chart: Chart): string {
 
   let series = "";
   let axes = "";
-  const gridlines = chart.gridlines !== false ? "<cx:majorGridlines/>" : "";
-  const axisTitle = (t?: string) =>
+  const formats = chart.formats ?? {};
+  const second = !!formats.secondaryValueAxis;
+  const axisTitle = (t: string | undefined, format?: ChartElementFormat) =>
     t?.trim()
       ? `<cx:title><cx:tx><cx:txData><cx:v>${esc(
           t.trim()
-        )}</cx:v></cx:txData></cx:tx></cx:title>`
+        )}</cx:v></cx:txData></cx:tx>${textProps(format, "cx")}</cx:title>`
       : "";
-  const catAxis = (gap: number, hidden = false) =>
-    `<cx:axis id="0"${hidden ? ' hidden="1"' : ""}><cx:catScaling gapWidth="${
+  const lines = (name: "major" | "minor", on: boolean | undefined) =>
+    on
+      ? `<cx:${name}Gridlines>${shapeProps(
+          {
+            line: formats.majorGridlines?.line,
+            lineWidth: formats.majorGridlines?.lineWidth,
+          },
+          "cx"
+        )}</cx:${name}Gridlines>`
+      : "";
+  /** What follows the gridlines: labels, their format, line and text. */
+  const looks = (
+    options: Chart["valueAxis"] | Chart["categoryAxisOptions"],
+    number: ChartAxisNumberFormat | undefined,
+    format: ChartElementFormat | undefined
+  ) =>
+    `${options?.labelPosition === "none" ? "" : "<cx:tickLabels/>"}${
+      number?.sourceLinked === false
+        ? `<cx:numFmt formatCode="${esc(
+            number.numberFormat || "General"
+          )}" sourceLinked="0"/>`
+        : ""
+    }${shapeProps(
+      { line: format?.line, lineWidth: format?.lineWidth },
+      "cx"
+    )}${textProps(format, "cx")}`;
+  const hiddenAttr = (hidden: boolean) => (hidden ? ' hidden="1"' : "");
+  const catAxis = (gap: number) =>
+    `<cx:axis id="0"${hiddenAttr(
+      chart.axes?.category === false
+    )}><cx:catScaling gapWidth="${
       chart.gapWidth != null
         ? Math.min(500, Math.max(0, chart.gapWidth)) / 100
         : gap
-    }"/>${axisTitle(chart.categoryAxisTitle)}<cx:tickLabels/></cx:axis>`;
-  const valAxis = (id: number, extra = "", hidden = false) =>
-    `<cx:axis id="${id}"${
-      hidden ? ' hidden="1"' : ""
-    }><cx:valScaling${extra}/>${
-      id === 1 ? axisTitle(chart.valueAxisTitle) : ""
-    }${id === 1 ? gridlines : ""}<cx:tickLabels/></cx:axis>`;
+    }"/>${axisTitle(chart.categoryAxisTitle, formats.categoryAxisTitle)}${lines(
+      "major",
+      chart.categoryGridlines
+    )}${lines("minor", chart.minorCategoryGridlines)}${looks(
+      chart.categoryAxisOptions,
+      chart.categoryAxisFormat,
+      formats.categoryAxis
+    )}</cx:axis>`;
+  const scaling = (o: Chart["valueAxis"], usual: Chart["valueAxis"] = {}) =>
+    `<cx:valScaling${(["max", "min", "majorUnit", "minorUnit"] as const)
+      .map((key) => {
+        const v = o?.[key] ?? usual[key];
+        return v != null && Number.isFinite(v) && (key.length === 3 || v > 0)
+          ? ` ${key}="${v}"`
+          : "";
+      })
+      .join("")}/>`;
+  const valAxis = (hidden = chart.axes?.value === false) =>
+    `<cx:axis id="1"${hiddenAttr(hidden)}>${scaling(chart.valueAxis)}${axisTitle(
+      chart.valueAxisTitle,
+      formats.valueAxisTitle
+    )}${lines("major", chart.gridlines !== false)}${lines(
+      "minor",
+      chart.minorGridlines
+    )}${looks(chart.valueAxis, chart.valueAxis, formats.valueAxis)}</cx:axis>`;
 
   if (type === "waterfall") {
     const totals = new Set(chart.waterfallTotals ?? []);
@@ -188,7 +255,7 @@ export function chartExToXml(ctx: SheetsCtx, chart: Chart): string {
     )}">${tx}${pts}${labels}<cx:dataId val="0"/><cx:layoutPr><cx:visibility connectorLines="${
       chart.waterfallConnectors === false ? 0 : 1
     }"/>${subtotals}</cx:layoutPr></cx:series>`;
-    axes = catAxis(0.5) + valAxis(1);
+    axes = catAxis(0.5) + valAxis();
   } else if (type === "funnel") {
     series = `<cx:series layoutId="funnel" uniqueId="${uid(
       1
@@ -198,7 +265,7 @@ export function chartExToXml(ctx: SheetsCtx, chart: Chart): string {
           '<cx:dataLabels pos="ctr"><cx:visibility seriesName="0" categoryName="0" value="1"/></cx:dataLabels>'
         : ""
     }<cx:dataId val="0"/></cx:series>`;
-    axes = catAxis(0.06) + valAxis(1, "", true);
+    axes = catAxis(0.06) + valAxis(true);
   } else {
     // histogram and Pareto
     const textCats =
@@ -219,29 +286,50 @@ export function chartExToXml(ctx: SheetsCtx, chart: Chart): string {
         hex(chartColor(chart, 1), "ED7D31")
       )}</a:ln></cx:spPr><cx:axisId>2</cx:axisId></cx:series>`;
     }
-    axes = catAxis(0) + valAxis(1);
+    axes = catAxis(0) + valAxis();
     if (type === "pareto")
-      axes += `<cx:axis id="2"><cx:valScaling max="1" min="0"/>${axisTitle(
-        chart.secondaryValueAxisTitle
-      )}<cx:units unit="percentage"/><cx:tickLabels/></cx:axis>`;
+      axes += `<cx:axis id="2"${hiddenAttr(
+        chart.axes?.secondaryValue === false
+      )}>${scaling(chart.secondaryValueAxis, { max: 1, min: 0 })}${axisTitle(
+        chart.secondaryValueAxisTitle,
+        formats.secondaryValueAxisTitle
+      )}<cx:units unit="percentage"/>${lines(
+        "major",
+        chart.secondaryGridlines
+      )}${lines("minor", chart.secondaryMinorGridlines)}${looks(
+        chart.secondaryValueAxis,
+        chart.secondaryValueAxis,
+        second ? formats.secondaryValueAxis : formats.valueAxis
+      )}</cx:axis>`;
   }
 
   const legendPos = { right: "r", left: "l", top: "t", bottom: "b" } as const;
   const legend =
     chart.legend && chart.legend !== "none"
-      ? `<cx:legend pos="${legendPos[chart.legend]}" align="ctr" overlay="0"/>`
+      ? `<cx:legend pos="${legendPos[chart.legend]}" align="ctr" overlay="0">${shapeProps(formats.legend, "cx")}${textProps(
+          formats.legend,
+          "cx"
+        )}</cx:legend>`
       : "";
   const title = chart.title?.trim()
-    ? `<cx:title pos="t" align="ctr" overlay="0"><cx:tx><cx:txData><cx:v>${esc(
+    ? `<cx:title pos="t" align="ctr" overlay="${Number(!!chart.titleOverlay)}"><cx:tx><cx:txData><cx:v>${esc(
         chart.title.trim()
-      )}</cx:v></cx:txData></cx:tx></cx:title>`
+      )}</cx:v></cx:txData></cx:tx>${shapeProps(formats.title, "cx")}${textProps(
+        formats.title,
+        "cx"
+      )}</cx:title>`
     : "";
   return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
     `<cx:chartSpace xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:cx="${NS_CX}">` +
     `<cx:chartData>${data}</cx:chartData>` +
-    `<cx:chart>${title}<cx:plotArea><cx:plotAreaRegion>${series}</cx:plotAreaRegion>${axes}</cx:plotArea>${legend}</cx:chart>` +
-    `</cx:chartSpace>`
+    `<cx:chart>${title}<cx:plotArea><cx:plotAreaRegion>${series}</cx:plotAreaRegion>${axes}${shapeProps(
+      formats.plotArea,
+      "cx"
+    )}</cx:plotArea>${legend}</cx:chart>` +
+    `${
+      formats.chartArea ? shapeProps(chartAreaFormat(chart), "cx") : ""
+    }</cx:chartSpace>`
   );
 }
 
@@ -282,6 +370,7 @@ export function importChartExXml(
   xml: string,
   opts: ImportChartOptions
 ): ImportedChart | null {
+  const theme = opts.theme ?? DEFAULT_THEME_COLORS;
   const root = parseXml(xml);
   const space = find(root, "chartSpace");
   const chartNode = child(space, "chart");
@@ -332,15 +421,14 @@ export function importChartExXml(
   } else if (nameCached != null) series.name = nameCached;
   if (nameCached) cache.name = nameCached;
   if (Object.keys(cache).length) series.cache = cache;
-  const color = colorIn(
-    child(first, "spPr", "solidFill"),
-    opts.theme ?? DEFAULT_THEME_COLORS
-  )?.color;
+  const color = colorIn(child(first, "spPr", "solidFill"), theme)?.color;
   if (color && type !== "waterfall") series.color = color;
 
   const out: ImportedChart = { type, series: [series] };
   const title = textOf(child(chartNode, "title"));
   if (title) out.title = title;
+  if (/^(1|true)$/.test(child(chartNode, "title")?.attrs.overlay ?? ""))
+    out.titleOverlay = true;
   const labels = child(first, "dataLabels");
   if (labels) {
     const vis = child(labels, "visibility");
@@ -390,7 +478,15 @@ export function importChartExXml(
 
   const axes = children(find(chartNode, "plotArea"), "axis");
   const catAxis = axes.find((a) => child(a, "catScaling"));
-  const valAxis = axes.find((a) => a.attrs.id === "1");
+  const valueAxes = axes.filter((a) => child(a, "valScaling"));
+  // the axis of the line is in percent
+  const line = seriesNodes.find((s) => s.attrs.layoutId === "paretoLine");
+  const lineAxis = child(line, "axisId")?.text.trim();
+  const secondAxis = pareto
+    ? (valueAxes.find((a) => a.attrs.id === lineAxis) ??
+      valueAxes.find((a) => a.attrs.id === "2"))
+    : undefined;
+  const valAxis = valueAxes.find((a) => a !== secondAxis);
   // a fraction of a bar here; each type has its own default
   const gap = num(child(catAxis, "catScaling")?.attrs.gapWidth);
   const gapWidth = gap != null && gap >= 0 ? Math.round(gap * 100) : undefined;
@@ -402,14 +498,10 @@ export function importChartExXml(
   if (catTitle) out.categoryAxisTitle = catTitle;
   if (valTitle) out.valueAxisTitle = valTitle;
   out.gridlines = !!child(valAxis, "majorGridlines");
-  const secTitle = textOf(
-    child(
-      axes.find((a) => a.attrs.id === "2"),
-      "title"
-    )
-  );
+  const secTitle = textOf(child(secondAxis, "title"));
   if (secTitle) out.secondaryValueAxisTitle = secTitle;
 
+  readAxes(out, { catAxis, valAxis, secondAxis }, theme);
   const legend = child(chartNode, "legend");
   const legendMap: Record<string, ChartLegendPosition> = {
     l: "left",
@@ -420,5 +512,110 @@ export function importChartExXml(
   out.legend = legend
     ? (legendMap[legend.attrs.pos ?? "r"] ?? "right")
     : "none";
+  const formats: NonNullable<Chart["formats"]> = { ...out.formats };
+  const set = (
+    key: keyof typeof formats,
+    node: XmlNode | undefined,
+    texts = true
+  ) => {
+    const f = {
+      ...shapeFormat(child(node, "spPr"), theme),
+      ...(texts ? elementText(node, theme) : {}),
+    };
+    if (Object.keys(f).length) formats[key] = f;
+  };
+  set("title", child(chartNode, "title"));
+  set("legend", legend);
+  set("plotArea", find(chartNode, "plotArea"), false);
+  const area = readChartAreaFormat(root, theme);
+  if (area) formats.chartArea = area;
+  if (Object.keys(formats).length) out.formats = formats;
   return out;
+}
+
+/** The text of a title is formatted where it stands or for all of it. */
+function elementText(node: XmlNode | undefined, theme: ThemeColors) {
+  return {
+    ...textFormat(child(node, "txPr"), theme),
+    ...textFormat(child(node, "tx"), theme),
+  };
+}
+
+const on = (value: string | undefined) => value === "1" || value === "true";
+
+/** Bounds, units, number format, labels, gridlines and looks of the axes. */
+function readAxes(
+  out: ImportedChart,
+  axes: Record<"catAxis" | "valAxis" | "secondAxis", XmlNode | undefined>,
+  theme: ThemeColors
+) {
+  const { catAxis, valAxis, secondAxis } = axes;
+  const number = (axis: XmlNode | undefined): ChartAxisNumberFormat => {
+    const fmt = child(axis, "numFmt")?.attrs;
+    return fmt?.formatCode && !on(fmt.sourceLinked)
+      ? { numberFormat: fmt.formatCode, sourceLinked: false }
+      : {};
+  };
+  const labels = (axis: XmlNode | undefined) =>
+    axis && !child(axis, "tickLabels")
+      ? { labelPosition: "none" as const }
+      : {};
+  const scale = (axis: XmlNode | undefined, usual: Chart["valueAxis"] = {}) => {
+    const attrs = child(axis, "valScaling")?.attrs ?? {};
+    const bounds: NonNullable<Chart["valueAxis"]> = {};
+    (["min", "max", "majorUnit", "minorUnit"] as const).forEach((key) => {
+      const v = num(attrs[key]);
+      if (v != null && v !== usual[key] && (key.length === 3 || v > 0))
+        bounds[key] = v;
+    });
+    return { ...bounds, ...number(axis), ...labels(axis) };
+  };
+  const visible: NonNullable<Chart["axes"]> = {};
+  if (on(catAxis?.attrs.hidden)) visible.category = false;
+  // that of a funnel never shows
+  if (on(valAxis?.attrs.hidden) && out.type !== "funnel") visible.value = false;
+  if (on(secondAxis?.attrs.hidden)) visible.secondaryValue = false;
+  if (Object.keys(visible).length) out.axes = visible;
+
+  if (child(catAxis, "majorGridlines")) out.categoryGridlines = true;
+  if (child(catAxis, "minorGridlines")) out.minorCategoryGridlines = true;
+  if (child(valAxis, "minorGridlines")) out.minorGridlines = true;
+  if (child(secondAxis, "majorGridlines")) out.secondaryGridlines = true;
+  if (child(secondAxis, "minorGridlines")) out.secondaryMinorGridlines = true;
+
+  const value = scale(valAxis);
+  if (Object.keys(value).length) out.valueAxis = value;
+  const secondary = scale(secondAxis, { min: 0, max: 1 });
+  if (Object.keys(secondary).length) out.secondaryValueAxis = secondary;
+  const format = number(catAxis);
+  if (Object.keys(format).length) out.categoryAxisFormat = format;
+  const category = labels(catAxis);
+  if (Object.keys(category).length) out.categoryAxisOptions = category;
+
+  const formats: NonNullable<Chart["formats"]> = {};
+  const set = (
+    key: keyof typeof formats,
+    { fill, ...f }: ChartElementFormat
+  ) => {
+    if (Object.keys(f).length) formats[key] = f;
+  };
+  (
+    [
+      ["categoryAxis", catAxis],
+      ["valueAxis", valAxis],
+      ["secondaryValueAxis", secondAxis],
+    ] as const
+  ).forEach(([key, axis]) => {
+    set(key, {
+      ...shapeFormat(child(axis, "spPr"), theme),
+      ...textFormat(child(axis, "txPr"), theme),
+    });
+    set(`${key}Title`, elementText(child(axis, "title"), theme));
+  });
+  if (secondAxis && formats.valueAxis && !formats.secondaryValueAxis)
+    formats.secondaryValueAxis = {};
+  set("majorGridlines", {
+    ...shapeFormat(child(valAxis, "majorGridlines", "spPr"), theme),
+  });
+  if (Object.keys(formats).length) out.formats = formats;
 }

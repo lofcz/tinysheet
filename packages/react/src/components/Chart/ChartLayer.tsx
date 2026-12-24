@@ -10,6 +10,11 @@ import React, {
 import {
   Chart,
   chartAreaCssFilter,
+  deleteChartElement,
+  deleteObjects,
+  galleryItem,
+  objectEdges,
+  objectsReadOnly,
   clearObjectSelection,
   deleteChart,
   deleteChartShape,
@@ -47,6 +52,7 @@ import {
   usePendingChartShape,
 } from "./chartShapeDraw";
 import { isChartRefEditActive } from "./dialogs/store";
+import { snapBy } from "../Shapes/interaction";
 import ChartContextMenu, { ChartMenuState } from "./ChartContextMenu";
 import { trackPointerDrag } from "../../hooks/pointerDrag";
 import { paneClipPath, placeInPanes } from "./panes";
@@ -58,6 +64,13 @@ const SIDES: Side[] = ["lt", "mt", "rt", "lm", "rm", "lb", "mb", "rb"];
 
 /** Room around the chart of a chart sheet (px). */
 const CHART_SHEET_MARGIN = 12;
+
+const scaleBox = (b: Box, x: number, y: number): Box => ({
+  left: b.left * x,
+  top: b.top * y,
+  width: b.width * x,
+  height: b.height * y,
+});
 
 type Drag = {
   id: string;
@@ -114,8 +127,29 @@ type SvgCacheEntry = {
   svg: string;
 };
 
-function resizeBox(orig: Box, side: Side, dx: number, dy: number): Box {
+function resizeBox(
+  orig: Box,
+  side: Side,
+  moveX: number,
+  moveY: number,
+  /** Shift on a corner: the proportions stay (Excel). */
+  keepAspect = false
+): Box {
   let { left, top, width, height } = orig;
+  let dx = moveX;
+  let dy = moveY;
+  if (keepAspect && side[0] !== "m" && side[1] !== "m" && width && height) {
+    const growX = side[0] === "l" ? -dx : dx;
+    const growY = side[1] === "t" ? -dy : dy;
+    const scale = Math.max(
+      1 + growX / width,
+      1 + growY / height,
+      MIN_CHART_WIDTH / width,
+      MIN_CHART_HEIGHT / height
+    );
+    dx = (side[0] === "l" ? -1 : 1) * (scale - 1) * width;
+    dy = (side[1] === "t" ? -1 : 1) * (scale - 1) * height;
+  }
   if (side[0] === "l") {
     const w = Math.max(MIN_CHART_WIDTH, width - dx);
     left += width - w;
@@ -221,7 +255,7 @@ const ChartLayer: React.FC = () => {
   const zoom = context.zoomRatio || 1;
   const themeName = context.theme || "light";
   const lang = context.lang || "";
-  const readonly = context.allowEdit === false;
+  const readonly = objectsReadOnly(context);
   const sheetId = sheet?.id;
   // Read so row/column resizes and hides re-render the charts.
   const { config, visibledatarow, visibledatacolumn } = context;
@@ -229,7 +263,11 @@ const ChartLayer: React.FC = () => {
   const svgFor = useCallback(
     (chart: Chart, width: number, height: number) => {
       const sheetIds = getChartReferencedSheetIds(chart);
-      const data = sheetIds.map((id) => files.find((f) => f.id === id)?.data);
+      // hidden rows and columns are not plotted
+      const data = sheetIds.flatMap((id) => {
+        const f = files.find((x) => x.id === id);
+        return [f?.data, f?.config?.rowhidden, f?.config?.colhidden];
+      });
       const hit = cache.current.get(chart.id);
       if (
         hit &&
@@ -487,24 +525,16 @@ const ChartLayer: React.FC = () => {
         dx = snapRef.current(d.orig.left + dx, "x") - d.orig.left;
         dy = snapRef.current(d.orig.top + dy, "y") - d.orig.top;
       } else if (d.snapX?.length || d.snapY?.length) {
-        // Snap to Shape: an edge within 6 px of another object's edge
-        const snap = (start: number, size: number, edges: number[]) => {
-          let best = 0;
-          let bestDist = 7;
-          [start, start + size].forEach((edge) =>
-            edges.forEach((target) => {
-              const delta = target - edge;
-              if (Math.abs(delta) < bestDist) {
-                best = delta;
-                bestDist = Math.abs(delta);
-              }
-            })
-          );
-          return best;
-        };
-        dx += snap(d.orig.left + dx, d.orig.width, d.snapX ?? []);
-        dy += snap(d.orig.top + dy, d.orig.height, d.snapY ?? []);
+        dx += snapBy(d.orig.left + dx, d.orig.width, d.snapX ?? []);
+        dy += snapBy(d.orig.top + dy, d.orig.height, d.snapY ?? []);
       }
+    }
+    if (d.mode !== "move" && (e.altKey || snapGridRef.current)) {
+      const { left, top, width, height } = d.orig;
+      const x = d.mode[0] === "l" ? left : left + width;
+      const y = d.mode[1] === "t" ? top : top + height;
+      dx = snapRef.current(x + dx, "x") - x;
+      dy = snapRef.current(y + dy, "y") - y;
     }
     d.current =
       d.mode === "move"
@@ -513,7 +543,7 @@ const ChartLayer: React.FC = () => {
             left: Math.max(0, d.orig.left + dx),
             top: Math.max(0, d.orig.top + dy),
           }
-        : resizeBox(d.orig, d.mode, dx, dy);
+        : resizeBox(d.orig, d.mode, dx, dy, e.shiftKey);
     setPreview({ id: d.id, ...d.current });
   }, []);
 
@@ -597,16 +627,20 @@ const ChartLayer: React.FC = () => {
       const el = boxRefs.current.get(chart.id);
       if (!key || !el) return;
       const rect = el.getBoundingClientRect();
+      const { width, height } = boxOf(chart);
       const at = (ev: { clientX: number; clientY: number }) => ({
-        x: Math.min(chart.width, Math.max(0, (ev.clientX - rect.left) / zoom)),
-        y: Math.min(chart.height, Math.max(0, (ev.clientY - rect.top) / zoom)),
+        x: Math.min(width, Math.max(0, (ev.clientX - rect.left) / zoom)),
+        y: Math.min(height, Math.max(0, (ev.clientY - rect.top) / zoom)),
       });
+      const isLine = galleryItem(key)?.category === "lines";
       const start = at(e);
       let box: Box | null = null;
+      let end = start;
       stopTracking.current?.();
       stopTracking.current = trackPointerDrag(e, {
         onMove: (ev) => {
           const p = at(ev);
+          end = p;
           box = {
             left: Math.min(start.x, p.x),
             top: Math.min(start.y, p.y),
@@ -619,24 +653,34 @@ const ChartLayer: React.FC = () => {
           stopTracking.current = null;
           setDrawing(null);
           setPendingChartShape(null);
-          const drawn: Box | null =
-            box && box.width >= 4 && box.height >= 4 ? box : null;
+          // a line may be level or upright
+          const large =
+            !!box &&
+            (isLine
+              ? Math.hypot(box.width, box.height) >= 4
+              : box.width >= 4 && box.height >= 4);
+          const drawn: Box | null = large ? box : null;
           setContext((ctx) => {
             const f = ctx.luckysheetfile
               .find((sh) => sh.id === ctx.currentSheetId)
               ?.charts?.find((c) => c.id === chart.id);
             if (!f) return;
             // a click without a drag: the shape's default size there
+            const placed = drawn ?? {
+              left: Math.min(start.x, width - 96),
+              top: Math.min(start.y, height - 64),
+              width: 96,
+              height: 64,
+            };
             const shape = insertChartShape(
               f,
               key,
-              drawn ?? {
-                left: Math.min(start.x, f.width - 96),
-                top: Math.min(start.y, f.height - 64),
-                width: 96,
-                height: 64,
-              }
+              scaleBox(placed, f.width / width, f.height / height)
             );
+            if (shape && isLine && drawn) {
+              if (end.x < start.x) shape.flipH = true;
+              if (end.y < start.y) shape.flipV = true;
+            }
             ctx.activeChart = chart.id;
             if (shape) ctx.chartElement = `shape:${shape.id}`;
           });
@@ -648,7 +692,7 @@ const ChartLayer: React.FC = () => {
         },
       });
     },
-    [setContext, zoom]
+    [boxOf, setContext, zoom]
   );
 
   const startDrag = useCallback(
@@ -716,17 +760,10 @@ const ChartLayer: React.FC = () => {
       // a chart sheet's chart fills it: no moving or sizing (Excel)
       if (readonly || chartSheet) return;
       const orig = boxOf(chart);
-      // Snap to Shape: the edges of the other charts
-      const snapX: number[] = [];
-      const snapY: number[] = [];
-      if (context.snapToShape) {
-        charts?.forEach((c) => {
-          if (c.id === chart.id) return;
-          const b = boxOf(c);
-          snapX.push(b.left, b.left + b.width);
-          snapY.push(b.top, b.top + b.height);
-        });
-      }
+      // Snap to Shape: the edges of the other objects
+      const { x: snapX, y: snapY } = context.snapToShape
+        ? objectEdges(context, [chart.id, ...others.map((r) => r.id)])
+        : { x: [], y: [] };
       drag.current = {
         id: chart.id,
         mode,
@@ -751,7 +788,6 @@ const ChartLayer: React.FC = () => {
     },
     [
       boxOf,
-      charts,
       chartSheet,
       context,
       onDragCancel,
@@ -780,7 +816,9 @@ const ChartLayer: React.FC = () => {
         e.preventDefault();
         setContext((ctx) => {
           ctx.activeChart = undefined;
+          ctx.chartElement = undefined;
           ctx.chartEditorOpen = false;
+          clearObjectSelection(ctx);
         });
         refs.cellInput.current?.focus();
         return;
@@ -800,9 +838,28 @@ const ChartLayer: React.FC = () => {
           });
           return;
         }
+        // the selected title, legend, series… goes, the chart stays (Excel)
+        const element = context.chartElement ?? "chartArea";
+        if (
+          context.activeChart === chart.id &&
+          element !== "chartArea" &&
+          element !== "plotArea"
+        ) {
+          setContext((ctx) => {
+            const f = ctx.luckysheetfile
+              .find((sh) => sh.id === ctx.currentSheetId)
+              ?.charts?.find((c) => c.id === chart.id);
+            if (f) deleteChartElement(f, element);
+            ctx.chartElement = "chartArea";
+          });
+          return;
+        }
         // the chart of a chart sheet cannot be deleted (delete the sheet)
         if (chartSheet) return;
-        setContext((ctx) => deleteChart(ctx, chart.id));
+        const all = selectedObjectsOf(context);
+        setContext((ctx) =>
+          all.length > 1 ? deleteObjects(ctx, all) : deleteChart(ctx, chart.id)
+        );
         refs.cellInput.current?.focus();
         return;
       }
@@ -824,23 +881,14 @@ const ChartLayer: React.FC = () => {
       const delta = nudge[e.key];
       if (delta) {
         e.preventDefault();
-        const box = boxOf(chart);
-        setContext((ctx) =>
-          updateChart(ctx, chart.id, {
-            left: Math.max(0, box.left + delta[0]),
-            top: Math.max(0, box.top + delta[1]),
-          })
-        );
+        const all = selectedObjectsOf(context);
+        const moving: ObjectRef[] = all.length
+          ? all
+          : [{ kind: "chart", id: chart.id }];
+        setContext((ctx) => moveObjects(ctx, moving, delta[0], delta[1]));
       }
     },
-    [
-      boxOf,
-      chartSheet,
-      context.chartElement,
-      readonly,
-      refs.cellInput,
-      setContext,
-    ]
+    [chartSheet, context, readonly, refs.cellInput, setContext]
   );
 
   const onCopy = useCallback(
@@ -864,13 +912,14 @@ const ChartLayer: React.FC = () => {
           svg
         )}" width="${width}" height="${height}" alt="">`
       );
-      if (cut && !readonly) {
+      if (cut && !readonly && !chartSheet) {
         setContext((ctx) => deleteChart(ctx, chart.id));
         refs.cellInput.current?.focus();
       }
     },
     [
       boxOf,
+      chartSheet,
       context.lang,
       context.luckysheetfile,
       readonly,
@@ -972,10 +1021,21 @@ const ChartLayer: React.FC = () => {
               onContextMenu={(e) => {
                 e.stopPropagation();
                 e.preventDefault();
-                if (context.activeChart !== chart.id) {
-                  setContext((ctx) => {
-                    ctx.activeChart = chart.id;
-                  });
+                // the menu is that of the element under the pointer (Excel)
+                const element = elementAt(e.target);
+                if (
+                  context.activeChart !== chart.id ||
+                  context.chartElement !== element
+                ) {
+                  setContext(
+                    (ctx) => {
+                      ctx.activeChart = chart.id;
+                      ctx.chartElement = element;
+                      ctx.selectedCharts = undefined;
+                      ctx.activeShapes = undefined;
+                    },
+                    { noHistory: true }
+                  );
                 }
                 setMenu({ chartId: chart.id, x: e.clientX, y: e.clientY });
               }}
@@ -993,6 +1053,7 @@ const ChartLayer: React.FC = () => {
               />
               <ChartShapes
                 chart={shown}
+                box={box}
                 zoom={zoom}
                 interactive={pane.primary}
               />

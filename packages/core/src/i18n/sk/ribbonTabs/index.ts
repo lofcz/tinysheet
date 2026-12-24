@@ -121,6 +121,8 @@ const sk = {
         "Čiarový graf so značkami sa používa na zobrazenie trendov, keď existuje len niekoľko údajových bodov.",
       lineStacked:
         "Skladaný čiarový graf ukazuje, ako každá časť v priebehu času prispieva k súčtu.",
+      linePercent:
+        "100% skladaný čiarový graf ukazuje, ako sa v priebehu času mení percentuálny podiel jednotlivých častí.",
       area: "Plošný graf sa používa na zobrazenie trendov v priebehu času alebo kategórií a na upriamenie pozornosti na celkovú hodnotu.",
       areaStacked:
         "Skladaný plošný graf ukazuje trend príspevku každej hodnoty v čase.",

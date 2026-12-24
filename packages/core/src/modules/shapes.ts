@@ -22,6 +22,12 @@
 import type { Context } from "../context";
 import type { Sheet } from "../types";
 import { getSheetIndex } from "../utils";
+import {
+  checkProtection,
+  getSheetProtection,
+  isProtectionActionAllowed,
+} from "./protection";
+import { locateRangeForChange } from "./refAdjust";
 import type { ReferenceChange } from "./refAdjust";
 import {
   columnLeftPx,
@@ -113,6 +119,13 @@ export type Shape = {
   textBox?: boolean;
   from: ShapeAnchor;
   to: ShapeAnchor;
+  /**
+   * Format Shape › Properties: absent, it moves and sizes with its cells;
+   * "oneCell" moves only; "absolute" does neither. Its size (and place) are
+   * then those of `box`.
+   */
+  placement?: "oneCell" | "absolute";
+  box?: ShapeBox;
   /** Clockwise rotation in degrees. */
   rot?: number;
   flipH?: boolean;
@@ -443,17 +456,64 @@ export function findShape(ctx: Context, id: string, sheetId?: string) {
   return getSheetShapes(ctx, sheetId).find((s) => s.id === id);
 }
 
+/** Box of a shape in sheet px at zoom 1, as its placement has it. */
+export function shapeBoxOf(
+  geo: AxisGeometry,
+  shape: Pick<Shape, "from" | "to" | "placement" | "box">
+): ShapeBox {
+  const { placement, box } = shape;
+  if (placement && box) {
+    if (placement === "absolute") return { ...box };
+    const { x, y } = anchorToPoint(geo, shape.from);
+    return { left: x, top: y, width: box.width, height: box.height };
+  }
+  return anchorsToBox(geo, shape.from, shape.to);
+}
+
 /** Box of a shape of the current (or given) sheet, in sheet px at zoom 1. */
 export function getShapeBox(
   ctx: Context,
-  shape: Pick<Shape, "from" | "to">,
+  shape: Pick<Shape, "from" | "to" | "placement" | "box">,
   sheetId?: string
 ): ShapeBox {
-  return anchorsToBox(
-    contextGeometry(ctx, sheetId ?? ctx.currentSheetId),
-    shape.from,
-    shape.to
+  return shapeBoxOf(contextGeometry(ctx, sheetId ?? ctx.currentSheetId), shape);
+}
+
+/** Puts a shape in a box: its anchors, and the box it keeps by itself. */
+function place(geo: AxisGeometry, shape: Shape, box: ShapeBox) {
+  const { from, to } = boxToAnchors(geo, box);
+  shape.from = from;
+  shape.to = to;
+  if (shape.placement) shape.box = { ...box };
+  else delete shape.box;
+}
+
+/** Whether charts and shapes cannot be changed: read only, or protected. */
+export function objectsReadOnly(ctx: Context, sheetId?: string) {
+  return (
+    ctx.allowEdit === false ||
+    !isProtectionActionAllowed(
+      getSheetProtection(ctx, sheetId ?? ctx.currentSheetId),
+      "editObjects"
+    )
   );
+}
+
+/** Before a change of objects: a protected sheet says that it is. */
+export function canEditObjects(ctx: Context) {
+  return ctx.allowEdit !== false && checkProtection(ctx, "editObjects");
+}
+
+/** A group of one is no group (charts and shapes of a sheet together). */
+export function dissolveLoneGroups(sheet: Sheet) {
+  const all = [...(sheet.shapes ?? []), ...(sheet.charts ?? [])];
+  const counts = new Map<string, number>();
+  all.forEach((o) => {
+    if (o.group) counts.set(o.group, (counts.get(o.group) ?? 0) + 1);
+  });
+  all.forEach((o) => {
+    if (o.group && counts.get(o.group) === 1) delete o.group;
+  });
 }
 
 export function unionBox(boxes: ShapeBox[]): ShapeBox | null {
@@ -614,7 +674,7 @@ export function insertShape(
   key: string,
   options: InsertShapeOptions = {}
 ): Shape | null {
-  if (ctx.allowEdit === false) return null;
+  if (!canEditObjects(ctx)) return null;
   const item = galleryItem(key);
   const sheet = sheetOf(ctx);
   if (!item || !sheet) return null;
@@ -648,6 +708,7 @@ export function updateShapes(
   ids: string[],
   patch: Partial<Omit<Shape, "id">> | ((shape: Shape) => void)
 ) {
+  if (!canEditObjects(ctx)) return;
   const want = new Set(ids);
   getSheetShapes(ctx).forEach((s) => {
     if (!want.has(s.id)) return;
@@ -658,13 +719,28 @@ export function updateShapes(
 
 /** Set the boxes (sheet px, zoom 1) of shapes, re-anchoring them. */
 export function setShapeBoxes(ctx: Context, boxes: Record<string, ShapeBox>) {
+  if (!canEditObjects(ctx)) return;
   const geo = contextGeometry(ctx, ctx.currentSheetId);
   getSheetShapes(ctx).forEach((s) => {
     const box = boxes[s.id];
-    if (!box) return;
-    const { from, to } = boxToAnchors(geo, box);
-    s.from = from;
-    s.to = to;
+    if (box) place(geo, s, box);
+  });
+}
+
+/** Format Shape › Properties: how shapes follow their cells. */
+export function setShapePlacement(
+  ctx: Context,
+  ids: string[],
+  placement: Shape["placement"]
+) {
+  if (!canEditObjects(ctx)) return;
+  const geo = contextGeometry(ctx, ctx.currentSheetId);
+  getSheetShapes(ctx).forEach((s) => {
+    if (!ids.includes(s.id)) return;
+    const box = getShapeBox(ctx, s);
+    if (placement) s.placement = placement;
+    else delete s.placement;
+    place(geo, s, box);
   });
 }
 
@@ -696,16 +772,9 @@ export function moveShapes(
 export function deleteShapes(ctx: Context, ids?: string[]) {
   const sheet = sheetOf(ctx);
   const target = new Set(ids ?? ctx.activeShapes ?? []);
-  if (!sheet?.shapes || target.size === 0) return;
+  if (!sheet?.shapes || target.size === 0 || !canEditObjects(ctx)) return;
   sheet.shapes = sheet.shapes.filter((s) => !target.has(s.id));
-  // a group of one is no group
-  const counts = new Map<string, number>();
-  sheet.shapes.forEach((s) => {
-    if (s.group) counts.set(s.group, (counts.get(s.group) ?? 0) + 1);
-  });
-  sheet.shapes.forEach((s) => {
-    if (s.group && counts.get(s.group) === 1) delete s.group;
-  });
+  dissolveLoneGroups(sheet);
   if (ctx.activeShapes) {
     const left = ctx.activeShapes.filter((id) => !target.has(id));
     ctx.activeShapes = left.length ? left : undefined;
@@ -740,7 +809,7 @@ export type ShapeOrder = "front" | "back" | "forward" | "backward";
 /** Bring to front / send to back / bring forward / send backward. */
 export function reorderShapes(ctx: Context, ids: string[], how: ShapeOrder) {
   const sheet = sheetOf(ctx);
-  if (!sheet?.shapes) return;
+  if (!sheet?.shapes || !canEditObjects(ctx)) return;
   const want = new Set(expandShapeGroups(sheet.shapes, ids));
   const units = toUnits(sheet.shapes);
   const picked = (u: Shape[]) => u.some((s) => want.has(s.id));
@@ -770,7 +839,7 @@ export function reorderShapes(ctx: Context, ids: string[], how: ShapeOrder) {
 /** Group the selected shapes (at least two units); returns the group id. */
 export function groupShapes(ctx: Context, ids: string[]): string | null {
   const sheet = sheetOf(ctx);
-  if (!sheet?.shapes) return null;
+  if (!sheet?.shapes || !canEditObjects(ctx)) return null;
   const want = new Set(expandShapeGroups(sheet.shapes, ids));
   const units = toUnits(sheet.shapes);
   const picked = units.filter((u) => u.some((s) => want.has(s.id)));
@@ -779,23 +848,32 @@ export function groupShapes(ctx: Context, ids: string[]): string | null {
   const members = picked.flat();
   members.forEach((s) => {
     s.group = group;
+    delete s.ungroupedFrom;
   });
-  // members become contiguous at the position of the topmost one
-  const topmost = units.lastIndexOf(picked[picked.length - 1]);
-  const before = units
-    .slice(0, topmost + 1)
-    .filter((u) => !picked.includes(u))
-    .flat();
-  const after = units
-    .slice(topmost + 1)
-    .filter((u) => !picked.includes(u))
-    .flat();
-  sheet.shapes = [...before, ...members, ...after];
+  gatherShapes(
+    sheet,
+    members.map((s) => s.id)
+  );
   ctx.activeShapes = members.map((s) => s.id);
   return group;
 }
 
+/** Shapes follow each other in the order of a sheet, where the last one is. */
+export function gatherShapes(sheet: Sheet, ids: string[]) {
+  const shapes = sheet.shapes ?? [];
+  const inside = (s: Shape) => ids.includes(s.id);
+  const top = shapes.reduce((at, s, i) => (inside(s) ? i : at), -1);
+  if (top < 0) return;
+  const others = (s: Shape) => !inside(s);
+  sheet.shapes = [
+    ...shapes.slice(0, top + 1).filter(others),
+    ...shapes.filter(inside),
+    ...shapes.slice(top + 1).filter(others),
+  ];
+}
+
 export function ungroupShapes(ctx: Context, ids: string[]) {
+  if (!canEditObjects(ctx)) return;
   const shapes = getSheetShapes(ctx);
   const want = new Set(expandShapeGroups(shapes, ids));
   shapes.forEach((s) => {
@@ -919,7 +997,7 @@ export function pasteShapes(
   at?: { left: number; top: number }
 ): string[] {
   const sheet = sheetOf(ctx);
-  if (!sheet || ctx.allowEdit === false || clip.shapes.length === 0) return [];
+  if (!sheet || clip.shapes.length === 0 || !canEditObjects(ctx)) return [];
   const all = unionBox(clip.shapes.map((s) => s.box))!;
   const dx = at ? at.left - all.left : 12;
   const dy = at ? at.top - all.top : 12;
@@ -929,6 +1007,7 @@ export function pasteShapes(
   const added: Shape[] = clip.shapes.map(({ box, ...rest }) => {
     const copy: Shape = JSON.parse(JSON.stringify(rest));
     copy.id = generateShapeId();
+    delete copy.ungroupedFrom;
     if (copy.group) {
       if (!groups.has(copy.group)) groups.set(copy.group, generateGroupId());
       copy.group = groups.get(copy.group);
@@ -936,16 +1015,15 @@ export function pasteShapes(
     const base = (copy.name ?? "Shape").replace(/\s+\d+$/, "");
     copy.name = nextName([...existing], base);
     existing.push(copy);
-    const anchors = boxToAnchors(geo, {
+    place(geo, copy, {
       ...box,
       left: Math.max(0, box.left + dx),
       top: Math.max(0, box.top + dy),
     });
-    copy.from = anchors.from;
-    copy.to = anchors.to;
     return copy;
   });
   sheet.shapes = [...(sheet.shapes ?? []), ...added];
+  dissolveLoneGroups(sheet);
   ctx.activeShapes = added.map((s) => s.id);
   ctx.editingShape = undefined;
   return ctx.activeShapes;
@@ -961,32 +1039,79 @@ export function duplicateShapes(ctx: Context, ids: string[]) {
 // Structural changes
 // ---------------------------------------------------------------------------
 
-function shiftAnchorForInsert(
-  a: ShapeAnchor,
-  key: "r" | "c",
-  index: number,
-  count: number
+/** Cells (inclusive) that a shape lies on. */
+function coveredCells({ from, to }: Shape) {
+  return {
+    row: [from.r, Math.max(from.r, to.dy > 0 ? to.r : to.r - 1)] as [
+      number,
+      number,
+    ],
+    column: [from.c, Math.max(from.c, to.dx > 0 ? to.c : to.c - 1)] as [
+      number,
+      number,
+    ],
+  };
+}
+
+/** Cells that move take the shapes with them that lie on them entirely. */
+function moveShapesWithCells(
+  ctx: Context,
+  change: ReferenceChange,
+  sheet: Sheet
 ) {
-  if (a[key] >= index) a[key] += count;
+  const sheetId = sheet.id!;
+  const leaving = new Map<Shape, string>();
+  sheet.shapes!.forEach((s) => {
+    if (s.placement === "absolute") return;
+    const now = coveredCells(s);
+    const next = locateRangeForChange(now, change, sheetId);
+    if (!next) return;
+    const dr = next.range.row[0] - now.row[0];
+    const dc = next.range.column[0] - now.column[0];
+    const whole =
+      next.range.row[1] - now.row[1] === dr &&
+      next.range.column[1] - now.column[1] === dc;
+    if (!whole || (!dr && !dc && next.sheetId === sheetId)) return;
+    [s.from, s.to].forEach((a) => {
+      a.r += dr;
+      a.c += dc;
+    });
+    if (next.sheetId !== sheetId) leaving.set(s, next.sheetId);
+  });
+  if (!leaving.size) return;
+  sheet.shapes = sheet.shapes!.filter((s) => !leaving.has(s));
+  leaving.forEach((target, s) => {
+    const to = ctx.luckysheetfile.find((x) => x.id === target);
+    if (to) to.shapes = [...(to.shapes ?? []), s];
+  });
 }
 
 /**
  * Rows/columns inserted or deleted: anchors follow their cells ("move and
  * size with cells"). Shapes lying entirely in deleted rows/columns are
- * deleted, like cells; a shape partly in them shrinks. Cell moves and
- * shifts (cut/paste, insert/delete cells) leave shapes where they are, as
- * in Excel.
+ * deleted, like cells; a shape partly in them shrinks. Cells that move (cut
+ * and paste, inserted or deleted cells) take their shapes along (Excel's
+ * "Cut, copy, and sort inserted objects with their parent cells").
  */
 export function adjustShapesForChange(ctx: Context, change: ReferenceChange) {
-  if (change.type !== "insert" && change.type !== "delete") return;
+  if (change.type === "renameSheet" || change.type === "deleteSheet") return;
   const sheet = ctx.luckysheetfile?.find((s) => s.id === change.sheetId);
   if (!sheet?.shapes?.length) return;
+  if (change.type !== "insert" && change.type !== "delete") {
+    moveShapesWithCells(ctx, change, sheet);
+    return;
+  }
   const key = change.axis === "row" ? "r" : "c";
   const off = change.axis === "row" ? "dy" : "dx";
   if (change.type === "insert") {
-    sheet.shapes.forEach((s) => {
-      shiftAnchorForInsert(s.from, key, change.index, change.count);
-      shiftAnchorForInsert(s.to, key, change.index, change.count);
+    const { index } = change;
+    sheet.shapes.forEach(({ from, to, placement }) => {
+      if (placement === "absolute") return;
+      const moves = from[key] >= index;
+      // lines inserted right behind a shape do not stretch it
+      const grows = to[key] > index || (to[key] === index && to[off] > 0);
+      if (moves) from[key] += change.count;
+      if (moves || grows) to[key] += change.count;
     });
     return;
   }
@@ -995,10 +1120,11 @@ export function adjustShapesForChange(ctx: Context, change: ReferenceChange) {
   const inside = (a: ShapeAnchor) => a[key] >= start && a[key] <= end;
   const removed = new Set<string>();
   sheet.shapes.forEach((s) => {
+    if (s.placement === "absolute") return;
     const fromIn = inside(s.from);
     // `to` at offset 0 of the first row after the block ends inside it
     const toIn = inside(s.to) || (s.to[key] === end + 1 && s.to[off] === 0);
-    if (fromIn && toIn && s.from[key] >= start) {
+    if (fromIn && toIn && !s.placement) {
       removed.add(s.id);
       return;
     }

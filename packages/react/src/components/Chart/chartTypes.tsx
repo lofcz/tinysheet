@@ -1,4 +1,5 @@
 import React from "react";
+import { chartSeriesGrouping } from "@lofcz/tinysheet-core";
 import type {
   Chart,
   ChartGrouping,
@@ -86,6 +87,13 @@ export const CHART_TYPE_OPTIONS: ChartTypeOption[] = [
     group: "groupLineArea",
     type: "line",
     grouping: "stacked",
+    markers: true,
+  },
+  {
+    key: "linePercent",
+    group: "groupLineArea",
+    type: "line",
+    grouping: "percentStacked",
     markers: true,
   },
   { key: "area", group: "groupLineArea", type: "area", grouping: "clustered" },
@@ -197,6 +205,23 @@ export function applyChartTypeOption(chart: Chart, option: ChartTypeOption) {
       else delete s.secondary;
     });
   }
+}
+
+/** Whether a combo chart is none of the variants (Custom Combination). */
+export function isCustomCombo(chart: Chart) {
+  if (chart.type !== "combo") return false;
+  const option = chartTypeOptionFor(chart);
+  const plain: Chart = {
+    ...chart,
+    series: chart.series.map((s) => ({ ...s })),
+  };
+  applyChartTypeOption(plain, option);
+  return chart.series.some(
+    (s, i) =>
+      (s.type ?? "column") !== plain.series[i].type ||
+      !!s.secondary !== !!plain.series[i].secondary ||
+      chartSeriesGrouping(chart, i) !== "clustered"
+  );
 }
 
 /** The menu entry that describes `chart` best. */

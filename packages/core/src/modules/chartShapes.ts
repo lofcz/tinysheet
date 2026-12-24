@@ -9,13 +9,17 @@ import type { ChartEffects } from "./chartRender";
 import {
   createShape,
   galleryItem,
+  isLineShape,
   plainToShapeText,
   Shape,
   ShapeBox,
 } from "./shapes";
 
 /** A shape in a chart: a sheet shape's look, placed in chart fractions. */
-export type ChartShape = Omit<Shape, "from" | "to" | "group"> & {
+export type ChartShape = Omit<
+  Shape,
+  "from" | "to" | "group" | "placement" | "box"
+> & {
   /** Left, top, width, height as fractions (0–1) of the chart's size. */
   x: number;
   y: number;
@@ -76,14 +80,16 @@ export function insertChartShape(
     ...size,
   };
   const base = item.textBox ? "TextBox" : (NAMES[item.prst] ?? "Shape");
-  const count = (chart.shapes ?? []).length + 1;
+  const used = new Set(chart.shapes?.map((s) => s.name));
+  let count = used.size + 1;
+  while (used.has(`${base} ${count}`)) count += 1;
   const made = createShape(
     item,
     { r: 0, c: 0, dx: 0, dy: 0 },
     { r: 0, c: 0, dx: 0, dy: 0 },
     `${base} ${count}`
   );
-  const { from, to, group, ...look } = made;
+  const { from, to, group, placement, box: _box, ...look } = made;
   const shape: ChartShape = {
     ...look,
     x: clamp01(b.left / w),
@@ -119,8 +125,10 @@ export function setChartShapeBox(chart: Chart, id: string, box: ShapeBox) {
   if (!s) return;
   const w = chart.width || 1;
   const h = chart.height || 1;
-  const width = Math.min(w, Math.max(4, box.width));
-  const height = Math.min(h, Math.max(4, box.height));
+  // a line may be level or upright
+  const least = isLineShape(s) ? 0 : 4;
+  const width = Math.min(w, Math.max(least, box.width));
+  const height = Math.min(h, Math.max(least, box.height));
   s.x = clamp01(Math.min(box.left, w - width) / w);
   s.y = clamp01(Math.min(box.top, h - height) / h);
   s.w = clamp01(width / w);

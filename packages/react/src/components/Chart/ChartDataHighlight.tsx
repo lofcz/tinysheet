@@ -24,6 +24,7 @@ import {
   getChartDataBlock,
   getGridPoint,
   reshapeChartDataBlock,
+  objectsReadOnly,
 } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
 import { trackPointerDrag } from "../../hooks/pointerDrag";
@@ -182,7 +183,7 @@ export const ChartDataHighlight: React.FC = () => {
   const { chart } = found;
   const outlines = chartOutlines(chart, sheetId, element);
   if (outlines.length === 0) return null;
-  const readonly = context.allowEdit === false;
+  const readonly = objectsReadOnly(context);
   const rows = context.visibledatarow;
   const cols = context.visibledatacolumn;
   const boxOf = (a: ChartRangeArea) => {

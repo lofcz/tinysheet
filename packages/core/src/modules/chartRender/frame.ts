@@ -19,7 +19,6 @@ import {
   formatWithCode,
   LABEL_SIZE,
   line,
-  pushAll,
   rect,
   Rect,
   svgText,
@@ -30,6 +29,7 @@ import type { DateScale } from "./dateAxis";
 import type {
   ChartCategoryAxisOptions,
   ChartFormats,
+  ChartRenderModel,
   ChartSecondaryCategoryAxis,
   ChartStyleSpec,
   ChartTheme,
@@ -237,15 +237,17 @@ export function pushAxisTitles(
     const x = swap.x ? leftX : rightX;
     const y = plot.y + plot.height / 2;
     out.push(
-      svgText(x, y, truncateText(rightTitle, plot.height, AXIS_TITLE_SIZE), {
-        size: AXIS_TITLE_SIZE,
-        fill: theme.mutedText,
-        anchor: "middle",
-        baseline: "central",
-        weight: "600",
-        rotate: 90,
-        family,
-      })
+      tagged("secondaryValueAxisTitle", [
+        svgText(x, y, truncateText(rightTitle, plot.height, AXIS_TITLE_SIZE), {
+          size: AXIS_TITLE_SIZE,
+          fill: formats?.secondaryValueAxisTitle?.text ?? theme.mutedText,
+          anchor: "middle",
+          baseline: "central",
+          weight: "600",
+          rotate: 90,
+          family,
+        }),
+      ])
     );
   }
   if (bottomTitle) {
@@ -332,6 +334,9 @@ export type CategoryFrameOptions = {
   style?: ChartStyleSpec;
   /** Hide the value axis labels (funnel-like charts). */
   hideValueAxis?: boolean;
+  hideSecondaryValueAxis?: boolean;
+  secondaryGridlines?: boolean;
+  secondaryMinorGridlines?: boolean;
   /** Hide the category axis (line and labels). */
   hideCategoryAxis?: boolean;
   /** Major gridlines of the category axis. */
@@ -344,6 +349,26 @@ export type CategoryFrameOptions = {
   /** Minimum room left of the plot (the data table's series names). */
   minLeft?: number;
 };
+
+/** What the frame of every chart takes from its model. */
+export function frameChrome(model: ChartRenderModel) {
+  return {
+    categoryTitle: model.categoryAxisTitle,
+    valueTitle: model.valueAxisTitle,
+    secondaryTitle: model.secondaryValueAxisTitle,
+    gridlines: model.gridlines,
+    style: model.style,
+    hideValueAxis: model.hideValueAxis,
+    hideSecondaryValueAxis: model.hideSecondaryValueAxis,
+    secondaryGridlines: model.secondaryGridlines,
+    secondaryMinorGridlines: model.secondaryMinorGridlines,
+    hideCategoryAxis: model.hideCategoryAxis,
+    categoryGridlines: model.categoryGridlines,
+    minorGridlines: model.minorGridlines,
+    minorCategoryGridlines: model.minorCategoryGridlines,
+    formats: model.formats,
+  };
+}
 
 /** A group of elements that can be picked in the sheet. */
 export function tagged(el: string, parts: string[], extra = "") {
@@ -379,6 +404,20 @@ function axisText(
   key: "categoryAxis" | "valueAxis"
 ) {
   return formats?.[key]?.text ?? theme.mutedText;
+}
+
+/** A line's colour; `null` is No Line. */
+function lineColor(color: string | null | undefined, usual: string) {
+  return color === null ? "none" : (color ?? usual);
+}
+
+/** The format of a secondary axis (or its title), by default the primary's. */
+function secondaryFormat(
+  formats: ChartFormats | undefined,
+  key: "CategoryAxis" | "ValueAxis" | "CategoryAxisTitle" | "ValueAxisTitle"
+) {
+  const primary = (key[0].toLowerCase() + key.slice(1)) as keyof ChartFormats;
+  return formats?.[`secondary${key}`] ?? formats?.[primary];
 }
 
 export function layoutCategoryFrame(
@@ -478,7 +517,8 @@ export function layoutCategoryFrame(
     ? labelPlace(o.secondary!, second.labelPosition ?? "nextTo")
     : opposite(catAt);
   if (sameEdge(secondCatAt, catAt)) secondCatAt = opposite(catAt);
-  const showSecondValues = !!sScale && o.secondary!.labels !== "none";
+  const showSecondValues =
+    !!sScale && !o.hideSecondaryValueAxis && o.secondary!.labels !== "none";
   const showSecondCats = !!second && second.labelPosition !== "none";
   const secondCatTitle = second?.title?.trim() || "";
   const swapX = horizontal ? catAt.far : valueAt.far;
@@ -631,10 +671,12 @@ export function layoutCategoryFrame(
   const post: string[] = [];
   pre.push(plotAreaRect(plot, o.style, o.formats));
   const dash = o.style?.gridDash ? ' stroke-dasharray="3 3"' : "";
-  const gridColor = o.formats?.majorGridlines?.line ?? theme.gridline;
+  const gridColor = lineColor(o.formats?.majorGridlines?.line, theme.gridline);
   const grid: string[] = [];
   const minor: string[] = [];
   const valueText: string[] = [];
+  const secondValueText: string[] = [];
+  const secondValueFormat = secondaryFormat(o.formats, "ValueAxis");
   const catText: string[] = [];
   const valueFill = axisText(theme, o.formats, "valueAxis");
   const catFill = axisText(theme, o.formats, "categoryAxis");
@@ -738,15 +780,24 @@ export function layoutCategoryFrame(
       dates: second.dates,
       dateFormat: second.dateFormat,
     });
+  if (sScale && (o.secondaryGridlines || o.secondaryMinorGridlines))
+    sScale.ticks.forEach((t, i) => {
+      if (offScale(sScale, t)) return;
+      if (o.secondaryGridlines) valueLine(vPos(t, true), gridColor, grid);
+      if (o.secondaryMinorGridlines)
+        minorTicks(sScale, i).forEach((v) =>
+          valueLine(vPos(v, true), gridColor, minor)
+        );
+    });
   pre.push(tagged("minorGridlines", minor));
   pre.push(tagged("majorGridlines", grid));
   if (sScale && showSecondValues) {
     sScale.ticks.forEach((t, i) => {
       if (offScale(sScale, t)) return;
-      valueText.push(
+      secondValueText.push(
         svgText(labelX(secondValueAt), vPos(t, true), secondaryLabels[i], {
           size: LABEL_SIZE,
-          fill: valueFill,
+          fill: secondValueFormat?.text ?? theme.mutedText,
           anchor: anchorOf(secondValueAt),
           baseline: "central",
           family,
@@ -758,7 +809,7 @@ export function layoutCategoryFrame(
   // Axis lines: the category axis crosses at zero, unless set elsewhere;
   // the value axis has a line where it crosses within the plot.
   const base = vPos(baseline());
-  const axisColor = o.formats?.categoryAxis?.line ?? theme.axisLine;
+  const axisColor = lineColor(o.formats?.categoryAxis?.line, theme.axisLine);
   if (!hideCat) {
     catText.push(
       horizontal
@@ -766,20 +817,26 @@ export function layoutCategoryFrame(
         : line(plot.x, base, plot.x + plot.width, base, axisColor)
     );
   }
-  const valueAxisLine = (axis: ValueAxis) => {
+  const valueAxisLine = (
+    axis: ValueAxis,
+    into: string[],
+    own: string | null | undefined
+  ) => {
     if (!crossesInside(axis)) return;
+    const color = lineColor(own, theme.axisLine);
     const at = axisFraction(axis.scale, crossingValue(axis));
-    const color = o.formats?.valueAxis?.line ?? theme.axisLine;
     const x = plot.x + at * plot.width;
     const y = plot.y + plot.height - at * plot.height;
-    valueText.push(
+    into.push(
       horizontal
         ? line(plot.x, y, plot.x + plot.width, y, color)
         : line(x, plot.y, x, plot.y + plot.height, color)
     );
   };
-  if (!o.hideValueAxis) valueAxisLine(catAxis);
-  if (sScale && !horizontal) valueAxisLine(secondAxis);
+  if (!o.hideValueAxis)
+    valueAxisLine(catAxis, valueText, o.formats?.valueAxis?.line);
+  if (sScale && !horizontal && !o.hideSecondaryValueAxis)
+    valueAxisLine(secondAxis, secondValueText, secondValueFormat?.line);
 
   // Category labels
   const labelStep = (cats: CategoryScale, labels: { text: string }[]) => {
@@ -800,10 +857,14 @@ export function layoutCategoryFrame(
     labels: { slot: number; text: string }[],
     at: LabelPlace,
     into: string[],
-    dated: boolean
+    dated: boolean,
+    interval: number | undefined,
+    fill = catFill
   ) => {
     const maxLabel = horizontal ? leftLabelW : cats.band - 2;
-    const every = dated ? 1 : labelStep(cats, labels);
+    const own = Math.round(interval ?? 0);
+    let every = own >= 1 ? own : labelStep(cats, labels);
+    if (dated) every = 1;
     for (let i = 0; i < labels.length; i += every) {
       const wideEnough = dated ? Infinity : maxLabel * every;
       const label = truncateText(
@@ -816,14 +877,14 @@ export function layoutCategoryFrame(
         horizontal
           ? svgText(labelX(at), p, label, {
               size: LABEL_SIZE,
-              fill: catFill,
+              fill,
               anchor: anchorOf(at),
               baseline: "central",
               family,
             })
           : svgText(p, labelY(at), label, {
               size: LABEL_SIZE,
-              fill: catFill,
+              fill,
               anchor: "middle",
               family,
             })
@@ -841,12 +902,22 @@ export function layoutCategoryFrame(
       o.dates ? dateLabels(maxDates()) : numbered(o.labels, count),
       catAt,
       catText,
-      !!o.dates
+      !!o.dates,
+      o.categoryAxis?.labelInterval
     );
   const secondText: string[] = [];
   if (second && !horizontal) {
     const at = vPos(baseline(true), true);
-    secondText.push(line(plot.x, at, plot.x + plot.width, at, axisColor));
+    const own = secondaryFormat(o.formats, "CategoryAxis");
+    secondText.push(
+      line(
+        plot.x,
+        at,
+        plot.x + plot.width,
+        at,
+        lineColor(own?.line, theme.axisLine)
+      )
+    );
     if (showSecondCats)
       categoryText(
         secondaryCats,
@@ -855,26 +926,32 @@ export function layoutCategoryFrame(
           : numbered(second.labels, second.labels.length),
         secondCatAt,
         secondText,
-        !!second.dates
+        !!second.dates,
+        second.labelInterval,
+        own?.text ?? theme.mutedText
       );
   }
   post.push(tagged("valueAxis", valueText));
+  post.push(tagged("secondaryValueAxis", secondValueText));
   post.push(tagged("categoryAxis", catText));
-  pushAll(post, secondText);
+  post.push(tagged("secondaryCategoryAxis", secondText));
   if (secondCatTitle && !horizontal)
     post.push(
-      svgText(
-        plot.x + plot.width / 2,
-        swapY ? area.y + area.height - 3 : area.y + AXIS_TITLE_SIZE,
-        truncateText(secondCatTitle, plot.width, AXIS_TITLE_SIZE),
-        {
-          size: AXIS_TITLE_SIZE,
-          fill: theme.mutedText,
-          anchor: "middle",
-          weight: "600",
-          family,
-        }
-      )
+      tagged("secondaryCategoryAxisTitle", [
+        svgText(
+          plot.x + plot.width / 2,
+          swapY ? area.y + area.height - 3 : area.y + AXIS_TITLE_SIZE,
+          truncateText(secondCatTitle, plot.width, AXIS_TITLE_SIZE),
+          {
+            size: AXIS_TITLE_SIZE,
+            fill:
+              o.formats?.secondaryCategoryAxisTitle?.text ?? theme.mutedText,
+            anchor: "middle",
+            weight: "600",
+            family,
+          }
+        ),
+      ])
     );
 
   pushAxisTitles(
@@ -976,7 +1053,7 @@ export function layoutXYFrame(
   const post: string[] = [];
   pre.push(plotAreaRect(plot, o.style, o.formats));
   const dash = o.style?.gridDash ? ' stroke-dasharray="3 3"' : "";
-  const gridColor = o.formats?.majorGridlines?.line ?? theme.gridline;
+  const gridColor = lineColor(o.formats?.majorGridlines?.line, theme.gridline);
   const grid: string[] = [];
   const minor: string[] = [];
   const yText: string[] = [];
@@ -1040,12 +1117,12 @@ export function layoutXYFrame(
         base,
         plot.x + plot.width,
         base,
-        o.formats?.categoryAxis?.line ?? theme.axisLine
+        lineColor(o.formats?.categoryAxis?.line, theme.axisLine)
       )
     );
   if (!o.hideYAxis && crossesInside(o.x)) {
     const at = xPos(crossingValue(o.x));
-    const color = o.formats?.valueAxis?.line ?? theme.axisLine;
+    const color = lineColor(o.formats?.valueAxis?.line, theme.axisLine);
     yText.push(line(at, plot.y, at, plot.y + plot.height, color));
   }
   post.push(tagged("valueAxis", yText));

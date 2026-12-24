@@ -27,7 +27,7 @@ import { optionByKey, optionLabel, useInsertChart } from "./chartCommon";
 /** Families of the All Charts tab and their variants. */
 const ALL_FAMILIES: { id: string; keys: string[] }[] = [
   { id: "column", keys: ["columnClustered", "columnStacked", "columnPercent"] },
-  { id: "line", keys: ["line", "lineMarkers", "lineStacked"] },
+  { id: "line", keys: ["line", "lineMarkers", "lineStacked", "linePercent"] },
   { id: "pie", keys: ["pie", "doughnut"] },
   { id: "bar", keys: ["barClustered", "barStacked", "barPercent"] },
   { id: "area", keys: ["area", "areaStacked", "areaPercent"] },

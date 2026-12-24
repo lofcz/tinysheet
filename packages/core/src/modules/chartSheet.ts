@@ -14,6 +14,7 @@ import type { Settings } from "../settings";
 import type { Sheet } from "../types";
 import { getSheetIndex } from "../utils";
 import { findChart, moveChartToSheet, type Chart } from "./chart";
+import { checkProtection, checkWorkbookStructure } from "./protection";
 import { addSheet, deleteSheet } from "./sheet";
 
 /** The chart page of a chart sheet (landscape Letter less margins), px. */
@@ -52,6 +53,8 @@ export function moveChartToNewSheet(
 ): string | null {
   const found = findChart(ctx, chartId);
   if (!found || !name.trim()) return null;
+  // before there is a sheet: the chart may not leave its own
+  if (!checkProtection(ctx, "editObjects", null, found.sheet.id)) return null;
   const from = found.sheet;
   const id = settings?.generateSheetId?.() ?? `chart_sheet_${Date.now()}`;
   const order =
@@ -110,6 +113,8 @@ export function moveChartToObject(
   if (!found) return null;
   const from = found.sheet;
   const leaving = isChartSheet(from);
+  // its sheet goes with it
+  if (leaving && !checkWorkbookStructure(ctx)) return null;
   const chart = moveChartToSheet(
     ctx,
     chartId,

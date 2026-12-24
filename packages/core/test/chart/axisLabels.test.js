@@ -374,7 +374,7 @@ test("the value axis crosses the secondary dates at a date", () => {
     dates
   );
   const plot = plotOf(svg);
-  expect(linesOf(svg, "valueAxis")[0].x1).toBeCloseTo(
+  expect(linesOf(svg, "secondaryValueAxis")[0].x1).toBeCloseTo(
     plot.x + plot.width / 2,
     0
   );

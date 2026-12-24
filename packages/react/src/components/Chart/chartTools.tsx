@@ -39,6 +39,8 @@ import {
   hasEffects,
   legacyShadowEffects,
   resolveChartModel,
+  chartSeriesStacked,
+  objectsReadOnly,
 } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
 import type { MenuItem } from "../ui";
@@ -52,7 +54,7 @@ export function useChartTools() {
   const found = findChart(context, context.activeChart);
   const chart = found?.chart ?? null;
   const chartId = chart?.id;
-  const readonly = context.allowEdit === false;
+  const readonly = objectsReadOnly(context);
   const update = useCallback(
     (recipe: (c: Chart, ctx: Context) => void) => {
       if (!chartId || readonly) return;
@@ -142,6 +144,14 @@ export function chartElementLabel(
       return axisName("category");
     case "valueAxis":
       return axisName("value");
+    case "secondaryCategoryAxis":
+      return n.secondaryHorizontalCategoryAxis;
+    case "secondaryValueAxis":
+      return n.secondaryVerticalValueAxis;
+    case "secondaryCategoryAxisTitle":
+      return n.axisTitle.replace("{axis}", n.secondaryHorizontalCategoryAxis);
+    case "secondaryValueAxisTitle":
+      return n.axisTitle.replace("{axis}", n.secondaryVerticalValueAxis);
     case "categoryAxisTitle":
       return n.axisTitle.replace("{axis}", axisName("category"));
     case "valueAxisTitle":
@@ -214,7 +224,7 @@ export type ChartElementActions = {
 export function elementPaneTarget(chart: Chart, el: ChartElementName) {
   switch (el) {
     case "axes":
-      return "valueAxis";
+      return chart.type === "funnel" ? "categoryAxis" : "valueAxis";
     case "axisTitles":
       return chart.valueAxisTitle ? "valueAxisTitle" : "categoryAxisTitle";
     case "chartTitle":
@@ -253,12 +263,29 @@ export function chartElementSubmenu(
     radio: true,
     onSelect: () => actions.apply(el, id),
   });
-  const toggle = (id: string, label: string, on: boolean): MenuItem => ({
-    id: `${el}-${id}`,
-    label,
-    checked: on,
-    onSelect: () => actions.apply(el, id),
-  });
+  /** An item for each axis there is (or its title, its gridlines). */
+  const toggles = (name: "axes" | "axisTitles" | "gridlines"): MenuItem[] => {
+    const names: Record<string, string> = {
+      horizontal: e.primaryHorizontal,
+      vertical: e.primaryVertical,
+      secondaryHorizontal: e.secondaryHorizontal,
+      secondaryVertical: e.secondaryVertical,
+      majorHorizontal: e.primaryMajorHorizontal,
+      majorVertical: e.primaryMajorVertical,
+      minorHorizontal: e.primaryMinorHorizontal,
+      minorVertical: e.primaryMinorVertical,
+      secondaryMajorHorizontal: e.secondaryMajorHorizontal,
+      secondaryMajorVertical: e.secondaryMajorVertical,
+      secondaryMinorHorizontal: e.secondaryMinorHorizontal,
+      secondaryMinorVertical: e.secondaryMinorVertical,
+    };
+    return Object.entries(chartElementToggles(chart, name)).map(([id, on]) => ({
+      id: `${el}-${id}`,
+      label: names[id],
+      checked: on,
+      onSelect: () => actions.apply(el, id),
+    }));
+  };
   const more = (label: string): MenuItem[] => [
     { type: "separator", id: `${el}-sep` },
     {
@@ -269,20 +296,10 @@ export function chartElementSubmenu(
   ];
   switch (el) {
     case "axes": {
-      const on = chartElementToggles(chart, "axes");
-      return [
-        toggle("horizontal", e.primaryHorizontal, on.horizontal),
-        toggle("vertical", e.primaryVertical, on.vertical),
-        ...more(e.moreAxisOptions),
-      ];
+      return [...toggles("axes"), ...more(e.moreAxisOptions)];
     }
     case "axisTitles": {
-      const on = chartElementToggles(chart, "axisTitles");
-      return [
-        toggle("horizontal", e.primaryHorizontal, on.horizontal),
-        toggle("vertical", e.primaryVertical, on.vertical),
-        ...more(e.moreAxisTitleOptions),
-      ];
+      return [...toggles("axisTitles"), ...more(e.moreAxisTitleOptions)];
     }
     case "chartTitle":
       return [
@@ -331,14 +348,7 @@ export function chartElementSubmenu(
         ...more(e.moreErrorBarsOptions),
       ];
     case "gridlines": {
-      const on = chartElementToggles(chart, "gridlines");
-      return [
-        toggle("majorHorizontal", e.primaryMajorHorizontal, on.majorHorizontal),
-        toggle("majorVertical", e.primaryMajorVertical, on.majorVertical),
-        toggle("minorHorizontal", e.primaryMinorHorizontal, on.minorHorizontal),
-        toggle("minorVertical", e.primaryMinorVertical, on.minorVertical),
-        ...more(e.moreGridlineOptions),
-      ];
+      return [...toggles("gridlines"), ...more(e.moreGridlineOptions)];
     }
     case "legend":
       return [
@@ -412,7 +422,8 @@ export function applyChartElementOption(
     el === "trendline" &&
     option !== "none" &&
     !selectedSeries &&
-    chart.series.filter((s) => !s.filtered).length > 1
+    chart.series.filter((s, i) => !s.filtered && !chartSeriesStacked(chart, i))
+      .length > 1
   ) {
     openChartDialog({
       kind: "seriesPicker",
@@ -445,6 +456,10 @@ const FORMAT_KEYS: ChartFormatKey[] = [
   "valueAxis",
   "categoryAxisTitle",
   "valueAxisTitle",
+  "secondaryCategoryAxis",
+  "secondaryValueAxis",
+  "secondaryCategoryAxisTitle",
+  "secondaryValueAxisTitle",
   "majorGridlines",
 ];
 
@@ -455,6 +470,10 @@ const TEXT_KEYS: ChartFormatKey[] = [
   "valueAxis",
   "categoryAxisTitle",
   "valueAxisTitle",
+  "secondaryCategoryAxis",
+  "secondaryValueAxis",
+  "secondaryCategoryAxisTitle",
+  "secondaryValueAxisTitle",
 ];
 
 /** What the Format tab can change on an element. */
@@ -475,6 +494,8 @@ export function elementCaps(element: string) {
   const lineOnly =
     element === "categoryAxis" ||
     element === "valueAxis" ||
+    element === "secondaryCategoryAxis" ||
+    element === "secondaryValueAxis" ||
     element === "majorGridlines";
   return {
     series,

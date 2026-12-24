@@ -12,6 +12,9 @@ import type { Context } from "../context";
 import type { Chart } from "./chart";
 import { getChartBox, setChartBox } from "./chartAnchor";
 import {
+  canEditObjects,
+  dissolveLoneGroups,
+  gatherShapes,
   getShapeBox,
   getSheetShapes,
   setShapeBoxes,
@@ -158,6 +161,7 @@ export function moveObjects(
   dx: number,
   dy: number
 ) {
+  if (!canEditObjects(ctx)) return;
   const boxes = refs
     .map((r) => ({ r, b: objectBox(ctx, r) }))
     .filter((x): x is { r: ObjectRef; b: ShapeBox } => !!x.b);
@@ -168,6 +172,43 @@ export function moveObjects(
   boxes.forEach(({ r, b }) =>
     setObjectBox(ctx, r, { ...b, left: b.left + mx, top: b.top + my })
   );
+}
+
+/** The edges of the sheet's other objects (Snap to Shape). */
+export function objectEdges(ctx: Context, without: string[]) {
+  const x: number[] = [];
+  const y: number[] = [];
+  const all: ObjectRef[] = [
+    ...sheetCharts(ctx).map((c) => ({ kind: "chart" as const, id: c.id })),
+    ...getSheetShapes(ctx).map((s) => ({ kind: "shape" as const, id: s.id })),
+  ];
+  all.forEach((ref) => {
+    const box = without.includes(ref.id) ? null : objectBox(ctx, ref);
+    if (!box) return;
+    x.push(box.left, box.left + box.width);
+    y.push(box.top, box.top + box.height);
+  });
+  return { x, y };
+}
+
+/** Deletes charts and shapes of the current sheet. */
+export function deleteObjects(ctx: Context, refs: ObjectRef[]) {
+  const sheet = sheetOf(ctx);
+  if (!sheet || !refs.length || !canEditObjects(ctx)) return;
+  const gone = (kind: ObjectRef["kind"], id: string) =>
+    refs.some((r) => r.kind === kind && r.id === id);
+  if (sheet.charts)
+    sheet.charts = sheet.charts.filter((c) => !gone("chart", c.id));
+  if (sheet.shapes)
+    sheet.shapes = sheet.shapes.filter((s) => !gone("shape", s.id));
+  dissolveLoneGroups(sheet);
+  const left = selectedObjects(ctx).filter((r) => !gone(r.kind, r.id));
+  if (gone("chart", ctx.activeChart ?? "")) {
+    ctx.activeChart = undefined;
+    ctx.chartElement = undefined;
+    ctx.chartEditorOpen = false;
+  }
+  selectObjects(ctx, left, true);
 }
 
 /** Selected objects as units: a group moves as one. */
@@ -201,7 +242,7 @@ function units(ctx: Context, refs: ObjectRef[]) {
 /** Align Left / Center / Right / Top / Middle / Bottom (two or more). */
 export function alignObjects(ctx: Context, how: ShapeAlign) {
   const list = units(ctx, selectedObjects(ctx));
-  if (list.length < 2) return;
+  if (list.length < 2 || !canEditObjects(ctx)) return;
   const all = unionBox(list.map((u) => u.box))!;
   list.forEach(({ unit, box }) => {
     let dx = 0;
@@ -224,7 +265,7 @@ export function distributeObjects(
   axis: "horizontal" | "vertical"
 ) {
   const list = units(ctx, selectedObjects(ctx));
-  if (list.length < 3) return;
+  if (list.length < 3 || !canEditObjects(ctx)) return;
   const pos = (b: ShapeBox) => (axis === "horizontal" ? b.left : b.top);
   const size = (b: ShapeBox) => (axis === "horizontal" ? b.width : b.height);
   list.sort((a, b) => pos(a.box) - pos(b.box));
@@ -268,7 +309,7 @@ export function canRegroupObjects(ctx: Context) {
 /** Group the selected objects (charts and shapes) into one. */
 export function groupObjects(ctx: Context): string | null {
   const refs = selectedObjects(ctx);
-  if (units(ctx, refs).length < 2) return null;
+  if (units(ctx, refs).length < 2 || !canEditObjects(ctx)) return null;
   groupSeed += 1;
   const group = `group_${Date.now().toString(36)}_${groupSeed}`;
   // every member of the groups involved
@@ -290,12 +331,19 @@ export function groupObjects(ctx: Context): string | null {
     o.group = group;
     delete o.ungroupedFrom;
   });
+  const sheet = sheetOf(ctx);
+  if (sheet)
+    gatherShapes(
+      sheet,
+      members.filter((m) => m.kind === "shape").map((m) => m.id)
+    );
   selectObjects(ctx, members, true);
   return group;
 }
 
 /** Ungroup: the members stay selected and remember the group (Regroup). */
 export function ungroupObjects(ctx: Context) {
+  if (!canEditObjects(ctx)) return;
   const refs = selectedObjects(ctx);
   const groups = new Set(
     refs.map((r) => objectGroup(ctx, r)).filter((g): g is string => !!g)
@@ -315,6 +363,7 @@ export function ungroupObjects(ctx: Context) {
 
 /** Regroup: the most recently ungrouped group of the selection again. */
 export function regroupObjects(ctx: Context) {
+  if (!canEditObjects(ctx)) return;
   const refs = selectedObjects(ctx);
   const from = refs
     .map((r) => objectOf(ctx, r)?.ungroupedFrom)
@@ -351,25 +400,39 @@ export function rotateObjects(
   ctx: Context,
   how: "right" | "left" | "flipV" | "flipH"
 ) {
-  if (!canRotateObjects(ctx)) return;
-  const want = new Set(
-    selectedObjects(ctx)
-      .filter((r) => r.kind === "shape")
-      .map((r) => r.id)
-  );
-  getSheetShapes(ctx).forEach((s) => {
-    if (!want.has(s.id)) return;
-    if (how === "flipH") {
-      if (s.flipH) delete s.flipH;
-      else s.flipH = true;
-    } else if (how === "flipV") {
-      if (s.flipV) delete s.flipV;
-      else s.flipV = true;
-    } else {
-      const rot =
-        ((((s.rot ?? 0) + (how === "right" ? 90 : -90)) % 360) + 360) % 360;
+  if (!canRotateObjects(ctx) || !canEditObjects(ctx)) return;
+  units(ctx, selectedObjects(ctx)).forEach(({ unit, box }) => {
+    // the members of a group turn around its centre
+    const cx = box.left + box.width / 2;
+    const cy = box.top + box.height / 2;
+    unit.forEach((ref) => {
+      const s = objectOf(ctx, ref) as Shape | undefined;
+      const b = objectBox(ctx, ref);
+      if (!s || !b) return;
+      let dx = b.left + b.width / 2 - cx;
+      let dy = b.top + b.height / 2 - cy;
+      let rot = s.rot ?? 0;
+      if (how === "flipH" || how === "flipV") {
+        // a mirrored picture leans the other way
+        rot = -rot;
+        if (how === "flipH") dx = -dx;
+        else dy = -dy;
+        if (s[how]) delete s[how];
+        else s[how] = true;
+      } else {
+        const turn = how === "right" ? 1 : -1;
+        [dx, dy] = [-dy * turn, dx * turn];
+        rot += 90 * turn;
+      }
+      rot = ((rot % 360) + 360) % 360;
       if (rot) s.rot = rot;
       else delete s.rot;
-    }
+      if (unit.length > 1)
+        setObjectBox(ctx, ref, {
+          ...b,
+          left: cx + dx - b.width / 2,
+          top: cy + dy - b.height / 2,
+        });
+    });
   });
 }

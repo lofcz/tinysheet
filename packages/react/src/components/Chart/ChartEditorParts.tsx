@@ -19,6 +19,7 @@ type CommitProps = {
   label: string;
   value: string;
   placeholder?: string;
+  disabled?: boolean;
   /** Returns an error message to keep the draft, or undefined when applied. */
   onCommit: (text: string) => string | undefined;
 };
@@ -28,6 +29,7 @@ export const CommitField: React.FC<CommitProps> = ({
   label,
   value,
   placeholder,
+  disabled,
   onCommit,
 }) => {
   const [draft, setDraft] = useState(value);
@@ -52,6 +54,7 @@ export const CommitField: React.FC<CommitProps> = ({
         type="text"
         value={draft}
         placeholder={placeholder}
+        disabled={disabled}
         aria-invalid={error ? true : undefined}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
@@ -95,7 +98,9 @@ export const NumberField: React.FC<{
     }
     if (min != null) n = Math.max(min, n);
     if (max != null) n = Math.min(max, n);
-    onCommit(n);
+    // the value may be the one there is
+    setDraft(String(n));
+    if (n !== value) onCommit(n);
   };
   return (
     <label
@@ -110,6 +115,50 @@ export const NumberField: React.FC<{
         min={min}
         max={max}
         step={step}
+        disabled={disabled}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+        }}
+      />
+    </label>
+  );
+};
+
+const DAY = 86400000;
+const EPOCH = Date.UTC(1899, 11, 30);
+
+/** Field of a date, a serial number; an empty one commits `undefined`. */
+export const DateField: React.FC<{
+  label: string;
+  value: number | undefined;
+  disabled?: boolean;
+  onCommit: (value: number | undefined) => void;
+}> = ({ label, value, disabled, onCommit }) => {
+  const date = new Date(EPOCH + Math.floor(value ?? NaN) * DAY);
+  const text = Number.isNaN(date.getTime())
+    ? ""
+    : date.toISOString().slice(0, 10);
+  const [draft, setDraft] = useState(text);
+  const id = useId();
+  useEffect(() => setDraft(text), [text]);
+  const commit = () => {
+    if (draft === text) return;
+    const time = Date.parse(draft);
+    if (draft && Number.isNaN(time)) setDraft(text);
+    else onCommit(draft ? Math.round((time - EPOCH) / DAY) : undefined);
+  };
+  return (
+    <label
+      className="fortune-chart-editor-field fortune-chart-editor-number"
+      htmlFor={id}
+    >
+      <span>{label}</span>
+      <input
+        id={id}
+        type="date"
+        value={draft}
         disabled={disabled}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
@@ -335,6 +384,7 @@ export const SeriesAnalysis: React.FC<{
                 value={
                   bars[side] ? `=${chartRangeToText(ctx, bars[side])}` : ""
                 }
+                disabled={readonly}
                 onCommit={(text) => {
                   const range = parseRange(text);
                   if (range === "invalid") return t.invalidRange;

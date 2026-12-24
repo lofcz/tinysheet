@@ -11,7 +11,7 @@
  *
  * Layout in ../../tabs/chart.ts; the tabs show while a chart is selected.
  */
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import _ from "lodash";
 import {
   ArrowRightLeft,
@@ -37,11 +37,13 @@ import {
   applyChartQuickLayout,
   canSwitchChartRowColumn,
   CHART_STYLES,
+  chartAxisFor,
   chartQuickLayoutElements,
   chartQuickLayouts,
   chartSelectableElements,
   chartToolsLocale,
   Context,
+  getChartDisplayBox,
   reorderChart,
   resetChartElementFormat,
   selectedObjects,
@@ -174,7 +176,9 @@ const QuickLayoutCommand: React.FC<RibbonCommandProps> = ({ size }) => {
             const [name, opt] = el.split(":");
             const e = t.elements as Record<string, string>;
             const base =
-              (chart.type === "bar" ? t.design.barLayoutParts[name] : null) ??
+              (chartAxisFor(chart, "horizontal") === "value"
+                ? t.design.barLayoutParts[name]
+                : null) ??
               t.design.layoutParts[name] ??
               name;
             return opt ? `${base} (${e[opt] ?? opt})` : base;
@@ -272,6 +276,8 @@ const ChangeColorsCommand: React.FC<RibbonCommandProps> = ({ size }) => {
 const ChartStylesCommand: React.FC<RibbonCommandProps> = ({ size }) => {
   const { chart, t, readonly, update } = useChartTools();
   const [offset, setOffset] = useState(0);
+  // the tab closes under the pointer: no preview stays behind
+  useEffect(() => () => setChartPreview(null), []);
   if (!chart) return null;
   const current = chart.style ?? 1;
   const pick = (id: number) => {
@@ -753,9 +759,10 @@ const SendBackwardCommand: React.FC<RibbonCommandProps> = ({ size }) => {
 const SizeCommand: React.FC<
   RibbonCommandProps & { dim: "height" | "width" }
 > = ({ dim }) => {
-  const { chart, t, readonly, setContext } = useChartTools();
+  const { chart, t, readonly, context, setContext } = useChartTools();
   if (!chart) return null;
-  const px = dim === "height" ? chart.height : chart.width;
+  // its cells may have resized it
+  const px = (getChartDisplayBox(context, chart.id) ?? chart)[dim];
   const inches = Math.round((px / 96) * 100) / 100;
   return (
     <Tooltip label={dim === "height" ? t.format.height : t.format.width}>

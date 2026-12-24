@@ -121,6 +121,8 @@ const cs = {
         "Spojnicový graf se značkami se používá k zobrazení trendů, když existuje pouze několik datových bodů.",
       lineStacked:
         "Skládaný spojnicový graf ukazuje, jak každá část přispívá k součtu v průběhu času.",
+      linePercent:
+        "100% skládaný spojnicový graf ukazuje, jak se v průběhu času mění procentuální podíl jednotlivých částí.",
       area: "Plošný graf se používá k zobrazení trendů v čase nebo kategoriích ak upozorňování na celkovou hodnotu.",
       areaStacked:
         "Skládaný plošný graf ukazuje trend příspěvku každé hodnoty v průběhu času.",

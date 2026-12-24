@@ -3,9 +3,10 @@
  * button next to a chart: styles, colour palettes (Change Colors) and the
  * previews of a variant of the chart.
  */
-import React, { useContext } from "react";
+import React, { useContext, useEffect, useRef } from "react";
 import _ from "lodash";
 import {
+  applyChartElement,
   Chart,
   CHART_PALETTES,
   chartHasAxes,
@@ -22,7 +23,7 @@ export function applyChartStyle(c: Chart, id: number) {
   if (flags?.gridlines != null && chartHasAxes(c.type))
     c.gridlines = flags.gridlines;
   if (flags?.dataLabels != null) c.dataLabels = flags.dataLabels;
-  if (flags?.legend) c.legend = flags.legend;
+  if (flags?.legend) applyChartElement(c, "legend", flags.legend);
 }
 
 /** Apply a colour palette (Change Colors): explicit colours give way. */
@@ -53,6 +54,10 @@ export const PaletteList: React.FC<{
   const { context } = useContext(WorkbookContext);
   const t = chartToolsLocale(context);
   const current = chart.palette ?? "colorful1";
+  // closed in any way: the chart has its own colours again
+  const preview = useRef(onPreview);
+  preview.current = onPreview;
+  useEffect(() => () => preview.current(null), []);
   const groups = [
     {
       kind: "colorful",

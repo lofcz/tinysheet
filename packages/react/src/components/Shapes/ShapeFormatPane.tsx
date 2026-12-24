@@ -1,11 +1,13 @@
 import React, { useContext, useId, useState } from "react";
 import {
-  alignShapes,
-  distributeShapes,
+  alignObjects,
+  canGroupObjects,
+  chartToolsLocale,
+  distributeObjects,
   formatShapeText,
   getShapeBox,
   getSheetShapes,
-  groupShapes,
+  groupObjects,
   isLineShape,
   dialogsLocale,
   locale,
@@ -20,7 +22,10 @@ import {
   shapeTextHas,
   SHAPE_DEFAULT_FILL,
   SHAPE_DEFAULT_LINE,
-  ungroupShapes,
+  objectsReadOnly,
+  selectedObjects,
+  setShapePlacement,
+  ungroupObjects,
   updateShapes,
 } from "@lofcz/tinysheet-core";
 import {
@@ -79,11 +84,14 @@ const ShapeFormatPane: React.FC = () => {
   const shapes = getSheetShapes(context).filter((s) => ids.includes(s.id));
   const first = shapes[0];
   const editing = context.editingShape;
-  const readonly = context.allowEdit === false;
+  const readonly = objectsReadOnly(context);
+  const c = locale(context).chart;
+  const f = chartToolsLocale(context).format;
   const altId = useId();
   const [tab, setTab] = useState<"shape" | "text">("shape");
   if (!first) return null;
   const allLines = shapes.every(isLineShape);
+  const objects = selectedObjects(context).length;
   const anyGrouped = shapes.some((s) => s.group);
   const box = getShapeBox(context, first);
   const view = allLines ? "shape" : tab;
@@ -250,10 +258,17 @@ const ShapeFormatPane: React.FC = () => {
             <Select<ShapeDash>
               aria-label={t.dash}
               value={first.line.dash ?? "solid"}
-              options={DASH_KEYS.map(([dash, key]) => ({
-                value: dash,
-                label: (t as Record<string, string>)[key],
-              }))}
+              options={[
+                ...DASH_KEYS.map(([dash, key]) => ({
+                  value: dash,
+                  label: (t as Record<string, string>)[key],
+                })),
+                { value: "sysDash" as const, label: f.dashSquareDot },
+                // only files set it
+                ...(first.line.dash === "dot"
+                  ? [{ value: "dot" as const, label: f.dashPlainDot }]
+                  : []),
+              ]}
               onChange={(dash) =>
                 update((s) => {
                   if (!s.line) return;
@@ -269,22 +284,22 @@ const ShapeFormatPane: React.FC = () => {
                 key={end}
                 label={end === "head" ? t.beginArrow : t.endArrow}
               >
-                <Select<"none" | "triangle">
+                <Select<ShapeArrowHead>
                   aria-label={end === "head" ? t.beginArrow : t.endArrow}
-                  value={
-                    first.line?.[end] && first.line[end] !== "none"
-                      ? "triangle"
-                      : "none"
-                  }
+                  value={first.line?.[end] ?? "none"}
                   options={[
                     { value: "none", label: t.arrowNone },
                     { value: "triangle", label: t.arrowTriangle },
+                    { value: "arrow", label: f.arrowOpen },
+                    { value: "stealth", label: f.arrowStealth },
+                    { value: "diamond", label: f.arrowDiamond },
+                    { value: "oval", label: f.arrowOval },
                   ]}
                   onChange={(v) =>
                     update((s) => {
                       if (!s.line) return;
                       if (v === "none") delete s.line[end];
-                      else s.line[end] = v as ShapeArrowHead;
+                      else s.line[end] = v;
                     })
                   }
                 />
@@ -359,6 +374,22 @@ const ShapeFormatPane: React.FC = () => {
           }
         />
       </Field>
+      <Field label={c.properties} stacked>
+        <Select<"twoCell" | "oneCell" | "absolute">
+          aria-label={c.properties}
+          value={first.placement ?? "twoCell"}
+          options={[
+            { value: "twoCell", label: c.placementTwoCell },
+            { value: "oneCell", label: c.placementOneCell },
+            { value: "absolute", label: c.placementAbsolute },
+          ]}
+          onChange={(v) =>
+            setContext((ctx) =>
+              setShapePlacement(ctx, ids, v === "twoCell" ? undefined : v)
+            )
+          }
+        />
+      </Field>
       <Field label={t.altText} htmlFor={altId} stacked>
         <textarea
           id={altId}
@@ -408,10 +439,10 @@ const ShapeFormatPane: React.FC = () => {
         </Button>
         <Button
           size="sm"
-          disabled={shapes.length < 2}
+          disabled={!canGroupObjects(context)}
           onClick={() =>
             arrange((ctx) => {
-              groupShapes(ctx, ids);
+              groupObjects(ctx);
             })
           }
         >
@@ -420,12 +451,12 @@ const ShapeFormatPane: React.FC = () => {
         <Button
           size="sm"
           disabled={!anyGrouped}
-          onClick={() => arrange((ctx) => ungroupShapes(ctx, ids))}
+          onClick={() => arrange((ctx) => ungroupObjects(ctx))}
         >
           {t.ungroup}
         </Button>
       </div>
-      {shapes.length > 1 && (
+      {objects > 1 && (
         <>
           <div className="fortune-shape-format-subhead">{t.alignObjects}</div>
           <div className="fortune-shape-format-grid">
@@ -433,25 +464,25 @@ const ShapeFormatPane: React.FC = () => {
               <Button
                 key={how}
                 size="sm"
-                onClick={() => arrange((ctx) => alignShapes(ctx, ids, how))}
+                onClick={() => arrange((ctx) => alignObjects(ctx, how))}
               >
                 {label}
               </Button>
             ))}
             <Button
               size="sm"
-              disabled={shapes.length < 3}
+              disabled={objects < 3}
               onClick={() =>
-                arrange((ctx) => distributeShapes(ctx, ids, "horizontal"))
+                arrange((ctx) => distributeObjects(ctx, "horizontal"))
               }
             >
               {t.distributeHorizontally}
             </Button>
             <Button
               size="sm"
-              disabled={shapes.length < 3}
+              disabled={objects < 3}
               onClick={() =>
-                arrange((ctx) => distributeShapes(ctx, ids, "vertical"))
+                arrange((ctx) => distributeObjects(ctx, "vertical"))
               }
             >
               {t.distributeVertically}

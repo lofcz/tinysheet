@@ -369,6 +369,10 @@ export type NamespaceChartTranslation = {
 	 */
 	lineStacked: string
 	/**
+	 * 1​0​0​%​ ​s​t​a​c​k​e​d​ ​l​i​n​e
+	 */
+	linePercent: string
+	/**
 	 * A​r​e​a
 	 */
 	area: string
@@ -540,6 +544,10 @@ export type NamespaceChartTranslation = {
 	 * S​t​a​c​k​e​d​ ​a​r​e​a​ ​–​ ​c​l​u​s​t​e​r​e​d​ ​c​o​l​u​m​n
 	 */
 	comboAreaColumn: string
+	/**
+	 * C​u​s​t​o​m​ ​c​o​m​b​i​n​a​t​i​o​n
+	 */
+	comboCustom: string
 	/**
 	 * R​a​d​a​r
 	 */
@@ -1697,6 +1705,30 @@ export type NamespaceChartToolsTranslation = {
 		 */
 		primaryMinorVertical: string
 		/**
+		 * S​e​c​o​n​d​a​r​y​ ​H​o​r​i​z​o​n​t​a​l
+		 */
+		secondaryHorizontal: string
+		/**
+		 * S​e​c​o​n​d​a​r​y​ ​V​e​r​t​i​c​a​l
+		 */
+		secondaryVertical: string
+		/**
+		 * S​e​c​o​n​d​a​r​y​ ​M​a​j​o​r​ ​H​o​r​i​z​o​n​t​a​l
+		 */
+		secondaryMajorHorizontal: string
+		/**
+		 * S​e​c​o​n​d​a​r​y​ ​M​a​j​o​r​ ​V​e​r​t​i​c​a​l
+		 */
+		secondaryMajorVertical: string
+		/**
+		 * S​e​c​o​n​d​a​r​y​ ​M​i​n​o​r​ ​H​o​r​i​z​o​n​t​a​l
+		 */
+		secondaryMinorHorizontal: string
+		/**
+		 * S​e​c​o​n​d​a​r​y​ ​M​i​n​o​r​ ​V​e​r​t​i​c​a​l
+		 */
+		secondaryMinorVertical: string
+		/**
 		 * M​o​r​e​ ​G​r​i​d​l​i​n​e​ ​O​p​t​i​o​n​s​…
 		 */
 		moreGridlineOptions: string
@@ -2125,6 +2157,30 @@ export type NamespaceChartToolsTranslation = {
 		 */
 		snapToGrid: string
 		/**
+		 * S​q​u​a​r​e​ ​d​o​t
+		 */
+		dashSquareDot: string
+		/**
+		 * D​o​t
+		 */
+		dashPlainDot: string
+		/**
+		 * O​p​e​n​ ​a​r​r​o​w
+		 */
+		arrowOpen: string
+		/**
+		 * S​t​e​a​l​t​h​ ​a​r​r​o​w
+		 */
+		arrowStealth: string
+		/**
+		 * D​i​a​m​o​n​d​ ​a​r​r​o​w
+		 */
+		arrowDiamond: string
+		/**
+		 * O​v​a​l​ ​a​r​r​o​w
+		 */
+		arrowOval: string
+		/**
 		 * S​n​a​p​ ​t​o​ ​S​h​a​p​e
 		 */
 		snapToShape: string
@@ -2367,6 +2423,79 @@ export type NamespaceChartToolsTranslation = {
 		 * S​m​o​o​t​h​e​d​ ​l​i​n​e
 		 */
 		smoothedLine: string
+		/**
+		 * S​e​c​o​n​d​a​r​y​ ​H​o​r​i​z​o​n​t​a​l​ ​(​C​a​t​e​g​o​r​y​)​ ​A​x​i​s
+		 */
+		secondaryHorizontalCategoryAxis: string
+		/**
+		 * S​e​c​o​n​d​a​r​y​ ​V​e​r​t​i​c​a​l​ ​(​V​a​l​u​e​)​ ​A​x​i​s
+		 */
+		secondaryVerticalValueAxis: string
+		/**
+		 * U​n​i​t​s
+		 */
+		units: string
+		/**
+		 * A​x​i​s​ ​T​y​p​e
+		 */
+		axisType: string
+		/**
+		 * A​u​t​o​m​a​t​i​c​a​l​l​y​ ​s​e​l​e​c​t​ ​b​a​s​e​d​ ​o​n​ ​d​a​t​a
+		 */
+		automaticAxisType: string
+		/**
+		 * T​e​x​t​ ​a​x​i​s
+		 */
+		textAxis: string
+		/**
+		 * D​a​t​e​ ​a​x​i​s
+		 */
+		dateAxis: string
+		/**
+		 * B​a​s​e
+		 */
+		baseUnit: string
+		/**
+		 * D​a​y​s
+		 */
+		days: string
+		/**
+		 * M​o​n​t​h​s
+		 */
+		months: string
+		/**
+		 * Y​e​a​r​s
+		 */
+		years: string
+		/**
+		 * {​u​n​i​t​}​:​ ​t​i​m​e​ ​u​n​i​t
+		 * @param {unknown} unit
+		 */
+		timeUnit: RequiredParams<'unit'>
+		/**
+		 * A​t​ ​d​a​t​e
+		 */
+		atDate: string
+		/**
+		 * A​t​ ​m​a​x​i​m​u​m​ ​d​a​t​e
+		 */
+		atMaximumDate: string
+		/**
+		 * D​a​t​e​s​ ​i​n​ ​r​e​v​e​r​s​e​ ​o​r​d​e​r
+		 */
+		datesReversed: string
+		/**
+		 * I​n​t​e​r​v​a​l​ ​b​e​t​w​e​e​n​ ​l​a​b​e​l​s
+		 */
+		intervalBetweenLabels: string
+		/**
+		 * L​o​g​a​r​i​t​h​m​i​c​ ​s​c​a​l​e
+		 */
+		logarithmicScale: string
+		/**
+		 * B​a​s​e
+		 */
+		logarithmBase: string
 		/**
 		 * A​u​t​o
 		 */
@@ -17497,6 +17626,10 @@ export type NamespaceRibbonTabsTranslation = {
 			 */
 			lineStacked: string
 			/**
+			 * A​ ​1​0​0​%​ ​s​t​a​c​k​e​d​ ​l​i​n​e​ ​c​h​a​r​t​ ​s​h​o​w​s​ ​h​o​w​ ​t​h​e​ ​p​e​r​c​e​n​t​a​g​e​ ​e​a​c​h​ ​p​a​r​t​ ​c​o​n​t​r​i​b​u​t​e​s​ ​c​h​a​n​g​e​s​ ​o​v​e​r​ ​t​i​m​e​.
+			 */
+			linePercent: string
+			/**
 			 * A​n​ ​a​r​e​a​ ​c​h​a​r​t​ ​i​s​ ​u​s​e​d​ ​t​o​ ​d​i​s​p​l​a​y​ ​t​r​e​n​d​s​ ​o​v​e​r​ ​t​i​m​e​ ​o​r​ ​c​a​t​e​g​o​r​i​e​s​ ​a​n​d​ ​t​o​ ​d​r​a​w​ ​a​t​t​e​n​t​i​o​n​ ​t​o​ ​t​h​e​ ​t​o​t​a​l​ ​v​a​l​u​e​.
 			 */
 			area: string
@@ -18951,6 +19084,10 @@ export type TranslationFunctions = {
 		 */
 		lineStacked: () => LocalizedString
 		/**
+		 * 100% stacked line
+		 */
+		linePercent: () => LocalizedString
+		/**
 		 * Area
 		 */
 		area: () => LocalizedString
@@ -19122,6 +19259,10 @@ export type TranslationFunctions = {
 		 * Stacked area – clustered column
 		 */
 		comboAreaColumn: () => LocalizedString
+		/**
+		 * Custom combination
+		 */
+		comboCustom: () => LocalizedString
 		/**
 		 * Radar
 		 */
@@ -20274,6 +20415,30 @@ export type TranslationFunctions = {
 			 */
 			primaryMinorVertical: () => LocalizedString
 			/**
+			 * Secondary Horizontal
+			 */
+			secondaryHorizontal: () => LocalizedString
+			/**
+			 * Secondary Vertical
+			 */
+			secondaryVertical: () => LocalizedString
+			/**
+			 * Secondary Major Horizontal
+			 */
+			secondaryMajorHorizontal: () => LocalizedString
+			/**
+			 * Secondary Major Vertical
+			 */
+			secondaryMajorVertical: () => LocalizedString
+			/**
+			 * Secondary Minor Horizontal
+			 */
+			secondaryMinorHorizontal: () => LocalizedString
+			/**
+			 * Secondary Minor Vertical
+			 */
+			secondaryMinorVertical: () => LocalizedString
+			/**
 			 * More Gridline Options…
 			 */
 			moreGridlineOptions: () => LocalizedString
@@ -20696,6 +20861,30 @@ export type TranslationFunctions = {
 			 */
 			snapToGrid: () => LocalizedString
 			/**
+			 * Square dot
+			 */
+			dashSquareDot: () => LocalizedString
+			/**
+			 * Dot
+			 */
+			dashPlainDot: () => LocalizedString
+			/**
+			 * Open arrow
+			 */
+			arrowOpen: () => LocalizedString
+			/**
+			 * Stealth arrow
+			 */
+			arrowStealth: () => LocalizedString
+			/**
+			 * Diamond arrow
+			 */
+			arrowDiamond: () => LocalizedString
+			/**
+			 * Oval arrow
+			 */
+			arrowOval: () => LocalizedString
+			/**
 			 * Snap to Shape
 			 */
 			snapToShape: () => LocalizedString
@@ -20933,6 +21122,78 @@ export type TranslationFunctions = {
 			 * Smoothed line
 			 */
 			smoothedLine: () => LocalizedString
+			/**
+			 * Secondary Horizontal (Category) Axis
+			 */
+			secondaryHorizontalCategoryAxis: () => LocalizedString
+			/**
+			 * Secondary Vertical (Value) Axis
+			 */
+			secondaryVerticalValueAxis: () => LocalizedString
+			/**
+			 * Units
+			 */
+			units: () => LocalizedString
+			/**
+			 * Axis Type
+			 */
+			axisType: () => LocalizedString
+			/**
+			 * Automatically select based on data
+			 */
+			automaticAxisType: () => LocalizedString
+			/**
+			 * Text axis
+			 */
+			textAxis: () => LocalizedString
+			/**
+			 * Date axis
+			 */
+			dateAxis: () => LocalizedString
+			/**
+			 * Base
+			 */
+			baseUnit: () => LocalizedString
+			/**
+			 * Days
+			 */
+			days: () => LocalizedString
+			/**
+			 * Months
+			 */
+			months: () => LocalizedString
+			/**
+			 * Years
+			 */
+			years: () => LocalizedString
+			/**
+			 * {unit}: time unit
+			 */
+			timeUnit: (arg: { unit: unknown }) => LocalizedString
+			/**
+			 * At date
+			 */
+			atDate: () => LocalizedString
+			/**
+			 * At maximum date
+			 */
+			atMaximumDate: () => LocalizedString
+			/**
+			 * Dates in reverse order
+			 */
+			datesReversed: () => LocalizedString
+			/**
+			 * Interval between labels
+			 */
+			intervalBetweenLabels: () => LocalizedString
+			/**
+			 * Logarithmic scale
+			 */
+			logarithmicScale: () => LocalizedString
+			/**
+			 * Base
+			 */
+			logarithmBase: () => LocalizedString
 			/**
 			 * Auto
 			 */
@@ -35968,6 +36229,10 @@ export type TranslationFunctions = {
 				 * A stacked line chart shows how each part contributes to a total over time.
 				 */
 				lineStacked: () => LocalizedString
+				/**
+				 * A 100% stacked line chart shows how the percentage each part contributes changes over time.
+				 */
+				linePercent: () => LocalizedString
 				/**
 				 * An area chart is used to display trends over time or categories and to draw attention to the total value.
 				 */

@@ -13,6 +13,7 @@ export {
 } from "./legacy";
 export {
   renderChartSvg,
+  trendlineName,
   hasChartData,
   estimateTextWidth,
   formatChartNumber,

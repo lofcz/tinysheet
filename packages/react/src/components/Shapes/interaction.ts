@@ -212,3 +212,22 @@ export function adjustFromHandle(
   }
   return null;
 }
+
+/**
+ * Snap to Shape: how far a box from `start` moves for one of its edges to
+ * meet another object's edge within 6 px.
+ */
+export function snapBy(start: number, size: number, edges: number[]) {
+  let best = 0;
+  let nearest = 7;
+  [start, start + size].forEach((edge) =>
+    edges.forEach((target) => {
+      const delta = target - edge;
+      if (Math.abs(delta) < nearest) {
+        best = delta;
+        nearest = Math.abs(delta);
+      }
+    })
+  );
+  return best;
+}

@@ -21,6 +21,7 @@ import {
   indexToColumnChar,
   resolveChartModel,
   setChartNameSource,
+  objectsReadOnly,
 } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
 import {
@@ -170,7 +171,7 @@ const ElementsFlyout: React.FC<{ chart: Chart }> = ({ chart }) => {
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
   const subAnchor = useRef<HTMLElement | null>(null);
   const element = context.chartElement ?? "chartArea";
-  const readonly = context.allowEdit === false;
+  const readonly = objectsReadOnly(context);
   const update = (recipe: (c: Chart) => void) => {
     if (readonly) return;
     setContext((ctx) => {
@@ -268,7 +269,7 @@ const StylesFlyout: React.FC<{ chart: Chart }> = ({ chart }) => {
   const { context, setContext } = useContext(WorkbookContext);
   const t = chartToolsLocale(context);
   const [tab, setTab] = useState<"style" | "color">("style");
-  const readonly = context.allowEdit === false;
+  const readonly = objectsReadOnly(context);
   const update = (recipe: (c: Chart) => void) => {
     if (readonly) return;
     setChartPreview(null);
@@ -378,7 +379,7 @@ const FiltersFlyout: React.FC<{
     const hidden = new Set(chart.hiddenCategories ?? []);
     return categories.map((_c, i) => !hidden.has(i));
   });
-  const readonly = context.allowEdit === false;
+  const readonly = objectsReadOnly(context);
   const all = (list: boolean[]) =>
     list.every(Boolean) ? true : list.some(Boolean) ? "mixed" : false;
   const apply = () => {

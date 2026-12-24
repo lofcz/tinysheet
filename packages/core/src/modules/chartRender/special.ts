@@ -4,10 +4,18 @@
  */
 import { axisFraction } from "./axis";
 import { dateAxisOf } from "./dateAxis";
-import { layoutCategoryFrame, makeValueAxis } from "./frame";
+import {
+  frameChrome,
+  layoutCategoryFrame,
+  makeValueAxis,
+  plotAreaRect,
+  pushAxisTitles,
+  tagged,
+} from "./frame";
 import { barLabelPlace, pointLabelPlace } from "./marks";
 import { computeHistogramBins } from "./stats";
 import {
+  AXIS_TITLE_SIZE,
   categoryCount,
   categoryLabel,
   circle,
@@ -16,6 +24,7 @@ import {
   fillExtra,
   finite,
   formatChartNumber,
+  formatWithCode,
   LABEL_SIZE,
   line,
   n,
@@ -42,11 +51,22 @@ function barGap(model: ChartRenderModel, otherwise: number) {
     : (model.style?.gapWidth ?? otherwise);
 }
 
-/** Waterfall and histogram axes always run upwards from zero (cx:axis). */
+/**
+ * Waterfall and histogram axes always run upwards, with their labels beside
+ * them if there are any (cx:axis has no order or crossing).
+ */
 function upright(axis: ChartRenderModel["valueAxis"]) {
   if (!axis) return undefined;
-  const { reversed, crosses, crossesAt, labelPosition, ...rest } = axis;
-  return rest;
+  const { reversed, crosses, crossesAt, logBase, labelPosition, ...rest } =
+    axis;
+  return labelPosition === "none" ? { ...rest, labelPosition } : rest;
+}
+
+/** Of a category axis of these charts: whether it has labels. */
+function uprightCategories(axis: ChartRenderModel["categoryAxisOptions"]) {
+  return axis?.labelPosition === "none"
+    ? { labelPosition: axis.labelPosition }
+    : undefined;
 }
 
 function accents(model: ChartRenderModel) {
@@ -263,10 +283,8 @@ export function renderWaterfall(
       false,
       model.axisFormats?.value
     ),
-    categoryTitle: model.categoryAxisTitle,
-    valueTitle: model.valueAxisTitle,
-    gridlines: model.gridlines,
-    style: model.style,
+    categoryAxis: uprightCategories(model.categoryAxisOptions),
+    ...frameChrome(model),
   });
   out.push(...frame.pre);
   const [inc, dec, tot] = accents(model);
@@ -346,7 +364,12 @@ export function histogramBars(model: ChartRenderModel) {
       value,
     }));
   } else {
-    bars = computeHistogramBins(s.values, model.binning).map((b) => ({
+    const code = model.axisFormats?.category;
+    bars = computeHistogramBins(
+      s.values,
+      model.binning,
+      code ? (v) => formatWithCode(code, v) : undefined
+    ).map((b) => ({
       label: b.label,
       value: b.count,
     }));
@@ -385,12 +408,11 @@ export function renderHistogram(
       false,
       model.axisFormats?.value
     ),
-    secondary: pareto ? makeValueAxis(0, 1, undefined, true) : undefined,
-    categoryTitle: model.categoryAxisTitle,
-    valueTitle: model.valueAxisTitle,
-    secondaryTitle: model.secondaryValueAxisTitle,
-    gridlines: model.gridlines,
-    style: model.style,
+    secondary: pareto
+      ? makeValueAxis(0, 1, upright(model.secondaryValueAxis), true)
+      : undefined,
+    categoryAxis: uprightCategories(model.categoryAxisOptions),
+    ...frameChrome(model),
   });
   out.push(...frame.pre);
   const gap = barGap(model, 0);
@@ -470,13 +492,24 @@ export function renderFunnel(
   const family = theme.fontFamily;
   const labels: string[] = [];
   for (let i = 0; i < count; i += 1) labels.push(categoryLabel(model, i));
-  const labelW = Math.min(area.width * 0.3, widestText(labels, LABEL_SIZE, 8));
+  const showLabels =
+    !model.hideCategoryAxis &&
+    model.categoryAxisOptions?.labelPosition !== "none";
+  const labelW = showLabels
+    ? Math.min(area.width * 0.3, widestText(labels, LABEL_SIZE, 8))
+    : 0;
+  const title = model.categoryAxisTitle?.trim() ?? "";
+  const left = labelW + (title ? AXIS_TITLE_SIZE + 8 : 0);
   const plot: Rect = {
-    x: area.x + labelW + 10,
+    x: area.x + left + 10,
     y: area.y + 4,
-    width: Math.max(10, area.width - labelW - 14),
+    width: Math.max(10, area.width - left - 14),
     height: Math.max(10, area.height - 8),
   };
+  const { formats } = model;
+  out.push(plotAreaRect(plot, model.style, formats));
+  pushAxisTitles(out, area, plot, theme, title, "", "", formats, true);
+  const names: string[] = [];
   let max = 0;
   s.values.forEach((v) => {
     if (finite(v)) max = Math.max(max, Math.abs(v));
@@ -487,20 +520,21 @@ export function renderFunnel(
   const barH = band / (1 + gap);
   for (let i = 0; i < count; i += 1) {
     const y = plot.y + i * band + (gap / 2) * barH;
-    out.push(
-      svgText(
-        plot.x - 6,
-        y + barH / 2,
-        truncateText(labels[i], labelW, LABEL_SIZE),
-        {
-          size: LABEL_SIZE,
-          fill: theme.mutedText,
-          anchor: "end",
-          baseline: "central",
-          family,
-        }
-      )
-    );
+    if (showLabels)
+      names.push(
+        svgText(
+          plot.x - 6,
+          y + barH / 2,
+          truncateText(labels[i], labelW, LABEL_SIZE),
+          {
+            size: LABEL_SIZE,
+            fill: formats?.categoryAxis?.text ?? theme.mutedText,
+            anchor: "end",
+            baseline: "central",
+            family,
+          }
+        )
+      );
     const v = s.values[i];
     if (!finite(v)) continue;
     const w = (Math.abs(v) / max) * plot.width;
@@ -530,6 +564,7 @@ export function renderFunnel(
       );
     }
   }
+  out.push(tagged("categoryAxis", names));
 }
 
 // ---------------------------------------------------------------------------
@@ -575,10 +610,7 @@ export function renderStock(
       false,
       model.axisFormats?.value
     ),
-    categoryTitle: model.categoryAxisTitle,
-    valueTitle: model.valueAxisTitle,
-    gridlines: model.gridlines,
-    style: model.style,
+    ...frameChrome(model),
     categoryAxis: model.categoryAxisOptions,
     edgeToEdge: model.categoryAxisOptions?.crossBetween === "midCat",
     ...dateAxisOf(model.categoryDates, model.categoryAxisOptions?.date),

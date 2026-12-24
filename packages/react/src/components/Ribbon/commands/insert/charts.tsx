@@ -13,7 +13,7 @@ import {
   ChartPie,
   ChartScatter,
 } from "lucide-react";
-import { locale } from "@lofcz/tinysheet-core";
+import { locale, objectsReadOnly } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../../../context";
 import { Icon, Tooltip } from "../../../ui";
 import type { LucideIcon } from "../../../ui";
@@ -64,7 +64,10 @@ export const CHART_FAMILIES: {
     label: "chartLine",
     tip: "chartLineTip",
     sections: [
-      { id: "line2d", keys: ["line", "lineMarkers", "lineStacked"] },
+      {
+        id: "line2d",
+        keys: ["line", "lineMarkers", "lineStacked", "linePercent"],
+      },
       { id: "area2d", keys: ["area", "areaStacked", "areaPercent"] },
     ],
   },
@@ -158,7 +161,7 @@ const ChartGallery: React.FC<{
                   className="ts-chart-gallery-tile"
                   aria-label={optionLabel(t, key)}
                   data-chart-option={key}
-                  disabled={context.allowEdit === false}
+                  disabled={objectsReadOnly(context)}
                   onClick={() => onPick(key)}
                 >
                   <ChartGlyph optionKey={key} />
@@ -196,7 +199,7 @@ export const RecommendedChartsCommand: React.FC<RibbonCommandProps> = ({
       icon={RecommendedChartIcon}
       label={tt.recommendedCharts}
       description={tt.recommendedChartsTip}
-      disabled={context.allowEdit === false}
+      disabled={objectsReadOnly(context)}
       onClick={() => openDialog("recommended")}
     />
   );
@@ -218,7 +221,7 @@ export const ChartFamilyCommand: React.FC<
       icon={family.icon}
       label={tt[family.label]}
       description={tt[family.tip]}
-      disabled={context.allowEdit === false}
+      disabled={objectsReadOnly(context)}
       onClick={() => insert(optionByKey(first))}
       popover={(close) => (
         <ChartGallery

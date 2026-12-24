@@ -470,3 +470,101 @@ test("deleted legend entries stay deleted", () => {
   );
   assert.ok(formatted.series.every((s) => !s.legendHidden));
 });
+
+test("the secondary axes keep their format, titles, gridlines and number format", () => {
+  const extra = {
+    type: "column",
+    series: pair,
+    axes: { secondaryValue: false },
+    secondaryGridlines: true,
+    secondaryMinorGridlines: true,
+    secondaryValueAxisTitle: "Share",
+    secondaryValueAxis: { numberFormat: "0.0", sourceLinked: false },
+    secondaryCategoryAxis: {
+      visible: true,
+      title: "Day",
+      labelInterval: 2,
+      numberFormat: "mmm",
+      sourceLinked: false,
+    },
+    categoryAxisOptions: { labelInterval: 3 },
+    formats: {
+      valueAxis: { text: "#ff0000" },
+      secondaryValueAxis: { text: "#00ff00", line: null },
+      secondaryCategoryAxis: { text: "#0000ff" },
+      secondaryValueAxisTitle: { text: "#112233" },
+      secondaryCategoryAxisTitle: { text: "#332211" },
+    },
+  };
+  const back = read(xmlOf(extra));
+  Object.keys(extra)
+    .filter((key) => !["type", "series"].includes(key))
+    .forEach((key) => {
+      const own = JSON.parse(
+        JSON.stringify(back[key]).replace(/#[0-9A-F]{6}/g, (c) =>
+          c.toLowerCase()
+        )
+      );
+      if (key === "formats")
+        Object.entries(extra.formats).forEach(([el, f]) =>
+          assert.deepEqual(own[el], f, el)
+        );
+      else assert.deepEqual(own, extra[key], key);
+    });
+  // the skip is written before the marks' and the multi-level flag
+  assert.match(
+    axisXml(xmlOf({ categoryAxisOptions: { labelInterval: 3 } }), "catAx"),
+    /<c:tickLblSkip val="3"\/><c:noMultiLvlLbl/
+  );
+});
+
+test("the axes of Office 2016 charts are written and read", () => {
+  const kinds = ["waterfall", "histogram", "pareto"];
+  kinds.forEach((type) => {
+    const extra = {
+      type,
+      axes: { category: false },
+      gridlines: false,
+      categoryGridlines: true,
+      minorGridlines: true,
+      valueAxisTitle: "Amount",
+      valueAxis: {
+        min: 1,
+        max: 40,
+        majorUnit: 5,
+        numberFormat: "0.00",
+        sourceLinked: false,
+      },
+      formats: {
+        valueAxis: { text: "#ff0000" },
+        plotArea: { fill: "#eeeeee" },
+      },
+    };
+    const xml = chartExToXml({ luckysheetfile: [sheet] }, chart(extra));
+    const back = importChartExXml(xml, { resolveRange: () => null });
+    assert.deepEqual(back.axes, extra.axes, type);
+    assert.equal(back.gridlines, false, type);
+    assert.equal(back.categoryGridlines, true, type);
+    assert.equal(back.minorGridlines, true, type);
+    assert.equal(back.valueAxisTitle, "Amount", type);
+    assert.deepEqual(back.valueAxis, extra.valueAxis, type);
+    assert.equal(back.formats.valueAxis.text.toLowerCase(), "#ff0000", type);
+    assert.equal(back.formats.plotArea.fill.toLowerCase(), "#eeeeee", type);
+  });
+  const hidden = chartExToXml(
+    { luckysheetfile: [sheet] },
+    chart({ type: "pareto", axes: { secondaryValue: false } })
+  );
+  assert.deepEqual(
+    importChartExXml(hidden, { resolveRange: () => null }).axes,
+    { secondaryValue: false }
+  );
+  const funnel = chartExToXml(
+    { luckysheetfile: [sheet] },
+    chart({ type: "funnel", categoryAxisTitle: "Stage" })
+  );
+  assert.equal(
+    importChartExXml(funnel, { resolveRange: () => null }).categoryAxisTitle,
+    "Stage"
+  );
+});

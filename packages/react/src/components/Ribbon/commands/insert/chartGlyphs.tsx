@@ -270,6 +270,22 @@ function body(key: string): React.ReactNode {
         <Markers key="ma" list={top} />,
       ];
     }
+    case "linePercent":
+      return [
+        <Axes key="ax" />,
+        <polyline key="b" points={pts(L2)} {...LINE_B} />,
+        <polyline key="a" points="5,5 36,5" {...LINE} />,
+        <Markers
+          key="ma"
+          list={[
+            [5, 5],
+            [13, 5],
+            [21, 5],
+            [29, 5],
+            [36, 5],
+          ]}
+        />,
+      ];
     case "area":
       return [
         <Axes key="ax" />,

@@ -11,6 +11,7 @@ import {
   chartShapeBox,
   ChartShape,
   findChart,
+  objectsReadOnly,
   setChartShapeBox,
 } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
@@ -39,15 +40,17 @@ function resize(orig: Box, h: Handle, dx: number, dy: number): Box {
 
 export const ChartShapes: React.FC<{
   chart: Chart;
+  /** The size the chart is shown at (its cells may have changed it). */
+  box: { width: number; height: number };
   zoom: number;
   /** The pane copy that takes the pointer (the others only draw). */
   interactive: boolean;
-}> = ({ chart, zoom, interactive }) => {
+}> = ({ chart, box: shown, zoom, interactive }) => {
   const { context, setContext } = useContext(WorkbookContext);
   const [drag, setDrag] = useState<{ id: string; box: Box } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const stop = useRef<(() => void) | null>(null);
-  const readonly = context.allowEdit === false;
+  const readonly = objectsReadOnly(context);
   const selected =
     context.activeChart === chart.id &&
     (context.chartElement ?? "").startsWith("shape:")
@@ -73,7 +76,7 @@ export const ChartShapes: React.FC<{
       ?.focus({ preventScroll: true });
     if (selected !== s.id) select(s.id);
     if (readonly) return;
-    const orig = chartShapeBox(chart, s);
+    const orig = chartShapeBox(shown, s);
     let current = orig;
     let moved = false;
     stop.current?.();
@@ -95,7 +98,15 @@ export const ChartShapes: React.FC<{
         if (!moved) return;
         setContext((ctx) => {
           const f = findChart(ctx, chart.id);
-          if (f) setChartShapeBox(f.chart, s.id, current);
+          if (!f) return;
+          const x = f.chart.width / shown.width;
+          const y = f.chart.height / shown.height;
+          setChartShapeBox(f.chart, s.id, {
+            left: current.left * x,
+            top: current.top * y,
+            width: current.width * x,
+            height: current.height * y,
+          });
         });
       },
       onCancel: () => {
@@ -108,7 +119,7 @@ export const ChartShapes: React.FC<{
   return (
     <div className="fortune-chart-shapes">
       {chart.shapes.map((s) => {
-        const box = drag?.id === s.id ? drag.box : chartShapeBox(chart, s);
+        const box = drag?.id === s.id ? drag.box : chartShapeBox(shown, s);
         const isSelected = interactive && selected === s.id;
         const shape = chartShapeAsShape(s);
         return (

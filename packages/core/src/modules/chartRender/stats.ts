@@ -351,7 +351,9 @@ function edgeText(v: number) {
  */
 export function computeHistogramBins(
   valuesIn: (number | null)[],
-  binning: ChartHistogramBinning = {}
+  binning: ChartHistogramBinning = {},
+  /** The text of a bin's edge. */
+  edge: (v: number) => string = edgeText
 ): HistogramBin[] {
   const values = valuesIn.filter(isNum);
   if (values.length === 0) return [];
@@ -365,7 +367,7 @@ export function computeHistogramBins(
   const bins: HistogramBin[] = [];
   if (underflow != null) {
     bins.push({
-      label: `≤${edgeText(underflow)}`,
+      label: `≤${edge(underflow)}`,
       count: values.filter((v) => v <= underflow).length,
       from: null,
       to: underflow,
@@ -397,7 +399,7 @@ export function computeHistogramBins(
       const to = min + (b + 1) * width;
       const open = b === 0 && underflow == null ? "[" : "(";
       bins.push({
-        label: `${open}${edgeText(from)}, ${edgeText(to)}]`,
+        label: `${open}${edge(from)}, ${edge(to)}]`,
         count: 0,
         from,
         to,
@@ -413,7 +415,7 @@ export function computeHistogramBins(
   }
   if (overflow != null) {
     bins.push({
-      label: `>${edgeText(overflow)}`,
+      label: `>${edge(overflow)}`,
       count: values.filter((v) => v > overflow).length,
       from: overflow,
       to: null,

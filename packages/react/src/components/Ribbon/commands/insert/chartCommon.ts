@@ -1,6 +1,6 @@
 /** Chart variants by key and inserting one (Insert › Charts). */
 import { useCallback, useContext } from "react";
-import { insertChart, locale } from "@lofcz/tinysheet-core";
+import { insertChart, locale, objectsReadOnly } from "@lofcz/tinysheet-core";
 import type { ChartLocale } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../../../context";
 import { activateRibbonTab } from "../../contextual";
@@ -23,9 +23,10 @@ export function useInsertChart() {
   const { context, setContext } = useContext(WorkbookContext);
   const { showAlert } = useAlert();
   const t = locale(context).chart;
+  const readonly = objectsReadOnly(context);
   return useCallback(
     (option: ChartTypeOption) => {
-      if (context.allowEdit === false) return;
+      if (readonly) return;
       if (!context.luckysheet_select_save?.length) {
         showAlert(t.noData, "ok");
         return;
@@ -42,12 +43,6 @@ export function useInsertChart() {
       // Excel shows the Chart Design tab of the new chart
       activateRibbonTab("chartDesign");
     },
-    [
-      context.allowEdit,
-      context.luckysheet_select_save,
-      setContext,
-      showAlert,
-      t,
-    ]
+    [readonly, context.luckysheet_select_save, setContext, showAlert, t]
   );
 }

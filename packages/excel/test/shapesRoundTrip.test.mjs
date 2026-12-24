@@ -231,3 +231,31 @@ test("a Google Sheets drawing group imports as live grouped shapes", async () =>
   // text without a colour is black, as Excel draws it
   assert.equal(live[2].text.defaults.color, "#000000");
 });
+
+test("how shapes follow their cells is kept", async () => {
+  const box = { left: 80, top: 30, width: 100, height: 50 };
+  const placed = ["twoCell", "oneCell", "absolute"].map((placement, i) => ({
+    id: placement,
+    name: placement,
+    prst: "rect",
+    from: at(1, 1, 6, 10),
+    to: at(4, 2, 32, 0),
+    ...(i ? { placement, box } : {}),
+  }));
+  const { bytes, result } = await roundTrip([sheet({ shapes: placed })]);
+  const drawing = await zipText(bytes, "xl/drawings/drawing1.xml");
+  assert.deepEqual(
+    Array.from(drawing.matchAll(/<xdr:twoCellAnchor([^>]*)>/g)).map(
+      (m) => m[1]
+    ),
+    ["", ' editAs="oneCell"', ' editAs="absolute"']
+  );
+  const back = result.sheets[0].shapes;
+  assert.deepEqual(
+    back.map((s) => s.placement),
+    [undefined, "oneCell", "absolute"]
+  );
+  assert.equal(back[0].box, undefined);
+  assert.equal(Math.round(back[1].box.width), 100);
+  assert.equal(Math.round(back[2].box.height), 50);
+});

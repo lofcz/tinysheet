@@ -225,6 +225,8 @@ export type ChartCategoryAxisOptions = {
   crossBetween?: "between" | "midCat";
   /** Where the labels stand, see `ChartValueAxisOptions`. */
   labelPosition?: ChartTickLabelPosition;
+  /** Interval between labels, in categories (c:tickLblSkip); absent: auto. */
+  labelInterval?: number;
   /** Format Axis › Axis Type › Text axis: dates stay categories. */
   text?: boolean;
   /**
@@ -255,17 +257,18 @@ export type ChartDateAxisOptions = {
  * position are those of the primary one when absent; the secondary value
  * axis crosses it opposite the primary one unless set.
  */
-export type ChartSecondaryCategoryAxis = ChartCategoryAxisOptions & {
-  /**
-   * The axis is shown. One that is not (Excel's default) is kept for the
-   * file; the series follow the primary axis.
-   */
-  visible?: boolean;
-  title?: string;
-  /** Major and minor gridlines of the axis, when it is shown. */
-  gridlines?: boolean;
-  minorGridlines?: boolean;
-};
+export type ChartSecondaryCategoryAxis = ChartCategoryAxisOptions &
+  ChartAxisNumberFormat & {
+    /**
+     * The axis is shown. One that is not (Excel's default) is kept for the
+     * file; the series follow the primary axis.
+     */
+    visible?: boolean;
+    title?: string;
+    /** Major and minor gridlines of the axis, when it is shown. */
+    gridlines?: boolean;
+    minorGridlines?: boolean;
+  };
 
 /** Number format of the category (X) axis: Format Axis › Number. */
 export type ChartAxisNumberFormat = Pick<
@@ -305,7 +308,12 @@ export type ChartFormatKey =
   | "valueAxis"
   | "categoryAxisTitle"
   | "valueAxisTitle"
-  | "majorGridlines";
+  | "majorGridlines"
+  // absent: as the primary axis and its title
+  | "secondaryCategoryAxis"
+  | "secondaryValueAxis"
+  | "secondaryCategoryAxisTitle"
+  | "secondaryValueAxisTitle";
 
 export type ChartFormats = Partial<Record<ChartFormatKey, ChartElementFormat>>;
 
@@ -439,6 +447,10 @@ export type ChartRenderModel = {
   titleOverlay?: boolean;
   hideCategoryAxis?: boolean;
   hideValueAxis?: boolean;
+  hideSecondaryValueAxis?: boolean;
+  /** Gridlines of the secondary value axis. */
+  secondaryGridlines?: boolean;
+  secondaryMinorGridlines?: boolean;
   /** Major gridlines of the category axis. */
   categoryGridlines?: boolean;
   minorGridlines?: boolean;

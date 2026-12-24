@@ -9,7 +9,7 @@
  */
 import JSZip from "jszip";
 import {
-  anchorsToBox,
+  shapeBoxOf,
   boxToAnchors,
   configGeometry,
   isLineShape,
@@ -200,8 +200,15 @@ export function shapeXml(shape: Shape, box: ShapeBox, id: number) {
   );
 }
 
-function twoCellAnchor(from: ShapeAnchor, to: ShapeAnchor, body: string) {
-  return `<xdr:twoCellAnchor>${anchorCell("from", from)}${anchorCell(
+function twoCellAnchor(
+  from: ShapeAnchor,
+  to: ShapeAnchor,
+  body: string,
+  placement: Shape["placement"]
+) {
+  return `<xdr:twoCellAnchor${
+    placement ? ` editAs="${placement}"` : ""
+  }>${anchorCell("from", from)}${anchorCell(
     "to",
     to
   )}${body}<xdr:clientData/></xdr:twoCellAnchor>`;
@@ -232,17 +239,18 @@ export function shapesToAnchorsXml(sheet: Sheet, firstId: number): string {
     if (done.has(shape.id)) return;
     if (!shape.group) {
       done.add(shape.id);
-      const box = anchorsToBox(geo, shape.from, shape.to);
-      const { from, to } = isQuarterTurn(shape.rot)
-        ? boxToAnchors(geo, turnedBox(box))
-        : shape;
-      out += twoCellAnchor(from, to, shapeXml(shape, box, id));
+      const box = shapeBoxOf(geo, shape);
+      let { from, to } = shape;
+      if (isQuarterTurn(shape.rot))
+        ({ from, to } = boxToAnchors(geo, turnedBox(box)));
+      else if (shape.placement) ({ from, to } = boxToAnchors(geo, box));
+      out += twoCellAnchor(from, to, shapeXml(shape, box, id), shape.placement);
       id += 1;
       return;
     }
     const members = groups.get(shape.group)!;
     members.forEach((s) => done.add(s.id));
-    const boxes = members.map((s) => anchorsToBox(geo, s.from, s.to));
+    const boxes = members.map((s) => shapeBoxOf(geo, s));
     const union = unionBox(boxes)!;
     const groupId = id;
     id += 1;
@@ -260,7 +268,8 @@ export function shapesToAnchorsXml(sheet: Sheet, firstId: number): string {
           null,
           union,
           union
-        )}</xdr:grpSpPr>${children}</xdr:grpSp>`
+        )}</xdr:grpSpPr>${children}</xdr:grpSp>`,
+      shape.placement
     );
   });
   return out;

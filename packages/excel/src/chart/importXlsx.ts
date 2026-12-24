@@ -13,7 +13,6 @@ import type {
   ChartDateAxisOptions,
   ChartTimeUnit,
   ChartDataLabelOptions,
-  ChartEffects,
   ChartElementFormat,
   ChartErrorBars,
   ChartGrouping,
@@ -30,7 +29,8 @@ import type {
 import { chartGroupKey, defaultTickLabelPosition } from "@lofcz/tinysheet-core";
 import { readLegendEntries } from "./legendEntries";
 import { child, children, find, findAll, parseXml, val, XmlNode } from "./xml";
-import { readEffects, readTextDecor } from "./effectsXml";
+import { readEffects } from "./effectsXml";
+import { explicitColor, shapeFormat, textFormat } from "./elementFormats";
 import { colorIn, DEFAULT_THEME_COLORS, ThemeColors } from "../shapes/color";
 import { BlankBudget, blankBudget, pointIndex, pointList } from "./pointList";
 
@@ -76,15 +76,6 @@ function flag(node: XmlNode | undefined, name: string, missing: boolean) {
 }
 
 const isOff = (value: string | undefined) => value === "0" || value === "false";
-
-/**
- * An explicit colour (what the Format tab writes); theme colours (Excel's
- * default chart chrome) are left to the chart style.
- */
-function explicitColor(fill: XmlNode | undefined): string | undefined {
-  if (child(fill, "schemeClr")) return undefined;
-  return colorIn(fill, DEFAULT_THEME_COLORS)?.color;
-}
 
 /** Fill colour of a shape (area/bar fill, else its outline for lines). */
 function shapeColor(
@@ -330,11 +321,11 @@ function readSeries(
   const lineLike = type === "line" || type === "scatter" || type === "radar";
   if (lineLike && spPr && child(spPr, "ln", "noFill")) series.lines = false;
   // outline of bars / slices / areas / bubbles: none (<a:ln><a:noFill/>)
-  // or an explicit colour; a theme colour keeps the default
+  // or an explicit colour
   const outlineOf = (sp: XmlNode | undefined) => {
     if (!sp) return undefined;
     if (child(sp, "ln", "noFill")) return null;
-    return explicitColor(child(sp, "ln", "solidFill"));
+    return explicitColor(child(sp, "ln", "solidFill"), opts.theme);
   };
   if (!lineLike && type !== "stock") {
     const outline = outlineOf(spPr);
@@ -517,8 +508,15 @@ const TIME_UNITS: ChartTimeUnit[] = ["days", "months", "years"];
 /** Units and bounds of a c:dateAx; a c:catAx that is a text axis by choice. */
 function axisType(axis: XmlNode | undefined): ChartCategoryAxisOptions {
   const auto = flag(axis, "auto", true);
-  if (axis?.name !== "dateAx")
-    return axis?.name === "catAx" && !auto ? { text: true } : {};
+  if (axis?.name !== "dateAx") {
+    const interval = numberVal(axis, "tickLblSkip");
+    return {
+      ...(axis?.name === "catAx" && !auto ? { text: true } : {}),
+      ...(interval != null && interval >= 1
+        ? { labelInterval: Math.round(interval) }
+        : {}),
+    };
+  }
   const unit = (name: string) => {
     const node = child(axis, name);
     if (!node) return undefined;
@@ -559,7 +557,7 @@ function secondaryCategory(
     crosses,
     crossesAt,
   } = axisCrossing(axis, valueAxis);
-  const { date, text } = axisType(axis);
+  const { date, text, labelInterval } = axisType(axis);
   const usual = primary.crosses === "max" ? "min" : "max";
   // zero is no category: the axis crosses at the first
   const at = crossesAt == null ? (crosses ?? "min") : undefined;
@@ -578,7 +576,9 @@ function secondaryCategory(
       ? { crossBetween }
       : {}),
     ...labelPosition(axis, "nextTo"),
+    ...axisNumberFormat(axis),
     ...(text ? { text } : {}),
+    ...(labelInterval ? { labelInterval } : {}),
     ...(date &&
     (visible || JSON.stringify(date) !== JSON.stringify(primary.date))
       ? { date }
@@ -873,6 +873,7 @@ export function importChartXml(
     const scale = axisBounds(categoryAxis);
     if (scale) out.categoryAxisScale = scale;
   }
+  let secondAxes: (XmlNode | undefined)[] = [];
   if (type !== "pie" && type !== "doughnut") {
     out.gridlines = !!child(valueAxis, "majorGridlines");
     const bounds = valueAxisOptions(valueAxis, categoryAxis);
@@ -908,6 +909,9 @@ export function importChartXml(
     );
     const secTitle = axisTitle(secondaryAxis);
     if (secTitle) out.secondaryValueAxisTitle = secTitle;
+    if (child(secondaryAxis, "majorGridlines")) out.secondaryGridlines = true;
+    if (child(secondaryAxis, "minorGridlines"))
+      out.secondaryMinorGridlines = true;
     const across = catAxes.find(
       (a) =>
         a !== categoryAxis && val(a, "axId") === val(secondaryAxis, "crossAx")
@@ -925,59 +929,20 @@ export function importChartXml(
       primary.crossBetween ?? (type === "area" ? "midCat" : "between")
     );
     if (second) out.secondaryCategoryAxis = second;
+    secondAxes = [across, secondaryAxis];
   }
   out.legend = legendPosition(chart);
   readLegendEntries(out, child(chart, "legend"));
-  readElements(out, chart, plot, used, categoryAxis, valueAxis, opts.theme);
+  readElements(out, chart, plot, used, {
+    categoryAxis,
+    valueAxis,
+    secondaryCategoryAxis: secondAxes[0],
+    secondaryValueAxis: secondAxes[1],
+    theme: opts.theme,
+  });
   const chartArea = readChartAreaFormat(root, opts.theme);
   if (chartArea) out.formats = { ...out.formats, chartArea };
   return out;
-}
-
-/** Text outline and Text Effects of a `c:txPr` / title's first run. */
-function textDecor(node: XmlNode | undefined, theme: ThemeColors) {
-  if (!node) return {};
-  const props = [...findAll(node, "rPr"), ...findAll(node, "defRPr")];
-  for (const p of props) {
-    const decor = readTextDecor(p, theme);
-    if (Object.keys(decor).length) return decor;
-  }
-  return {};
-}
-
-/** The text colour of a `c:txPr` / title run, if any. */
-function textColor(node: XmlNode | undefined) {
-  if (!node) return undefined;
-  // the first run / paragraph properties that give a colour
-  const props = [...findAll(node, "rPr"), ...findAll(node, "defRPr")];
-  for (const p of props) {
-    const color = explicitColor(child(p, "solidFill"));
-    if (color) return color;
-  }
-  return undefined;
-}
-
-/** Fill / outline / effects of a `c:spPr` (undefined when not set). */
-function shapeFormat(spPr: XmlNode | undefined, theme: ThemeColors) {
-  if (!spPr) return undefined;
-  const out: {
-    fill?: string | null;
-    line?: string | null;
-    effects?: ChartEffects;
-  } = {};
-  const effects = readEffects(spPr, theme);
-  if (effects) out.effects = effects;
-  if (child(spPr, "noFill")) out.fill = null;
-  else {
-    const fill = explicitColor(child(spPr, "solidFill"));
-    if (fill) out.fill = fill;
-  }
-  if (child(spPr, "ln", "noFill")) out.line = null;
-  else {
-    const line = explicitColor(child(spPr, "ln", "solidFill"));
-    if (line) out.line = line;
-  }
-  return Object.keys(out).length ? out : undefined;
 }
 
 /**
@@ -990,14 +955,25 @@ function readElements(
   chart: XmlNode,
   plot: XmlNode,
   used: XmlNode[],
-  categoryAxis: XmlNode | undefined,
-  valueAxis: XmlNode | undefined,
-  theme: ThemeColors
+  {
+    categoryAxis,
+    valueAxis,
+    secondaryCategoryAxis,
+    secondaryValueAxis,
+    theme,
+  }: Record<
+    | "categoryAxis"
+    | "valueAxis"
+    | "secondaryCategoryAxis"
+    | "secondaryValueAxis",
+    XmlNode | undefined
+  > & { theme: ThemeColors }
 ) {
   const deleted = (axis: XmlNode | undefined) => flag(axis, "delete", false);
   const axes: NonNullable<ImportedChart["axes"]> = {};
   if (deleted(categoryAxis)) axes.category = false;
   if (deleted(valueAxis)) axes.value = false;
+  if (deleted(secondaryValueAxis)) axes.secondaryValue = false;
   if (Object.keys(axes).length) out.axes = axes;
   if (child(categoryAxis, "majorGridlines")) out.categoryGridlines = true;
   if (child(categoryAxis, "minorGridlines")) out.minorCategoryGridlines = true;
@@ -1028,62 +1004,67 @@ function readElements(
   ) => {
     if (f && Object.keys(f).length) formats[key] = { ...formats[key], ...f };
   };
-  const text = (color: string | undefined) => (color ? { text: color } : {});
   set("plotArea", shapeFormat(child(plot, "spPr"), theme));
   if (titleNode) {
     set("title", {
       ...shapeFormat(child(titleNode, "spPr"), theme),
-      ...text(textColor(child(titleNode, "tx"))),
-      ...textDecor(child(titleNode, "tx"), theme),
+      ...textFormat(child(titleNode, "tx"), theme),
     });
   }
   const legend = child(chart, "legend");
   if (legend) {
     set("legend", {
       ...shapeFormat(child(legend, "spPr"), theme),
-      ...text(textColor(child(legend, "txPr"))),
-      ...textDecor(child(legend, "txPr"), theme),
+      ...textFormat(child(legend, "txPr"), theme),
     });
   }
   (
     [
       ["categoryAxis", categoryAxis],
       ["valueAxis", valueAxis],
+      ["secondaryCategoryAxis", secondaryCategoryAxis],
+      ["secondaryValueAxis", secondaryValueAxis],
     ] as const
   ).forEach(([key, axis]) => {
     if (!axis) return;
     const shape = shapeFormat(child(axis, "spPr"), theme);
     set(key, {
-      ...(shape?.line ? { line: shape.line } : {}),
+      ...(shape?.line !== undefined ? { line: shape.line } : {}),
+      ...(shape?.lineWidth ? { lineWidth: shape.lineWidth } : {}),
       ...(shape?.effects ? { effects: shape.effects } : {}),
-      ...text(textColor(child(axis, "txPr"))),
-      ...textDecor(child(axis, "txPr"), theme),
+      ...textFormat(child(axis, "txPr"), theme),
     });
     const titleTx = child(axis, "title", "tx");
-    set(key === "categoryAxis" ? "categoryAxisTitle" : "valueAxisTitle", {
-      ...text(textColor(titleTx)),
-      ...textDecor(titleTx, theme),
+    set(`${key}Title`, {
+      ...textFormat(titleTx, theme),
     });
+    // without a format of its own a secondary axis looks like the primary
+    if (key === "secondaryValueAxis" && !formats[key] && formats.valueAxis)
+      formats[key] = {};
+    if (
+      key === "secondaryCategoryAxis" &&
+      !formats[key] &&
+      formats.categoryAxis &&
+      out.secondaryCategoryAxis?.visible
+    )
+      formats[key] = {};
   });
-  const gridLine = shapeFormat(
-    child(valueAxis, "majorGridlines", "spPr"),
-    theme
-  )?.line;
-  if (gridLine) set("majorGridlines", { line: gridLine });
+  const { line, lineWidth } =
+    shapeFormat(child(valueAxis, "majorGridlines", "spPr"), theme) ?? {};
+  if (line !== undefined)
+    set("majorGridlines", { line, ...(lineWidth ? { lineWidth } : {}) });
   if (Object.keys(formats).length) out.formats = formats;
 }
 
 /**
- * The chart area's fill and outline (c:chartSpace/c:spPr), unless they are
- * the defaults TinySheet writes (white fill, light grey outline).
+ * The chart area's fill and outline (chartSpace/spPr), unless they are the
+ * defaults TinySheet writes (white fill, light grey outline).
  */
-function readChartAreaFormat(root: XmlNode, theme: ThemeColors) {
+export function readChartAreaFormat(root: XmlNode, theme: ThemeColors) {
   const space = find(root, "chartSpace");
-  const spPr = space?.children.find((c) => c.name === "spPr");
-  const f = shapeFormat(spPr, theme);
+  const f = shapeFormat(child(space, "spPr"), theme);
   if (!f) return undefined;
   if (f.fill === "#FFFFFF") delete f.fill;
-  if (f.line === "#D9D9D9") delete f.line;
-  if (!f.effects) delete f.effects;
+  if (f.line === "#D9D9D9" && !f.lineWidth) delete f.line;
   return Object.keys(f).length ? f : undefined;
 }

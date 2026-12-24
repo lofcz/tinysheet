@@ -9,6 +9,7 @@ import {
   renderChartToSvg,
   reorderChart,
   resetChartElementFormat,
+  objectsReadOnly,
 } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
 import { useAlert } from "../../hooks/useAlert";
@@ -60,7 +61,7 @@ const ChartContextMenu: React.FC<Props> = ({ menu, onClose }) => {
   const tt = chartToolsLocale(context);
   const { showAlert } = useAlert();
   const changeType = useChangeChartTypeDialog();
-  const readonly = context.allowEdit === false;
+  const readonly = objectsReadOnly(context);
   const found = findChart(context, menu.chartId);
 
   const container = refs.workbookContainer.current;

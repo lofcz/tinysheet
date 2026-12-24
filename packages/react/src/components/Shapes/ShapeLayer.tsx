@@ -8,20 +8,18 @@ import React, {
   useState,
 } from "react";
 import {
+  canGroupObjects,
   clearShapeSelection,
   copyShapes,
-  deleteShapes,
   duplicateShapes,
   expandShapeGroups,
   formatShapeText,
   galleryItem,
   getShapeBox,
   getSheetIndex,
-  groupShapes,
   insertShape,
   isLineShape,
   locale,
-  moveShapes,
   pasteShapes,
   plainToShapeText,
   reorderShapes,
@@ -32,10 +30,16 @@ import {
   ShapeText,
   shapeLabel,
   shapeTextHas,
-  ungroupShapes,
   unionBox,
   updateShapes,
   moveObjects,
+  deleteObjects,
+  groupObjects,
+  objectEdges,
+  objectsReadOnly,
+  selectedObjects,
+  selectObjects,
+  ungroupObjects,
 } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
 import ShapeView from "./ShapeView";
@@ -55,6 +59,7 @@ import {
   sheetToLocal,
   Side,
   SIDES,
+  snapBy,
   snapLine,
 } from "./interaction";
 import { getShapeClipboard, setShapeClipboard } from "./shapeClipboard";
@@ -95,6 +100,9 @@ const RUN_KEYS: Record<string, "b" | "i" | "u"> = {
   KeyI: "i",
   KeyU: "u",
 };
+
+const shapeRefsOf = (ids: string[]) =>
+  ids.map((id) => ({ kind: "shape" as const, id }));
 
 /** Clicks on these keep the shape selection. */
 const OUTSIDE_SELECTORS =
@@ -184,13 +192,17 @@ const ShapeLayer: React.FC = () => {
     sheetIndex == null ? undefined : context.luckysheetfile[sheetIndex];
   const shapes = sheet?.shapes ?? EMPTY;
   const zoom = context.zoomRatio || 1;
-  const readonly = context.allowEdit === false;
+  const readonly = objectsReadOnly(context);
   const selected = context.activeShapes ?? NO_IDS;
   const editing = context.editingShape;
   const drawKind = context.shapeDrawKind;
   const formatOpen = !!context.shapeFormatOpen;
   const [patches, setPatches] = useState<Record<string, Patch> | null>(null);
-  const [draw, setDraw] = useState<{ start: Point; end: Point } | null>(null);
+  const [draw, setDraw] = useState<{
+    start: Point;
+    end: Point;
+    square?: boolean;
+  } | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const drag = useRef<DragState | null>(null);
   const shapeRefs = useRef(new Map<string, HTMLDivElement>());
@@ -349,9 +361,13 @@ const ShapeLayer: React.FC = () => {
           else dx = 0;
         }
         // Alt: the top-left corner snaps to the cell grid (Excel)
-        if (e.altKey) {
+        if (e.altKey || context.snapToGrid) {
           dx = snapToGrid(d.union.left + dx, "x") - d.union.left;
           dy = snapToGrid(d.union.top + dy, "y") - d.union.top;
+        } else if (context.snapToShape) {
+          const edges = objectEdges(context, d.ids);
+          dx += snapBy(d.union.left + dx, d.union.width, edges.x);
+          dy += snapBy(d.union.top + dy, d.union.height, edges.y);
         }
         const mx = Math.max(dx, -d.union.left);
         const my = Math.max(dy, -d.union.top);
@@ -388,6 +404,14 @@ const ShapeLayer: React.FC = () => {
         if (adj) next[shape.id] = { adj };
       } else {
         const side = mode as Side;
+        // Alt: the sides that are dragged snap to the cell grid
+        if ((e.altKey || context.snapToGrid) && !shape?.rot) {
+          const { left, top, width, height } = d.union;
+          const x = side[0] === "l" ? left : left + width;
+          const y = side[1] === "t" ? top : top + height;
+          dx = snapToGrid(x + dx, "x") - x;
+          dy = snapToGrid(y + dy, "y") - y;
+        }
         if (d.ids.length === 1 && shape) {
           next[shape.id] = {
             box: resizeBox(
@@ -410,7 +434,7 @@ const ShapeLayer: React.FC = () => {
       d.patches = next;
       setPatches(next);
     },
-    [snapToGrid, toSheet, zoom]
+    [context, snapToGrid, toSheet, zoom]
   );
 
   // The drag's handlers stay the same functions for the whole drag (the
@@ -588,7 +612,7 @@ const ShapeLayer: React.FC = () => {
     const move = (ev: MouseEvent) => {
       last = toSheet(ev);
       square = ev.shiftKey;
-      setDraw({ start, end: last });
+      setDraw({ start, end: last, square });
     };
     const up = () => {
       setDraw(null);
@@ -671,7 +695,7 @@ const ShapeLayer: React.FC = () => {
     const next = shapes[(i + (back ? -1 : 1) + shapes.length) % shapes.length];
     focusTarget.current = next.id;
     setContext((ctx) => {
-      ctx.activeShapes = [next.id];
+      selectObjects(ctx, [{ kind: "shape", id: next.id }], true);
     });
   };
 
@@ -706,16 +730,27 @@ const ShapeLayer: React.FC = () => {
     }
     if (mod && e.code === "KeyA") {
       e.preventDefault();
-      setContext((ctx) => {
-        ctx.activeShapes = shapes.map((s) => s.id);
-      });
+      // every object of the sheet, charts too (Excel)
+      setContext((ctx) =>
+        selectObjects(
+          ctx,
+          [
+            ...(sheet?.charts ?? []).map((c) => ({
+              kind: "chart" as const,
+              id: c.id,
+            })),
+            ...shapes.map((s) => ({ kind: "shape" as const, id: s.id })),
+          ],
+          true
+        )
+      );
       return;
     }
     if (readonly) return;
     const ids = selected.length ? selected : [shape.id];
     if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault();
-      setContext((ctx) => deleteShapes(ctx, ids));
+      setContext((ctx) => deleteObjects(ctx, selectedObjects(ctx)));
       refs.cellInput.current?.focus();
       return;
     }
@@ -734,8 +769,8 @@ const ShapeLayer: React.FC = () => {
     if (mod && e.code === "KeyG") {
       e.preventDefault();
       setContext((ctx) => {
-        if (e.shiftKey) ungroupShapes(ctx, ids);
-        else groupShapes(ctx, ids);
+        if (e.shiftKey) ungroupObjects(ctx);
+        else groupObjects(ctx);
       });
       return;
     }
@@ -766,7 +801,9 @@ const ShapeLayer: React.FC = () => {
     const delta = nudge[e.key];
     if (delta) {
       e.preventDefault();
-      setContext((ctx) => moveShapes(ctx, ids, delta[0], delta[1]));
+      setContext((ctx) =>
+        moveObjects(ctx, selectedObjects(ctx), delta[0], delta[1])
+      );
       return;
     }
     if (isPrintableKey(e) && ids.length === 1 && !isLineShape(shape)) {
@@ -784,7 +821,7 @@ const ShapeLayer: React.FC = () => {
     if (!clip) return;
     e.clipboardData.setData("text/plain", setShapeClipboard(clip));
     if (cut && !readonly) {
-      setContext((ctx) => deleteShapes(ctx, selected));
+      setContext((ctx) => deleteObjects(ctx, shapeRefsOf(selected)));
       refs.cellInput.current?.focus();
     }
   };
@@ -891,7 +928,7 @@ const ShapeLayer: React.FC = () => {
   };
 
   const drawPreview = draw
-    ? drawBox(draw.start, draw.end, false).box
+    ? drawBox(draw.start, draw.end, !!draw.square).box
     : undefined;
 
   const firstSelected =
@@ -915,7 +952,7 @@ const ShapeLayer: React.FC = () => {
                 ?.writeText(setShapeClipboard(clip))
                 .catch(() => {});
             }
-            run((ctx) => deleteShapes(ctx, selected));
+            run((ctx) => deleteObjects(ctx, shapeRefsOf(selected)));
           },
         },
         {
@@ -974,17 +1011,17 @@ const ShapeLayer: React.FC = () => {
         {
           key: "group",
           label: t.group,
-          disabled: readonly || !multiBox,
+          disabled: readonly || !canGroupObjects(context),
           onClick: () =>
             run((ctx) => {
-              groupShapes(ctx, selected);
+              groupObjects(ctx);
             }),
         },
         {
           key: "ungroup",
           label: t.ungroup,
           disabled: readonly || !anyGrouped,
-          onClick: () => run((ctx) => ungroupShapes(ctx, selected)),
+          onClick: () => run((ctx) => ungroupObjects(ctx)),
         },
         {
           key: "format",
@@ -999,7 +1036,7 @@ const ShapeLayer: React.FC = () => {
           label: t.delete,
           disabled: readonly,
           onClick: () => {
-            run((ctx) => deleteShapes(ctx, selected));
+            run((ctx) => deleteObjects(ctx, selectedObjects(ctx)));
             refs.cellInput.current?.focus();
           },
         },

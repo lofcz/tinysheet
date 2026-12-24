@@ -32,6 +32,7 @@ import {
 import { legendEntriesXml } from "./legendEntries";
 import { escapeXmlText as esc } from "./xml";
 import { effectsXml, textRunProps } from "./effectsXml";
+import { shapeProps, textProps } from "./elementFormats";
 
 export const NS_C = "http://schemas.openxmlformats.org/drawingml/2006/chart";
 export const NS_A = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -796,10 +797,11 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
   const gridlines = (major: boolean, minor: boolean) =>
     `${
       major
-        ? formats.majorGridlines?.line
-          ? `<c:majorGridlines><c:spPr><a:ln w="9525">${solidFill(
-              hex(formats.majorGridlines.line, "D9D9D9")
-            )}</a:ln></c:spPr></c:majorGridlines>`
+        ? formats.majorGridlines
+          ? `<c:majorGridlines>${shapeProps({
+              line: formats.majorGridlines.line,
+              lineWidth: formats.majorGridlines.lineWidth,
+            })}</c:majorGridlines>`
           : "<c:majorGridlines/>"
         : ""
     }${minor ? "<c:minorGridlines/>" : ""}`;
@@ -813,7 +815,11 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
   );
   const axisTitle = (
     t: string | undefined,
-    key: "categoryAxisTitle" | "valueAxisTitle"
+    key:
+      | "categoryAxisTitle"
+      | "valueAxisTitle"
+      | "secondaryCategoryAxisTitle"
+      | "secondaryValueAxisTitle"
   ) =>
     t && t.trim() ? richTitle(t.trim(), 1000, { format: formats[key] }) : "";
   const scaling = (
@@ -829,12 +835,23 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
   };
   // tick marks, then the axis line (spPr) and label colour (txPr)
   const common = (
-    key: "categoryAxis" | "valueAxis",
+    key:
+      | "categoryAxis"
+      | "valueAxis"
+      | "secondaryCategoryAxis"
+      | "secondaryValueAxis",
     labels: ChartTickLabelPosition = "nextTo"
-  ) =>
-    `<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="${labels}"/>${shapeProps(
-      { line: formats[key]?.line }
-    )}${textProps(formats[key])}`;
+  ) => {
+    const primary = key === "secondaryValueAxis" ? "valueAxis" : "categoryAxis";
+    const format = formats[key] ?? formats[primary];
+    return `<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="${labels}"/>${shapeProps(
+      {
+        line: format?.line,
+        lineWidth: format?.lineWidth,
+        effects: format?.effects,
+      }
+    )}${textProps(format)}`;
+  };
   const valueLabels =
     chart.valueAxis?.labelPosition ?? defaultTickLabelPosition(chart, "value");
   const categoryLabels =
@@ -894,7 +911,13 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
     const value = secondary ? chart.secondaryValueAxis : chart.valueAxis;
     const own: ChartCategoryAxisOptions = {
       ...category,
-      ...(secondary ? { text: second?.text, labelPosition: undefined } : {}),
+      ...(secondary
+        ? {
+            text: second?.text,
+            labelPosition: undefined,
+            labelInterval: undefined,
+          }
+        : {}),
       ...(secondary && second?.visible ? { date: undefined } : {}),
       ...(secondary
         ? Object.fromEntries(
@@ -914,15 +937,19 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
         ? gridlines(!!second?.gridlines, !!second?.minorGridlines)
         : categoryGrid
     }${title}${numFmt(
-      secondary ? undefined : chart.categoryAxisFormat,
+      secondary ? second : chart.categoryAxisFormat,
       undefined
     )}${common(
-      "categoryAxis",
+      secondary ? "secondaryCategoryAxis" : "categoryAxis",
       secondary ? own.labelPosition : categoryLabels
     )}<c:crossAx val="${cross}"/>${crosses(value)}<c:auto val="${Number(auto)}"/>${
       own.date
         ? `<c:lblOffset val="100"/>${dateUnits(own.date)}`
-        : '<c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/>'
+        : `<c:lblAlgn val="ctr"/><c:lblOffset val="100"/>${
+            own.labelInterval && own.labelInterval >= 1
+              ? `<c:tickLblSkip val="${Math.round(own.labelInterval)}"/>`
+              : ""
+          }<c:noMultiLvlLbl val="0"/>`
     }</c:${name}>`;
   };
   const between =
@@ -993,17 +1020,20 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
           AX.cat2,
           AX.val2,
           true,
-          axisTitle(second?.title, "categoryAxisTitle")
+          axisTitle(second?.title, "secondaryCategoryAxisTitle")
         ) +
         `<c:valAx><c:axId val="${AX.val2}"/>${scaling(
           chart.secondaryValueAxis
-        )}<c:delete val="0"/><c:axPos val="${
-          valPos === "r" ? "l" : "r"
-        }"/>${axisTitle(
+        )}<c:delete val="${Number(
+          chart.axes?.secondaryValue === false
+        )}"/><c:axPos val="${valPos === "r" ? "l" : "r"}"/>${gridlines(
+          !!chart.secondaryGridlines,
+          !!chart.secondaryMinorGridlines
+        )}${axisTitle(
           chart.secondaryValueAxisTitle,
-          "valueAxisTitle"
+          "secondaryValueAxisTitle"
         )}${valueNumFmt(chart.secondaryValueAxis, linked.secondary, percentAxis.secondary)}${common(
-          "valueAxis",
+          "secondaryValueAxis",
           chart.secondaryValueAxis?.labelPosition
         )}<c:crossAx val="${AX.cat2}"/>${crosses(
           second?.crosses || second?.crossesAt != null
@@ -1037,7 +1067,6 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
   const displayOptions = chart.displayNaAsBlank
     ? `<c:extLst><c:ext uri="${EXT_C16R3}" xmlns:c16r3="${NS_C16R3}"><c16r3:dataDisplayOptions16><c16r3:dispNaAsBlank val="1"/></c16r3:dataDisplayOptions16></c:ext></c:extLst>`
     : "";
-  const area = formats.chartArea ?? {};
 
   return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
@@ -1057,39 +1086,16 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
     )}</c:plotArea>${legend}<c:plotVisOnly val="${
       chart.plotVisibleOnly === false ? 0 : 1
     }"/><c:dispBlanksAs val="${blanks}"/>${displayOptions}</c:chart>` +
-    `<c:spPr>${
-      area.fill === null
-        ? "<a:noFill/>"
-        : solidFill(hex(area.fill ?? undefined, "FFFFFF"))
-    }${
-      area.line === null
-        ? "<a:ln><a:noFill/></a:ln>"
-        : `<a:ln w="9525">${solidFill(hex(area.line ?? undefined, "D9D9D9"))}</a:ln>`
-    }${effectsXml(formatEffects(area))}</c:spPr>${userShapesRef(
-      chart
-    )}</c:chartSpace>`
+    `${shapeProps(chartAreaFormat(chart))}${userShapesRef(chart)}</c:chartSpace>`
   );
 }
 
-/** `<c:spPr>` of an element's fill / outline ("" when neither is set). */
-/** Shape Effects of a format (the old shadow flag as Offset: Bottom Right). */
-function formatEffects(f: ChartElementFormat) {
-  return f.effects ?? (f.shadow ? legacyShadowEffects() : undefined);
-}
-
-function shapeProps(f: ChartElementFormat) {
-  let inner = "";
-  if (f.fill === null) inner += "<a:noFill/>";
-  else if (f.fill) inner += solidFill(hex(f.fill, "FFFFFF"));
-  if (f.line === null) inner += "<a:ln><a:noFill/></a:ln>";
-  else if (f.line)
-    inner += `<a:ln w="9525">${solidFill(hex(f.line, "000000"))}</a:ln>`;
-  inner += effectsXml(formatEffects(f));
-  return inner ? `<c:spPr>${inner}</c:spPr>` : "";
-}
-/** Text properties of an element: fill, outline and Text Effects. */
-function textProps(f: ChartElementFormat | undefined) {
-  const props = textRunProps(f);
-  if (!props) return "";
-  return `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr>${props}</a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>`;
+/** The chart area's format with the colours it has by default. */
+export function chartAreaFormat({ formats }: Chart): ChartElementFormat {
+  const area = formats?.chartArea ?? {};
+  return {
+    ...area,
+    fill: area.fill === undefined ? "#FFFFFF" : area.fill,
+    line: area.line === undefined ? "#D9D9D9" : area.line,
+  };
 }
