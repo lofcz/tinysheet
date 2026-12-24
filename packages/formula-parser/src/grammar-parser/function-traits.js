@@ -35,6 +35,7 @@
  *   it is #VALUE!.
  */
 import LEGACY_FUNCTION_NAMES from "../functions/legacy";
+import { toErrorValue } from "../helper/value";
 
 const ALL = true;
 
@@ -42,6 +43,8 @@ const ALL = true;
 export function sizedByRange(key) {
   return key === "SUMIF" || key === "AVERAGEIF";
 }
+
+const ALL_INDEXES = () => true;
 
 // Every parameter is scalar (lifted).
 const LIFT_ALL = () => false;
@@ -166,6 +169,13 @@ const TAKES_ERROR = {
   MINIFS: SUMIFS_CRITERIA,
   // if_not_found, which may not be needed
   XLOOKUP: list(3),
+  // an element or the accumulator may be an error, a wrong LAMBDA is #VALUE!
+  MAP: ALL_INDEXES,
+  REDUCE: ALL_INDEXES,
+  SCAN: ALL_INDEXES,
+  BYROW: ALL_INDEXES,
+  BYCOL: ALL_INDEXES,
+  MAKEARRAY: list(2),
 };
 
 /**
@@ -292,6 +302,28 @@ export function builtinArrayParams(key) {
   return spec === void 0 ? LIFT_ALL : spec;
 }
 
+const DYNAMIC_ARRAY_FUNCTIONS = new Set(
+  names(
+    `CHOOSECOLS CHOOSEROWS DROP EXPAND FILTER HSTACK RANDARRAY SEQUENCE SORT
+     SORTBY TAKE TOCOL TOROW TRIMRANGE UNIQUE VSTACK WRAPCOLS WRAPROWS`
+  )
+);
+
+/**
+ * Whether the host receives the element when a formula that ends in this call
+ * gives an array of one. Inside a formula it stays an array: SUM ignores the
+ * logical in SUM(ISTEXT({"a"})).
+ *
+ * @param {String} key Upper-case function name.
+ * @returns {Boolean}
+ */
+export function givesElement(key) {
+  return (
+    DYNAMIC_ARRAY_FUNCTIONS.has(key) ||
+    (builtinArrayParams(key) !== ALL && key !== "TEXTSPLIT")
+  );
+}
+
 const SPREAD_UNION = new Set(
   names(
     `SUM AVERAGE AVERAGEA COUNT COUNTA COUNTBLANK MAX MAXA MIN MINA PRODUCT
@@ -310,21 +342,54 @@ const MISSING_IS_ZERO = new Set(
   )
 );
 
+const MISSING_IS_BLANK = {
+  ISBLANK: list(0),
+  SORT: list(0),
+  SORTBY: list(0),
+  UNIQUE: list(0),
+  EXPAND: list(0),
+  TRANSPOSE: list(0),
+};
+
+const NEEDS_ARRAY = {
+  VSTACK: ALL_INDEXES,
+  HSTACK: ALL_INDEXES,
+  TAKE: list(0),
+  DROP: list(0),
+  CHOOSECOLS: list(0),
+  CHOOSEROWS: list(0),
+  TOCOL: list(0),
+  TOROW: list(0),
+  WRAPROWS: list(0),
+  WRAPCOLS: list(0),
+  FILTER: list(0, 1),
+  LOOKUP: list(1, 2),
+  XLOOKUP: list(1, 2),
+  XMATCH: list(1),
+  TEXTSPLIT: list(0),
+};
+
 /**
  * What a function receives for an argument written empty. The aggregates read
  * a 0 (AVERAGE(1,,3) = 4/3, MAX(,-5) = 0, COUNT(1,,2) = 3, AND(,TRUE) =
- * FALSE), ISBLANK a blank; the others get `undefined` and apply the default
- * of the parameter.
+ * FALSE), ISBLANK and SORT a blank, and an array to take from is #VALUE!; the
+ * others get `undefined` and apply the default of the parameter.
  *
  * @param {String} key Upper-case function name.
- * @returns {0|null|undefined}
+ * @param {Number} index
+ * @returns {0|null|undefined|Error}
  */
-export function missingArgument(key) {
-  if (key === "ISBLANK") {
+export function missingArgument(key, index) {
+  const name = canonical(key);
+
+  if (MISSING_IS_ZERO.has(name)) {
+    return 0;
+  }
+  if (MISSING_IS_BLANK[name]?.(index)) {
     return null;
   }
 
-  return MISSING_IS_ZERO.has(canonical(key)) ? 0 : void 0;
+  return NEEDS_ARRAY[name]?.(index) ? toErrorValue("VALUE") : void 0;
 }
 
 const FLATTEN_UNION = new Set(
@@ -413,6 +478,8 @@ const WRAP_ALL = new Set(
   )
 );
 
+const LAMBDA_FUNCTIONS = new Set(names("MAP REDUCE SCAN BYROW BYCOL"));
+
 const WRAP_FROM = { SUBTOTAL: 1, NPV: 1, AGGREGATE: 2 };
 
 // Functions whose array parameters read a cell as they read a range.
@@ -427,8 +494,13 @@ names(
 ).forEach((name) => {
   const spec = ARRAY_PARAMS[name];
 
-  WRAPS[name] = spec === ALL ? () => true : spec;
+  WRAPS[name] = spec === ALL ? ALL_INDEXES : spec;
 });
+WRAPS.MAP = ALL_INDEXES;
+WRAPS.BYROW = list(0);
+WRAPS.BYCOL = list(0);
+WRAPS.REDUCE = list(1);
+WRAPS.SCAN = list(1);
 WRAPS.FREQUENCY = list(1);
 WRAPS.MATCH = list(1);
 WRAPS.XMATCH = list(1);
@@ -436,6 +508,11 @@ WRAPS.XLOOKUP = list(1, 2);
 WRAPS.LOOKUP = list(1, 2);
 WRAPS.VLOOKUP = list(1);
 WRAPS.HLOOKUP = list(1);
+
+/** Whether a function hands the cells of its array arguments to a LAMBDA. */
+export function readsCells(key, index) {
+  return LAMBDA_FUNCTIONS.has(key) && !!WRAPS[key]?.(index);
+}
 
 /**
  * Whether a single-cell reference passed at `index` must reach the function

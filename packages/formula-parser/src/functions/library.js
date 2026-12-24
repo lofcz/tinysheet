@@ -3,8 +3,7 @@
  *
  * formulajs takes and returns error values of its own, recognised by
  * identity, while the engine uses the ones of ../helper/value.js; both occur
- * inside arrays too. An array of one element that a dynamic array function
- * returns is that element here.
+ * inside arrays too.
  */
 import { ERROR_VALUE } from "../error";
 import formulajs from "../formulajs";
@@ -18,27 +17,6 @@ import {
 } from "../helper/value";
 
 const { utils, ...functions } = formulajs;
-
-const DYNAMIC_ARRAY_FUNCTIONS = new Set([
-  "CHOOSECOLS",
-  "CHOOSEROWS",
-  "DROP",
-  "EXPAND",
-  "FILTER",
-  "HSTACK",
-  "RANDARRAY",
-  "SEQUENCE",
-  "SORT",
-  "SORTBY",
-  "TAKE",
-  "TOCOL",
-  "TOROW",
-  "TRIMRANGE",
-  "UNIQUE",
-  "VSTACK",
-  "WRAPCOLS",
-  "WRAPROWS",
-]);
 
 /** The value with its errors converted; an array without any is not copied. */
 function mapErrors(value, convert) {
@@ -74,12 +52,6 @@ function toFormulajsArgument(value) {
     : mapErrors(value, toFormulajsError);
 }
 
-function singleElement(value) {
-  return Array.isArray(value) && value.length === 1 && value[0].length === 1
-    ? value[0][0]
-    : value;
-}
-
 // formulajs 5.0 puts zeros into the blanks of the array it is given.
 const CHANGES_ARGUMENTS = new Set(["TRANSPOSE"]);
 
@@ -90,7 +62,6 @@ function copyRows(value) {
 }
 
 function adapt(name, fn) {
-  const isDynamicArray = DYNAMIC_ARRAY_FUNCTIONS.has(name);
   const required = requiredArguments(name);
 
   return (...params) => {
@@ -98,12 +69,11 @@ function adapt(name, fn) {
       fail(ERROR_VALUE);
     }
     const args = params.map(toFormulajsArgument);
-    const result = mapErrors(
+
+    return mapErrors(
       fn(...(CHANGES_ARGUMENTS.has(name) ? args.map(copyRows) : args)),
       toErrorValue
     );
-
-    return isDynamicArray ? singleElement(result) : result;
   };
 }
 

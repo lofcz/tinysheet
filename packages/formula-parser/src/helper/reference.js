@@ -36,6 +36,34 @@ export function createReference(info) {
   });
 }
 
+const cellsByArray = new WeakMap();
+
+/**
+ * Remember which cells the values of a range came from, for the functions
+ * that hand the cells on to a LAMBDA (MAP, BYROW, ...).
+ *
+ * @param {Array<Array>} array
+ * @param {{element: Function, row: Function, column: Function}} cells What a
+ *   LAMBDA receives for one cell, row or column of the array.
+ * @returns {Array<Array>} The same array.
+ */
+export function rememberCells(array, cells) {
+  cellsByArray.set(array, cells);
+
+  return array;
+}
+
+/** The cells of an array (see `rememberCells`), or its values. */
+export function cellsOf(array) {
+  return (
+    cellsByArray.get(array) ?? {
+      element: (i, j) => array[i][j],
+      row: (i) => [array[i].slice()],
+      column: (j) => array.map((row) => [row[j]]),
+    }
+  );
+}
+
 /**
  * @param {*} value
  * @returns {Boolean} Whether the value was made by `createReference`.

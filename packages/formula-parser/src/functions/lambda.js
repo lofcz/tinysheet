@@ -16,6 +16,8 @@
  *   - Passing fewer arguments than parameters (or `undefined`) leaves the
  *     trailing parameters "omitted": `ISOMITTED(param)` is TRUE and the
  *     parameter reads as blank. Passing more arguments is #VALUE!.
+ *   - The result `undefined` is a missing value, LAMBDA(x,IF(x=1,,x))(1). In
+ *     an array it is a missing element, where null is a blank cell.
  *   - `fn.params` is the upper-case parameter name list, `fn.length` is not
  *     meaningful; use `fn.params.length` for the arity.
  *
@@ -26,6 +28,7 @@
 import { ERROR_CALC, ERROR_VALUE } from "../error";
 import { toErrorValue, toNumber } from "../helper/value";
 import { columnCount, to2D } from "../helper/array";
+import { cellsOf } from "../helper/reference";
 
 export const LAMBDA_BRAND = Symbol.for("tinysheet.formula-parser.lambda");
 
@@ -34,15 +37,20 @@ export const LAMBDA_BRAND = Symbol.for("tinysheet.formula-parser.lambda");
  *
  * @param {String[]} params Upper-case parameter names.
  * @param {Function} invoke (argsArray) => result.
+ * @param {Function} [invokeAny] The same, but the result may be a reference
+ *   of the evaluator, to be passed on unread.
  * @returns {Function}
  */
-export function createLambda(params, invoke) {
+export function createLambda(params, invoke, invokeAny = invoke) {
   const fn = function lambda(...args) {
     return invoke(args);
   };
 
   Object.defineProperty(fn, LAMBDA_BRAND, { value: true });
   Object.defineProperty(fn, "params", { value: params.slice() });
+  Object.defineProperty(fn, "any", {
+    value: (...args) => invokeAny(args),
+  });
 
   return fn;
 }
@@ -73,7 +81,8 @@ export function callLambdaSafe(fn, args) {
 }
 
 function requireLambda(fn, arity) {
-  if (!isLambda(fn) || fn.params.length !== arity) {
+  // a function passed by its name (REDUCE(,A1:A9,SUM)) checks the count itself
+  if (!isLambda(fn) || (!fn.functionName && fn.params.length !== arity)) {
     throw Error(ERROR_VALUE);
   }
 
@@ -107,6 +116,15 @@ function throwIfError(value) {
   return value;
 }
 
+/** The first array argument: any value but an error or a missing one. */
+function requireArray(value) {
+  if (throwIfError(value) === void 0) {
+    throw Error(ERROR_VALUE);
+  }
+
+  return to2D(value);
+}
+
 function positiveInteger(value) {
   const number = Math.trunc(toNumber(throwIfError(value)));
 
@@ -128,7 +146,14 @@ function MAP(...args) {
     throw Error(ERROR_VALUE);
   }
   const fn = args[args.length - 1];
-  const arrays = args.slice(0, -1).map((value) => to2D(throwIfError(value)));
+  const arrays = args.slice(0, -1).map((value, k) => {
+    if (k > 0 && !Array.isArray(value)) {
+      throw Error(ERROR_VALUE);
+    }
+
+    return requireArray(value);
+  });
+  const cells = arrays.map(cellsOf);
 
   requireLambda(fn, arrays.length);
 
@@ -141,8 +166,8 @@ function MAP(...args) {
     const row = [];
 
     for (let j = 0; j < cols; j++) {
-      const values = arrays.map((m) =>
-        i < m.length && j < m[i].length ? m[i][j] : na
+      const values = arrays.map((m, k) =>
+        i < m.length && j < m[i].length ? cells[k].element(i, j) : na
       );
 
       row.push(toElement(callLambdaSafe(fn, values)));
@@ -175,19 +200,20 @@ function reduceArgs(args) {
 function REDUCE(...args) {
   const [initial, array, fn] = reduceArgs(args);
 
-  requireLambda(fn, 2);
-  const matrix = to2D(throwIfError(array));
+  const matrix = requireArray(array);
+  const cells = cellsOf(matrix);
   let accumulator = initial;
 
+  requireLambda(fn, 2);
   for (let i = 0; i < matrix.length; i++) {
     const row = matrix[i];
 
     for (let j = 0; j < row.length; j++) {
       if (initial === OMITTED && i === 0 && j === 0) {
-        accumulator = row[j];
+        accumulator = cells.element(i, j);
         continue;
       }
-      accumulator = callLambdaSafe(fn, [accumulator, row[j]]);
+      accumulator = callLambdaSafe(fn.any, [accumulator, cells.element(i, j)]);
     }
   }
 
@@ -201,16 +227,22 @@ function REDUCE(...args) {
 function SCAN(...args) {
   const [initial, array, fn] = reduceArgs(args);
 
-  requireLambda(fn, 2);
-  const matrix = to2D(throwIfError(array));
+  const matrix = requireArray(array);
+  const cells = cellsOf(matrix);
   let accumulator = initial;
 
-  return matrix.map((row) =>
-    row.map((value) => {
-      accumulator =
-        accumulator === OMITTED
-          ? value
-          : toElement(callLambdaSafe(fn, [accumulator, value]));
+  requireLambda(fn, 2);
+
+  return matrix.map((row, i) =>
+    row.map((value, j) => {
+      if (accumulator === OMITTED) {
+        accumulator = cells.element(i, j);
+
+        return value;
+      }
+      accumulator = toElement(
+        callLambdaSafe(fn, [accumulator, cells.element(i, j)])
+      );
 
       return accumulator;
     })
@@ -221,25 +253,28 @@ function SCAN(...args) {
  * BYROW(array, lambda(row)) → column of one result per row.
  */
 function BYROW(array, fn) {
-  requireLambda(fn, 1);
-  const matrix = to2D(throwIfError(array));
+  const matrix = requireArray(array);
+  const cells = cellsOf(matrix);
 
-  return matrix.map((row) => [toElement(callLambdaSafe(fn, [[row.slice()]]))]);
+  requireLambda(fn, 1);
+
+  return matrix.map((_row, i) => [
+    toElement(callLambdaSafe(fn, [cells.row(i)])),
+  ]);
 }
 
 /**
  * BYCOL(array, lambda(column)) → row of one result per column.
  */
 function BYCOL(array, fn) {
-  requireLambda(fn, 1);
-  const matrix = to2D(throwIfError(array));
+  const matrix = requireArray(array);
+  const cells = cellsOf(matrix);
   const cols = columnCount(matrix);
   const result = [];
 
+  requireLambda(fn, 1);
   for (let j = 0; j < cols; j++) {
-    const column = matrix.map((row) => [row[j]]);
-
-    result.push(toElement(callLambdaSafe(fn, [column])));
+    result.push(toElement(callLambdaSafe(fn, [cells.column(j)])));
   }
 
   return [result];

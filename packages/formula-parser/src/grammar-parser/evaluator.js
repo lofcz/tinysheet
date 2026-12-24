@@ -64,10 +64,15 @@ import {
   checkArraySize,
   columnCount,
   firstElement,
+  map2D,
   to2D,
 } from "../helper/array";
 import { toLabel } from "../helper/cell";
-import { createReference, isReference } from "../helper/reference";
+import {
+  createReference,
+  isReference,
+  rememberCells,
+} from "../helper/reference";
 import { deriveShared, FOLD_RESULTS } from "../helper/shared-range";
 import {
   MISSING,
@@ -78,9 +83,11 @@ import {
 } from "./ast";
 import {
   builtinArrayParams,
+  givesElement,
   maximumArguments,
   missingArgument,
   normalizeArrayParams,
+  readsCells,
   referenceOnly,
   refusesRange,
   sizedByRange,
@@ -273,13 +280,22 @@ function safeScalar(fn) {
   };
 }
 
+function singleElement(value) {
+  return Array.isArray(value) && value.length === 1 && value[0]?.length === 1
+    ? value[0][0]
+    : value;
+}
+
 /**
- * Formula results: 15-significant-digit noise removed, -0 → 0 and
- * non-finite numbers → #NUM! (also inside arrays).
+ * Formula results: 15-significant-digit noise removed, -0 → 0, non-finite
+ * numbers → #NUM! and missing values → 0 (also inside arrays).
  */
 function normalizeResult(value) {
   if (typeof value === "number") {
     return normalizeNumber(value);
+  }
+  if (value === void 0) {
+    return 0;
   }
   if (!Array.isArray(value)) {
     return value;
@@ -293,8 +309,8 @@ function normalizeResult(value) {
       let rowCopy = null;
 
       for (let j = 0; j < row.length; j++) {
-        if (typeof row[j] === "number") {
-          const number = normalizeNumber(row[j]);
+        if (typeof row[j] === "number" || row[j] === void 0) {
+          const number = normalizeResult(row[j]);
 
           if (!Object.is(number, row[j])) {
             rowCopy = rowCopy || row.slice();
@@ -405,7 +421,13 @@ export default class Evaluator {
       }
       const value = this.evaluateAny(node, null, false);
 
-      return normalizeResult(value === OMITTED ? 0 : this.deref(value));
+      const result = value === OMITTED ? 0 : this.deref(value);
+
+      return normalizeResult(
+        node.type === "call" && givesElement(node.key)
+          ? singleElement(result)
+          : result
+      );
     } finally {
       this.depth = depth;
       this.lambdaCalls = lambdaCalls;
@@ -803,13 +825,34 @@ export default class Evaluator {
         this.hasCustomFunction(node.name)
       ) {
         return etaLambda(node.key, (args) =>
-          this.yy.callFunction(node.name, args, [])
+          this.derefResult(
+            this.callNamed(
+              { ...node, type: "call", args: args.map(() => MISSING) },
+              new Map(args.map((arg, i) => [i, arg === void 0 ? OMITTED : arg]))
+            )
+          )
         );
       }
       throw ex;
     }
 
     return this.hostReference(value, true) || value;
+  }
+
+  /** A function passed by its name, called with values. */
+  callNamed(node, values) {
+    return node.args.length > maximumArguments(node.key) &&
+      !this.hasCustomFunction(node.name)
+      ? fail("VALUE")
+      : this.callEager(node, null, values);
+  }
+
+  /** What a LAMBDA gives to a function: a value, or undefined when missing. */
+  derefResult(value) {
+    const result = value === OMITTED ? void 0 : this.deref(value);
+
+    // a blank cell counts as missing: SUM(MAP(A1,LAMBDA(x,x))) is #N/A
+    return result === null ? void 0 : result;
   }
 
   hasCustomFunction(name) {
@@ -925,7 +968,6 @@ export default class Evaluator {
       return checkResult(FOLD_RESULTS.get(key)(folded));
     }
     const custom = this.hasCustomFunction(node.name);
-    const missing = custom ? void 0 : missingArgument(key);
     const byReference = this.referenceParams(node);
     const params = [];
     const refs = [];
@@ -958,6 +1000,11 @@ export default class Evaluator {
         }
       }
       if (value === OMITTED) {
+        const missing = custom ? void 0 : missingArgument(key, params.length);
+
+        if (missing instanceof Error && !tolerant) {
+          throw missing;
+        }
         params.push(missing);
         refs.push(null);
       } else if (value instanceof Reference) {
@@ -971,7 +1018,12 @@ export default class Evaluator {
         if (!tolerant && value instanceof Error) {
           throw value;
         }
-        params.push(blankAsNull(value));
+        // COUNTA counts every element of an array, blank ones too
+        params.push(
+          key === "COUNTA" && Array.isArray(value)
+            ? map2D(value, (element) => element ?? 0)
+            : blankAsNull(value)
+        );
         refs.push(null);
       }
     }
@@ -1116,7 +1168,10 @@ export default class Evaluator {
       value = toErrorValue(ex);
     }
     if (!Array.isArray(value) && wrapsReference(key, params.length)) {
-      value = [[value]];
+      value = [[blankAsNull(value)]];
+    }
+    if (readsCells(key, params.length)) {
+      value = rememberCells(to2D(value), cellReferences(areas[0], value));
     }
     if (!tolerant && value instanceof Error) {
       throw value;
@@ -1207,6 +1262,10 @@ export default class Evaluator {
     }
 
     const result = this.yy.callFunction(node.name, params, refs);
+
+    if (result === void 0) {
+      return OMITTED;
+    }
 
     return this.hostReference(result, false) || checkResult(result);
   }
@@ -1305,7 +1364,7 @@ export default class Evaluator {
       result[i] = line;
     }
 
-    return rows === 1 && cols === 1 ? result[0][0] : result;
+    return result;
   }
 
   makeLambda(params, body, closure) {
@@ -1337,11 +1396,15 @@ export default class Evaluator {
         this.depth -= 1;
       }
     };
-    const fn = createLambda(params, (args) => {
-      const value = call(args, false);
+    const fn = createLambda(
+      params,
+      (args) => this.derefResult(call(args, false)),
+      (args) => {
+        const value = call(args, false);
 
-      return value === OMITTED ? 0 : this.deref(value);
-    });
+        return value === OMITTED ? void 0 : value;
+      }
+    );
 
     REFERENCE_CALL.set(fn, call);
 
@@ -1413,7 +1476,9 @@ export default class Evaluator {
     const ref = this.evaluateAny(node.value, scope, true);
 
     if (!(ref instanceof Reference)) {
-      return firstElement(ref);
+      const value = firstElement(ref);
+
+      return value === void 0 ? OMITTED : value;
     }
     if (ref.span || ref.areas.length !== 1) {
       return fail("VALUE");
@@ -1444,6 +1509,41 @@ export default class Evaluator {
 
     return fail("VALUE");
   }
+}
+
+function readReference(rect, value) {
+  const ref = new Reference([rect]);
+
+  ref.hasValue = true;
+  ref.value = value;
+
+  return ref;
+}
+
+/** The cells, rows and columns of an area that has been read. */
+function cellReferences({ sheetName, r1, c1, c2 }, matrix) {
+  return {
+    element: (i, j) =>
+      readReference(
+        { sheetName, r1: r1 + i, c1: c1 + j, r2: r1 + i, c2: c1 + j },
+        matrix[i][j]
+      ),
+    row: (i) =>
+      readReference({ sheetName, r1: r1 + i, c1, r2: r1 + i, c2 }, [
+        matrix[i].slice(),
+      ]),
+    column: (j) =>
+      readReference(
+        {
+          sheetName,
+          r1,
+          c1: c1 + j,
+          r2: r1 + matrix.length - 1,
+          c2: c1 + j,
+        },
+        matrix.map((row) => [row[j]])
+      ),
+  };
 }
 
 function pickNumber(...values) {
