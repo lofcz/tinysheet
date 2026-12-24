@@ -15,6 +15,8 @@ import type { ProtectionPasswordHash } from "../types";
 
 /** Excel's default number of hash iterations. */
 export const DEFAULT_SPIN_COUNT = 100000;
+/** The most Office takes (MS-OI29500); a file asking for more never ends. */
+const MAX_SPIN_COUNT = 10000000;
 
 /* ---- SHA-512 (fallback when WebCrypto is unavailable) ------------------- */
 
@@ -352,12 +354,21 @@ export async function verifyProtectionPassword(
   const s = stored!;
   if (s.hashValue) {
     const algorithm = webCryptoName(s.algorithmName || "SHA-512");
-    if (!algorithm) return false;
+    const spinCount = Number(s.spinCount ?? 0);
+    if (!algorithm || !(spinCount >= 0 && spinCount <= MAX_SPIN_COUNT)) {
+      return false;
+    }
+    let salt: Uint8Array;
+    try {
+      salt = fromBase64(s.saltValue ?? "");
+    } catch {
+      return false;
+    }
     const hash = await iteratedPasswordHash(
       password,
-      s.saltValue ? fromBase64(s.saltValue) : new Uint8Array(0),
+      salt,
       algorithm,
-      Number(s.spinCount ?? 0)
+      spinCount
     );
     return hash != null && toBase64(hash) === s.hashValue;
   }
