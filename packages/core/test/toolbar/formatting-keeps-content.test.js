@@ -55,6 +55,24 @@ describe("clear formats", () => {
     expect(cell(ctx, "A1")).toEqual(kept);
   });
 
+  test.each([
+    ["a date", { v: 45306, m: "2024-01-15" }, "yyyy-mm-dd", "d", "45306", "n"],
+    ["a percentage", { v: 0.5, m: "50%" }, "0%", "n", "0.5", "n"],
+    ["text", { v: "0123", m: "0123" }, "@", "s", "0123", "s"],
+    ["a logical", { v: true, m: "TRUE" }, "0.00", "b", "TRUE", "b"],
+  ])("shows %s in the General format", (_name, own, fa, t, m, type) => {
+    const ctx = makeContext();
+    data(ctx)[0][0] = { ...own, f: "=B1", ct: { fa, t } };
+    ctx.luckysheet_select_save = [range("A1")];
+    handleClearFormat(ctx);
+    expect(cell(ctx, "A1")).toEqual({
+      v: own.v,
+      m,
+      f: "=B1",
+      ct: { fa: "General", t: type },
+    });
+  });
+
   test("clears the formats inside rich text", () => {
     const ctx = makeContext();
     data(ctx)[0][0] = rich();

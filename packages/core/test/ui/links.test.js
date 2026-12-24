@@ -150,18 +150,18 @@ describe("the linked cell", () => {
     expect(cell(ctx, "A2").f).toBeUndefined();
   });
 
-  test("removing the link keeps formula, number format, note and merge", () => {
+  test("removing the link clears the formats, not formula, note and merge", () => {
     const ctx = makeContext();
     const kept = {
       v: 45306,
-      m: "2024-01-15",
       f: "=TODAY()",
-      ct: { fa: "yyyy-mm-dd", t: "d" },
       ps: { value: "note" },
       mc: { r: 0, c: 0, rs: 1, cs: 2 },
     };
     ctx.luckysheetfile[0].data[0][0] = {
       ...kept,
+      m: "2024-01-15",
+      ct: { fa: "yyyy-mm-dd", t: "d" },
       fc: "rgb(0, 0, 255)",
       un: 1,
       hl: { r: 0, c: 0, id: "id_1" },
@@ -170,7 +170,12 @@ describe("the linked cell", () => {
       "0_0": { linkType: "webpage", linkAddress: "a.b" },
     };
     removeHyperlink(ctx, 0, 0);
-    expect(cell(ctx, "A1")).toEqual(kept);
+    // Microsoft: Hyperlinks.Delete is Clear Hyperlinks plus Clear Formats
+    expect(cell(ctx, "A1")).toEqual({
+      ...kept,
+      m: "45306",
+      ct: { fa: "General", t: "n" },
+    });
     expect(ctx.luckysheetfile[0].hyperlink).toEqual({});
   });
 });

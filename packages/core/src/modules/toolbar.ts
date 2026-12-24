@@ -6,6 +6,7 @@ import { Context, getFlowdata } from "../context";
 import { Cell, CellMatrix, GlobalCache } from "../types";
 import { getSheetIndex, isAllowEdit } from "../utils";
 import { getRangetxt, isAllSelectedCellsInStatus, setCellValue } from "./cell";
+import { cellWithoutFormats } from "./clearFormat";
 import { referenceColors as colors } from "./color";
 import { adjustDecimals, buildFormatCode, is_date, update } from "./format";
 import {
@@ -17,7 +18,6 @@ import {
   createFormulaRangeSelect,
 } from "./formula";
 import {
-  getInlineStringNoStyle,
   inlineStyleAffectAttribute,
   isInlineStringCell,
   updateInlineStringFormat,
@@ -1208,19 +1208,6 @@ export function handleFormatPainter(ctx: Context) {
   startFormatPainter(ctx, false);
 }
 
-/** The fields of a cell that are not formats. */
-const CELL_CONTENT = [
-  "v",
-  "m",
-  "mc",
-  "f",
-  "ct",
-  "qp",
-  "ps",
-  "hl",
-  "img",
-] as const;
-
 export function handleClearFormat(ctx: Context) {
   if (ctx.allowEdit === false) return;
   if (!checkProtection(ctx, "formatCells")) return;
@@ -1236,13 +1223,7 @@ export function handleClearFormat(ctx: Context) {
       for (let c = colSt; c <= colEd; c += 1) {
         const cell = flowdata[r][c];
         if (!cell) continue;
-        const next: Cell = _.pick(cell, CELL_CONTENT);
-        if (isInlineStringCell(next)) {
-          // rich text: one run without formats
-          const text = getInlineStringNoStyle(r, c, flowdata);
-          next.ct = { ...next.ct, s: [{ v: text }] };
-        }
-        flowdata[r][c] = next;
+        flowdata[r][c] = cellWithoutFormats(cell);
       }
     }
 

@@ -3,6 +3,7 @@ import { checkProtection } from "./protection";
 import { Context, getFlowdata } from "../context";
 import { getSheetIndex, isAllowEdit } from "../utils";
 import { mergeBorder } from "./cell";
+import { cellWithoutFormats } from "./clearFormat";
 import { peekCell } from "./dependencyGraph";
 import { delFunctionGroup, getcellrange, iscelldata } from "./formula";
 import { selectRangesOnSheet } from "./goTo";
@@ -88,19 +89,10 @@ export function saveHyperlink(
   }
 }
 
-/** What a cell keeps when its link and the link's formatting are removed. */
-const LINK_CELL_CONTENT = [
-  "v",
-  "m",
-  "f",
-  "ct",
-  "qp",
-  "mc",
-  "ps",
-  "img",
-  "cb",
-] as const;
-
+/**
+ * Excel's Remove Hyperlink: the link and the cell's formats go, like Clear
+ * Hyperlinks plus Clear Formats.
+ */
 export function removeHyperlink(ctx: Context, r: number, c: number) {
   if (!checkProtection(ctx, "insertHyperlinks")) return;
   const allowEdit = isAllowEdit(ctx);
@@ -115,7 +107,7 @@ export function removeHyperlink(ctx: Context, r: number, c: number) {
     _.set(ctx.luckysheetfile[sheetIndex], "hyperlink", hyperlink);
     const cell = flowdata[r][c];
     if (cell != null) {
-      flowdata[r][c] = _.pick(cell, LINK_CELL_CONTENT);
+      flowdata[r][c] = _.omit(cellWithoutFormats(cell), "hl");
     }
   }
   ctx.linkCard = undefined;

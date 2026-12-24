@@ -64,7 +64,6 @@ import {
   removeHyperlink,
   runFlashFillCommand,
   sortSelection,
-  update,
   updateDropCell,
 } from "@lofcz/tinysheet-core";
 import _ from "lodash";
@@ -400,21 +399,6 @@ export const FillCommand: React.FC<RibbonCommandProps> = () => {
 
 /* ---------------- Clear ---------------- */
 
-/** Clear Formats also sets the number format back to General (Excel). */
-function resetNumberFormats(ctx: Context) {
-  const d = getFlowdata(ctx);
-  if (!d) return;
-  eachSelectedCell(ctx, (r, c) => {
-    const cell = d[r][c];
-    if (!cell?.ct || cell.ct.fa === "General" || cell.ct.t === "inlineStr") {
-      return;
-    }
-    const numeric = typeof cell.v === "number";
-    cell.ct = { fa: "General", t: numeric ? "n" : "g" };
-    if (cell.v != null) cell.m = `${update("General", cell.v)}`;
-  });
-}
-
 function clearComments(ctx: Context, home: Home) {
   const d = getFlowdata(ctx);
   if (!d) return;
@@ -459,10 +443,6 @@ export const ClearCommand: React.FC<RibbonCommandProps> = () => {
     else if (msg === "success") clearGroupedSheetsContents(ctx);
     jfrefreshgrid(ctx, null, undefined);
   };
-  const clearFormats = (ctx: Context) => {
-    handleClearFormat(ctx);
-    resetNumberFormats(ctx);
-  };
   const menu: MenuItem[] = [
     {
       id: "clear-all",
@@ -471,7 +451,7 @@ export const ClearCommand: React.FC<RibbonCommandProps> = () => {
       onSelect: () =>
         home.run((ctx) => {
           clearContents(ctx);
-          clearFormats(ctx);
+          handleClearFormat(ctx);
           clearComments(ctx, home);
           clearHyperlinks(ctx, false);
         }),
@@ -480,7 +460,7 @@ export const ClearCommand: React.FC<RibbonCommandProps> = () => {
       id: "clear-formats",
       label: t.clearFormats,
       icon: RemoveFormatting,
-      onSelect: () => home.run(clearFormats),
+      onSelect: () => home.run(handleClearFormat),
     },
     {
       id: "clear-contents",
