@@ -2,6 +2,7 @@ import {
   addSheet,
   api,
   Cell,
+  commitOpenEdit,
   Context,
   deleteRowCol,
   deleteSheet,
@@ -23,6 +24,7 @@ import {
   invalidateSpillAnchors,
   hasPendingRecalc,
   isValidFormatCode,
+  isWorkbookStructureProtected,
   execFunctionGroup,
   groupValuesRefresh,
   syncContextAfterHistory,
@@ -204,6 +206,22 @@ export function generateAPIs(
     mutateValues(ctx, options, range, () =>
       api.setCellValuesByRange(ctx, data, range, cellInput, options)
     );
+  // the entry in progress belongs to the sheet that was shown
+  const activateSheet = (ctx: Context, options: api.CommonOptions = {}) => {
+    if (api.getSheet(ctx, options).id !== ctx.currentSheetId)
+      commitOpenEdit(ctx);
+    api.activateSheet(ctx, options);
+  };
+  const newSheet = (ctx: Context, sheetId?: string, ...rest: any[]) => {
+    // (a sheet added with an id is not shown)
+    if (!sheetId) commitOpenEdit(ctx);
+    api.addSheet(ctx, settings, sheetId, ...rest);
+  };
+  const removeSheet = (ctx: Context, options: api.CommonOptions = {}) => {
+    if (!isWorkbookStructureProtected(ctx))
+      leaveDeletedSheet(ctx, api.getSheet(ctx, options).id!);
+    api.deleteSheet(ctx, options);
+  };
   const targetOf = (args: any[]): api.CommonOptions | undefined =>
     _.findLast(
       args,
@@ -221,7 +239,9 @@ export function generateAPIs(
     addSheet: (ctx, a, b, ...rest) =>
       _.isPlainObject(a)
         ? api.addSheet(ctx, a, b, ...rest)
-        : api.addSheet(ctx, settings, a ?? b, ...rest),
+        : newSheet(ctx, a ?? b, ...rest),
+    activateSheet,
+    deleteSheet: removeSheet,
   };
   const validateCall = ({ name, args }: ApiCall) => {
     if (["setCellValue", "clearCell", "setCellFormat"].includes(name))
@@ -567,18 +587,18 @@ export function generateAPIs(
           `Failed to add new sheet: A sheet with the id "${sheetId}" already exists. Please use a unique sheet id.`
         );
       } else {
-        setContext((draftCtx) => api.addSheet(draftCtx, settings, sheetId));
+        setContext((draftCtx) => newSheet(draftCtx, sheetId));
       }
     },
 
     deleteSheet: (options: api.CommonOptions = {}) =>
-      setContext((draftCtx) => api.deleteSheet(draftCtx, options)),
+      setContext((draftCtx) => removeSheet(draftCtx, options)),
 
     updateSheet: (data: Sheet[]) =>
       setContext((draftCtx) => api.updateSheet(draftCtx, data)),
 
     activateSheet: (options: api.CommonOptions = {}) =>
-      setContext((draftCtx) => api.activateSheet(draftCtx, options)),
+      setContext((draftCtx) => activateSheet(draftCtx, options)),
 
     setSheetName: (name: string, options: api.CommonOptions = {}) =>
       setContext((draftCtx) => api.setSheetName(draftCtx, name, options)),
