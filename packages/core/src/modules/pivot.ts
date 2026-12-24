@@ -1410,9 +1410,24 @@ export type PivotComputed = {
   keys: RecordKeys[];
   built: Built;
   valuesAxis: "rows" | "columns" | null;
+  /** Level -> its items in the order of the source, where they keep it. */
+  sourceOrder: Map<string, string[]>;
   /** Language of the custom lists items are ordered by. */
   lang?: string | null;
 };
+
+/** The settings of a level, the order of its items among them. */
+function orderedSettings(
+  comp: PivotComputed,
+  pivot: PivotTable,
+  id: string
+): PivotFieldSettings {
+  const settings = settingsOf(pivot, id);
+  const itemOrder = comp.sourceOrder.get(id);
+  return itemOrder && settings.sortByValue == null
+    ? { ...settings, sort: undefined, itemOrder }
+    : settings;
+}
 
 /** Caption of a value field ("Sum of Sales" or its custom name). */
 export function pivotValueCaption(ctx: Context, v: PivotValueField) {
@@ -1651,11 +1666,23 @@ export function computePivot(
   let valuesAxis: "rows" | "columns" | null = null;
   if (values.length > 1)
     valuesAxis = pivot.options.valuesOnRows ? "rows" : "columns";
+  // an item has one place, whatever is above it
+  const sourceOrder = new Map(
+    [...rowLevels, ...colLevels]
+      .filter(({ id }) => settingsOf(pivot, id).sort === "none")
+      .map((level) => [
+        level.id,
+        itemsOfLevel(level, { sort: "none" }, source.records, t, null).map(
+          (item) => item.key
+        ),
+      ])
+  );
   return {
     source,
     rowLevels,
     colLevels,
     values,
+    sourceOrder,
     records,
     keys,
     built,
@@ -1766,7 +1793,7 @@ function emitAxis(
     }
     const levelAt = withValues && depth > sigmaAt ? depth - 1 : depth;
     const level = levels[levelAt];
-    const settings = settingsOf(pivot, level.id);
+    const settings = orderedSettings(comp, pivot, level.id);
     const idx = at.v ?? sortIndex(settings);
     const total = (n: Node) =>
       axis === "row"
@@ -1969,7 +1996,8 @@ function alongBaseField(
   let node: Tree | undefined = onRow ? comp.built.rowTree : comp.built.colTree;
   for (let i = 0; i < at && node; i += 1) node = node.children.get(path[i]);
   if (!node) return null;
-  const settings = settingsOf(
+  const settings = orderedSettings(
+    comp,
     pivot,
     (onRow ? comp.rowLevels : comp.colLevels)[at].id
   );

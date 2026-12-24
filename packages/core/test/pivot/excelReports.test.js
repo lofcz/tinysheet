@@ -194,6 +194,19 @@ describe("items", () => {
     update(pivotTogglePatch(now(), "Region", "s:west"));
     expect(report().slice(-4, -1)).toEqual(["West|70", "Book|40", "Pen|30"]);
   });
+  test("items in the order of the source have one place in every group", () => {
+    const rows = [
+      ["Region", "Product", "Sales"],
+      ["East", "Pen", 1],
+      ["East", "Book", 2],
+      ["West", "Book", 3],
+      ["West", "Pen", 4],
+    ];
+    const fields = { Product: { sort: "none" } };
+    expect(
+      items({ rows: ["Region", "Product"], values: [SUM], fields }, { rows })
+    ).toEqual(["East|3", "Pen|1", "Book|2", "West|7", "Pen|4", "Book|3"]);
+  });
   test("empty rows below the source are one blank item", () => {
     expect(items(REGION, { below: 3 }).pop()).toBe("(blank)|");
   });
