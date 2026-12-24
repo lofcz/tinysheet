@@ -34,7 +34,7 @@ describe("helper/value", () => {
       expect(toFormulajsError(toErrorValue("N/A"))).toBe(errors.na);
       expect(toFormulajsError(toErrorValue("DIV/0"))).toBe(errors.div0);
       expect(toFormulajsError(new Error("#VALUE!"))).toBe(errors.value);
-      expect(toFormulajsError(toErrorValue("SPILL")).message).toBe("SPILL");
+      expect(toFormulajsError(toErrorValue("SPILL")).message).toBe("#SPILL!");
       expect(toFormulajsError(5)).toBe(5);
     });
 

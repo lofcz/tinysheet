@@ -11,10 +11,13 @@ describe(".parse() engineering formulas", () => {
   });
 
   it("BESSELI", () => {
-    expect(parser.parse("BESSELI()")).toMatchObject({ error: null, result: 1 });
+    expect(parser.parse("BESSELI()")).toMatchObject({
+      error: "#N/A",
+      result: null,
+    });
     expect(parser.parse("BESSELI(1.4)")).toMatchObject({
-      error: null,
-      result: 1.5533951058461777,
+      error: "#N/A",
+      result: null,
     });
     expect(parser.parse("BESSELI(1.4, 1)")).toBeMatchCloseTo({
       error: null,
@@ -24,12 +27,12 @@ describe(".parse() engineering formulas", () => {
 
   it("BESSELJ", () => {
     expect(parser.parse("BESSELJ()")).toMatchObject({
-      error: null,
-      result: 1.00000000283141,
+      error: "#N/A",
+      result: null,
     });
     expect(parser.parse("BESSELJ(1.4)")).toMatchObject({
-      error: null,
-      result: 0.5668551190749975,
+      error: "#N/A",
+      result: null,
     });
     expect(parser.parse("BESSELJ(1.4, 1)")).toBeMatchCloseTo({
       error: null,
@@ -39,31 +42,31 @@ describe(".parse() engineering formulas", () => {
 
   it("BESSELK", () => {
     expect(parser.parse("BESSELK()")).toMatchObject({
-      error: "#NUM!",
+      error: "#N/A",
       result: null,
     });
     expect(parser.parse("BESSELK(1.4)")).toMatchObject({
-      error: null,
-      result: 0.2436550649012485,
+      error: "#N/A",
+      result: null,
     });
     expect(parser.parse("BESSELK(1.4, 1)")).toMatchObject({
       error: null,
-      result: 0.32083590550458985,
+      result: 0.32083590222987574,
     });
   });
 
   it("BESSELY", () => {
     expect(parser.parse("BESSELY()")).toMatchObject({
-      error: "#NUM!",
+      error: "#N/A",
       result: null,
     });
     expect(parser.parse("BESSELY(1.4)")).toMatchObject({
-      error: null,
-      result: 0.33789513259016046,
+      error: "#N/A",
+      result: null,
     });
     expect(parser.parse("BESSELY(1.4, 1)")).toMatchObject({
       error: null,
-      result: -0.47914697411134044,
+      result: -0.4791469742328,
     });
   });
 
@@ -210,7 +213,10 @@ describe(".parse() engineering formulas", () => {
   });
 
   it("COMPLEX", () => {
-    expect(parser.parse("COMPLEX()")).toMatchObject({ error: null, result: 0 });
+    expect(parser.parse("COMPLEX()")).toMatchObject({
+      error: "#N/A",
+      result: null,
+    });
     expect(parser.parse("COMPLEX(2, 0)")).toMatchObject({
       error: null,
       result: "2",
@@ -318,7 +324,10 @@ describe(".parse() engineering formulas", () => {
   });
 
   it("DELTA", () => {
-    expect(parser.parse("DELTA()")).toMatchObject({ error: null, result: 1 });
+    expect(parser.parse("DELTA()")).toMatchObject({
+      error: "#N/A",
+      result: null,
+    });
     expect(parser.parse("DELTA(58)")).toMatchObject({ error: null, result: 0 });
     expect(parser.parse("DELTA(58, 4)")).toMatchObject({
       error: null,
@@ -361,7 +370,10 @@ describe(".parse() engineering formulas", () => {
   });
 
   it("GESTEP", () => {
-    expect(parser.parse("GESTEP()")).toMatchObject({ error: null, result: 1 });
+    expect(parser.parse("GESTEP()")).toMatchObject({
+      error: "#N/A",
+      result: null,
+    });
     expect(parser.parse("GESTEP(1, 2)")).toMatchObject({
       error: null,
       result: 0,
@@ -447,7 +459,7 @@ describe(".parse() engineering formulas", () => {
     });
     expect(parser.parse('IMAGINARY("+i")')).toMatchObject({
       error: null,
-      result: "+1",
+      result: 1,
     });
   });
 
@@ -476,8 +488,8 @@ describe(".parse() engineering formulas", () => {
       result: null,
     });
     expect(parser.parse("IMCONJUGATE(1)")).toMatchObject({
-      error: "#ERROR!",
-      result: null,
+      error: null,
+      result: "1",
     });
     expect(parser.parse('IMCONJUGATE("3+4i")')).toMatchObject({
       error: null,
@@ -509,7 +521,7 @@ describe(".parse() engineering formulas", () => {
     });
     expect(parser.parse('IMCOSH("3+4i")')).toMatchObject({
       error: null,
-      result: "-6.580663040551157-7.581552742746545i",
+      result: "-6.58066304055116-7.58155274274654i",
     });
   });
 
@@ -532,18 +544,18 @@ describe(".parse() engineering formulas", () => {
 
   it("IMCSC", () => {
     expect(parser.parse("IMCSC()")).toMatchObject({
-      error: "#NUM!",
+      error: "#N/A",
       result: null,
     });
     expect(parser.parse('IMCSC("3+4i")')).toMatchObject({
       error: null,
-      result: "0.005174473184019398+0.03627588962862602i",
+      result: "0.0051744731840194+0.036275889628626i",
     });
   });
 
   it("IMCSCH", () => {
     expect(parser.parse("IMCSCH()")).toMatchObject({
-      error: "#NUM!",
+      error: "#N/A",
       result: null,
     });
     expect(parser.parse('IMCSCH("3+4i")')).toMatchObject({
@@ -574,7 +586,7 @@ describe(".parse() engineering formulas", () => {
     });
     expect(parser.parse('IMEXP("3+4i")')).toMatchObject({
       error: null,
-      result: "-13.128783081462158-15.200784463067954i",
+      result: "-13.1287830814622-15.200784463068i",
     });
   });
 
@@ -585,7 +597,7 @@ describe(".parse() engineering formulas", () => {
     });
     expect(parser.parse('IMLN("3+4i")')).toMatchObject({
       error: null,
-      result: "1.6094379124341003+0.9272952180016122i",
+      result: "1.6094379124341+0.927295218001612i",
     });
   });
 
@@ -596,7 +608,7 @@ describe(".parse() engineering formulas", () => {
     });
     expect(parser.parse('IMLOG10("3+4i")')).toMatchObject({
       error: null,
-      result: "0.6989700043360187+0.4027191962733731i",
+      result: "0.698970004336019+0.402719196273373i",
     });
   });
 
@@ -607,22 +619,22 @@ describe(".parse() engineering formulas", () => {
     });
     expect(parser.parse('IMLOG2("3+4i")')).toMatchObject({
       error: null,
-      result: "2.321928094887362+1.3378042124509761i",
+      result: "2.32192809488736+1.33780421245098i",
     });
   });
 
   it("IMPOWER", () => {
     expect(parser.parse("IMPOWER()")).toMatchObject({
-      error: "#VALUE!",
+      error: "#N/A",
       result: null,
     });
     expect(parser.parse('IMPOWER("3+4i")')).toMatchObject({
-      error: null,
-      result: "1",
+      error: "#N/A",
+      result: null,
     });
     expect(parser.parse('IMPOWER("3+4i", 3)')).toMatchObject({
       error: null,
-      result: "-117+44.000000000000036i",
+      result: "-117+44i",
     });
   });
 
@@ -676,7 +688,7 @@ describe(".parse() engineering formulas", () => {
     });
     expect(parser.parse('IMSECH("3+4i")')).toMatchObject({
       error: null,
-      result: "-0.06529402785794704+0.07522496030277322i",
+      result: "-0.065294027857947+0.0752249603027732i",
     });
   });
 
@@ -704,7 +716,7 @@ describe(".parse() engineering formulas", () => {
     });
     expect(parser.parse('IMSINH("3+4i")')).toMatchObject({
       error: null,
-      result: "-6.5481200409110025-7.61923172032141i",
+      result: "-6.548120040911-7.61923172032141i",
     });
   });
 

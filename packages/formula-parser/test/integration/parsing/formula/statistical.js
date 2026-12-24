@@ -872,8 +872,8 @@ describe(".parse() statistical formulas", () => {
       result: -0.15179963720841627,
     });
     expect(parser.parse("KURT(bar)")).toMatchObject({
-      error: "#VALUE!",
-      result: null,
+      error: null,
+      result: 1.0666798575385856,
     });
   });
 
@@ -1182,8 +1182,8 @@ describe(".parse() statistical formulas", () => {
       result: 0.6993786061802354,
     });
     expect(parser.parse("PEARSON(foo, baz)")).toMatchObject({
-      error: "#VALUE!",
-      result: null,
+      error: null,
+      result: 0.6948677436499723,
     });
   });
 
@@ -1334,11 +1334,11 @@ describe(".parse() statistical formulas", () => {
       result: 0.8,
     });
     expect(parser.parse("PROB(foo, bar)")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#N/A",
+      result: null,
     });
     expect(parser.parse("PROB(baz, bar, 1, 3)")).toMatchObject({
-      error: "#VALUE!",
+      error: "#NUM!",
       result: null,
     });
   });
@@ -1499,8 +1499,8 @@ describe(".parse() statistical formulas", () => {
       result: 0.05795019157088122,
     });
     expect(parser.parse("RSQ(baz, bar)")).toMatchObject({
-      error: "#VALUE!",
-      result: null,
+      error: null,
+      result: 1,
     });
   });
 
@@ -1513,8 +1513,8 @@ describe(".parse() statistical formulas", () => {
       result: 0.3595430714067974,
     });
     expect(parser.parse("SKEW(bar)")).toMatchObject({
-      error: "#VALUE!",
-      result: null,
+      error: null,
+      result: 0.2710523708715761,
     });
   });
 
@@ -1531,12 +1531,12 @@ describe(".parse() statistical formulas", () => {
       result: 0.303193339354144,
     });
     expect(parser.parse("SKEWP(bar)")).toMatchObject({
-      error: "#VALUE!",
-      result: null,
+      error: null,
+      result: 0.22360679774997955,
     });
     expect(parser.parse("SKEW.P(bar)")).toMatchObject({
-      error: "#VALUE!",
-      result: null,
+      error: null,
+      result: 0.22360679774997955,
     });
   });
 
@@ -1550,8 +1550,8 @@ describe(".parse() statistical formulas", () => {
       result: 0.3055555555555556,
     });
     expect(parser.parse("SLOPE(baz, bar)")).toMatchObject({
-      error: "#VALUE!",
-      result: null,
+      error: null,
+      result: 1,
     });
   });
 
@@ -1655,8 +1655,8 @@ describe(".parse() statistical formulas", () => {
       result: 3.305718950210041,
     });
     expect(parser.parse("STEYX(baz, bar)")).toMatchObject({
-      error: "#VALUE!",
-      result: null,
+      error: null,
+      result: 0,
     });
   });
 
@@ -1801,8 +1801,8 @@ describe(".parse() statistical formulas", () => {
       result: 3.777777777777,
     });
     expect(parser.parse("TRIMMEAN(bar, 0.2)")).toMatchObject({
-      error: "#VALUE!",
-      result: null,
+      error: null,
+      result: 3.5,
     });
   });
 

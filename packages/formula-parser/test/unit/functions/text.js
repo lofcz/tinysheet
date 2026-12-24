@@ -183,7 +183,7 @@ describe("text functions", () => {
 
     it("returns the text unsplit when no delimiter occurs", () => {
       expect(grid(F.TEXTSPLIT("abc", ","))).toEqual([["abc"]]);
-      expect(grid(F.TEXTSPLIT("", ","))).toEqual([[""]]);
+      expect(run("TEXTSPLIT", "", ",")).toBe(VALUE);
     });
 
     it("errors on missing delimiters or empty results", () => {

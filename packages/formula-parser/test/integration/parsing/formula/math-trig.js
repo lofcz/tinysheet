@@ -55,7 +55,7 @@ describe(".parse() math-trig formulas", () => {
     });
     expect(parser.parse("ACOT(-1)")).toBeMatchCloseTo({
       error: null,
-      result: -0.7853981633974483,
+      result: 2.356194490192345,
     });
   });
 
@@ -603,8 +603,8 @@ describe(".parse() math-trig formulas", () => {
 
   it("FACTDOUBLE", () => {
     expect(parser.parse("FACTDOUBLE()")).toMatchObject({
-      error: null,
-      result: 1,
+      error: "#N/A",
+      result: null,
     });
     expect(parser.parse('FACTDOUBLE("value")')).toMatchObject({
       error: "#VALUE!",
@@ -678,8 +678,8 @@ describe(".parse() math-trig formulas", () => {
       result: 2,
     });
     expect(parser.parse("GCD(200, -12, 22, 9)")).toMatchObject({
-      error: null,
-      result: 1,
+      error: "#NUM!",
+      result: null,
     });
   });
 
@@ -733,7 +733,7 @@ describe(".parse() math-trig formulas", () => {
     expect(parser.parse("LCM(1)")).toMatchObject({ error: null, result: 1 });
     expect(parser.parse("LCM(1.1, 2)")).toMatchObject({
       error: null,
-      result: 2.2,
+      result: 2,
     });
     expect(parser.parse("LCM(3, 8)")).toMatchObject({
       error: null,
@@ -1390,7 +1390,10 @@ describe(".parse() math-trig formulas", () => {
   });
 
   it("SQRTPI", () => {
-    expect(parser.parse("SQRTPI()")).toMatchObject({ error: null, result: 0 });
+    expect(parser.parse("SQRTPI()")).toMatchObject({
+      error: "#N/A",
+      result: null,
+    });
     expect(parser.parse('SQRTPI("value")')).toMatchObject({
       error: "#VALUE!",
       result: null,

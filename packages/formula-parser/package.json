@@ -41,7 +41,7 @@
     "coverage": "vitest run --coverage"
   },
   "dependencies": {
-    "@lofcz/formulajs": "5.0.0",
+    "@lofcz/formulajs": "5.1.0",
     "chevrotain": "^11.0.3",
     "tiny-emitter": "^2.1.0"
   },

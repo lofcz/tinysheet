@@ -4518,18 +4518,6 @@ const translations: FunctionListTranslation[] = [
     ],
   },
   {
-    n: "JIS",
-    d: "Změní znaky s poloviční šířkou (jednobajtové) na znaky s plnou šířkou (dvoubajtové).",
-    a: "Převést na znaky s plnou šířkou.",
-    p: [
-      {
-        name: "text",
-        detail:
-          "Text nebo odkaz na buňku, která obsahuje text, který se má změnit.",
-      },
-    ],
-  },
-  {
     n: "KURT",
     d: "Vrátí špičatost souboru dat, která charakterizuje relativní špičku nebo plochost rozdělení.",
     a: "Kurtóza souboru dat.",

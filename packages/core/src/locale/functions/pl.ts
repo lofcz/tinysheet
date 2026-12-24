@@ -4542,17 +4542,6 @@ const translations: FunctionListTranslation[] = [
     ],
   },
   {
-    n: "JIS",
-    d: "Zmienia znaki o połowie szerokości (jednobajtowe) na znaki o pełnej szerokości (dwubajtowe).",
-    a: "Konwertuj na znaki o pełnej szerokości.",
-    p: [
-      {
-        name: "tekst",
-        detail: "Tekst lub odwołanie do komórki zawierającej tekst do zmiany.",
-      },
-    ],
-  },
-  {
     n: "KURT",
     d: "Zwraca kurtozę zbioru danych, która charakteryzuje względną szczytowość lub płaskość rozkładu.",
     a: "Kurtoza zbioru danych.",

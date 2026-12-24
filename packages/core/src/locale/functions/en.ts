@@ -7556,24 +7556,6 @@ const functionlist: FunctionListEntry[] = [
     ],
   },
   {
-    n: "JIS",
-    t: 12,
-    d: "Changes half-width (single-byte) characters to full-width (double-byte) characters.",
-    a: "Convert to full-width characters.",
-    m: [1, 1],
-    p: [
-      {
-        name: "text",
-        detail:
-          "The text or a reference to a cell that contains the text to change.",
-        example: '"EXCEL"',
-        require: "m",
-        repeat: "n",
-        type: "rangestring",
-      },
-    ],
-  },
-  {
     n: "KURT",
     t: 1,
     d: "Returns the kurtosis of a data set, which characterizes the relative peakedness or flatness of a distribution.",

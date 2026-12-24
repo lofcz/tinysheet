@@ -491,8 +491,8 @@ describe("INDEX", () => {
     expect(errorOf(() => INDEX(a, 1, 2, 0))).toBe(ERROR_VALUE);
   });
 
-  it("returns 0 for a blank cell and lifts over index arrays", () => {
-    expect(INDEX(col(null, 1), 1)).toBe(0);
+  it("returns a blank cell and lifts over index arrays", () => {
+    expect(INDEX(col(null, 1), 1)).toBe(null);
     expect(INDEX(a, col(1, 2), row(1, 3))).toEqual([
       [1, 3],
       [4, 6],
@@ -782,7 +782,7 @@ describe("TAKE / DROP", () => {
       [2, 3],
       [5, 6],
     ]);
-    expect(TAKE(a, null, 1)).toEqual(col(1, 4, 7));
+    expect(TAKE(a, undefined, 1)).toEqual(col(1, 4, 7));
     expect(TAKE(a, 10)).toEqual(a);
     expect(TAKE(a, -1, -1)).toBe(9);
   });
@@ -820,8 +820,8 @@ describe("EXPAND", () => {
   });
 
   it("pads with pad_with and keeps omitted dimensions", () => {
-    expect(EXPAND(col(1, 2), 3, null, 0)).toEqual(col(1, 2, 0));
-    expect(EXPAND(col(1, 2), null, 2, "")).toEqual([
+    expect(EXPAND(col(1, 2), 3, undefined, 0)).toEqual(col(1, 2, 0));
+    expect(EXPAND(col(1, 2), undefined, 2, "")).toEqual([
       [1, ""],
       [2, ""],
     ]);
