@@ -20,7 +20,7 @@ import { Context, getFlowdata } from "../context";
 import { locale } from "../locale";
 import { Cell, CellMatrix, GlobalCache, SearchResult, Sheet } from "../types";
 import { chatatABC, getSheetIndex, isAllowEdit, replaceHtml } from "../utils";
-import { updateCell } from "./cell";
+import { dateEditText, updateCell } from "./cell";
 import { notePlainText } from "./comment";
 import { valueShowEs } from "./format";
 import { recalculate } from "./formulaHelper";
@@ -152,7 +152,9 @@ function enteredText(cell: Cell): string | null {
   if (cell.f) return cell.f;
   if (cell.ct?.t === "inlineStr") return inlineText(cell);
   if (cell.v == null) return null;
-  if (cell.ct?.t === "d" && cell.m != null) return String(cell.m);
+  if (cell.ct?.t === "d" && cell.m != null) {
+    return dateEditText(cell) ?? String(cell.m);
+  }
   if (typeof cell.v === "boolean") return cell.v ? "TRUE" : "FALSE";
   if (typeof cell.v !== "number") return String(cell.v);
   return numberText(cell.v);

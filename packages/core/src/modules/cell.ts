@@ -672,6 +672,30 @@ export function cancelNormalSelected(ctx: Context) {
   ctx.formulaCache.rangedrag_row_start = false;
 }
 
+/** Half a second: closer dates and times are the same. */
+const SAME_TIME = 0.5 / 86400;
+
+/**
+ * The text a date is edited as: the one shown when it is read as the same
+ * date, else the whole date and time ("1-Jan" has no year; Excel).
+ */
+export function dateEditText(cell: Cell): string | null {
+  const { v, ct } = cell;
+  if (ct?.t !== "d" || typeof v !== "number" || cell.m == null) return null;
+  const shown = String(cell.m);
+  const day = Math.floor(v);
+  const isSame = (text: string) => {
+    const typed = resolveTypedInput(text, ct.fa);
+    return typeof typed.v === "number" && Math.abs(typed.v - v) < SAME_TIME;
+  };
+  if (isSame(shown)) return shown;
+  const date = formatValue("m/d/yyyy", day);
+  const times = ["h:mm", "h:mm:ss"].map((code) => formatValue(code, v - day));
+  const whole =
+    day === 0 ? times : [date, ...times.map((time) => `${date} ${time}`)];
+  return whole.find(isSame) ?? shown;
+}
+
 /**
  * The text an editor opens with for a cell without rich text: its formula, or
  * its value (with the apostrophe that makes it text).
@@ -680,7 +704,7 @@ export function getCellEditText(r: number, c: number, data: CellMatrix) {
   const cell = data[r]?.[c];
   if (cell == null) return "";
   if (cell.f) return cell.f;
-  const text = valueShowEs(r, c, data);
+  const text = dateEditText(cell) ?? valueShowEs(r, c, data);
   if (text == null) return "";
   return cell.qp === 1 ? `'${text}` : `${text}`;
 }
@@ -768,7 +792,8 @@ export function updateCell(
     if (splitArr.length > 1 && inputHtml !== "<br>") {
       isCopyVal = true;
       isCurInline = true;
-      inputText = splitArr.join("\r\n");
+      // the apostrophe that makes a text is no part of it
+      inputText = splitArr.join("\r\n").replace(/^'/, "");
     }
   }
 
@@ -811,7 +836,7 @@ export function updateCell(
       curv = {};
     }
     curv ||= {};
-    const fontSize = curv.fs || 10;
+    const fontSize = curv.fs || ctx.defaultFontSize || 10;
 
     if (!curv.ct) {
       curv.ct = {};
@@ -819,10 +844,10 @@ export function updateCell(
     }
 
     curv.ct.t = "inlineStr";
-    curv.ct.s = convertSpanToShareString(
-      $input!.querySelectorAll("span"),
-      curv
-    );
+    curv.ct.s = convertSpanToShareString($input!.querySelectorAll("span"), {
+      ...curv,
+      fs: fontSize,
+    });
     delete curv.fs;
     delete curv.f;
     delete curv.v;
