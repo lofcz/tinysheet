@@ -17,11 +17,13 @@ import {
   protectionRangesToSqref,
   setAllowEditRanges,
 } from "@lofcz/tinysheet-core";
+import _ from "lodash";
 import React, { useContext, useEffect, useRef, useState } from "react";
 import WorkbookContext from "../../context";
 import { useDialog } from "../../hooks/useDialog";
 import "../DataVerification/dataTools.css";
 import DtCheck from "../DataVerification/DtCheck";
+import { namesOtherSheet } from "../CellTools/otherSheet";
 import { moveRowFocus } from "../NameManager/listRows";
 import "./index.css";
 import { Button, DialogShell } from "../ui";
@@ -245,13 +247,32 @@ const ConfirmPassword: React.FC<{
   );
 };
 
+const HASH_FIELDS = [
+  "algorithmName",
+  "hashValue",
+  "saltValue",
+  "spinCount",
+  "legacyHash",
+  "password",
+] as const;
+
+/** Luckysheet data may hold passwords as plain text; they are saved hashed. */
+const isPlainPassword = (item: AllowEditRange) =>
+  !!item.password && !item.hashValue && !item.legacyHash;
+
+async function hashPlainPassword(item: AllowEditRange) {
+  if (!isPlainPassword(item)) return item;
+  const hash = await hashProtectionPassword(item.password!);
+  return { ..._.omit(item, HASH_FIELDS), ...hash } as AllowEditRange;
+}
+
 /** Review › Protect Sheet. */
 export const ProtectSheetDialog: React.FC = () => {
   const { context, setContext } = useContext(WorkbookContext);
   const { hideDialog } = useDialog();
   const clearUndo = useClearUndo();
   const t = protectionLocale(context);
-  const sheetId = context.currentSheetId;
+  const [sheetId] = useState(context.currentSheetId);
   const [protect, setProtect] = useState(true);
   const [password, setPassword] = useState("");
   const [confirming, setConfirming] = useState(false);
@@ -441,7 +462,7 @@ export const AllowEditRangesDialog: React.FC<{
   const { context, setContext } = useContext(WorkbookContext);
   const { hideDialog } = useDialog();
   const t = protectionLocale(context);
-  const sheetId = context.currentSheetId;
+  const [sheetId] = useState(context.currentSheetId);
   const locked = isSheetProtected(context, sheetId);
   const [stored] = useState<AllowEditRange[]>(
     () => getSheetProtectionSettings(context, sheetId)?.allowRangeList ?? []
@@ -465,11 +486,20 @@ export const AllowEditRangesDialog: React.FC<{
   });
 
   /** The ranges change with OK (and before Protect Sheet), as in Excel. */
-  const save = () => {
-    if (ranges === stored) return;
-    setContext((ctx: Context) => {
-      setAllowEditRanges(ctx, sheetId, ranges);
-    });
+  const saveThen = async (next: () => void) => {
+    if (busy) return;
+    if (ranges !== stored) {
+      let list = ranges;
+      if (ranges.some(isPlainPassword)) {
+        setBusy(true);
+        list = await Promise.all(ranges.map(hashPlainPassword));
+        if (!mounted.current) return;
+      }
+      setContext((ctx: Context) => {
+        setAllowEditRanges(ctx, sheetId, list);
+      });
+    }
+    next();
   };
   const closeEditor = () => {
     form.current += 1;
@@ -479,7 +509,7 @@ export const AllowEditRangesDialog: React.FC<{
   };
 
   const openEditor = (index: number | null) => {
-    if (locked) return;
+    if (locked || busy) return;
     if (index == null) {
       const sel = context.luckysheet_select_save ?? [];
       let n = ranges.length + 1;
@@ -526,30 +556,24 @@ export const AllowEditRangesDialog: React.FC<{
       return;
     }
     const parsed = parseSqref(edit.sqref);
-    if (!parsed) {
+    if (!parsed || namesOtherSheet(context, sheetId, edit.sqref)) {
       setEdit({ ...edit, error: t.invalidReference });
       return;
     }
     const prev = edit.index == null ? null : ranges[edit.index];
-    let hash: ProtectionPasswordHash = {};
+    // the old password stays unless a new one is typed
+    let kept: Partial<AllowEditRange> = prev ?? {};
     if (edit.password) {
       setBusy(true);
       const id = form.current;
-      hash = await hashProtectionPassword(edit.password);
+      const hash = await hashProtectionPassword(edit.password);
       if (!mounted.current || id !== form.current) return;
-    } else if (prev) {
-      // keep the old password unless a new one is typed
-      const { algorithmName, hashValue, saltValue, spinCount, legacyHash } =
-        prev;
-      hash = { algorithmName, hashValue, saltValue, spinCount, legacyHash };
-      Object.keys(hash).forEach((k) => {
-        if ((hash as any)[k] == null) delete (hash as any)[k];
-      });
+      kept = { ..._.omit(prev, HASH_FIELDS), ...hash };
     }
     const item: AllowEditRange = {
+      ...kept,
       name,
       sqref: protectionRangesToSqref(parsed),
-      ...hash,
     };
     const next =
       edit.index == null
@@ -628,7 +652,7 @@ export const AllowEditRangesDialog: React.FC<{
   }
 
   const remove = () => {
-    if (locked || !ranges[selected]) return;
+    if (locked || busy || !ranges[selected]) return;
     const next = ranges.filter((_r, i) => i !== selected);
     setRanges(next);
     setSelected(Math.max(0, Math.min(selected, next.length - 1)));
@@ -643,22 +667,14 @@ export const AllowEditRangesDialog: React.FC<{
       data-testid="allow-edit-ranges-dialog"
       footer={
         <Buttons
-          onOk={() => {
-            save();
-            hideDialog();
-          }}
+          onOk={() => saveThen(hideDialog)}
           onCancel={hideDialog}
           okText={t.ok}
           cancelText={t.cancel}
+          busy={busy}
           extra={
             !locked && onProtectSheet ? (
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  save();
-                  onProtectSheet();
-                }}
-              >
+              <Button variant="ghost" onClick={() => saveThen(onProtectSheet)}>
                 {t.protectSheet}
               </Button>
             ) : undefined

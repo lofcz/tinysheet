@@ -14,7 +14,9 @@ import {
   getSheetProtection,
   getWorkbookProtection,
   hasProtectionPassword,
+  isProtectionActionAllowed,
   nextUnlockedCell,
+  peekCell,
   protectionLocale,
   registerShortcut,
   scrollToHighlightCell,
@@ -200,6 +202,10 @@ function tabToUnlockedCell(ctx: Context, backwards: boolean) {
   if (index == null) return false;
   const sheet = base.luckysheetfile[index];
   if (allLocked.has(sheet)) return false;
+  const protection = getSheetProtection(base, ctx.currentSheetId);
+  if (!isProtectionActionAllowed(protection, "selectunLockedCells")) {
+    return false;
+  }
   const sel = ctx.luckysheet_select_save?.at(-1);
   const next = nextUnlockedCell(
     base,
@@ -209,13 +215,18 @@ function tabToUnlockedCell(ctx: Context, backwards: boolean) {
   );
   if (!next) {
     // (a password can still unlock ranges, without a change of the sheet)
-    const protection = getSheetProtection(base, ctx.currentSheetId);
     if (protection && !protection.allowRangeList?.length) allLocked.add(sheet);
     return false;
   }
   const { r, c } = next;
+  const merge = peekCell(sheet.data, r, c)?.mc;
   ctx.luckysheet_select_save = [
-    { row: [r, r], column: [c, c], row_focus: r, column_focus: c },
+    {
+      row: [r, r + (merge?.rs ?? 1) - 1],
+      column: [c, c + (merge?.cs ?? 1) - 1],
+      row_focus: r,
+      column_focus: c,
+    },
   ];
   scrollToHighlightCell(ctx, r, c);
   return true;
