@@ -195,10 +195,16 @@ const SheetItem: React.FC<Props> = ({ sheet, dragging }) => {
         }
         // Ctrl/Cmd+click and Shift+click group sheets (Excel)
         if (e.ctrlKey || e.metaKey || e.shiftKey) {
+          // an update of its own: what is typed is not for the new group
+          setContext((draftCtx) => {
+            commitPendingEdit(draftCtx, refs.cellInput.current);
+          });
           setContext((draftCtx) => {
             if (e.shiftKey) selectSheetRange(draftCtx, sheet.id!);
             else toggleSheetInGroup(draftCtx, sheet.id!);
           });
+          if (e.detail > 0)
+            refs.cellInput.current?.focus({ preventScroll: true });
           return;
         }
         setContext((draftCtx) => {
@@ -217,7 +223,11 @@ const SheetItem: React.FC<Props> = ({ sheet, dragging }) => {
       onDoubleClick={(e) => {
         if (
           editing ||
-          (e.target as HTMLElement).closest(".luckysheet-sheets-item-function")
+          (e.target as HTMLElement).closest(
+            ".luckysheet-sheets-item-function"
+          ) ||
+          // Point mode: the formula goes on
+          isEditingFormula(context, formulaEditor())
         ) {
           return;
         }

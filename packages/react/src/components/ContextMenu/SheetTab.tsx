@@ -24,6 +24,7 @@ import { useDialog } from "../../hooks/useDialog";
 import { MoveOrCopyDialog, UnhideDialog } from "../SheetTab/SheetDialogs";
 import { ProtectSheetDialog, useUnprotect } from "../Protection";
 import { activateSheetTab } from "../SheetTab/activate";
+import { useSheetView } from "../SheetTab/useSheetView";
 import { ColorPicker, ContextMenuPopup, MenuItem } from "../ui";
 import { menuIcon } from "./icons";
 import { menuText } from "./text";
@@ -38,6 +39,7 @@ import "./index.css";
  * navigation, Esc / outside click / scroll / resize close it.
  */
 const SheetTabContextMenu: React.FC = () => {
+  useSheetView();
   const { context, setContext, settings, refs } = useContext(WorkbookContext);
   const { x, y, sheet, onRename } = context.sheetTabContextMenu;
   const { sheetconfig } = locale(context);

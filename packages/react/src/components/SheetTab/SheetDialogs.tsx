@@ -1,16 +1,9 @@
-import {
-  beginUndoGroup,
-  duplicateSheet,
-  locale,
-  moveSheets,
-  Sheet,
-  unhideSheets,
-} from "@lofcz/tinysheet-core";
+import { locale, moveSheets, Sheet, unhideSheets } from "@lofcz/tinysheet-core";
 import _ from "lodash";
 import React, { useContext, useState } from "react";
 import WorkbookContext from "../../context";
 import { useDialog } from "../../hooks/useDialog";
-import { activateSheetTab } from "./activate";
+import { copySheetTabs } from "./activate";
 import { Button, DialogShell } from "../ui";
 
 const END = "__end__";
@@ -75,27 +68,12 @@ export const MoveOrCopyDialog: React.FC<{
       });
       return;
     }
-    // every copy is an operation of its own, all of them one undo step
-    const endGroup = beginUndoGroup(refs.globalCache);
-    try {
-      sheets
-        .filter((s) => ids.includes(s.id!))
-        .forEach((s, i) => {
-          setContext(
-            (ctx) => {
-              const id = duplicateSheet(ctx, s.id!, {
-                beforeSheetId: beforeId,
-              });
-              if (!id || i > 0) return;
-              ctx.groupedSheetIds = undefined;
-              activateSheetTab(ctx, id, refs.globalCache);
-            },
-            { addSheetOp: true }
-          );
-        });
-    } finally {
-      endGroup();
-    }
+    copySheetTabs(
+      setContext,
+      refs.globalCache,
+      sheets.map((s) => s.id!).filter((id) => ids.includes(id)),
+      beforeId
+    );
   };
 
   return (

@@ -1,13 +1,16 @@
 import {
   Context,
   GlobalCache,
+  beginUndoGroup,
   cancelActiveImgItem,
   cancelNormalSelected,
   commitOpenEdit,
+  duplicateSheet,
   getSheetIndex,
   onSheetTabActivated,
   removeEditingComment,
 } from "@lofcz/tinysheet-core";
+import type { WorkbookContextValue } from "../../context";
 
 /**
  * Commits an entry being typed in `cellInput`, like leaving the cell does. A
@@ -53,6 +56,35 @@ export function activateSheetTab(
   draftCtx.zoomRatio = sheet.zoomRatio || 1;
   cancelActiveImgItem(draftCtx, globalCache);
   cancelNormalSelected(draftCtx);
+}
+
+/**
+ * Copies the sheets `ids` (in tab order) before `beforeId` (null: to the end)
+ * and shows the first copy. Every copy is an operation of its own, all of them
+ * are one undo step.
+ */
+export function copySheetTabs(
+  setContext: WorkbookContextValue["setContext"],
+  globalCache: GlobalCache,
+  ids: string[],
+  beforeId: string | null
+) {
+  const endGroup = beginUndoGroup(globalCache);
+  try {
+    ids.forEach((sheetId, i) => {
+      setContext(
+        (ctx) => {
+          const id = duplicateSheet(ctx, sheetId, { beforeSheetId: beforeId });
+          if (!id || i > 0) return;
+          ctx.groupedSheetIds = undefined;
+          activateSheetTab(ctx, id, globalCache);
+        },
+        { addSheetOp: true }
+      );
+    });
+  } finally {
+    endGroup();
+  }
 }
 
 /**

@@ -12,7 +12,6 @@ import {
   locale,
   moveSheet,
   moveSheets,
-  duplicateSheet,
   getGroupedSheetIds,
   isEditingFormula,
   isWorkbookStructureProtected,
@@ -24,11 +23,7 @@ import "./index.css";
 import SheetItem from "./SheetItem";
 import { IconButton } from "../ui/Button";
 import { registerProtectionFeatures } from "../Protection";
-import {
-  activateSheetTab,
-  commitPendingEdit,
-  restoreSheetView,
-} from "./activate";
+import { activateSheetTab, commitPendingEdit, copySheetTabs } from "./activate";
 
 // protection and View options plug into the toolbar and cell area through
 // the registries (an explicit call: the package is side-effect free)
@@ -137,16 +132,6 @@ const SheetTab: React.FC = () => {
       ctx.sheetTabContextMenu = {};
     });
   }, [setContext]);
-
-  // the view (scroll, selection) of the sheet being shown comes back
-  const restoredFor = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (restoredFor.current === context.currentSheetId) return;
-    restoredFor.current = context.currentSheetId;
-    setContext((draftCtx) => {
-      restoreSheetView(draftCtx);
-    });
-  }, [context.currentSheetId, setContext]);
 
   const tabsKey = _.sortBy(context.luckysheetfile, (s) => Number(s.order))
     .map((s) => `${s.id}:${s.hide === 1 ? 0 : 1}:${s.name}:${s.color ?? ""}`)
@@ -308,26 +293,21 @@ const SheetTab: React.FC = () => {
       suppressNextClick();
       updateScrollState();
       if (!commit || g.beforeId === undefined) return;
-      const { setContext: set, refs: r } = latest.current;
+      const { context: ctx, setContext: set, refs: r } = latest.current;
       const { sheetId, beforeId } = g;
+      const group = getGroupedSheetIds(ctx);
       // the dragged sheet is (or becomes) the active one
       set((draftCtx) => {
         activateSheetTab(draftCtx, sheetId, r.globalCache, r.cellInput.current);
       });
       r.cellInput.current?.focus({ preventScroll: true });
       if (copy) {
-        // Ctrl+drag: a copy goes there (Excel)
-        set(
-          (draftCtx) => {
-            const id = duplicateSheet(draftCtx, sheetId, {
-              beforeSheetId: beforeId,
-            });
-            if (id) {
-              draftCtx.groupedSheetIds = undefined;
-              activateSheetTab(draftCtx, id, r.globalCache);
-            }
-          },
-          { addSheetOp: true }
+        // Ctrl+drag: a copy of it, or of its group, goes there (Excel)
+        copySheetTabs(
+          set,
+          r.globalCache,
+          group.includes(sheetId) ? group : [sheetId],
+          beforeId
         );
       } else {
         set((draftCtx) => {
