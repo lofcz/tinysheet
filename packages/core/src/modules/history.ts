@@ -201,46 +201,239 @@ function sheetWithCelldata(sheet: Sheet): Sheet {
   const { data, ...rest } = sheet;
   const value = _.cloneDeep(rest) as Sheet;
   value.celldata = _.cloneDeep(dataToCelldata(data));
+  if (data?.length) {
+    value.row = data.length;
+    value.column = data[0].length;
+  }
   return value;
 }
 
+const isSheetPatch = ({ path }: Patch) =>
+  path[0] === "luckysheetfile" && typeof path[1] === "number";
+
+/** The sheets a step added: their places and ids. */
+function addedSheets({ patches }: History) {
+  return patches
+    .filter((p) => p.op === "add" && p.path.length === 2 && isSheetPatch(p))
+    .map((p) => ({ index: p.path[1] as number, id: p.value?.id as string }));
+}
+
+/** Where the sheet at `index` after a step was before it; null: nowhere. */
+function indexBefore(step: History, index: number) {
+  const deleted = step.options?.deletedSheet?.index;
+  if (deleted != null) return index >= deleted ? index + 1 : index;
+  const added = addedSheets(step);
+  if (added.some((sheet) => sheet.index === index)) return null;
+  return index - added.filter((sheet) => sheet.index < index).length;
+}
+
+/** Where the sheet at `index` before a step was after it; null: nowhere. */
+function indexAfter(step: History, index: number) {
+  const deleted = step.options?.deletedSheet?.index;
+  if (deleted === index) return null;
+  if (deleted != null) return index > deleted ? index - 1 : index;
+  return addedSheets(step).reduce(
+    (at, sheet) => (sheet.index <= at ? at + 1 : at),
+    index
+  );
+}
+
+/** Patches for the workbook without the sheet `id`, which was at `index`. */
+function patchesWithoutSheet(patches: Patch[], index: number, id: string) {
+  return patches.flatMap((p): Patch[] => {
+    if (p.path[0] !== "luckysheetfile") return [p];
+    if (p.path.length === 1 && Array.isArray(p.value)) {
+      return [{ ...p, value: p.value.filter((s: Sheet) => s.id !== id) }];
+    }
+    if (p.path[1] === "length") return [{ ...p, value: p.value - 1 }];
+    const at = p.path[1] as number;
+    if (at === index) return [];
+    if (at < index) return [p];
+    return [{ ...p, path: ["luckysheetfile", at - 1, ...p.path.slice(2)] }];
+  });
+}
+
 /**
- * Drops undo steps of sheets that no longer exist (deleted by a
- * collaborator) and re-indexes the remaining steps after a sheet removal.
+ * The steps of `list` (the last one is the next to be undone or redone)
+ * without a sheet that is gone, now at `index`.
+ */
+function stepsWithoutSheet(
+  list: History[],
+  type: "undo" | "redo",
+  index: number,
+  id: string
+) {
+  let now: number | null = index;
+  const kept: History[] = [];
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const step = list[i];
+    if (now == null) {
+      kept.push(step);
+      continue;
+    }
+    const other: number | null =
+      type === "undo" ? indexBefore(step, now) : indexAfter(step, now);
+    // the step added or deleted this sheet itself
+    if (other != null) {
+      const [before, after] = type === "undo" ? [other, now] : [now, other];
+      const deleted = step.options?.deletedSheet;
+      step.patches = patchesWithoutSheet(step.patches, before, id);
+      if (!deleted) {
+        step.inversePatches = patchesWithoutSheet(
+          step.inversePatches,
+          after,
+          id
+        );
+      } else if (deleted.index! > before) {
+        step.options = {
+          ...step.options,
+          deletedSheet: { ...deleted, index: deleted.index! - 1 },
+        };
+      }
+      if (step.patches.length > 0 || step.inversePatches.length > 0) {
+        kept.push(step);
+      }
+    }
+    now = other;
+  }
+  return kept.reverse();
+}
+
+/**
+ * Takes sheets that no longer exist (deleted by a collaborator) out of the
+ * undo and redo steps and re-indexes the others.
  */
 export function pruneHistoryForRemovedSheets(
   cache: GlobalCache,
   before: Context,
   after: Context
 ) {
-  const sheetsId = after.luckysheetfile.map((sheet) => sheet.id);
-  const sheetDeletedByMe = cache.undoList
-    .filter((undo) => undo.options?.deleteSheetOp)
-    .map((item) => item.options?.deleteSheetOp?.id);
-  cache.undoList = cache.undoList.filter(
-    (undo) =>
-      undo.options?.deleteSheetOp ||
-      undo.options?.id === undefined ||
-      _.indexOf(sheetsId, undo.options?.id) !== -1 ||
-      _.indexOf(sheetDeletedByMe, undo.options?.id) !== -1
-  );
-  if (before.luckysheetfile.length > after.luckysheetfile.length) {
-    const deletedIndex = before.luckysheetfile
-      .filter((sheet) => !sheetsId.includes(sheet.id))
-      .map((item) => getSheetIndex(before, item.id as string))[0];
-    if (deletedIndex == null) return;
-    const shift = (p: Patch) => {
-      if (typeof p.path[1] === "number" && p.path[1] > deletedIndex) {
-        p.path[1] -= 1;
-      }
-      return p;
-    };
-    cache.undoList = cache.undoList.map((step) => {
-      step.patches = step.patches.map(shift);
-      step.inversePatches = step.inversePatches.map(shift);
-      return step;
-    });
+  const left = new Set(after.luckysheetfile.map((sheet) => sheet.id));
+  for (let i = before.luckysheetfile.length - 1; i >= 0; i -= 1) {
+    const id = before.luckysheetfile[i].id!;
+    if (left.has(id)) continue;
+    cache.undoList = stepsWithoutSheet(cache.undoList, "undo", i, id);
+    cache.redoList = stepsWithoutSheet(cache.redoList, "redo", i, id);
   }
+}
+
+/** What deleting a sheet changed in another one. */
+type SheetChange = {
+  id: string;
+  path: (string | number)[];
+  before: unknown;
+  after: unknown;
+};
+
+/** What the deletion of a sheet changed in the others (their references). */
+const deletionChanges = new WeakMap<History, SheetChange[]>();
+
+function changesOfOtherSheets(before: Context, after: Context) {
+  const out: SheetChange[] = [];
+  after.luckysheetfile.forEach((sheet) => {
+    const old = before.luckysheetfile.find((s) => s.id === sheet.id);
+    if (!old || old === sheet) return;
+    const note = (path: SheetChange["path"], a: unknown, b: unknown) => {
+      if (a !== b) out.push({ id: sheet.id!, path, before: a, after: b });
+    };
+    const from = old.data;
+    const to = sheet.data;
+    if (from?.length && from !== to && from.length === to?.length) {
+      for (let r = 0; r < from.length; r += 1) {
+        const row = from[r];
+        const next = to[r];
+        if (row === next) continue;
+        for (let c = 0; c < next.length; c += 1) {
+          note(["data", r, c], row[c], next[c]);
+        }
+      }
+    } else note(["data"], from, to);
+    _.union(Object.keys(old), Object.keys(sheet)).forEach((key) => {
+      // (the order of the sheets is set as they are now)
+      if (["data", "order", "luckysheet_select_save"].includes(key)) return;
+      note([key], old[key as keyof Sheet], sheet[key as keyof Sheet]);
+    });
+  });
+  return out;
+}
+
+function patchesOfChanges(
+  ctx: Context,
+  changes: SheetChange[] | undefined,
+  side: "before" | "after"
+) {
+  return (changes ?? []).flatMap((change): Patch[] => {
+    const index = getSheetIndex(ctx, change.id);
+    if (index == null) return [];
+    // the sheet has been shown since: its cells are in `data`
+    if (change.path[0] === "celldata" && ctx.luckysheetfile[index].data?.length)
+      return [];
+    const path = ["luckysheetfile", index, ...change.path];
+    const value = change[side];
+    return [
+      value === undefined
+        ? { op: "remove", path }
+        : { op: "replace", path, value },
+    ];
+  });
+}
+
+/** Moves the sheets from `order` on by `by`, but for the sheet `id`. */
+function reorderPatches(
+  ctx: Context,
+  id: string,
+  order: number,
+  by: 1 | -1
+): Patch[] {
+  return ctx.luckysheetfile.flatMap((sheet, index): Patch[] =>
+    sheet.id !== id && (sheet.order as number) >= order
+      ? [
+          {
+            op: "replace",
+            path: ["luckysheetfile", index, "order"],
+            value: (sheet.order as number) + by,
+          },
+        ]
+      : []
+  );
+}
+
+function removeSheetPatches(ctx: Context, ids: string[]): Patch[] {
+  return ids
+    .map((id) => getSheetIndex(ctx, id))
+    .filter((index): index is number => index != null)
+    .sort((a, b) => b - a)
+    .map((index) => ({ op: "remove", path: ["luckysheetfile", index] }));
+}
+
+/** The matrices of sheets that came back as `celldata` and are written to. */
+function loadPatchedSheets(ctx: Context, patches: Patch[]) {
+  const indexes = _.uniq(
+    patches
+      .filter((p) => p.path[2] === "data" && p.path.length > 3)
+      .map((p) => p.path[1] as number)
+  ).filter((index) => {
+    const sheet = ctx.luckysheetfile[index];
+    return sheet != null && !sheet.data?.length;
+  });
+  if (indexes.length === 0) return ctx;
+  return produceInSession(ctx, (draft) => {
+    indexes.forEach((index) => {
+      const sheet = draft.luckysheetfile[index];
+      const cells = sheet.celldata ?? [];
+      const rows = Math.max(sheet.row ?? 0, (_.maxBy(cells, "r")?.r ?? -1) + 1);
+      const cols = Math.max(
+        sheet.column ?? 0,
+        (_.maxBy(cells, "c")?.c ?? -1) + 1
+      );
+      const data: CellMatrix = _.times(rows, () => _.times(cols, () => null));
+      cells.forEach(({ r, c, v }) => {
+        data[r][c] = v;
+      });
+      sheet.data = data;
+      delete sheet.celldata;
+    });
+  });
 }
 
 /**
@@ -345,6 +538,18 @@ function recalcAfterHistory(
   return next;
 }
 
+/** Keeps the sheet a step deletes, as it is in `ctx`, to bring it back. */
+function noteDeletedSheet(ctx: Context, step: History, index: number) {
+  const sheet = ctx.luckysheetfile[index];
+  const value = sheetWithCelldata(sheet);
+  value.status = 0;
+  step.options = {
+    ...step.options,
+    deletedSheet: { id: sheet.id!, index, value },
+  };
+  step.inversePatches = [{ op: "add", path: ["luckysheetfile", index], value }];
+}
+
 export type ProduceResult = {
   result: Context;
   /** the recorded undo step, when the change was recorded */
@@ -373,10 +578,7 @@ export function produceWithHistory(
   // the update queued part of its recalculation (time slicing)
   const sliced = recalcEpoch() !== epoch;
   if (patches.length === 0 || options.noHistory) {
-    if (
-      patches.length > 0 &&
-      patches[0]?.value?.length < ctx.luckysheetfile?.length
-    ) {
+    if (result.luckysheetfile?.length < ctx.luckysheetfile?.length) {
       pruneHistoryForRemovedSheets(cache, ctx, result);
     }
     return { result, patches };
@@ -386,7 +588,7 @@ export function produceWithHistory(
     console.info("patch", patches);
   }
   const filteredPatches = filterPatch(patches);
-  let filteredInversePatches = filterPatch(inversePatches);
+  const filteredInversePatches = filterPatch(inversePatches);
   recoverSharedConfigPatches(
     ctx,
     result,
@@ -396,17 +598,7 @@ export function produceWithHistory(
   if (filteredInversePatches.length === 0) return { result, patches };
 
   options.id = ctx.currentSheetId;
-  if (options.deleteSheetOp) {
-    const index = getSheetIndex(ctx, options.deleteSheetOp.id);
-    if (index != null) {
-      const value = sheetWithCelldata(ctx.luckysheetfile[index]);
-      value.status = 0;
-      options.deletedSheet = { id: options.deleteSheetOp.id, index, value };
-      filteredInversePatches = [
-        { op: "add", path: ["luckysheetfile", 0], value },
-      ];
-    }
-  } else if (options.addSheetOp) {
+  if (options.addSheetOp) {
     options.addSheet = {
       id: result.luckysheetfile[result.luckysheetfile.length - 1]?.id,
     };
@@ -418,6 +610,14 @@ export function produceWithHistory(
   };
   if (group != null) recorded.group = group;
   if (sliced) slicedSteps.add(recorded);
+  if (options.deleteSheetOp) {
+    const { id } = options.deleteSheetOp;
+    const index = getSheetIndex(ctx, id);
+    if (index != null && getSheetIndex(result, id) == null) {
+      noteDeletedSheet(ctx, recorded, index);
+      deletionChanges.set(recorded, changesOfOtherSheets(ctx, result));
+    }
+  }
   cache.undoList.push(recorded);
   cache.redoList = [];
   return { result, recorded, patches };
@@ -572,17 +772,20 @@ export function popHistoryGroup(list: History[]): History[] {
   return steps;
 }
 
-/**
- * Applies the inverse patches of `steps` (most recent first, as returned by
- * {@link popHistoryGroup}) without touching the undo/redo lists.
- */
 /** Undo and Redo end a copy or cut (Excel): its cells may be others now. */
 function endCopy(draft: Context) {
   if (draft.luckysheet_copy_save || draft.luckysheet_paste_iscut) {
     endCopiedRange(draft);
+    // the Format Painter paints what was copied
+    draft.luckysheetPaintModelOn = false;
+    draft.luckysheetPaintSingle = false;
   }
 }
 
+/**
+ * Applies the inverse patches of `steps` (most recent first, as returned by
+ * {@link popHistoryGroup}) without touching the undo/redo lists.
+ */
 export function applyUndoSteps(
   ctx: Context,
   steps: History[]
@@ -593,35 +796,36 @@ export function applyUndoSteps(
   steps.forEach((history) => {
     const before = context;
     let inverse = history.inversePatches;
-    if (history.options?.deleteSheetOp) {
-      // re-insert the deleted sheet at the end and shift the order of the
-      // sheets that were right of it
-      inverse = [
-        {
-          ...inverse[0],
-          path: ["luckysheetfile", before.luckysheetfile.length],
-        },
-      ];
-      const order = history.options.deletedSheet?.value?.order as number;
-      before.luckysheetfile
-        .filter(
-          (sheet) =>
-            (sheet?.order as number) >= order &&
-            sheet.id !== history.options?.deleteSheetOp?.id
-        )
-        .forEach((sheet) => {
-          inverse.push({
-            op: "replace",
-            path: [
-              "luckysheetfile",
-              getSheetIndex(before, sheet.id as string) as number,
-              "order",
-            ],
-            value: (sheet?.order as number) + 1,
-          });
-        });
+    // what only this workbook has to do: collaborators delete sheets by id
+    let own: Patch[] = [];
+    let restored: Patch[] = [];
+    const deleted = history.options?.deletedSheet;
+    if (deleted) {
+      // the deleted sheet comes back to its place in the list, which the
+      // steps before it refer to
+      const index = Math.min(deleted.index!, before.luckysheetfile.length);
+      inverse = [{ ...inverse[0], path: ["luckysheetfile", index] }];
+      context = applyContextPatches(context, inverse);
+      const order = deleted.value?.order as number;
+      const reorder = reorderPatches(context, deleted.id!, order, 1);
+      restored = patchesOfChanges(
+        context,
+        deletionChanges.get(history),
+        "before"
+      );
+      context = applyContextPatches(context, [...reorder, ...restored]);
+      inverse = [...inverse, ...reorder];
+    } else {
+      const added = addedSheets(history).map(({ id }) => id);
+      if (added.length > 0) {
+        // others may have added sheets since
+        inverse = inverse.filter(({ path }) => path[1] !== "length");
+        own = removeSheetPatches(before, added);
+      }
+      context = loadPatchedSheets(context, inverse);
+      context = applyContextPatches(context, [...inverse, ...own]);
     }
-    context = applyContextPatches(context, inverse);
+    const all = [...inverse, ...restored, ...own];
     const inversedOptions = inverseRowColOptions(history.options);
     if (inversedOptions?.insertRowColOp) {
       inversedOptions.restoreDeletedCells = true;
@@ -640,12 +844,12 @@ export function applyUndoSteps(
     context = produceNoPatches(context, (draft) => {
       keepShownSheet(draft, history);
       endCopy(draft);
-      const switched = showHistorySheet(draft, history, inverse);
-      syncContextAfterHistory(draft, inverse, switched);
+      const switched = showHistorySheet(draft, history, all);
+      syncContextAfterHistory(draft, all, switched);
     });
     refreshFormulaCache(
       context,
-      { ...history, inversePatches: inverse },
+      { ...history, inversePatches: all },
       "undo",
       inversedOptions
     );
@@ -654,7 +858,8 @@ export function applyUndoSteps(
       patches: inverse,
       options: inversedOptions,
     });
-    context = recalcAfterHistory(context, history, inverse, applied);
+    if (restored.length > 0) applied.push({ history, patches: restored });
+    context = recalcAfterHistory(context, history, all, applied);
   });
   return { context, applied };
 }
@@ -684,20 +889,43 @@ export function applyRedoSteps(
   let context = ctx;
   const applied: HistoryStepResult["applied"] = [];
   steps.forEach((history) => {
-    context = applyContextPatches(context, history.patches);
+    let { patches } = history;
+    const id = history.options?.deletedSheet?.id;
+    if (id != null) {
+      const index = getSheetIndex(context, id);
+      if (index == null) return;
+      noteDeletedSheet(context, history, index);
+      patches = [
+        ...patchesOfChanges(context, deletionChanges.get(history), "after"),
+        ...reorderPatches(
+          context,
+          id,
+          context.luckysheetfile[index].order as number,
+          -1
+        ),
+        ...removeSheetPatches(context, [id]),
+      ];
+    }
+    context = loadPatchedSheets(context, patches);
+    context = applyContextPatches(context, patches);
     context = produceNoPatches(context, (draft) => {
       keepShownSheet(draft, history);
       endCopy(draft);
-      const switched = showHistorySheet(draft, history, history.patches);
-      syncContextAfterHistory(draft, history.patches, switched);
+      const switched = showHistorySheet(draft, history, patches);
+      syncContextAfterHistory(draft, patches, switched);
     });
-    refreshFormulaCache(context, history, "redo", history.options);
+    refreshFormulaCache(
+      context,
+      { ...history, patches },
+      "redo",
+      history.options
+    );
     applied.push({
       history,
       patches: history.patches,
       options: history.options,
     });
-    context = recalcAfterHistory(context, history, history.patches, applied);
+    context = recalcAfterHistory(context, history, patches, applied);
   });
   return { context, applied };
 }
