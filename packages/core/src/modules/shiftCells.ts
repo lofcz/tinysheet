@@ -290,14 +290,14 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
         last = Math.max(last, along[1]);
       }
     });
-    const filterRange = file.filter_select;
-    if (filterRange) {
-      const { row, column } = filterRange;
+    const areas = (file.tables ?? []).map((table) => table.range);
+    if (file.filter_select) areas.push(file.filter_select);
+    areas.forEach(({ row, column }) => {
       const [band, along] = vertical ? [column, row] : [row, column];
       if (band[0] >= b1 && band[1] <= b2 && along[1] >= s1) {
         last = Math.max(last, along[1]);
       }
-    }
+    });
     const size = vertical ? d.length : d[0].length;
     const need = Math.max(last + n + 1, s2 + 1) - size;
     if (need > 0) {
