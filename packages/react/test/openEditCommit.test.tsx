@@ -227,3 +227,24 @@ it("a cell formatted as text takes an unfinished formula as it is", () => {
   fireEvent.click(wrap, { detail: 1 });
   expect(view.value(3, 3)).toBe("=sum(1");
 });
+
+it("showing a hidden sheet from the list enters what is typed first", async () => {
+  const view = mount([
+    { celldata: [text(3, 3, "old")] },
+    { hide: 1, celldata: [text(3, 3, "keep")] },
+  ]);
+  view.select([3, 3]);
+  enter(view.one(BAR), "new", { key: "w", keyCode: 87 });
+  fireEvent.mouseDown(
+    view.container.querySelectorAll(".fortune-sheettab-nav-button")[0],
+    { button: 0 }
+  );
+  await waitFor(() =>
+    expect(view.one(".fortune-sheet-list-item-hidden")).not.toBeNull()
+  );
+  fireEvent.click(view.one(".fortune-sheet-list-item-hidden"));
+  expect(view.api().getSheet().id).toBe("s2");
+  fireEvent.click(view.one('[data-sheet-id="s1"]'), { detail: 1 });
+  expect(view.value(3, 3)).toBe("new");
+  expect(view.value(3, 3, "s2")).toBe("keep");
+});

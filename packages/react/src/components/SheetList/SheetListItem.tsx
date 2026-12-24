@@ -5,7 +5,7 @@ import WorkbookContext from "../../context";
 import "./index.css";
 import SheetHiddenButton from "./SheetHiddenButton";
 import { Icon } from "../ui/icons";
-import { activateSheetTab } from "../SheetTab/activate";
+import { activateSheetTab, commitPendingEdit } from "../SheetTab/activate";
 
 type Props = {
   sheet: Sheet;
@@ -21,6 +21,7 @@ const SheetListItem: React.FC<Props> = ({ sheet }) => {
       // a hidden sheet is unhidden to be shown
       if (sheet.hide === 1) {
         if (draftCtx.allowEdit === false) return;
+        commitPendingEdit(draftCtx, refs.cellInput.current);
         unhideSheets(draftCtx, [sheet.id!]);
         return;
       }
