@@ -276,11 +276,6 @@ function hide(cfg: SheetConfig, axis: OutlineAxis, from: number, to: number) {
   cfg[HIDDEN_KEY[axis]] = next;
 }
 
-/** Recalculate SUBTOTAL(10x) & co. after rows were shown or hidden. */
-function afterVisibilityChange(ctx: Context, sheetId: string) {
-  if (sheetId === ctx.currentSheetId) refreshFilterFormulas(ctx);
-}
-
 /**
  * Change the outline levels of an axis through `fn`, keeping the collapsed
  * flags of surviving groups and showing rows that no collapsed group hides
@@ -306,7 +301,7 @@ function changeLevels(
     const gone = [...before].filter((i) => !after.has(i));
     if (gone.length > 0) unhide(ctx, sheetId, cfg, axis, gone);
   });
-  afterVisibilityChange(ctx, sheetId);
+  refreshFilterFormulas(ctx);
 }
 
 export type OutlineResult = { ok: true } | { ok: false; error: string };
@@ -416,7 +411,7 @@ export function setOutlineGroupCollapsed(
     }
     return true;
   });
-  if (done) afterVisibilityChange(ctx, sheetId);
+  if (done) refreshFilterFormulas(ctx);
   return !!done;
 }
 
@@ -448,7 +443,7 @@ export function showOutlineLevel(
     });
     cfg[HIDDEN_KEY[axis]] = next;
   });
-  afterVisibilityChange(ctx, sheetId);
+  refreshFilterFormulas(ctx);
 }
 
 /* -------------------------------------------------------------------------- */

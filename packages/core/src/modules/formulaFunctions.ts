@@ -51,6 +51,7 @@ import {
   sheetSpan,
 } from "./dependencyGraph";
 import { spanNames } from "./refAdjust";
+import { filterOwnedRows } from "./tables";
 import { noteSpillAnchor } from "./spillIndex";
 import {
   expandFormulaNames,
@@ -981,18 +982,10 @@ function formulaOfCell(ctx: Context, sheetId: string, r: number, c: number) {
 
 function hiddenRowSets(ctx: Context, sheetId: string) {
   const sheet = getSheet(ctx, sheetId);
-  const isCurrent = sheetId === ctx.currentSheetId;
-  const rowhidden: Record<string, number> = {
-    ...(sheet?.config?.rowhidden || {}),
-    ...((isCurrent && ctx.config?.rowhidden) || {}),
+  return {
+    rowhidden: sheet?.config?.rowhidden ?? {},
+    filtered: sheet ? filterOwnedRows(sheet) : {},
   };
-  const filtered: Record<string, number> = {};
-  const addFilter = (filter: any) => {
-    _.forEach(filter || {}, (f: any) => Object.assign(filtered, f?.rowhidden));
-  };
-  addFilter(sheet?.filter);
-  if (isCurrent) addFilter(ctx.filter);
-  return { rowhidden, filtered };
 }
 
 function isSubtotalFormula(f: string | null | undefined) {

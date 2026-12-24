@@ -4,6 +4,7 @@ import { deleteRowCol, insertRowCol } from "../modules";
 import { CommonOptions, getSheet } from "./common";
 import { INVALID_PARAMS } from "./errors";
 import { getSheetIndex } from "../utils";
+import { refreshFilterFormulas } from "../modules/filter";
 
 export function freeze(
   ctx: Context,
@@ -115,6 +116,7 @@ export function hideRowOrColumn(
     // const columnLen = ctx.luckysheetfile[index].data![0].length;
   }
   ctx.luckysheetfile[index].config = ctx.config;
+  if (type === "row") refreshFilterFormulas(ctx);
 }
 
 export function showRowOrColumn(
@@ -150,6 +152,7 @@ export function showRowOrColumn(
     // const columnLen = ctx.luckysheetfile[index].data![0].length;
   }
   ctx.luckysheetfile[index].config = ctx.config;
+  if (type === "row") refreshFilterFormulas(ctx);
 }
 
 export function setRowHeight(

@@ -22,6 +22,7 @@ import { onSpillStructureChange, spillAnchorsOf } from "./spill";
 // names, tables, charts and notes follow structural changes through the
 // reference adjusters registered by modelSync (run by adjustReferences)
 import "./modelSync";
+import { refreshFilterFormulas } from "./filter";
 import { rowsHiddenByFilter, skippedRanges } from "./filteredRows";
 import { formatsOf } from "./merge";
 import { inheritedSize, insertionInherits } from "./sheetGeometry";
@@ -993,6 +994,7 @@ function setSelectionHidden(ctx: Context, type: string, hidden: boolean) {
   ctx.config[key] = map;
   const index = getSheetIndex(ctx, ctx.currentSheetId) as number;
   ctx.luckysheetfile[index].config = ctx.config;
+  if (type === "row") refreshFilterFormulas(ctx);
   return "";
 }
 

@@ -31,6 +31,7 @@ import { rangeCutsMerge } from "./moveCells";
 import { checkPivotReports, checkProtection } from "./protection";
 import { jfrefreshgrid } from "./refresh";
 import { shiftFormula } from "./sort";
+import { refreshFilterFormulas } from "./filter";
 import { filterOwnedRows } from "./tables";
 
 type Range = { row: number[]; column: number[] };
@@ -192,6 +193,7 @@ export function clearAdvancedFilter(ctx: Context) {
   delete (sheet as any).advancedFilter;
   // other filters can hide the same rows
   setRowHidden(ctx, sheet, { ...rowhidden, ...filterOwnedRows(sheet) });
+  refreshFilterFormulas(ctx);
   return true;
 }
 
@@ -312,6 +314,7 @@ export function advancedFilter(
       hidden,
     };
     (sheet as any).advancedFilter = state;
+    refreshFilterFormulas(ctx);
     return { matched: matches.length, total };
   }
 

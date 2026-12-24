@@ -42,7 +42,8 @@ function rowsOfOtherFilters(ctx: Context) {
   return filterOwnedRows({ ...sheet, filter: undefined });
 }
 
-/** Recalculate SUBTOTAL and other volatile formulas after rows (un)hide. */
+/** Recalculate SUBTOTAL and other volatile formulas after rows (un)hide, by
+ * a filter, an outline or by hand. */
 export function refreshFilterFormulas(ctx: Context) {
   const data = getFlowdata(ctx);
   if (data == null || ctx.formulaCache == null) return;

@@ -61,6 +61,7 @@ import {
   checkProtectionSelectLockedOrUnLockedCells,
 } from "../modules/protection";
 import { activeCellRange, canSelectRange } from "../modules/navigation";
+import { refreshFilterFormulas } from "../modules/filter";
 import { rowsHiddenByFilter } from "../modules/filteredRows";
 import {
   dropLostWholeFlags,
@@ -2722,6 +2723,7 @@ export function handleOverlayMouseUp(
       // dragged up to its top: hidden; a hidden row dragged open: shown
       const hide = resizeHides(ctx.visibledatarow, changeRowIndex, dy);
       cfg.rowhidden ||= {};
+      const shown = rows.some((r) => (cfg.rowhidden![r] != null) !== hide);
       rows.forEach((r) => {
         if (hide) {
           cfg.rowhidden![r] = 0;
@@ -2735,6 +2737,7 @@ export function handleOverlayMouseUp(
       const idx = getSheetIndex(ctx, ctx.currentSheetId);
       if (idx == null) return;
       ctx.luckysheetfile[idx].config = ctx.config;
+      if (shown) refreshFilterFormulas(ctx);
     }
   }
 

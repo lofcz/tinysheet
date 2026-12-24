@@ -214,7 +214,7 @@ export function setTableColumnFilter(
     filters: _.isEmpty(filters) ? undefined : filters,
   });
   syncFilterHiddenRows(ctx, sheetId, before);
-  if (sheetId === ctx.currentSheetId) refreshFilterFormulas(ctx);
+  refreshFilterFormulas(ctx);
   return true;
 }
 
@@ -271,7 +271,7 @@ export function clearTableFilters(ctx: Context, tableName: string) {
   const before = tableFilterRows(ref.table);
   updateTableObject(ctx, ref, { filters: undefined });
   syncFilterHiddenRows(ctx, ref.sheetId, before);
-  if (ref.sheetId === ctx.currentSheetId) refreshFilterFormulas(ctx);
+  refreshFilterFormulas(ctx);
   return true;
 }
 
@@ -297,7 +297,7 @@ export function reapplyTableFilters(ctx: Context, tableName: string) {
   });
   updateTableObject(ctx, ref, { filters });
   syncFilterHiddenRows(ctx, sheetId, before);
-  if (sheetId === ctx.currentSheetId) refreshFilterFormulas(ctx);
+  refreshFilterFormulas(ctx);
   return true;
 }
 

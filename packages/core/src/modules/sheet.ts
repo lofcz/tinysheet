@@ -43,6 +43,7 @@ import {
   committedMatrix,
   isChunkedMatrix,
 } from "./rowStore";
+import { refreshFilterFormulas } from "./filter";
 import { delFunctionGroup } from "./formula";
 import { tokenizeFormula } from "./formulaFunctions";
 import { keptCells } from "./writeGuard";
@@ -1251,6 +1252,9 @@ export function mirrorGroupedSheetEdits(base: Context, draft: Context) {
       draft.currentSheetId = prev;
     }
   });
+  if (!_.isEqual(baseConfig.rowhidden, nextConfig.rowhidden)) {
+    refreshFilterFormulas(draft);
+  }
 }
 
 export function editSheetName(ctx: Context, editable: HTMLSpanElement) {
