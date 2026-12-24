@@ -8,6 +8,7 @@ import { normalizedCellAttr } from "./cell";
 import { checkCF, getComputeMap } from "./ConditionFormat";
 import { peekCell } from "./dependencyGraph";
 import { jfrefreshgrid } from "./refresh";
+import type { SpillCell } from "./formulaFunctions";
 import { reconcileSpills } from "./spill";
 import { compareTexts } from "./textOrder";
 import { editGroupedSheets } from "./sheet";
@@ -200,7 +201,20 @@ function cellAt(
   line: number,
   key: number
 ): Cell | null {
-  return (byColumns ? data[key]?.[line] : data[line]?.[key]) ?? null;
+  return (
+    (byColumns ? peekCell(data, key, line) : peekCell(data, line, key)) ?? null
+  );
+}
+
+/** What `read` gives for a line, which a sort asks for again and again. */
+function remembered<T>(read: (line: number) => T) {
+  const known = new Map<number, T>();
+  return (line: number): T => {
+    if (known.has(line)) return known.get(line)!;
+    const value = read(line);
+    known.set(line, value);
+    return value;
+  };
 }
 
 /**
@@ -316,24 +330,28 @@ function makeLevelComparator(
   if (sortOn === "cellColor" || sortOn === "fontColor") {
     const target = normalizeHex(level.color) ?? "#ffffff";
     const onTop = level.position !== "bottom";
+    const colorOf = remembered((line) => {
+      const [r, c] = byColumns ? [key, line] : [line, key];
+      const colors = getCellDisplayColors(data, r, c, cfCompute);
+      if (sortOn === "fontColor" && isBlankCell(peekCell(data, r, c))) {
+        return null;
+      }
+      return sortOn === "cellColor" ? colors.bg : colors.fc;
+    });
     return (a, b) => {
-      const colorOf = (line: number) => {
-        const [r, c] = byColumns ? [key, line] : [line, key];
-        const colors = getCellDisplayColors(data, r, c, cfCompute);
-        if (sortOn === "fontColor" && isBlankCell(data[r]?.[c])) return null;
-        return sortOn === "cellColor" ? colors.bg : colors.fc;
-      };
       const ma = colorOf(a) === target ? 0 : 1;
       const mb = colorOf(b) === target ? 0 : 1;
       return onTop ? ma - mb : mb - ma;
     };
   }
   const list = level.customList?.length ? level.customList : null;
+  const keyOf = remembered((line) => {
+    const cell = cellAt(data, byColumns, line, key);
+    return { cell, blank: isBlankCell(cell) };
+  });
   return (a, b) => {
-    const ca = cellAt(data, byColumns, a, key);
-    const cb = cellAt(data, byColumns, b, key);
-    const ba = isBlankCell(ca);
-    const bb = isBlankCell(cb);
+    const { cell: ca, blank: ba } = keyOf(a);
+    const { cell: cb, blank: bb } = keyOf(b);
     // blanks always last
     if (ba || bb) return blankOrder(ba, bb);
     let res = 0;
@@ -365,9 +383,8 @@ function dropSingleCellMerges(
 ) {
   for (let r = row[0]; r <= row[1]; r += 1) {
     for (let c = column[0]; c <= column[1]; c += 1) {
-      const cell = data[r]?.[c];
-      if (!cell?.mc) continue;
-      delete cell.mc;
+      if (!peekCell(data, r, c)?.mc) continue;
+      delete data[r][c]!.mc;
       if (ctx.config.merge) delete ctx.config.merge[`${r}_${c}`];
     }
   }
@@ -384,7 +401,7 @@ function hasMergeInRange(
 ) {
   for (let r = r1; r <= r2; r += 1) {
     for (let c = c1; c <= c2; c += 1) {
-      const mc = data[r]?.[c]?.mc;
+      const mc = peekCell(data, r, c)?.mc;
       if (mc != null && !isSingleCell(mc)) return true;
     }
   }
@@ -431,6 +448,16 @@ export function registerSortListener(key: string, listener: SortListener) {
   return () => {
     if (sortListeners().get(key) === listener) sortListeners().delete(key);
   };
+}
+
+/**
+ * A cell to put in another place. What a recalculation may write to in the
+ * same update is copied: the cells of the state before cannot be changed.
+ */
+function movableCell(cell: Cell | null): Cell | null {
+  if (!cell) return null;
+  const { f, spill, spillFrom, ps } = cell as SpillCell;
+  return f != null || spill || spillFrom || ps ? { ...cell } : cell;
 }
 
 /**
@@ -494,7 +521,9 @@ export function sortRange(ctx: Context, options: SortOptions): string | null {
   const snapshot: Record<number, (Cell | null)[]> = {};
   lines.forEach((l) => {
     const row: (Cell | null)[] = [];
-    for (let k = k1; k <= k2; k += 1) row.push(cellAt(data, byColumns, l, k));
+    for (let k = k1; k <= k2; k += 1) {
+      row.push(movableCell(cellAt(data, byColumns, l, k)));
+    }
     snapshot[l] = row;
   });
   const sheetIndex = getSheetIndex(ctx, ctx.currentSheetId);

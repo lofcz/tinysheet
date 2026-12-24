@@ -20,6 +20,7 @@ import { update } from "./format";
 import { cellText, getSortRegion } from "./sort";
 import {
   indexToColumn,
+  inOneRecalculation,
   MAX_ROWS,
   recalcAfterStructuralChange,
 } from "./refAdjust";
@@ -310,7 +311,7 @@ function removeSubtotalRows(
   if (!removable) return null;
   // outline first (collapsed groups show their rows), then the rows
   clearRowOutline(ctx, sheetId, range.row[0], range.row[1]);
-  deleteRows(ctx, sheetId, rows);
+  inOneRecalculation(ctx, () => deleteRows(ctx, sheetId, rows));
   const next: SubtotalRange = {
     row: [range.row[0], range.row[1] - rows.length],
     column: [range.column[0], range.column[1]],
@@ -498,13 +499,17 @@ function addSubtotals(
         : { type: "row", index, count: 1, direction: "lefttop", id: sheetId },
       false
     );
-  if (below) {
-    if (addGrand) insertAt(dataEnd + 1);
-    for (let k = groups.length - 1; k >= 0; k -= 1) insertAt(groups[k].end + 1);
-  } else {
-    for (let k = groups.length - 1; k >= 0; k -= 1) insertAt(groups[k].start);
-    if (addGrand) insertAt(dataStart);
-  }
+  inOneRecalculation(ctx, () => {
+    if (below) {
+      if (addGrand) insertAt(dataEnd + 1);
+      for (let k = groups.length - 1; k >= 0; k -= 1) {
+        insertAt(groups[k].end + 1);
+      }
+    } else {
+      for (let k = groups.length - 1; k >= 0; k -= 1) insertAt(groups[k].start);
+      if (addGrand) insertAt(dataStart);
+    }
+  });
 
   // final positions
   const placed: (SubGroup & { row: number })[] = [];

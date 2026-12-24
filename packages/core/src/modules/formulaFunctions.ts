@@ -2203,15 +2203,20 @@ function cleanupOrphanGhosts(
   r: number,
   c: number
 ) {
+  // (asked for every changed cell: read without making drafts of them)
+  const latest = getSheetDataCached(ctx, id);
+  const read = (row: number, col: number): SpillCell | null | undefined =>
+    peekCell(latest, row, col);
+  if (read(r, c)?.f) return;
+  if (
+    !isGhostOf(read(r, c + 1), r, c + 1, r, c) &&
+    !isGhostOf(read(r + 1, c), r + 1, c, r, c)
+  ) {
+    return;
+  }
   const data = getFlowdata(ctx, id);
   if (!data) return;
   const cell = data[r]?.[c] as SpillCell | null | undefined;
-  if (cell?.f) return;
-  const right = data[r]?.[c + 1] as SpillCell | null | undefined;
-  const below = data[r + 1]?.[c] as SpillCell | null | undefined;
-  if (!isGhostOf(right, r, c + 1, r, c) && !isGhostOf(below, r + 1, c, r, c)) {
-    return;
-  }
   let rs = 1;
   while (
     r + rs < data.length &&

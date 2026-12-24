@@ -15,6 +15,7 @@ import {
   recalcAfterStructuralChange,
 } from "./refAdjust";
 import { checkDataTables } from "./dataTableMoves";
+import { peek } from "./dependencyGraph";
 import { adjustFrozenForDelete, adjustFrozenForInsert } from "./freeze";
 // eslint-disable-next-line import/no-cycle
 import { onSpillStructureChange, spillAnchorsOf } from "./spill";
@@ -886,9 +887,12 @@ export function insertRowCol(
       cfg.colhidden = colhidden_new;
     }
 
-    const col = d.map((cells) =>
-      inherits ? newCellBetween(cells[first - 1], cells[first]) : null
-    );
+    const col = d.map((draft) => {
+      const cells = peek(draft);
+      return inherits
+        ? newCellBetween(peek(cells[first - 1]), peek(cells[first]))
+        : null;
+    });
     cfg.borderInfo = bordersAfterInsertion(
       cfg.borderInfo,
       type,

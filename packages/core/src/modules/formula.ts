@@ -500,6 +500,7 @@ export class FormulaCache {
     const changesHistory =
       type === "undo" ? history.inversePatches : history.patches;
     const graph = getDependencyGraph(ctx);
+    const changed: FormulaCell[] = [];
     for (let i = 0; i < changesHistory.length; i += 1) {
       const patch = changesHistory[i];
       const { path } = patch;
@@ -520,7 +521,7 @@ export class FormulaCache {
         if (sheetId != null) {
           if (path[2] === "data" && path.length >= 5) {
             // any change of a cell (value, formula, whole cell object)
-            setFormulaCellInfo(ctx, {
+            changed.push({
               r: path[3] as number,
               c: path[4] as number,
               id: sheetId,
@@ -548,6 +549,7 @@ export class FormulaCache {
         requestUpdate(patch.value);
       }
     }
+    setFormulaCellInfoList(ctx, changed);
   }
 }
 

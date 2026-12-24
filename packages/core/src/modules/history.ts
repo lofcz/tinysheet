@@ -116,14 +116,75 @@ export function produceContext(
   return produceInSession(ctx, recipe);
 }
 
+type RowPatches = Map<number, Map<number, Patch[]>>;
+
+/**
+ * Takes the patches that only put other cells in a row, or make it longer or
+ * shorter, out of `patches`, by sheet and row. immer walks from the root of
+ * the state for every patch, which for a sorted long list or an inserted
+ * column takes many seconds.
+ */
+function splitRowPatches(patches: Patch[]) {
+  const rows: RowPatches = new Map();
+  // where other patches change the rows, or the inside of a cell
+  const sheets = new Set<unknown>();
+  const inside = new Set<string>();
+  let sheetsMove = false;
+  const isOfRow = ({ op, path, value }: Patch) =>
+    path.length === 5 &&
+    path[0] === "luckysheetfile" &&
+    path[2] === "data" &&
+    (path[4] === "length"
+      ? op === "replace"
+      : typeof path[4] === "number" &&
+        op !== "remove" &&
+        (value === null || Object.isFrozen(value)));
+  const rowKey = ({ path }: Patch) => `${path[1]},${path[3]}`;
+  patches.forEach((patch) => {
+    const { path } = patch;
+    if (path[0] !== "luckysheetfile" || isOfRow(patch)) return;
+    if (path.length < 3) sheetsMove = true;
+    else if (path[2] === "data" && path.length < 5) sheets.add(path[1]);
+    else if (path[2] === "data") inside.add(rowKey(patch));
+  });
+  if (sheetsMove) return { rows, rest: patches };
+  const rest = patches.filter((patch) => {
+    const [, index, , r] = patch.path as number[];
+    if (!isOfRow(patch) || sheets.has(index) || inside.has(rowKey(patch))) {
+      return true;
+    }
+    let ofSheet = rows.get(index);
+    if (!ofSheet) rows.set(index, (ofSheet = new Map()));
+    const ofRow = ofSheet.get(r);
+    if (ofRow) ofRow.push(patch);
+    else ofSheet.set(r, [patch]);
+    return false;
+  });
+  return { rows, rest };
+}
+
+function patchRow(row: CellMatrix[number], patches: Patch[]) {
+  patches.forEach(({ op, path, value }) => {
+    const c = path[4] as number;
+    if (path[4] === "length") row.length = value;
+    else if (op === "add") row.splice(c, 0, value);
+    else row[c] = value;
+  });
+}
+
 /**
  * `immer.applyPatches` for contexts: applies patches with public paths
  * (`["luckysheetfile", i, "data", r, c]`), to chunked sheets too.
  */
 export function applyContextPatches(ctx: Context, patches: Patch[]): Context {
   if (patches.length === 0) return ctx;
+  const { rows, rest } = splitRowPatches(patches);
   return produceInSession(ctx, (draft) => {
-    applyPatches(draft, patches);
+    applyPatches(draft, rest);
+    rows.forEach((ofSheet, index) => {
+      const data = draft.luckysheetfile[index].data!;
+      ofSheet.forEach((ofRow, r) => patchRow(data[r], ofRow));
+    });
   });
 }
 

@@ -924,9 +924,11 @@ export function applyTableFormatting(
   const formatCell = tableCellFormatter(table);
   const [c1, c2] = table.range.column;
   for (let r = table.range.row[0]; r <= table.range.row[1]; r += 1) {
-    if (!data[r]) continue;
+    const row = data[r];
+    if (!row) continue;
+    const latest = peek(row);
     for (let c = c1; c <= c2; c += 1) {
-      data[r][c] = formatCell(r, c, { ...data[r][c] });
+      row[c] = formatCell(r, c, { ...peek(latest[c]) });
     }
   }
 }

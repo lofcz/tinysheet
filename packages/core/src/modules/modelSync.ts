@@ -103,7 +103,8 @@ export function adjustNotesForChange(ctx: Context, change: ReferenceChange) {
     const row = peek(latest[r]);
     if (!row) continue;
     for (let c = cols[0]; c <= cols[1]; c += 1) {
-      const ps = peek(peek(row[c])?.ps);
+      if (row[c] == null) continue;
+      const ps = peek(peek(row[c])!.ps);
       if (!ps || (ps.left == null && ps.top == null)) continue;
       let dx = 0;
       let dy = 0;

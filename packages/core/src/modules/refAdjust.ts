@@ -1255,7 +1255,7 @@ export function adjustReferences(ctx: Context, change: ReferenceChange) {
         const row = peek(moves ? data[r] : latest[r]);
         if (!row) continue;
         for (let c = 0; c < row.length; c += 1) {
-          if (peek(row[c])?.f != null) {
+          if (row[c] != null && peek(row[c])!.f != null) {
             rewriteCellFormula(data[r][c], hostId, r, c);
           }
         }
@@ -1389,7 +1389,9 @@ export function rewriteWorkbookFormulas(
         const row = peek(latest[r]);
         if (!row) continue;
         for (let c = 0; c < row.length; c += 1) {
-          if (peek(row[c])?.f != null) visitCell(data[r][c], r, c);
+          if (row[c] != null && peek(row[c])!.f != null) {
+            visitCell(data[r][c], r, c);
+          }
         }
       }
     } else if (file.celldata) {
@@ -1550,7 +1552,7 @@ export function workbookHasFormulas(ctx: Context) {
         const row = peek(data[r]);
         if (!row) continue;
         for (let c = 0; c < row.length; c += 1) {
-          if (isFormulaString(peek(row[c])?.f)) return true;
+          if (row[c] != null && isFormulaString(peek(row[c])!.f)) return true;
         }
       }
     } else if (celldata?.some((d) => isFormulaString((d.v as Cell)?.f))) {
@@ -1558,6 +1560,22 @@ export function workbookHasFormulas(ctx: Context) {
     }
   }
   return false;
+}
+
+const structuralChanges = { open: 0 };
+
+/**
+ * Runs `fn`, which makes many structural changes one after another, and
+ * recalculates once after the last of them.
+ */
+export function inOneRecalculation<T>(ctx: Context, fn: () => T): T {
+  structuralChanges.open += 1;
+  try {
+    return fn();
+  } finally {
+    structuralChanges.open -= 1;
+    recalcAfterStructuralChange(ctx);
+  }
 }
 
 /**
@@ -1572,6 +1590,7 @@ export function recalcAfterStructuralChange(ctx: Context) {
   const fc = ctx.formulaCache;
   if (!fc) return;
   fc.formulaCellInfoMap = null;
+  if (structuralChanges.open > 0) return;
   if (!workbookHasFormulas(ctx)) return;
   if (!ctx.groupValuesRefreshData) ctx.groupValuesRefreshData = [];
   fc.execFunctionExist = undefined;
