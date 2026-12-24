@@ -17,7 +17,12 @@ import { locale } from "../locale";
 import type { Cell, Sheet } from "../types";
 import { getSheetIndex } from "../utils";
 import { delFunctionGroup } from "./formula";
-import { borderTypesOfPart, liveSheetConfig } from "./moveCells";
+import { formatsOf } from "./merge";
+import {
+  borderEntriesForCell,
+  borderTypesOfPart,
+  liveSheetConfig,
+} from "./moveCells";
 import {
   adjustRangeForChange,
   adjustReferences,
@@ -25,6 +30,7 @@ import {
   ReferenceChange,
 } from "./refAdjust";
 import { expandRowsAndColumns } from "./sheet";
+import { getBorderInfoComputeRange } from "./border";
 import { checkDataTables } from "./dataTableMoves";
 // eslint-disable-next-line import/no-cycle
 import { onSpillStructureChange } from "./spill";
@@ -253,6 +259,33 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
 
   adjustReferences(ctx, change);
 
+  // new cells take after the one above or left of them (Excel)
+  const inherits = insert && s1 > 0;
+  const before = (b: number): [number, number] =>
+    vertical ? [s1 - 1, b] : [b, s1 - 1];
+  const newBorders: any[] = [];
+  if (inherits && (cfg.borderInfo?.length || cfg.sourceBorders)) {
+    const [r1, c1] = before(b1);
+    const [r2, c2] = before(b2);
+    const lines = getBorderInfoComputeRange(
+      ctx,
+      r1,
+      r2,
+      c1,
+      c2,
+      sheetId === ctx.currentSheetId ? undefined : sheetId,
+      true
+    );
+    for (let b = b1; b <= b2; b += 1) {
+      for (let p = s1; p <= s2; p += 1) {
+        const [r, c] = vertical ? [p, b] : [b, p];
+        newBorders.push(
+          ...borderEntriesForCell(lines[before(b).join("_")], r, c)
+        );
+      }
+    }
+  }
+
   // formulas of deleted cells go away
   if (!insert) {
     for (let r = range.row[0]; r <= range.row[1]; r += 1) {
@@ -271,9 +304,10 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
     }
     let next: (Cell | null)[];
     if (insert) {
+      const formats = inherits ? formatsOf(line[s1 - 1] ?? {}) : {};
       next = [
         ...line.slice(0, s1),
-        ...new Array(n).fill(null),
+        ..._.times(n, () => (_.isEmpty(formats) ? null : _.cloneDeep(formats))),
         ...line.slice(s1, size - n),
       ];
     } else {
@@ -314,7 +348,15 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
     cfg.merge = merge;
   }
   if (file.dataVerification) {
-    file.dataVerification = remapKeys(file.dataVerification);
+    const rules = remapKeys(file.dataVerification)!;
+    for (let b = b1; inherits && b <= b2; b += 1) {
+      const rule = rules[before(b).join("_")];
+      if (!rule) continue;
+      for (let p = s1; p <= s2; p += 1) {
+        rules[vertical ? `${p}_${b}` : `${b}_${p}`] = _.omit(rule, "checked");
+      }
+    }
+    file.dataVerification = rules;
   }
   if (file.hyperlink) file.hyperlink = remapKeys(file.hyperlink);
 
@@ -347,6 +389,9 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
       } else borders.push(b);
     });
     cfg.borderInfo = borders;
+  }
+  if (newBorders.length > 0) {
+    cfg.borderInfo = [...(cfg.borderInfo ?? []), ...newBorders];
   }
 
   const cf = file.luckysheet_conditionformat_save;

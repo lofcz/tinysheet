@@ -237,23 +237,23 @@ export function scrollToFrozenRowCol(
   ctx: Context,
   freeze: Freezen | undefined
 ) {
-  const select_save = ctx.luckysheet_select_save;
-  if (!select_save) return;
+  const active = _.last(ctx.luckysheet_select_save);
+  if (!active) return;
 
   let row;
-  const { row_focus } = select_save[0];
-  if (row_focus === select_save[0].row[0]) {
-    [, row] = select_save[0].row;
-  } else if (row_focus === select_save[0].row[1]) {
-    [row] = select_save[0].row;
+  const { row_focus } = active;
+  if (row_focus === active.row[0]) {
+    [, row] = active.row;
+  } else if (row_focus === active.row[1]) {
+    [row] = active.row;
   }
 
   let column;
-  const { column_focus } = select_save[0];
-  if (column_focus === select_save[0].column[0]) {
-    [, column] = select_save[0].column;
-  } else if (column_focus === select_save[0].column[1]) {
-    [column] = select_save[0].column;
+  const { column_focus } = active;
+  if (column_focus === active.column[0]) {
+    [, column] = active.column;
+  } else if (column_focus === active.column[1]) {
+    [column] = active.column;
   }
 
   const freezenverticaldata = freeze?.vertical?.freezenverticaldata;
