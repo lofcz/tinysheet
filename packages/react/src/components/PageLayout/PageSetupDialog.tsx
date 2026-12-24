@@ -22,6 +22,7 @@ import {
 import WorkbookContext from "../../context";
 import { Printer } from "lucide-react";
 import { Button, DialogShell, Tabs } from "../ui";
+import { namesOtherSheet } from "../CellTools/otherSheet";
 import { formatText, NumberField, usePageLayoutText } from "./shared";
 
 export type PageSetupTab = "page" | "margins" | "headerFooter" | "sheet";
@@ -77,6 +78,7 @@ const PageSetupDialog: React.FC<Props> = ({
   const editable = context.allowEdit !== false;
 
   const uid = useId();
+  const [sheetId] = useState(context.currentSheetId);
   const [tab, setTab] = useState<PageSetupTab>(initialTab);
   const [draft, setDraft] = useState<PageSetup>(() => ({
     ...getPageSetup(context),
@@ -105,7 +107,7 @@ const PageSetupDialog: React.FC<Props> = ({
   const set = (patch: Partial<PageSetup>) =>
     setDraft((d) => ({ ...d, ...patch }));
   const setMargin = (key: keyof PageMargins, value: number) =>
-    set({ margins: { ...r.margins, [key]: value } });
+    set({ margins: { ...r.margins, [key]: Math.max(0, value) } });
 
   useEffect(() => {
     dialogRef.current
@@ -114,8 +116,7 @@ const PageSetupDialog: React.FC<Props> = ({
   }, []);
 
   const sheetName =
-    context.luckysheetfile.find((s) => s.id === context.currentSheetId)?.name ??
-    "";
+    context.luckysheetfile.find((s) => s.id === sheetId)?.name ?? "";
   const sample = (text?: string) =>
     headerFooterPlainText(text, {
       page: 1,
@@ -131,19 +132,26 @@ const PageSetupDialog: React.FC<Props> = ({
     const bad =
       (area == null && areaText) ||
       (rows === null && rowsText) ||
-      (cols === null && colsText);
+      (cols === null && colsText) ||
+      [areaText, rowsText, colsText].find((text) =>
+        namesOtherSheet(context, sheetId, text)
+      );
     if (bad) {
       setTab("sheet");
       setError(formatText(t.invalidReference, { ref: bad }));
       return false;
     }
     setContext((ctx) => {
-      setPageSetup(ctx, {
-        ...draft,
-        printArea: area?.length ? area : undefined,
-        printTitleRows: rows ?? undefined,
-        printTitleColumns: cols ?? undefined,
-      });
+      setPageSetup(
+        ctx,
+        {
+          ...draft,
+          printArea: area?.length ? area : undefined,
+          printTitleRows: rows ?? undefined,
+          printTitleColumns: cols ?? undefined,
+        },
+        sheetId
+      );
     });
     return true;
   };

@@ -164,7 +164,15 @@ const PageBreaks: React.FC<{ preview: boolean; pageView?: boolean }> = ({
           if (to !== d.from) movePageBreak(ctx, d.axis, d.from, to, bounds);
           return;
         }
-        const areas = layout.areas.map((a) => _.cloneDeep(a.range));
+        // (a click)
+        if (to === edgeIndex(d.area, d.axis, d.side!)) return;
+        // whole columns and rows are shown as far as they are used
+        const stored = getPageSetup(ctx).printArea;
+        const areas = _.cloneDeep(
+          stored?.length === layout.areas.length
+            ? stored
+            : layout.areas.map((a) => a.range)
+        );
         const target = areas[d.area];
         const key = d.axis === "row" ? "row" : "column";
         if (d.side === 0) {
@@ -172,7 +180,6 @@ const PageBreaks: React.FC<{ preview: boolean; pageView?: boolean }> = ({
         } else {
           target[key][1] = Math.max(to - 1, target[key][0]);
         }
-        if (_.isEqual(areas, getPageSetup(ctx).printArea)) return;
         updatePageSetup(ctx, { printArea: areas });
       });
     };

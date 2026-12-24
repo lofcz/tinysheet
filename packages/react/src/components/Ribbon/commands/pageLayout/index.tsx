@@ -491,10 +491,14 @@ const SheetOption: React.FC<{ kind: "gridlines" | "headings" }> = ({
           label={t.view}
           aria-label={`${caption}: ${t.view}`}
           onChange={(on) => {
-            setContext((ctx) => {
-              if (kind === "gridlines") setShowGridLines(ctx, on);
-              else setShowHeadings(ctx, on);
-            });
+            setContext(
+              (ctx) => {
+                if (kind === "gridlines") setShowGridLines(ctx, on);
+                else setShowHeadings(ctx, on);
+              },
+              // read-only: the view of this user only
+              { noHistory: !editable }
+            );
             if (kind === "headings") relayout();
           }}
         />

@@ -156,7 +156,10 @@ const ShowOption: React.FC<{ kind: ShowKind }> = ({ kind }) => {
               else if (kind === "headings") setShowHeadings(ctx, on);
               else setShowFormulaBar(ctx, on);
             },
-            kind === "formulaBar" ? { noHistory: true } : undefined
+            // read-only: the view of this user only
+            {
+              noHistory: kind === "formulaBar" || context.allowEdit === false,
+            }
           );
           if (kind !== "gridlines") relayout();
         }}
