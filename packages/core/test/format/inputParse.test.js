@@ -67,8 +67,18 @@ describe("parseInput: numbers", () => {
     ]);
     // Misplaced separators are text in Excel.
     expect(summary("12,34")).toEqual(["text", "12,34"]);
-    expect(summary("1,2345")).toEqual(["text", "1,2345"]);
+    // recorded: "1,234,4434" is 12344434 in Excel
+    expect(summary("1,2345")).toEqual(["number", 12345, "#,##0", "12,345"]);
     expect(summary(",123")).toEqual(["text", ",123"]);
+    expect(summary("0,123")).toEqual(["text", "0,123"]);
+    // the first group may have any length
+    expect(summary("1234,567")).toEqual([
+      "number",
+      1234567,
+      "#,##0",
+      "1,234,567",
+    ]);
+    expect(summary("1,234e1")[1]).toBe(12340);
   });
 
   test("currency", () => {
@@ -160,7 +170,9 @@ describe("parseInput: dates", () => {
     ["15-Mar-24", ["date", 45366, "d-mmm-yy", "15-Mar-24"]],
     ["15 March 2024", ["date", 45366, "d-mmm-yy", "15-Mar-24"]],
     ["Mar 15, 2024", ["date", 45366, "d-mmm-yy", "15-Mar-24"]],
-    ["March 15 2024", ["date", 45366, "d-mmm-yy", "15-Mar-24"]],
+    ["March 15, 2024", ["date", 45366, "d-mmm-yy", "15-Mar-24"]],
+    ["15March2024", ["date", 45366, "d-mmm-yy", "15-Mar-24"]],
+    ["2024 / 3 / 15", ["date", 45366, "yyyy/m/d", "2024/3/15"]],
     ["Friday, March 15, 2024", ["date", 45366, "d-mmm-yy", "15-Mar-24"]],
     ["15-Mar", ["date", 45366, "d-mmm", "15-Mar"]],
     ["Mar-24", ["date", 45375, "d-mmm", "24-Mar"]], // a valid day wins
@@ -176,12 +188,17 @@ describe("parseInput: dates", () => {
     expect(summary(input)).toEqual(expected);
   });
 
-  test.each(["13/2", "2/29/2023", "15/3/2024", "0/5", "1/1/1899", "Foo 5"])(
-    "%j is text",
-    (input) => {
-      expect(parse(input)).toEqual({ type: "text", v: input });
-    }
-  );
+  test.each([
+    "13/2",
+    "2/29/2023",
+    "15/3/2024",
+    "0/5",
+    "1/1/1899",
+    "Foo 5",
+    "March 15 2024",
+  ])("%j is text", (input) => {
+    expect(parse(input)).toEqual({ type: "text", v: input });
+  });
 });
 
 describe("parseInput: times", () => {
@@ -189,7 +206,8 @@ describe("parseInput: times", () => {
     ["9:30", 9.5 / 24, "h:mm", "9:30"],
     ["09:30", 9.5 / 24, "h:mm", "9:30"],
     ["9:30 PM", 21.5 / 24, "h:mm AM/PM", "9:30 PM"],
-    ["9:30pm", 21.5 / 24, "h:mm AM/PM", "9:30 PM"],
+    ["9:30 p", 21.5 / 24, "h:mm AM/PM", "9:30 PM"],
+    ["10:11:12.5", 36672.5 / 86400, "mm:ss.0", "11:12.5"],
     ["12:15 AM", 0.25 / 24, "h:mm AM/PM", "12:15 AM"],
     ["12:15 PM", 12.25 / 24, "h:mm AM/PM", "12:15 PM"],
     ["9 PM", 21 / 24, "h:mm AM/PM", "9:00 PM"],
@@ -210,8 +228,19 @@ describe("parseInput: times", () => {
     expect(formatValue(p.fa, p.v)).toBe(display);
   });
 
-  test.each(["1:60", "13:00 PM", "9:30:60", "12"])("%j is not a time", (s) => {
-    expect(parse(s).type).not.toBe("date");
+  test.each(["1:60", "13:00 PM", "9:30:60", "12", "9:30pm", "1:60:60"])(
+    "%j is not a time",
+    (s) => {
+      expect(parse(s).type).not.toBe("date");
+    }
+  );
+
+  test("minutes and seconds over 59 are a number without a format", () => {
+    expect(parse("1:90")).toEqual({
+      type: "number",
+      v: 2.5 / 24,
+      fa: "General",
+    });
   });
 
   test("date and time together", () => {

@@ -1,12 +1,19 @@
 /**
- * Typed-input recognition that mirrors what Excel (en-US) does when text is
- * typed into a cell: numbers, thousands separators, currency, percentages,
- * scientific notation, mixed fractions, dates, times, booleans and errors.
+ * Typed-input recognition that mirrors what Excel does when text is typed into
+ * a cell: numbers, thousands separators, currency, percentages, scientific
+ * notation, mixed fractions, dates, times, booleans and errors.
+ *
+ * The rules are those of the inputs numfmt recorded in Excel with American,
+ * British and Icelandic settings (the last with a decimal comma and dates with
+ * points, as in Czech, Slovak and Polish). On purpose more is read in three
+ * cases: currencies other than the one of the system, English month names in
+ * every locale, and a name of the day before a date.
  *
  * Everything here is a pure function of its input so it can be unit-tested
  * without a workbook.
  */
 
+import _ from "lodash";
 // @ts-ignore
 import SSF from "./ssf";
 import { describeDateSection, parseSection } from "./numberFormatSection";
@@ -23,6 +30,8 @@ export type ParseOptions = {
   now?: Date;
   /** Order of day and month in "3/4/2024" (default: the locale's). */
   dayFirst?: boolean;
+  /** Whether "24.12.2026" is a date (default: the locale's). */
+  datePoints?: boolean;
 };
 
 export const GENERAL = "General";
@@ -54,7 +63,7 @@ const MONTHS_EN = [
   ["jun", "june"],
   ["jul", "july"],
   ["aug", "august"],
-  ["sep", "september", "sept"],
+  ["sep", "september"],
   ["oct", "october"],
   ["nov", "november"],
   ["dec", "december"],
@@ -98,46 +107,41 @@ const MONTHS_LOCAL = [
 
 let extraMonthNames: string[][] = [];
 
-/** Locale separators of typed numbers (see format.ts setNumberSeparators). */
-let separators = { decimal: ".", group: "," };
+export type InputSeparators = {
+  decimal: string;
+  group: string;
+  /** "." where dates are written 24.12.2026 (default: with a decimal comma). */
+  date?: string;
+  /** Day before month in 3/4/2026 (default: with a decimal comma). */
+  dayFirst?: boolean;
+};
 
-export function setInputSeparators(seps: { decimal: string; group: string }) {
-  separators = { decimal: seps.decimal || ".", group: seps.group ?? "," };
+/** Locale separators of typed values (see format.ts setNumberSeparators). */
+let separators: InputSeparators = { decimal: ".", group: "," };
+
+export function setInputSeparators(seps: InputSeparators) {
+  separators = {
+    ...seps,
+    decimal: seps.decimal || ".",
+    group: seps.group ?? ",",
+  };
 }
 
-/** Locales with a decimal comma write the day before the month. */
+export function getInputSeparators(): InputSeparators {
+  return { ...separators };
+}
+
 function dayFirst() {
-  return separators.decimal === ",";
+  return separators.dayFirst ?? separators.decimal === ",";
+}
+
+/** Whether points part the day, month and year of a date. */
+function pointsInDates() {
+  return (separators.date ?? (separators.decimal === "," ? "." : "/")) === ".";
 }
 
 /** Currency words written after the number ("12 000 Kč"). */
-const CURRENCY_WORDS = /(Kč|CZK|EUR|USD|zł|PLN)$/i;
-
-/**
- * Typed text in a comma-decimal locale → the en-US text the parser reads:
- * "12 000,5 €" → "12,000.5 €", "-1,5 %" → "-1.5 %". Text whose digits are not
- * a number in that locale (dates such as "18.10.2026") is returned unchanged.
- */
-function delocalize(s: string): string {
-  if (separators.decimal === "." && separators.group === ",") return s;
-  const start = s.search(/[\d.,]/);
-  let end = s.length;
-  while (end > start && !/[\d.,]/.test(s[end - 1])) end -= 1;
-  if (start < 0) return s;
-  let num = s.slice(start, end);
-  if (separators.decimal === ",") {
-    const m = /^([^,eE]*)(?:,(\d*))?([eE][+-]?\d+)?$/.exec(num);
-    // an en-US "12.5" stays, only "1.234" and "1.234,5" have groups
-    if (!m || (m[2] !== undefined && /\.\d{0,2}$/.test(m[1]))) return s;
-    const whole = m[1].replace(/(\d)\.(?=\d{3}(?:\D|$))/g, "$1,");
-    num = `${whole}${m[2] === undefined ? "" : `.${m[2]}`}${m[3] ?? ""}`;
-  }
-  num = num.replace(/(\d)[ \u00a0\u202f'](?=\d{3}(?:\D|$))/g, "$1,");
-  if (!/^[\d,]*\.?\d*(?:[eE][+-]?\d+)?$/.test(num)) return s;
-  // "1234 567" is a number too, but its spaces are no thousands separators
-  if (!/^\d{1,3}(?:,\d{3})*(?![\d,])/.test(num)) num = num.replace(/,/g, "");
-  return s.slice(0, start) + num + s.slice(end);
-}
+const CURRENCY_WORDS = /^(?:Kč|CZK|EUR|USD|zł|PLN)/i;
 
 /**
  * Register additional (localised) month names that typed input should
@@ -152,7 +156,10 @@ export function setInputMonthNames(names: string[][] | null | undefined) {
 function monthFromName(name: string): number {
   const n = name.toLowerCase().replace(/\.$/, "");
   for (let i = 0; i < 12; i += 1) {
-    if (MONTHS_EN[i].includes(n)) return i + 1;
+    const [short, long] = MONTHS_EN[i];
+    // "Octob" is enough
+    if (n.length >= 3 && (n.startsWith(short) ? long.startsWith(n) : false))
+      return i + 1;
     const extra = extraMonthNames[i];
     if (dayFirst() && MONTHS_LOCAL[i].includes(n)) return i + 1;
     if (extra && (extra.includes(n) || extra.includes(`${n}.`))) return i + 1;
@@ -230,36 +237,74 @@ type NumberParts = {
   hasDecimal: boolean;
   hasThousands: boolean;
   hasExponent: boolean;
+  length: number;
 };
 
-const NUMBER_RE = /^(\d{1,3}(?:,\d{3})+|\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/;
+const escapeRegExp = (s: string) => s.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 
-function parseUnsignedNumber(s: string): NumberParts | null {
-  const m = NUMBER_RE.exec(s);
-  if (!m) return null;
-  const rawInt = m[1] || "";
-  const rawFrac = m[2];
-  if (rawInt.replace(/,/g, "") === "" && !rawFrac) return null;
-  const hasThousands = rawInt.indexOf(",") > -1;
-  const hasExponent = m[3] !== undefined;
-  // Excel does not accept "1,234e5".
-  if (hasThousands && hasExponent) return null;
-  const [intPart, fracPart] = truncateDigits(
-    rawInt.replace(/,/g, "") || "0",
-    rawFrac || ""
-  );
+/** Spaces that part thousands where the locale does it with a space. */
+const SPACES = "[ \u00a0\u202f']";
+
+let numberPattern: { key: string; whole: RegExp; rest: RegExp } | null = null;
+
+/** Patterns of the whole part of a number and of what follows it. */
+function numberPatterns() {
+  const { decimal, group } = separators;
+  const key = `${decimal}${group}`;
+  if (numberPattern?.key !== key) {
+    const point = escapeRegExp(decimal);
+    const forms: string[] = [];
+    if (group === "," || group === ".") {
+      // as in Excel "1234,567" has thousands, "0,123" and "1,23" have not
+      const g = escapeRegExp(group);
+      forms.push(`(?!0+${g})\\d+(?:${g}\\d{3,})+(?![\\d${g}])`);
+    } else if (group) forms.push(`\\d+(?:${SPACES}\\d{3})+(?!\\d)`);
+    // "1.234,5" is clear without the point being the separator, "1.234" is not
+    if (decimal === "," && group !== ".")
+      forms.push(
+        "\\d{1,3}(?:\\.\\d{3})+(?=,)",
+        "\\d{1,3}(?:\\.\\d{3}){2,}(?!\\d)"
+      );
+    forms.push("\\d*");
+    numberPattern = {
+      key,
+      whole: new RegExp(`^(?:${forms.join("|")})`),
+      rest: new RegExp(`^(${point}(\\d*))?(?:[eE]([+-]?\\d+))?`),
+    };
+  }
+  return numberPattern;
+}
+
+/** The number at the start of a text. */
+function readNumber(s: string): NumberParts | null {
+  const { whole, rest } = numberPatterns();
+  const written = whole.exec(s)![0];
+  const [tail, point, decimals = "", exponent] = rest.exec(
+    s.slice(written.length)
+  )!;
+  const digits = written.replace(/\D/g, "");
+  if (digits === "" && decimals === "") return null;
+  const [intPart, fracPart] = truncateDigits(digits || "0", decimals);
   const value = Number(
     `${intPart}${fracPart ? `.${fracPart}` : ""}${
-      hasExponent ? `e${m[3]}` : ""
+      exponent === undefined ? "" : `e${exponent}`
     }`
   );
   if (!Number.isFinite(value)) return null;
   return {
     value,
-    hasDecimal: rawFrac !== undefined && rawFrac.length > 0,
-    hasThousands,
-    hasExponent,
+    hasDecimal: point !== undefined,
+    // "1234 567" is a number, but its space is no thousands separator
+    hasThousands: /^\d{1,3}\D/.test(written) || /\d[.,]\d/.test(written),
+    hasExponent: exponent !== undefined,
+    length: written.length + tail.length,
   };
+}
+
+/** The currency at the start of a text. */
+function currencyAt(s: string, words: boolean) {
+  if (CURRENCY_SYMBOLS.includes(s[0])) return s[0];
+  return (words && CURRENCY_WORDS.exec(s)?.[0]) || "";
 }
 
 function currencyFormat(symbol: string, trailing: boolean, decimals: boolean) {
@@ -274,104 +319,85 @@ function currencyFormat(symbol: string, trailing: boolean, decimals: boolean) {
 
 function parseNumber(input: string): ParsedInput | null {
   let s = input;
-  let negative = false;
+  let sign = "";
+  let paren = 0;
   let percent = false;
   let currency = "";
   let currencyTrailing = false;
 
-  // Accounting negative: (123), ($123)
-  const paren = /^\((.*)\)$/.exec(s);
-  if (paren) {
-    negative = true;
-    s = paren[1].trim();
+  // signs, a currency, % and spaces stand before the number in any order
+  for (; s; s = s.slice(1)) {
+    const c = s[0];
+    const symbol = currencyAt(s, false);
+    if (c === "-" || c === "+") {
+      if (sign || (c === "-" && paren)) return null;
+      sign = c;
+    } else if (c === "(") {
+      if (paren || sign === "-") return null;
+      paren = 1;
+    } else if (c === "%") {
+      if (percent) return null;
+      percent = true;
+    } else if (symbol) {
+      if (currency) return null;
+      currency = symbol;
+    } else if (c !== " ") break;
   }
 
-  const takeSign = () => {
-    if (s[0] === "-" || s[0] === "+") {
-      if (s[0] === "-") {
-        if (negative) return false;
-        negative = true;
-      }
-      s = s.slice(1).trim();
-    }
-    return true;
-  };
-  const takeLeadingCurrency = () => {
-    if (s && CURRENCY_SYMBOLS.indexOf(s[0]) > -1) {
-      if (currency) return false;
-      currency = s.charAt(0);
-      s = s.slice(1).trim();
-    }
-    return true;
-  };
-
-  // Sign and currency can appear in either order: -$3, $-3
-  if (!takeSign() || !takeLeadingCurrency() || !takeSign()) return null;
-
-  // Trailing currency word: 12000 Kč
-  const word = CURRENCY_WORDS.exec(s);
-  if (word && !currency) {
-    currency = word[1];
-    currencyTrailing = true;
-    s = s.slice(0, word.index).trim();
-  }
-
-  // Trailing currency symbol: 5€, 5 €
-  const last = s[s.length - 1];
-  if (last && CURRENCY_SYMBOLS.indexOf(last) > -1) {
-    if (currency) return null;
-    currency = last;
-    currencyTrailing = true;
-    s = s.slice(0, -1).trim();
-  }
-
-  if (s.endsWith("%")) {
-    percent = true;
-    s = s.slice(0, -1).trim();
-  }
-
-  // Trailing minus: "3-"
-  if (s.endsWith("-") && !negative && s.length > 1) {
-    negative = true;
-    s = s.slice(0, -1);
-  }
-
-  if (percent && currency) return null;
-
-  const parts = parseUnsignedNumber(s);
+  // "1 3/16"; a plain "1/2" is a date
+  const mixed = /^(\d+) +(\d+)\/(\d+)/.exec(s);
+  const parts = mixed ? readNumber(mixed[1]) : readNumber(s);
   if (!parts) return null;
-
   let { value } = parts;
+  if (mixed) {
+    const denominator = Number(mixed[3]);
+    if (denominator === 0 || mixed[3].length > 3) return null;
+    value += Number(mixed[2]) / denominator;
+  }
+  s = s.slice(mixed ? mixed[0].length : parts.length);
+  // "5 %" and "12 000 Kč" may have the hard space of the locale
+  const spaced = !/^[.,]?$/.test(separators.group);
+
+  while (s) {
+    const c = s[0];
+    const symbol = currencyAt(s, true);
+    let { length } = c;
+    if (c === ")") {
+      if (paren !== 1) return null;
+      paren = 2;
+    } else if (c === "%") {
+      if (percent) return null;
+      percent = true;
+    } else if (symbol) {
+      if (currency) return null;
+      currency = symbol;
+      currencyTrailing = true;
+      length = symbol.length;
+    } else if (c === "-" && !sign && !paren) {
+      // "3-"
+      sign = c;
+    } else if (c !== " " && !(spaced && /[\u00a0\u202f]/.test(c) && s[1]))
+      return null;
+    s = s.slice(length);
+  }
+  if (paren === 1 || (paren && sign === "+") || (percent && currency))
+    return null;
+
   if (percent) value = Number((value / 100).toPrecision(MAX_DIGITS));
-  if (negative) value = -value;
+  if (sign === "-" || paren) value = -value;
   if (Object.is(value, -0)) value = 0;
 
   let fa = GENERAL;
-  if (currency) {
+  if (parts.hasExponent) fa = "0.00E+00";
+  else if (mixed) {
+    // two digits are the most a typed fraction asks for
+    const q = "?".repeat(Math.min(mixed[3].length, 2));
+    fa = `# ${q}/${q}`;
+  } else if (currency) {
     fa = currencyFormat(currency, currencyTrailing, parts.hasDecimal);
-  } else if (percent) {
-    fa = parts.hasDecimal ? "0.00%" : "0%";
-  } else if (parts.hasExponent) {
-    fa = "0.00E+00";
-  } else if (parts.hasThousands) {
-    fa = parts.hasDecimal ? "#,##0.00" : "#,##0";
-  }
+  } else if (percent) fa = parts.hasDecimal ? "0.00%" : "0%";
+  else if (parts.hasThousands) fa = parts.hasDecimal ? "#,##0.00" : "#,##0";
   return { type: "number", v: value, fa };
-}
-
-/** "0 1/2", "1 3/16", "-2 1/4" → mixed fractions (plain "1/2" is a date). */
-function parseFraction(s: string): ParsedInput | null {
-  const m = /^([+-])?(\d+)\s+(\d+)\/(\d+)$/.exec(s);
-  if (!m) return null;
-  const whole = parseInt(m[2], 10);
-  const num = parseInt(m[3], 10);
-  const den = parseInt(m[4], 10);
-  if (den === 0 || m[4].length > 3) return null;
-  let v = whole + num / den;
-  if (m[1] === "-") v = -v;
-  // One "?" per denominator digit: "# ?/?", "# ??/??", "# ???/???".
-  const q = "?".repeat(m[4].length);
-  return { type: "number", v, fa: `# ${q}/${q}` };
 }
 
 /* ------------------------------------------------------------------ */
@@ -380,47 +406,56 @@ function parseFraction(s: string): ParsedInput | null {
 
 type TimeParts = { value: number; fa: string };
 
-function parseTime(text: string): TimeParts | null {
-  const s =
-    separators.decimal === ","
-      ? text.replace(/(:\d{1,2}),(\d+)/, "$1.$2")
-      : text;
-  // mm:ss.0 (minutes and fractional seconds)
-  let m = /^(\d{1,2}):(\d{1,2}\.\d+)$/.exec(s);
-  if (m) {
-    const min = parseInt(m[1], 10);
-    const sec = parseFloat(m[2]);
-    if (sec >= 60) return null;
-    return { value: (min * 60 + sec) / 86400, fa: "mm:ss.0" };
-  }
+const HALF_DAY = /^(?:[ap]m?|dop|odp)[.:]?$/i;
 
-  m =
-    /^(\d{1,4})(?::(\d{1,2}))?(?::(\d{1,2}(?:\.\d+)?))?\s*([AaPp][Mm]?)?$/.exec(
+function parseTime(text: string, afterDate = false): TimeParts | null {
+  let s = text;
+  if (separators.decimal === ",") {
+    // the point of an ISO time stamp is no decimal point here: Excel leaves
+    // out the fraction after a date and reads the time alone as text
+    if (/:\d+\.\d/.test(s)) {
+      if (!afterDate) return null;
+      s = s.replace(/(:\d+:\d+)\.\d+$/, "$1");
+    }
+    s = s.replace(/(:\d{1,2}),(?=\d|$)/, "$1.");
+  }
+  const m =
+    /^(\d{1,4})(?:(:)(?:(\d{1,2})(?::(\d{1,2})?)?)?)?(\.\d*)?(?: +([a-z]+[.:]?))?$/i.exec(
       s
     );
   if (!m) return null;
-  const [, hs, ms, ss, ampmRaw] = m;
-  // A bare number is not a time; "9 PM" is.
-  if (ms === undefined && !ampmRaw) return null;
-  if (ms === undefined && ss !== undefined) return null;
-  let h = parseInt(hs, 10);
-  const min = ms === undefined ? 0 : parseInt(ms, 10);
-  const sec = ss === undefined ? 0 : parseFloat(ss);
-  if (min >= 60 || sec >= 60) return null;
-  let fa: string;
-  if (ampmRaw) {
-    if (h > 12) return null;
-    const pm = ampmRaw[0].toLowerCase() === "p";
-    if (h === 12) h = 0;
-    if (pm) h += 12;
-    fa = ss !== undefined ? "h:mm:ss AM/PM" : "h:mm AM/PM";
-  } else if (h >= 24) {
-    if (hs.length > 4) return null;
-    fa = "[h]:mm:ss";
-  } else {
-    fa = ss !== undefined ? "h:mm:ss" : "h:mm";
+  const [, hours, colon, minutes, seconds, fraction, half] = m;
+  if (!colon && (seconds !== undefined || fraction || !half)) return null;
+  if (half && (!HALF_DAY.test(half) || fraction)) return null;
+  let h = parseInt(hours, 10);
+  let min = Number(minutes ?? 0);
+  let sec = Number(seconds ?? 0);
+  // "1:23.5" is minutes and seconds
+  const short = !!fraction && fraction.length > 1 && seconds === undefined;
+  if (short) [h, min, sec] = [0, h, min];
+  if (sec > 59 && (min > 59 || h > 23)) return null;
+  if (min > 59 && h > 23) return null;
+  const over = min > 59 || sec > 59;
+  const inSeconds =
+    h * 3600 +
+    min * 60 +
+    sec +
+    Math.round(Number(`0${fraction ?? ""}`) * 1000) / 1000;
+  const value = inSeconds / 86400;
+  if (half) {
+    if (h > 12 || over) return null;
+    const pm = /^[po]/i.test(half);
+    const shift = (pm ? 12 : 0) - (h === 12 ? 12 : 0);
+    return {
+      value: (inSeconds + shift * 3600) / 86400,
+      fa: seconds === undefined ? "h:mm AM/PM" : "h:mm:ss AM/PM",
+    };
   }
-  return { value: (h * 3600 + min * 60 + sec) / 86400, fa };
+  // "0:90" is a number of 90 minutes, without a format of its own
+  if (over) return { value, fa: GENERAL };
+  if (fraction && fraction.length > 1) return { value, fa: "mm:ss.0" };
+  if (h > 23) return { value, fa: "[h]:mm:ss" };
+  return { value, fa: seconds === undefined ? "h:mm" : "h:mm:ss" };
 }
 
 /* ------------------------------------------------------------------ */
@@ -439,116 +474,130 @@ function makeDate(
   return { serial: dateToSerial(y, mo, d), fa };
 }
 
+/** How numbers of a date are ordered and whether points part them. */
+type DateStyle = { order: boolean; points: boolean };
+
+/** A date in pieces: digits, letters, and what stands between them. */
+function datePieces(s: string): string[] {
+  return s.match(/\d+|[ .,/-]+|[^\d .,/-]+/g) ?? [];
+}
+
+const isYear = (s: string) => /^(?:\d{1,2}|\d{4})$/.test(s);
+const isDay = (s: string) => /^\d{1,2}$/.test(s);
+
 function parseDatePart(
   input: string,
   now: Date,
-  order: boolean
+  style: DateStyle
 ): DateParts | null {
-  // Drop a leading weekday name ("Friday, March 15, 2024").
-  let s = input;
-  const wd = /^([A-Za-z]+)\.?,?\s+(.*)$/.exec(s);
-  if (wd && WEEKDAYS_EN.includes(wd[1].toLowerCase())) [, , s] = wd;
-
+  const pieces = datePieces(input);
+  // the name of the day goes: "Friday, March 15, 2024"
+  if (
+    WEEKDAYS_EN.includes(pieces[0]?.toLowerCase()) &&
+    /^[.,]? +$/.test(pieces[1] ?? "")
+  )
+    pieces.splice(0, 2);
+  // "24. 12." and "Sept. 2", where the point belongs to the name
+  const { order, points } = style;
+  const closed =
+    points &&
+    pieces.length === 4 &&
+    pieces[1].includes(".") &&
+    /^\. *$/.test(pieces[3]);
+  if (closed) pieces.pop();
+  const [a, b, c, d, e] = pieces;
   const curYear = now.getFullYear();
-  let m: RegExpExecArray | null;
 
-  // ISO-ish, year first: 2024-03-15, 2024/3/15
-  m = /^(\d{4})([-/])(\d{1,2})\2(\d{1,2})$/.exec(s);
-  if (m) {
-    return makeDate(
-      +m[1],
-      +m[3],
-      +m[4],
-      m[2] === "-" ? "yyyy-mm-dd" : "yyyy/m/d"
-    );
-  }
+  const isSeparator = (s: string) => {
+    const t = s.trim();
+    return t === "/" || t === "-" || (points && t === ".");
+  };
+  const aroundName = (s: string) => /^ +$/.test(s) || isSeparator(s);
 
-  // Day first: 15.3.2024, 15. 3. 2024, 15.3., 15/3/2024, 2024.3.15
-  if (order) {
-    m = /^(\d{1,2})\.\s*(\d{1,2})\.(?:\s*(\d{2}|\d{4}))?$/.exec(s);
-    if (m) {
-      return m[3] === undefined
-        ? makeDate(curYear, +m[2], +m[1], "d.m.")
-        : makeDate(expandYear(m[3]), +m[2], +m[1], "d.m.yyyy");
+  if (pieces.length === 5) {
+    // year first in every locale: 2024-03-15, 2024/3/15
+    if (/^\d{4}$/.test(a)) {
+      if (!isSeparator(b) || !isDay(c) || !isSeparator(d) || !isDay(e))
+        return null;
+      const mark = b.trim();
+      const fa = { "-": "yyyy-mm-dd", ".": "yyyy.m.d" }[mark] ?? "yyyy/m/d";
+      return makeDate(+a, +c, +e, fa);
     }
-    m = /^(\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})\.?$/.exec(s);
-    if (m) return makeDate(+m[1], +m[2], +m[3], "yyyy.m.d");
-    m = /^(\d{1,2})([-/])(\d{1,2})\2(\d{2}|\d{4})$/.exec(s);
-    if (m) return makeDate(expandYear(m[4]), +m[3], +m[1], "d/m/yyyy");
-    m = /^(\d{1,2})[-/](\d{1,2})$/.exec(s);
-    if (m && isValidDate(curYear, +m[2], +m[1]))
-      return makeDate(curYear, +m[2], +m[1], "d-mmm");
-  }
-
-  // Month first (en-US): 3/15/2024, 3-15-24
-  m = /^(\d{1,2})([-/])(\d{1,2})\2(\d{2}|\d{4})$/.exec(s);
-  if (m) return makeDate(expandYear(m[4]), +m[1], +m[3], "m/d/yyyy");
-
-  // Two numbers: month/day of the current year, else month/year.
-  m = /^(\d{1,2})[-/](\d{1,4})$/.exec(s);
-  if (m) {
-    const mo = +m[1];
-    const second = m[2];
-    if (second.length <= 2 && isValidDate(curYear, mo, +second)) {
-      return makeDate(curYear, mo, +second, "d-mmm");
+    if (!isYear(e)) return null;
+    const year = expandYear(e);
+    if (isDay(a) && isDay(c)) {
+      if (!isSeparator(b) || !isSeparator(d)) return null;
+      if (!order) return makeDate(year, +a, +c, "m/d/yyyy");
+      return makeDate(year, +c, +a, b.trim() === "." ? "d.m.yyyy" : "d/m/yyyy");
     }
-    if (second.length === 2 || second.length === 4) {
-      return makeDate(expandYear(second), mo, 1, "mmm-yy");
-    }
+    // Mar 15, 2024
+    if (isDay(c) && /^,? +$/.test(b) && /^, +$/.test(d))
+      return makeDate(year, monthFromName(a), +c, "d-mmm-yy");
+    // 15 March 2024, 15-Mar-24
+    const comma = (s: string) => order && /^, +$/.test(s);
+    if (isDay(a) && (aroundName(b) || comma(b)) && (aroundName(d) || comma(d)))
+      return makeDate(year, monthFromName(c), +a, "d-mmm-yy");
     return null;
   }
 
-  // Day first, month name: 15-Mar-2024, 15 March 2024, 15-Mar
-  m =
-    /^(\d{1,2})(?:[-\s/]+|\.\s*)([A-Za-zÀ-ɏ]+\.?)(?:[-\s/,]+(\d{2}|\d{4}))?$/.exec(
-      s
-    );
-  if (m) {
-    const mo = monthFromName(m[2]);
-    if (!mo) return null;
-    if (m[3] === undefined) return makeDate(curYear, mo, +m[1], "d-mmm");
-    return makeDate(expandYear(m[3]), mo, +m[1], "d-mmm-yy");
-  }
+  // 15March2024
+  if (pieces.length === 3 && isDay(a) && isYear(c) && !/[ .,/-]/.test(b))
+    return makeDate(expandYear(c), monthFromName(b), +a, "d-mmm-yy");
 
-  // Month name first: Mar 15, 2024 / March 15 2024 / Mar-15 / Mar 2024 / Sept2
-  m =
-    /^([A-Za-zÀ-ɏ]+\.?)[-\s/]*(\d{1,4})(?:(?:,\s*|[-\s/]+)(\d{2}|\d{4}))?$/.exec(
-      s
+  const first = a;
+  let second = c;
+  if (pieces.length === 2 && !/^[ .,/-]/.test(b)) second = b;
+  else if (pieces.length !== 3) return null;
+  else if (isDay(a) && isDay(c)) {
+    if (!isSeparator(b)) return null;
+    const [day, month] = order ? [a, c] : [c, a];
+    const pointed = b.trim() === ".";
+    if (isValidDate(curYear, +month, +day))
+      return makeDate(curYear, +month, +day, pointed ? "d.m." : "d-mmm");
+    // no such day: month and year; the year 0 is read month first only
+    if (closed || (order && +c === 0)) return null;
+    return makeDate(expandYear(c), +a, 1, "mmm-yy");
+  } else if (isDay(a) && isYear(c))
+    return isSeparator(b) && !closed ? makeDate(+c, +a, 1, "mmm-yy") : null;
+  else if (!aroundName(b)) {
+    const dotted = extraMonthNames.some((l) =>
+      l.includes(`${a}.`.toLowerCase())
     );
-  if (m) {
-    const mo = monthFromName(m[1]);
-    if (!mo) return null;
-    const n = m[2];
-    if (m[3] !== undefined) {
-      if (n.length > 2) return null;
-      return makeDate(expandYear(m[3]), mo, +n, "d-mmm-yy");
-    }
-    if (n.length <= 2 && isValidDate(curYear, mo, +n)) {
-      return makeDate(curYear, mo, +n, "d-mmm");
-    }
-    if (n.length === 2 || n.length === 4) {
-      return makeDate(expandYear(n), mo, 1, "mmm-yy");
-    }
-    return null;
+    if (!(dotted && /^\. *$/.test(b))) return null;
   }
-
-  return null;
+  if (isDay(first))
+    return makeDate(curYear, monthFromName(second), +first, "d-mmm");
+  // Mar-15 is a day, but March 2015 where the day comes first
+  const month = monthFromName(first);
+  if (!month || !isYear(second)) return null;
+  if (!order && isDay(second) && isValidDate(curYear, month, +second))
+    return makeDate(curYear, month, +second, "d-mmm");
+  return makeDate(expandYear(second), month, 1, "mmm-yy");
 }
 
-/** Time format to append to a date format; elapsed/min:sec times can't. */
-function timeSuffix(fa: string) {
-  return fa === "[h]:mm:ss" || fa === "mm:ss.0" ? null : fa;
+const LONGEST_TIME = 40;
+
+/** A date and a time after it; elapsed times and fractions have no date. */
+function withTime(date: DateParts, time: TimeParts): ParsedInput {
+  const v = date.serial + time.value;
+  if (time.fa === "mm:ss.0") return { type: "date", v, fa: time.fa };
+  if (time.fa === "[h]:mm:ss" || time.fa === GENERAL)
+    return { type: "number", v, fa: GENERAL };
+  return { type: "date", v, fa: `${date.fa} ${time.fa}` };
 }
 
 function parseDateTime(
   s: string,
   now: Date,
-  order: boolean
+  style: DateStyle
 ): ParsedInput | null {
   const time = parseTime(s);
-  if (time) return { type: "date", v: time.value, fa: time.fa };
+  if (time) {
+    const type = time.fa === GENERAL ? "number" : "date";
+    return { type, v: time.value, fa: time.fa };
+  }
 
-  const date = parseDatePart(s, now, order);
+  const date = parseDatePart(s, now, style);
   if (date) return { type: "date", v: date.serial, fa: date.fa };
 
   // Date followed by a time ("2024-03-15 13:45", "3/15/2024 9:30 PM",
@@ -562,15 +611,13 @@ function parseDateTime(
   }
   for (let i = splits.length - 1; i >= 0; i -= 1) {
     const [a, b] = splits[i];
+    if (s.length - b > LONGEST_TIME) break;
     const dPart = s.slice(0, a);
     const tPart = s.slice(b);
-    const t = parseTime(tPart);
+    const t = parseTime(tPart, true);
     if (t) {
-      const suffix = timeSuffix(t.fa);
-      const d = suffix ? parseDatePart(dPart, now, order) : null;
-      if (d && suffix) {
-        return { type: "date", v: d.serial + t.value, fa: `${d.fa} ${suffix}` };
-      }
+      const d = parseDatePart(dPart, now, style);
+      if (d) return withTime(d, t);
     }
   }
   return null;
@@ -596,25 +643,24 @@ export function parseInput(
     return { type: "boolean", v: raw };
   }
   const text = String(raw);
-  const s = text.trim();
+  // only plain spaces around a value are left out
+  const s = _.trim(text, " ");
   if (s === "") return { type: "text", v: text };
+
+  const num = parseNumber(s);
+  if (num) return num;
+  // only a number can have a space before it
+  if (text[0] === " ") return { type: "text", v: text };
 
   const upper = s.toUpperCase();
   if (upper === "TRUE") return { type: "boolean", v: true };
   if (upper === "FALSE") return { type: "boolean", v: false };
   if (ERROR_VALUES.includes(upper)) return { type: "error", v: upper };
 
-  const num = parseNumber(delocalize(s));
-  if (num) return num;
-
-  const frac = parseFraction(s);
-  if (frac) return frac;
-
-  const dt = parseDateTime(
-    s,
-    opts.now || new Date(),
-    opts.dayFirst ?? dayFirst()
-  );
+  const dt = parseDateTime(s, opts.now || new Date(), {
+    order: opts.dayFirst ?? dayFirst(),
+    points: opts.datePoints ?? pointsInDates(),
+  });
   if (dt) return dt;
 
   return { type: "text", v: text };
@@ -659,10 +705,15 @@ export function formatHasTime(fa: string | null | undefined) {
   return !!section && describeDateSection(section).time;
 }
 
-/** Whether a format shows the day before the month; undefined without both. */
-function formatDayFirst(fa: string | null | undefined): boolean | undefined {
+/** How a cell with a format shows dates, as far as the format tells it. */
+function formatDateStyle(fa: string | null | undefined): ParseOptions {
   const section = firstSection(fa);
-  return section ? describeDateSection(section).dayFirst : undefined;
+  if (!section) return {};
+  const { dayFirst: first } = describeDateSection(section);
+  const points = section.tokens.some((x) => x.t === "lit" && x.v[0] === ".");
+  return first && points
+    ? { dayFirst: first, datePoints: true }
+    : { dayFirst: first };
 }
 
 export type TypedCellValue = {
@@ -697,7 +748,7 @@ export function resolveTypedInput(
   }
   // a cell is edited as it is shown, so its format tells 3/4 from 4/3
   const parsed = parseInput(raw, {
-    dayFirst: formatDayFirst(currentFa),
+    ...formatDateStyle(currentFa),
     ...opts,
   });
   const keep = !isGeneralFormat(currentFa);

@@ -4,6 +4,7 @@ import SSF from "./ssf";
 import { Cell, CellMatrix } from "../types";
 import { getCellValue } from "./cell";
 import {
+  type InputSeparators,
   parseInput,
   setInputMonthNames,
   setInputSeparators,
@@ -13,10 +14,16 @@ export {
   parseInput,
   resolveTypedInput,
   dateToSerial,
+  formatHasDate,
+  formatHasTime,
   setInputMonthNames,
   setInputSeparators,
 } from "./inputParse";
-export type { ParsedInput, TypedCellValue } from "./inputParse";
+export type {
+  InputSeparators,
+  ParsedInput,
+  TypedCellValue,
+} from "./inputParse";
 export * from "./numberFormat";
 
 const base1904 = new Date(1900, 2, 1, 0, 0, 0);
@@ -416,14 +423,13 @@ export function setFormatLocale(names: {
  * Excel's system locale: `{ decimal: ",", group: "\u00a0" }` shows 12345.5
  * as "12 345,5" and reads typed "12 000,5" (and "12 000 Kč") as 12000.5.
  * Format codes keep Excel's notation (`#,##0.00`). Pass nothing to reset.
+ * `date` and `dayFirst` say how dates are typed where that differs from
+ * 12/24/2026 with a decimal point and 24.12.2026 with a decimal comma.
  */
-export function setNumberSeparators(seps?: {
-  decimal?: string;
-  group?: string;
-}) {
+export function setNumberSeparators(seps?: Partial<InputSeparators>) {
   const next = { decimal: seps?.decimal || ".", group: seps?.group ?? "," };
   SSF.set_separators(next);
-  setInputSeparators(next);
+  setInputSeparators({ ...next, date: seps?.date, dayFirst: seps?.dayFirst });
 }
 
 export function getNumberSeparators(): { decimal: string; group: string } {
@@ -431,12 +437,22 @@ export function getNumberSeparators(): { decimal: string; group: string } {
 }
 
 /** Separators of a BCP 47 locale ("cs-CZ" → "," and a no-break space). */
-export function numberSeparatorsForLocale(lang: string) {
+export function numberSeparatorsForLocale(lang: string): InputSeparators {
   const parts = new Intl.NumberFormat(lang).formatToParts(12345.6);
-  return {
+  const result: InputSeparators = {
     decimal: parts.find((p) => p.type === "decimal")?.value ?? ".",
     group: parts.find((p) => p.type === "group")?.value ?? ",",
   };
+  const date = new Intl.DateTimeFormat(lang, {
+    calendar: "gregory",
+    numberingSystem: "latn",
+  }).formatToParts(new Date(2026, 11, 24));
+  const comma = result.decimal === ",";
+  const separator = date.find((p) => p.type === "literal")?.value.trim();
+  if (separator && (separator === ".") !== comma) result.date = separator;
+  const dayFirst = date.find((p) => p.type !== "literal")?.type === "day";
+  if (dayFirst !== comma) result.dayFirst = dayFirst;
+  return result;
 }
 
 /* ------------------------------------------------------------------ */
