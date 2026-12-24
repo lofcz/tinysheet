@@ -29,6 +29,7 @@ import {
 } from "@lofcz/tinysheet-core";
 import { child, children, find, parseXml, XmlNode } from "../chart/xml";
 import type { SheetImportContext } from "../ToFortuneSheet/importFeatures";
+import { internalRelationships } from "../common/relationships";
 import { isQuarterTurn, turnedBox } from "./anchor";
 import {
   colorIn,
@@ -457,31 +458,16 @@ export function readDrawingShapes(
   return out;
 }
 
-const DRAWING_REL = /\/drawing"/;
-
 /** Zip path of the drawing part of a worksheet part, if any. */
-function drawingPartOf(files: Record<string, any>, sheetFile: string) {
-  const slash = sheetFile.lastIndexOf("/");
-  const dir = sheetFile.slice(0, slash);
-  const rels = files[`${dir}/_rels/${sheetFile.slice(slash + 1)}.rels`];
-  if (typeof rels !== "string") return undefined;
-  const tag = (rels.match(/<Relationship\b[^>]*>/g) || []).find((t) =>
-    DRAWING_REL.test(t)
-  );
-  const target = tag && /\bTarget="([^"]*)"/.exec(tag)?.[1];
-  if (!target) return undefined;
-  if (target.startsWith("/")) return target.slice(1);
-  const parts = dir.split("/");
-  target.split("/").forEach((seg) => {
-    if (seg === "..") parts.pop();
-    else if (seg && seg !== ".") parts.push(seg);
-  });
-  return parts.join("/");
+function drawingPartOf(files: SheetImportContext["files"], sheetFile: string) {
+  return internalRelationships(files, sheetFile).find((rel) =>
+    rel.type.endsWith("/drawing")
+  )?.target;
 }
 
 /** Sheet import feature: the sheet's drawing shapes -> `sheet.shapes`. */
 export function readShapes(ctx: SheetImportContext) {
-  const path = drawingPartOf(ctx.files as any, ctx.sheetFile);
+  const path = drawingPartOf(ctx.files, ctx.sheetFile);
   if (!path || typeof ctx.files[path] !== "string") return;
   const sheet = ctx.sheet as any;
   const geo = configGeometry(

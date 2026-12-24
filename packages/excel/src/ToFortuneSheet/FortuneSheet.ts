@@ -22,7 +22,12 @@ import {
   IfortunesheetDataVerificationValue,
 } from "./IFortune";
 import { FortuneSheetCelldata, FortuneCellWorkbookInfo } from "./FortuneCell";
-import { MAX_COL, MAX_ROW, shiftFormula } from "../common/formulaText";
+import {
+  formulaShifter,
+  MAX_COL,
+  MAX_ROW,
+  withoutPrefixes,
+} from "../common/formulaText";
 import { IattributeList } from "../common/ICommon";
 import {
   getXmlAttibute,
@@ -55,7 +60,13 @@ import {
   FortuneSheetCelldataValue,
 } from "./FortuneBase";
 import { ImageList } from "./FortuneImage";
-import { childElement, scanElements, scanRows } from "./xmlScan";
+import { childElement, scanElements, scanRows, xmlTag } from "./xmlScan";
+import {
+  partFolder,
+  readRelationships,
+  relsPathFor,
+  resolveTarget,
+} from "../common/relationships";
 import { sourceRangeLookup } from "../parse/sourceRanges";
 import { readSheetConditionalFormats } from "./FortuneConditionFormat";
 import {
@@ -219,6 +230,11 @@ export class FortuneSheet extends FortuneSheetBase {
   /** Live chart objects with their drawing anchors (positioned later). */
   chartObjects: any[] = [];
 
+  /**
+   * Master formulas of shared-formula groups. Their other cells carry
+   * `sharedFormula: [index, rows, columns from the master]` until read.
+   */
+  sharedFormulas: string[] = [];
   private formulaRefList: IFormulaSI;
   private workbookInfo: FortuneCellWorkbookInfo;
   private customDefaultRowHeight: boolean;
@@ -397,6 +413,13 @@ export class FortuneSheet extends FortuneSheetBase {
         }
         let mainCellValue = mainFunc.cellValue;
         let formulaTxt = mainFunc.fv;
+        if (formulaTxt == null) {
+          continue;
+        }
+        // Source cells take their formula from the group when they are read.
+        const lazy = this.workbookInfo.sourceBacked;
+        if (lazy) this.sharedFormulas.push(formulaTxt);
+        const shifted = lazy ? null : formulaShifter(formulaTxt);
         let mainR = mainCellValue.r,
           mainC = mainCellValue.c;
         // let refRange = getcellrange(ref);
@@ -413,14 +436,22 @@ export class FortuneSheet extends FortuneSheetBase {
           let r = cellValue.r,
             c = cellValue.c;
 
-          if (formulaTxt == null) {
-            continue;
-          }
-          let func = shiftFormula(formulaTxt, r - mainR, c - mainC);
           if (cellValue.v == null || typeof cellValue.v !== "object") {
             cellValue.v = new FortuneSheetCelldataValue();
           }
-          (cellValue.v as IfortuneSheetCelldataValue).f = func;
+          if (shifted) {
+            (cellValue.v as IfortuneSheetCelldataValue).f = shifted(
+              r - mainR,
+              c - mainC
+            );
+          } else {
+            delete (cellValue.v as any).f;
+            (cellValue.v as any).sharedFormula = [
+              this.sharedFormulas.length - 1,
+              r - mainR,
+              c - mainC,
+            ];
+          }
 
           addFormula(cellValue.r, cellValue.c);
         }
@@ -738,24 +769,14 @@ export class FortuneSheet extends FortuneSheetBase {
 
   /** The chart drawing part of a chart (Format › Insert Shapes). */
   private readChartShapes(chartFile: string, chartXml: string) {
-    const rid = /<c:userShapes\b[^>]*r:id="([^"]+)"/.exec(chartXml)?.[1];
+    const rid = xmlTag(chartXml, "userShapes")?.["r:id"];
     if (!rid) return [];
-    const slash = chartFile.lastIndexOf("/");
-    const dir = chartFile.slice(0, slash);
-    const rels = this.readXml.getFileText(
-      `${dir}/_rels/${chartFile.slice(slash + 1)}.rels`
-    );
-    const tag = (rels?.match(/<Relationship\b[^>]*>/g) || []).find((t) =>
-      t.includes(`Id="${rid}"`)
-    );
-    const target = tag && /\bTarget="([^"]*)"/.exec(tag)?.[1];
+    const rels = this.readXml.getFileText(relsPathFor(chartFile));
+    const target = readRelationships(rels).find(
+      (rel) => rel.id === rid
+    )?.target;
     if (!target) return [];
-    const parts = dir.split("/");
-    target.split("/").forEach((seg) => {
-      if (seg === "..") parts.pop();
-      else if (seg && seg !== ".") parts.push(seg);
-    });
-    const path = target.startsWith("/") ? target.slice(1) : parts.join("/");
+    const path = resolveTarget(partFolder(chartFile), target);
     const xml = this.readXml.getFileText(path);
     return xml ? readChartUserShapes(xml, this.getThemeColors()) : [];
   }
@@ -2451,7 +2472,7 @@ export class FortuneSheet extends FortuneSheetBase {
           childElement(formulaValue, name) ??
           childElement(formulaValue, `x14:${name}`);
         const text = el ? (childElement(el.inner, "xm:f") ?? el).inner : "";
-        return escapeCharacter(text);
+        return withoutPrefixes(escapeCharacter(text));
       };
       sqref =
         childElement(formulaValue, "xm:sqref")?.inner ??

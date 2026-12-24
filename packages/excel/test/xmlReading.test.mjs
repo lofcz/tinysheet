@@ -458,6 +458,33 @@ for (const folder of ["", "book/"]) {
   });
 }
 
+test("the drawings of a sheet and of a chart are found by an escaped target", async () => {
+  const shape = (prefix, name) =>
+    `<${prefix}:sp><${prefix}:nvSpPr><${prefix}:cNvPr id="2" name="${name}"/><${prefix}:cNvSpPr/></${prefix}:nvSpPr><${prefix}:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="95250" cy="95250"/></a:xfrm><a:prstGeom prst="rect"/></${prefix}:spPr></${prefix}:sp>`;
+  const anchor = (content) =>
+    `<xdr:twoCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>9</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>${content}<xdr:clientData/></xdr:twoCellAnchor>`;
+  const book = (target, name) => ({
+    sheet: '<drawing r:id="rId1"/>',
+    rels: [["rId1", `${REL}/drawing`, `../drawings/${target}`]],
+    parts: {
+      [`xl/drawings/${name}`]: `<xdr:wsDr xmlns:r="${REL}">${anchor(shape("xdr", "Box"))}${anchor('<xdr:graphicFrame><a:graphic><a:graphicData><c:chart r:id="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame>')}</xdr:wsDr>`,
+      [`xl/drawings/_rels/${name}.rels`]: relationships([
+        ["rId1", `${REL}/chart`, "../charts/chart1.xml"],
+      ]),
+      "xl/charts/chart1.xml": `<c:chartSpace xmlns:r="${REL}"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numRef><c:f>S!$A$1</c:f></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart><c:userShapes r:id="rId1"/></c:chartSpace>`,
+      "xl/charts/_rels/chart1.xml.rels": relationships([
+        ["rId1", `${REL}/chartUserShapes`, "../drawings/c&amp;d.xml"],
+      ]),
+      "xl/drawings/c&d.xml": `<c:userShapes><cdr:relSizeAnchor><cdr:from><cdr:x>0.1</cdr:x><cdr:y>0.1</cdr:y></cdr:from><cdr:to><cdr:x>0.5</cdr:x><cdr:y>0.5</cdr:y></cdr:to>${shape("cdr", "Note")}</cdr:relSizeAnchor></c:userShapes>`,
+    },
+  });
+  const escaped = await importBook(book("a&amp;b.xml", "a&b.xml"));
+  assert.equal(escaped.sheets[0].shapes?.length, 1);
+  const { sheets } = await importBook(book("a.xml", "a.xml"));
+  assert.equal(sheets[0].charts?.length, 1);
+  assert.equal(sheets[0].charts[0].shapes?.length, 1);
+});
+
 test("partRelationships decodes targets once and keeps external ones", () => {
   const rels = partRelationships(
     {
