@@ -116,7 +116,8 @@ export function getBorderInfoComputeRange(
   dataset_row_ed: number,
   dataset_col_st: number,
   dataset_col_ed: number,
-  sheetId?: string
+  sheetId?: string,
+  withHidden = false
 ) {
   const computed: Record<string, any> = {};
 
@@ -139,9 +140,9 @@ export function getBorderInfoComputeRange(
   if (cfg.sourceBorders) {
     const source: any[] = [];
     for (let r = dataset_row_st; r <= dataset_row_ed; r += 1) {
-      if (cfg.rowhidden?.[r] != null) continue;
+      if (!withHidden && cfg.rowhidden?.[r] != null) continue;
       for (let c = dataset_col_st; c <= dataset_col_ed; c += 1) {
-        if (cfg.colhidden?.[c] != null) continue;
+        if (!withHidden && cfg.colhidden?.[c] != null) continue;
         const edges = peekCell(data, r, c)?.sourceBorder;
         if (edges)
           source.push({
@@ -154,7 +155,7 @@ export function getBorderInfoComputeRange(
   }
   if (!borderInfo.length) return computed;
 
-  const rowHidden = (r: number) => !_.isNil(cfg.rowhidden?.[r]);
+  const rowHidden = (r: number) => !withHidden && !_.isNil(cfg.rowhidden?.[r]);
   const inWindow = (r: number, c: number) =>
     r >= dataset_row_st &&
     r <= dataset_row_ed &&
@@ -286,6 +287,7 @@ export function getBorderInfoComputeRange(
   return computed;
 }
 
+/** The borders of every cell of a sheet, those of hidden rows included. */
 export function getBorderInfoCompute(ctx: Context, sheetId?: string) {
   const index = sheetId === undefined ? null : getSheetIndex(ctx, sheetId);
   const data =
@@ -297,6 +299,7 @@ export function getBorderInfoCompute(ctx: Context, sheetId?: string) {
     data.length - 1,
     0,
     data[0].length - 1,
-    sheetId
+    sheetId,
+    true
   );
 }

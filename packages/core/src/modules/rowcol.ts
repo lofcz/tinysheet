@@ -5,7 +5,7 @@ import {
   checkProtection,
 } from "./protection";
 import { Context } from "../context";
-import { Cell, CellMatrix, Sheet } from "../types";
+import { Cell, CellMatrix, Sheet, SheetConfig } from "../types";
 import { getSheetIndex } from "../utils";
 import {
   adjustReferences,
@@ -19,6 +19,113 @@ import { onSpillStructureChange, spillAnchorsOf } from "./spill";
 // names, tables, charts and notes follow structural changes through the
 // reference adjusters registered by modelSync (run by adjustReferences)
 import "./modelSync";
+import { rowsHiddenByFilter, skippedRanges } from "./filteredRows";
+import { formatsOf } from "./merge";
+// eslint-disable-next-line import/no-cycle
+import { borderTypesOfPart, syncLiveFilter } from "./moveCells";
+import { filterOwnedRows } from "./tables";
+
+type Axis = "row" | "column";
+type AdvancedFilter = NonNullable<Sheet["advancedFilter"]>;
+
+/** The borders new rows or columns at `at` take from the one before them. */
+function inheritedBorders(
+  borderInfo: any[] | undefined,
+  axis: Axis,
+  at: number,
+  count: number
+) {
+  const out: any[] = [];
+  const index = axis === "row" ? "row_index" : "col_index";
+  borderInfo?.forEach((entry) => {
+    if (entry.rangeType === "cell") {
+      if (entry.value[index] !== at - 1) return;
+      for (let i = at; i < at + count; i += 1) {
+        out.push({ ...entry, value: { ...entry.value, [index]: i } });
+      }
+      return;
+    }
+    if (entry.rangeType !== "range" || entry.borderType === "border-none") {
+      return;
+    }
+    // a range that goes on after them grows instead
+    (entry.range ?? []).forEach((range: any) => {
+      if (range[axis][1] !== at - 1) return;
+      const whole = { row: range.row, column: range.column };
+      const last = { ...whole, [axis]: [at - 1, at - 1] };
+      borderTypesOfPart(entry.borderType, whole, last).forEach((borderType) =>
+        out.push({
+          rangeType: "range",
+          borderType,
+          color: entry.color,
+          style: entry.style,
+          range: _.times(count, (i) => ({
+            ...whole,
+            [axis]: [at + i, at + i],
+          })),
+        })
+      );
+    });
+  });
+  return out;
+}
+
+/** An in-place advanced filter after a structural change; none without list. */
+function moveAdvancedFilter(
+  file: Sheet,
+  axis: Axis,
+  move: (span: [number, number]) => [number, number] | null
+) {
+  const state = file.advancedFilter;
+  if (!state) return;
+  const span = move(state.list[axis]);
+  if (!span) {
+    delete file.advancedFilter;
+    return;
+  }
+  const next: AdvancedFilter = {
+    list: { ...state.list, [axis]: span },
+    hidden: state.hidden,
+  };
+  if (axis === "row") {
+    next.hidden = state.hidden.flatMap((r) => move([r, r])?.[0] ?? []);
+  }
+  file.advancedFilter = next;
+}
+
+/** The read-only cells of a sheet after a structural change. */
+function moveReadOnlyCells(
+  config: SheetConfig,
+  axis: Axis,
+  move: (span: [number, number]) => [number, number] | null
+) {
+  if (!config.cellReadOnly) return;
+  const next: Record<string, number> = {};
+  _.forEach(config.cellReadOnly, (value, key) => {
+    const [r, c] = key.split("_").map(Number);
+    const at = move(axis === "row" ? [r, r] : [c, c])?.[0];
+    if (at == null) return;
+    next[axis === "row" ? `${at}_${c}` : `${r}_${at}`] = value;
+  });
+  config.cellReadOnly = next;
+}
+
+/**
+ * The rows of a span without those a filter hides, as whole spans: what Excel
+ * deletes when rows of a filtered list are deleted.
+ */
+export function visibleRowSpans(
+  ctx: Context,
+  start: number,
+  end: number,
+  sheetId: string = ctx.currentSheetId
+): [number, number][] {
+  const hidden = rowsHiddenByFilter(ctx, sheetId);
+  return skippedRanges(
+    { row: [start, end], column: [0, 0] },
+    (r) => !hidden(r)
+  ).map(({ row }) => row);
+}
 
 const refreshLocalMergeData = (merge_new: Record<string, any>, file: Sheet) => {
   Object.entries(merge_new).forEach(([, v]) => {
@@ -42,6 +149,19 @@ const refreshLocalMergeData = (merge_new: Record<string, any>, file: Sheet) => {
     }
   });
 };
+
+/** A new cell between two others, with the formats of the first (Excel). */
+function newCellBetween(
+  before: Cell | null | undefined,
+  after: Cell | null | undefined
+): Cell | null {
+  const formats = before ? formatsOf(before) : {};
+  if (before?.sourceBorder) formats.sourceBorder = before.sourceBorder;
+  // refreshLocalMergeData marks the cells of a merged area that exist
+  const { mc } = after ?? {};
+  const joins = mc && mc.r === before?.mc?.r && mc.c === before.mc.c;
+  return joins || !_.isEmpty(formats) ? formats : null;
+}
 
 export function insertRowCol(
   ctx: Context,
@@ -105,6 +225,21 @@ export function insertRowCol(
   }
 
   count = Math.floor(count);
+
+  // the first new row or column; it and the others take the formats of the
+  // one before them (Excel), unless they only extend the sheet
+  const first = direction === "lefttop" ? index : index + 1;
+  const inherits =
+    first > 0 && first < (type === "row" ? d.length : (d[0]?.length ?? 0));
+  const newBorders = inherits
+    ? inheritedBorders(cfg.borderInfo, type, first, count)
+    : [];
+  const grow = ([a, b]: [number, number]): [number, number] => [
+    a >= first ? a + count : a,
+    b >= first ? b + count : b,
+  ];
+  moveAdvancedFilter(file, type, grow);
+  moveReadOnlyCells(cfg, type, grow);
 
   if (cfg.merge == null) {
     cfg.merge = {};
@@ -425,57 +560,19 @@ export function insertRowCol(
     count
   );
 
+  // new cells take the validation of the ones before them, like the formats
   const { dataVerification } = file;
   const newDataVerification: any = {};
-  if (dataVerification != null) {
-    _.forEach(dataVerification, (v, key) => {
-      const r = Number(key.split("_")[0]);
-      const c = Number(key.split("_")[1]);
-      const item = dataVerification[key];
-
-      if (type === "row") {
-        if (index < r) {
-          newDataVerification[`${r + count}_${c}`] = item;
-        } else if (index === r) {
-          if (direction === "lefttop") {
-            newDataVerification[`${r + count}_${c}`] = item;
-
-            for (let i = 0; i < count; i += 1) {
-              newDataVerification[`${r + i}_${c}`] = item;
-            }
-          } else {
-            newDataVerification[`${r}_${c}`] = item;
-
-            for (let i = 0; i < count; i += 1) {
-              newDataVerification[`${r + i + 1}_${c}`] = item;
-            }
-          }
-        } else {
-          newDataVerification[`${r}_${c}`] = item;
-        }
-      } else if (type === "column") {
-        if (index < c) {
-          newDataVerification[`${r}_${c + count}`] = item;
-        } else if (index === c) {
-          if (direction === "lefttop") {
-            newDataVerification[`${r}_${c + count}`] = item;
-
-            for (let i = 0; i < count; i += 1) {
-              newDataVerification[`${r}_${c + i}`] = item;
-            }
-          } else {
-            newDataVerification[`${r}_${c}`] = item;
-
-            for (let i = 0; i < count; i += 1) {
-              newDataVerification[`${r}_${c + i + 1}`] = item;
-            }
-          }
-        } else {
-          newDataVerification[`${r}_${c}`] = item;
-        }
-      }
-    });
-  }
+  _.forEach(dataVerification, (item, key) => {
+    const [r, c] = key.split("_").map(Number);
+    const pos = type === "row" ? r : c;
+    const at = (i: number) => (type === "row" ? `${i}_${c}` : `${r}_${i}`);
+    newDataVerification[at(pos >= first ? pos + count : pos)] = item;
+    if (!inherits || pos !== first - 1) return;
+    for (let i = 0; i < count; i += 1) {
+      newDataVerification[at(first + i)] = _.omit(item, "checked");
+    }
+  });
 
   const { hyperlink } = file;
   const newHyperlink: any = {};
@@ -596,27 +693,9 @@ export function insertRowCol(
       cfg.rowhidden = rowhidden_new;
     }
 
-    const row = [];
-    const curRow = [...d][index];
-    for (let c = 0; c < d[0].length; c += 1) {
-      const cell = curRow[c];
-      let templateCell = null;
-      if (cell?.mc && (direction === "rightbottom" || index !== cell.mc.r)) {
-        if (cell.mc.rs) {
-          cell.mc.rs += count;
-        }
-        templateCell = { ...cell };
-        // refreshLocalMergeData marks the new cells that lie in a merge
-        delete templateCell.mc;
-        delete templateCell.v;
-        delete templateCell.m;
-        delete templateCell.ps;
-        delete templateCell.f;
-      }
-      row.push(templateCell);
-    }
-    const cellBorderConfig = [];
-
+    const row = _.times(d[0].length, (c) =>
+      inherits ? newCellBetween(d[first - 1][c], d[first][c]) : null
+    );
     if (cfg.borderInfo && cfg.borderInfo.length > 0) {
       const borderInfo = [];
 
@@ -670,12 +749,6 @@ export function insertRowCol(
         } else if (rangeType === "cell") {
           let { row_index } = cfg.borderInfo[i].value;
 
-          if (row_index === index) {
-            cellBorderConfig.push(
-              JSON.parse(JSON.stringify(cfg.borderInfo[i]))
-            );
-          }
-
           if (direction === "lefttop") {
             if (index <= row_index) {
               row_index += count;
@@ -694,23 +767,7 @@ export function insertRowCol(
       cfg.borderInfo = borderInfo;
     }
 
-    const template = JSON.stringify(row);
-    const newRows: CellMatrix = [];
-    for (let r = 0; r < count; r += 1) {
-      newRows.push(JSON.parse(template));
-
-      if (cellBorderConfig.length) {
-        const cellBorderConfigCopy = _.cloneDeep(cellBorderConfig);
-        cellBorderConfigCopy.forEach((item) => {
-          if (direction === "rightbottom") {
-            item.value.row_index += r + 1;
-          } else if (direction === "lefttop") {
-            item.value.row_index += r;
-          }
-        });
-        cfg.borderInfo?.push(...cellBorderConfigCopy);
-      }
-    }
+    const newRows: CellMatrix = _.times(count, () => _.cloneDeep(row));
 
     d.splice(direction === "lefttop" ? index : index + 1, 0, ...newRows);
   } else {
@@ -795,26 +852,9 @@ export function insertRowCol(
       cfg.colhidden = colhidden_new;
     }
 
-    const col: (Cell | null)[] = [];
-    const curd = [...d];
-    for (let r = 0; r < d.length; r += 1) {
-      const cell = curd[r][index];
-      let templateCell = null;
-      if (cell?.mc && (direction === "rightbottom" || index !== cell.mc.c)) {
-        if (cell.mc.cs) {
-          cell.mc.cs += count;
-        }
-        templateCell = { ...cell };
-        delete templateCell.mc;
-        delete templateCell.v;
-        delete templateCell.m;
-        delete templateCell.ps;
-        delete templateCell.f;
-      }
-      col.push(templateCell);
-    }
-    const cellBorderConfig = [];
-
+    const col = d.map((cells) =>
+      inherits ? newCellBetween(cells[first - 1], cells[first]) : null
+    );
     if (cfg.borderInfo && cfg.borderInfo.length > 0) {
       const borderInfo = [];
 
@@ -868,12 +908,6 @@ export function insertRowCol(
         } else if (rangeType === "cell") {
           let { col_index } = cfg.borderInfo[i].value;
 
-          if (col_index === index) {
-            cellBorderConfig.push(
-              JSON.parse(JSON.stringify(cfg.borderInfo[i]))
-            );
-          }
-
           if (direction === "lefttop") {
             if (index <= col_index) {
               col_index += count;
@@ -892,26 +926,16 @@ export function insertRowCol(
       cfg.borderInfo = borderInfo;
     }
 
-    if (cellBorderConfig.length) {
-      for (let i = 0; i < count; i += 1) {
-        const cellBorderConfigCopy = _.cloneDeep(cellBorderConfig);
-        cellBorderConfigCopy.forEach((item) => {
-          if (direction === "rightbottom") {
-            item.value.col_index += i + 1;
-          } else if (direction === "lefttop") {
-            item.value.col_index += i;
-          }
-        });
-        cfg.borderInfo?.push(...cellBorderConfigCopy);
-      }
-    }
-
     for (let r = 0; r < d.length; r += 1) {
       const row = d[r];
 
-      const cells = _.times(count, () => (col[r] ? { ...col[r] } : null));
+      const cells = _.times(count, () => _.cloneDeep(col[r]));
       row.splice(direction === "lefttop" ? index : index + 1, 0, ...cells);
     }
+  }
+
+  if (newBorders.length > 0) {
+    cfg.borderInfo = [...(cfg.borderInfo ?? []), ...newBorders];
   }
 
   file.data = d;
@@ -920,6 +944,7 @@ export function insertRowCol(
   if (newFilterObj != null) {
     file.filter = newFilterObj.filter;
     file.filter_select = newFilterObj.filter_select;
+    syncLiveFilter(ctx, file);
   }
   file.luckysheet_conditionformat_save = newCFarr;
   file.luckysheet_alternateformat_save = newAFarr;
@@ -1048,6 +1073,12 @@ export function deleteRowCol(
     }
   }
 
+  const readOnlyCell = _.some(cfg.cellReadOnly, (value, key) => {
+    const at = Number(key.split("_")[type === "row" ? 0 : 1]);
+    return !!value && at >= start && at <= end;
+  });
+  if (readOnlyCell) throw new Error("readOnly");
+
   const d = file.data;
   if (!d) return;
   // spill anchors as they are before the change (see onSpillStructureChange)
@@ -1145,6 +1176,23 @@ export function deleteRowCol(
   unmerged.forEach((mc) => delete merge_new[`${mc.r}_${mc.c}`]);
   cfg.merge = merge_new;
 
+  // where a span goes; null when all of it is deleted
+  const shrink = ([a, b]: [number, number]): [number, number] | null => {
+    if (a >= start && b <= end) return null;
+    const next = (i: number, inside: number) => {
+      if (i < start) return i;
+      return i > end ? i - slen : inside;
+    };
+    return [next(a, start), next(b, start - 1)];
+  };
+  const filterRows = Object.keys(filterOwnedRows(file)).map(Number);
+  const released = [
+    ...filterRows,
+    ...(file.advancedFilter?.hidden ?? []),
+  ].flatMap((r) => (type === "row" ? (shrink([r, r])?.[0] ?? []) : r));
+  moveAdvancedFilter(file, type, shrink);
+  moveReadOnlyCells(cfg, type, shrink);
+
   // ranges shrink, references to deleted cells become #REF!), then drop or
   // move the calcChain entries of this sheet
   adjustReferences(ctx, {
@@ -1218,16 +1266,11 @@ export function deleteRowCol(
             }
           });
 
-          if (!_.isEmpty(f_rowhidden_new)) {
-            if (newFilterObj.filter == null) {
-              newFilterObj.filter = {};
-            }
-
-            newFilterObj.filter[k] = _.cloneDeep(filter[k]);
-            newFilterObj.filter[k].rowhidden = f_rowhidden_new;
-            newFilterObj.filter[k].str = f_r1;
-            newFilterObj.filter[k].edr = f_r2;
-          }
+          newFilterObj.filter ??= {};
+          newFilterObj.filter[k] = _.cloneDeep(filter[k]);
+          newFilterObj.filter[k].rowhidden = f_rowhidden_new;
+          newFilterObj.filter[k].str = f_r1;
+          newFilterObj.filter[k].edr = f_r2;
         });
       }
     } else if (type === "column") {
@@ -1731,15 +1774,24 @@ export function deleteRowCol(
     file.column = d[0]?.length;
   }
 
-  ctx.luckysheet_select_save = undefined;
+  if (id === ctx.currentSheetId) ctx.luckysheet_select_save = undefined;
 
   file.data = d;
   file.config = cfg;
   file.calcChain = newCalcChain;
   if (newFilterObj != null) {
-    file.filter = newFilterObj.filter;
-    file.filter_select = newFilterObj.filter_select;
+    file.filter = newFilterObj.filter ?? undefined;
+    file.filter_select = newFilterObj.filter_select ?? undefined;
   }
+  // rows are shown again when the filter that hid them went with its cells
+  const kept = filterOwnedRows(file);
+  file.advancedFilter?.hidden.forEach((r) => {
+    kept[r] = 0;
+  });
+  released.forEach((r) => {
+    if (cfg.rowhidden && kept[r] == null) delete cfg.rowhidden[r];
+  });
+  if (newFilterObj != null) syncLiveFilter(ctx, file);
   file.luckysheet_conditionformat_save = newCFarr;
   file.luckysheet_alternateformat_save = newAFarr;
   file.dataVerification = newDataVerification;
@@ -1804,16 +1856,21 @@ export function computeRowlenArr(ctx: Context, rowHeight: number, cfg: any) {
 function setSelectionHidden(ctx: Context, type: string, hidden: boolean) {
   const selection = ctx.luckysheet_select_save;
   if (!selection) return "noMulti";
-  if (!checkProtection(ctx, type === "row" ? "formatRows" : "formatColumns")) {
+  if (
+    ctx.allowEdit === false ||
+    !checkProtection(ctx, type === "row" ? "formatRows" : "formatColumns")
+  ) {
     return "protected";
   }
+  // Unhide shows what was hidden by hand, not what a filter hides (Excel)
+  const filtered = type === "row" ? rowsHiddenByFilter(ctx) : () => false;
   const key = type === "row" ? "rowhidden" : "colhidden";
   const map = ctx.config[key] ?? {};
   selection.forEach((range) => {
     const [start, end] = type === "row" ? range.row : range.column;
     for (let i = start; i <= end; i += 1) {
       if (hidden) map[i] = 0;
-      else delete map[i];
+      else if (!filtered(i)) delete map[i];
     }
   });
   ctx.config[key] = map;

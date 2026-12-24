@@ -6,18 +6,24 @@ import { filterOwnedRows } from "./tables";
 type Rows = { row: [number, number]; column: [number, number] };
 
 /**
- * Rows of the current sheet that a filter hides (AutoFilter, tables,
- * advanced filter). Excel leaves them alone when it formats a selection;
- * rows hidden by hand are formatted like any other.
+ * Rows of a sheet (the current one by default) that a filter hides
+ * (AutoFilter, tables, advanced filter). Excel leaves them alone when it
+ * formats a selection; rows hidden by hand are formatted like any other.
  */
-export function rowsHiddenByFilter(ctx: Context): (row: number) => boolean {
-  const index = getSheetIndex(ctx, ctx.currentSheetId);
+export function rowsHiddenByFilter(
+  ctx: Context,
+  sheetId: string = ctx.currentSheetId
+): (row: number) => boolean {
+  const index = getSheetIndex(ctx, sheetId);
   if (index == null) return () => false;
+  const current = sheetId === ctx.currentSheetId;
   const sheet = ctx.luckysheetfile[index];
   const rows = filterOwnedRows(sheet);
-  Object.values(ctx.filter ?? {}).forEach((column: any) =>
-    Object.assign(rows, column?.rowhidden)
-  );
+  if (current) {
+    Object.values(ctx.filter ?? {}).forEach((column: any) =>
+      Object.assign(rows, column?.rowhidden)
+    );
+  }
   const advanced: { hidden: number[] } | undefined = (
     sheet as Sheet & { advancedFilter?: { hidden: number[] } }
   ).advancedFilter;
@@ -25,7 +31,7 @@ export function rowsHiddenByFilter(ctx: Context): (row: number) => boolean {
     rows[row] = 0;
   });
   if (Object.keys(rows).length === 0) return () => false;
-  const hidden = ctx.config?.rowhidden ?? {};
+  const hidden = (current ? ctx.config : sheet.config)?.rowhidden ?? {};
   return (row) => rows[row] != null && hidden[row] != null;
 }
 

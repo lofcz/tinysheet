@@ -15,6 +15,7 @@ import { BORDER_TYPE_EDGES, getBorderInfoCompute } from "./border";
 import { normalizeSelection } from "./selection";
 import { getSheetIndex, isAllowEdit } from "../utils";
 import { Cell, GlobalCache, Sheet } from "../types";
+import { checkEditGuards } from "./extensions";
 import { reconcileSpillsAfterMove } from "./spill";
 import { cfRangesIntersect } from "./cfRules";
 import { moveCFRuleTo, subtractCFRules } from "./cfManage";
@@ -118,7 +119,11 @@ export function liveSheetConfig(ctx: Context, sheetId: string) {
  * The borders `entry` draws on the cells of `piece`, a part of `whole` (one
  * of the entry's ranges): an outline of the whole is no outline of a part.
  */
-function borderTypesOfPart(borderType: string, whole: Rect, piece: Rect) {
+export function borderTypesOfPart(
+  borderType: string,
+  whole: Rect,
+  piece: Rect
+) {
   const edges = BORDER_TYPE_EDGES[borderType];
   if (!edges) return [borderType];
   const { outer, rows, columns } = edges;
@@ -256,7 +261,7 @@ function filterHiddenRows(filter: Record<string, any> | undefined) {
 }
 
 /** ctx keeps a live copy of the current sheet's AutoFilter. */
-function syncLiveFilter(ctx: Context, file: Sheet) {
+export function syncLiveFilter(ctx: Context, file: Sheet) {
   if (file.id !== ctx.currentSheetId) return;
   ctx.luckysheet_filter_save = file.filter_select;
   ctx.filter = file.filter ?? {};
@@ -462,6 +467,16 @@ function placeCFRules(srcFile: Sheet, dstFile: Sheet, moves: CFMove[]) {
   );
 }
 
+/** Whether no cell of `range` is read-only, on whichever sheet it is. */
+function isWritable(ctx: Context, sheetId: string, range: Rect) {
+  const config = liveSheetConfig(ctx, sheetId);
+  return isAllowEdit(
+    { config, allowEdit: ctx.allowEdit } as Context,
+    [range],
+    true
+  );
+}
+
 export type MoveSource = { sheetId: string; range: Rect };
 export type MoveTarget = { sheetId: string; row: number; column: number };
 
@@ -512,10 +527,9 @@ export function moveCellRange(
   ) {
     return false;
   }
-  // read-only rows, columns and cells of the active sheet
   if (
-    (source.sheetId === ctx.currentSheetId && !isAllowEdit(ctx, [range])) ||
-    (target.sheetId === ctx.currentSheetId && !isAllowEdit(ctx, [dest]))
+    !isWritable(ctx, source.sheetId, range) ||
+    !isWritable(ctx, target.sheetId, dest)
   ) {
     return false;
   }
@@ -728,6 +742,9 @@ export function onCellsMoveStart(
     return;
   }
 
+  const range = _.last(ctx.luckysheet_select_save);
+  if (range == null) return;
+
   globalCache.dragCellStartPos = { x: e.pageX, y: e.pageY };
   ctx.luckysheet_cell_selected_move = true;
   ctx.luckysheet_scroll_status = true;
@@ -736,9 +753,6 @@ export function onCellsMoveStart(
     row: [row_pre, row, row_index],
     column: [col_pre, col, col_index],
   } = getCellLocationByMouse(ctx, globalCache, e, container);
-
-  const range = _.last(ctx.luckysheet_select_save);
-  if (range == null) return;
 
   if (row_index < range.row[0]) {
     [row_index] = range.row;
@@ -915,6 +929,13 @@ export function cancelCellsMove(ctx: Context, globalCache: GlobalCache) {
   return true;
 }
 
+/** Whether a dragged block may replace the cells of `target`; tells if not. */
+function canReplace(ctx: Context, target: Rect, kind: "edit" | "clear") {
+  const refused = checkEditGuards(ctx, [target], kind);
+  if (refused) ctx.warnDialog = refused;
+  return !refused;
+}
+
 /** Copy `source` (formulas with adjusted references) to (row, column). */
 function copyCellRange(
   ctx: Context,
@@ -922,6 +943,17 @@ function copyCellRange(
   row: number,
   column: number
 ) {
+  const target: Rect = {
+    row: [row, row + source.row[1] - source.row[0]],
+    column: [column, column + source.column[1] - source.column[0]],
+  };
+  if (
+    !checkProtection(ctx, "editCells", [target]) ||
+    !isWritable(ctx, ctx.currentSheetId, target) ||
+    !canReplace(ctx, target, "clear")
+  ) {
+    return false;
+  }
   const saved = ctx.luckysheet_copy_save;
   const savedSelection = ctx.luckysheet_select_save;
   ctx.luckysheet_copy_save = {
@@ -978,6 +1010,24 @@ function insertCellRange(
   ) {
     return null;
   }
+  // everything from the first line that changes to the edge of the sheet moves
+  const d = getFlowdata(ctx);
+  const edge = (down ? d?.length : d?.[0]?.length) ?? 0;
+  const from = copy || !sameBand ? at : Math.min(at, source[along][0]);
+  const shifted: Rect = {
+    ...target,
+    [along]: [from, Math.max(from, edge - 1)],
+  };
+  const id = ctx.currentSheetId;
+  const own = { sheetId: id, range: source };
+  if (
+    !isWritable(ctx, id, shifted) ||
+    (!copy &&
+      (!isWritable(ctx, id, source) ||
+        !checkProtection(ctx, "editCells", [source], id, own)))
+  ) {
+    return null;
+  }
   if (!insertCells(ctx, target, down ? "down" : "right")) return null;
   // the insert pushed the block itself when it lies past the boundary
   const src: Rect = { row: [...source.row], column: [...source.column] };
@@ -988,16 +1038,12 @@ function insertCellRange(
     copyCellRange(ctx, src, target.row[0], target.column[0]);
     return target;
   }
-  moveCellRange(
+  const moved = moveCellRange(
     ctx,
-    { sheetId: ctx.currentSheetId, range: src },
-    {
-      sheetId: ctx.currentSheetId,
-      row: target.row[0],
-      column: target.column[0],
-    }
+    { sheetId: id, range: src },
+    { sheetId: id, row: target.row[0], column: target.column[0] }
   );
-  if (!sameBand) return target;
+  if (!moved || !sameBand) return target;
   deleteCells(ctx, src, down ? "up" : "left");
   if (src[along][1] < at) {
     target[along] = [target[along][0] - size, target[along][1] - size];
@@ -1031,11 +1077,6 @@ export function onCellsMoveEnd(
   if (drop == null || d == null || ctx.luckysheet_select_save == null) return;
   const last =
     ctx.luckysheet_select_save[ctx.luckysheet_select_save.length - 1];
-
-  const allowEdit = isAllowEdit(ctx, [
-    { row: [drop.row, drop.row], column: [drop.column, drop.column] },
-  ]);
-  if (!allowEdit) return;
 
   const h = last.row[1] - last.row[0];
   const w = last.column[1] - last.column[0];
@@ -1096,11 +1137,14 @@ export function onCellsMoveEnd(
     } else {
       // move cells, formats, merges, borders, validation, links and CF,
       // and rewrite every reference to the moved cells (Excel semantics)
-      moveCellRange(
-        ctx,
-        { sheetId: ctx.currentSheetId, range: source },
-        { sheetId: ctx.currentSheetId, row: drop.row, column: drop.column }
-      );
+      const moved =
+        canReplace(ctx, placed, "edit") &&
+        moveCellRange(
+          ctx,
+          { sheetId: ctx.currentSheetId, range: source },
+          { sheetId: ctx.currentSheetId, row: drop.row, column: drop.column }
+        );
+      if (!moved) placed = null;
     }
   } catch (err: any) {
     if (err?.message === "partMC") throw new Error(locale_drag.noMerge);
@@ -1108,14 +1152,15 @@ export function onCellsMoveEnd(
   }
   if (placed == null) return;
 
-  const sel = ctx.luckysheet_select_save[0];
-  const rf = sel.row_focus === sel.row[0] ? placed.row[0] : placed.row[1];
-  const cf =
-    sel.column_focus === sel.column[0] ? placed.column[0] : placed.column[1];
-
-  last.row = placed.row;
-  last.column = placed.column;
-  last.row_focus = rf;
-  last.column_focus = cf;
-  ctx.luckysheet_select_save = normalizeSelection(ctx, [last]);
+  // the active cell moves with its cell
+  const { row_focus = source.row[0], column_focus = source.column[0] } = last;
+  ctx.luckysheet_select_save = normalizeSelection(ctx, [
+    {
+      ...last,
+      row: placed.row,
+      column: placed.column,
+      row_focus: placed.row[0] + row_focus - source.row[0],
+      column_focus: placed.column[0] + column_focus - source.column[0],
+    },
+  ]);
 }

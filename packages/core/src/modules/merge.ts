@@ -20,8 +20,8 @@ function hasContent(cell: Cell | null | undefined) {
   );
 }
 
-/** What the cells of a split area keep of its formats. */
-function formatsOf(anchor: Cell): Cell {
+/** The formats of a cell, without its content. */
+export function formatsOf(anchor: Cell): Cell {
   const next: Cell = _.pick(anchor, STYLE_KEYS);
   const { ct } = anchor;
   if (ct?.fa && ct.fa !== "General" && ct.t !== "inlineStr") {
