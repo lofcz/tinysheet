@@ -117,13 +117,20 @@ export function shouldDeferRecalculation(ctx: Context) {
   return forcing === 0 && getCalcMode(ctx) === "manual";
 }
 
-/** Remember cells whose dependents wait for the next F9. */
-export function deferRecalculation(ctx: Context, changed: ChangedCell[]) {
+/**
+ * Remember cells whose dependents wait for the next F9; with `everything` all
+ * formulas do.
+ */
+export function deferRecalculation(
+  ctx: Context,
+  changed: ChangedCell[],
+  everything = false
+) {
   const fc = ctx.formulaCache;
   if (!fc.pendingRecalc) fc.pendingRecalc = { cells: new Map(), full: false };
   const pending = fc.pendingRecalc;
   pending.token = pending.token ?? fc.formulaCellInfoMap;
-  if (pending.token !== fc.formulaCellInfoMap) {
+  if (everything || pending.token !== fc.formulaCellInfoMap) {
     // rows/columns moved since: the remembered positions are stale
     pending.full = true;
   }

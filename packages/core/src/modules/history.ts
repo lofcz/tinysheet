@@ -20,6 +20,7 @@ import produce, {
   Patch,
   produceWithPatches,
 } from "immer";
+import { getFlowdata } from "../context";
 import type { Context } from "../context";
 import type {
   CellMatrix,
@@ -45,6 +46,8 @@ import {
 } from "./rowStore";
 import { latestRow } from "./rowWrites";
 import { invalidateSpillAnchors } from "./spillIndex";
+import { deferRecalculation, getCalcMode } from "./calculation";
+import { peekCell } from "./dependencyGraph";
 import { hasPendingRecalc, recalcEpoch } from "./recalcScheduler";
 import { execFunctionGroup, groupValuesRefresh } from "./formula";
 
@@ -575,7 +578,8 @@ const slicedSteps = new WeakSet<History>();
  * The step's patches hold only the part of its recalculation that ran in
  * the update itself (the rest ran later, outside of the history), or another
  * recalculation is still queued: recalculate what depends on the cells the
- * undo/redo restored, so formula values match their inputs again.
+ * undo/redo restored, so formula values match their inputs again. With manual
+ * calculation the values are as old as the step: they wait for F9.
  */
 function recalcAfterHistory(
   ctx: Context,
@@ -583,7 +587,10 @@ function recalcAfterHistory(
   patches: Patch[],
   applied: HistoryStepResult["applied"]
 ): Context {
-  if (!slicedSteps.has(history) && !hasPendingRecalc(ctx)) return ctx;
+  const isManual = getCalcMode(ctx) === "manual";
+  if (!slicedSteps.has(history) && !hasPendingRecalc(ctx) && !isManual) {
+    return ctx;
+  }
   const cells: { r: number; c: number; i: string }[] = [];
   let everything = false;
   patches.forEach(({ path, value }) => {
@@ -593,6 +600,9 @@ function recalcAfterHistory(
     if (typeof path[3] !== "number") {
       everything = true;
     } else if (typeof path[4] === "number") {
+      if (isManual && path.length > 5 && path[5] !== "v" && path[5] !== "f") {
+        return;
+      }
       cells.push({ r: path[3], c: path[4], i: id });
     } else {
       const n = Array.isArray(value) ? value.length : 0;
@@ -600,6 +610,19 @@ function recalcAfterHistory(
     }
   });
   if (!everything && cells.length === 0) return ctx;
+  if (isManual) {
+    return produceNoPatches(ctx, (draft) =>
+      deferRecalculation(
+        draft,
+        cells.map(({ r, c, i }) => ({ r, c, id: i })),
+        // an old result of a formula is calculated again as well
+        everything ||
+          cells.some(
+            ({ r, c, i }) => peekCell(getFlowdata(draft, i), r, c)?.f != null
+          )
+      )
+    );
+  }
   const [next, recalcPatches] = produceInSessionWithPatches(ctx, (draft) => {
     if (!draft.groupValuesRefreshData) draft.groupValuesRefreshData = [];
     const fc = draft.formulaCache;
