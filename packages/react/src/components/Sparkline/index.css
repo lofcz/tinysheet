@@ -284,30 +284,3 @@
   justify-content: flex-end;
   gap: 8px;
 }
-
-/* The collapsed dialog while a range is selected on the sheet. */
-.fortune-sparkline-picker {
-  position: absolute;
-  right: 24px;
-  z-index: 1003;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 6px 6px 14px;
-  border: 1px solid var(--ts-border);
-  border-radius: var(--ts-radius-pane);
-  background: var(--ts-pane);
-  box-shadow: var(--ts-shadow);
-  color: var(--ts-text);
-  font-size: var(--ts-font-size);
-}
-
-.fortune-sparkline-picker-title {
-  color: var(--ts-muted);
-  font-size: var(--ts-font-size-sm);
-  white-space: nowrap;
-}
-
-.fortune-sparkline-picker .fortune-sparkline-input {
-  width: 180px;
-}

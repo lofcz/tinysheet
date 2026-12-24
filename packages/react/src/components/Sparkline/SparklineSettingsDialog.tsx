@@ -1,3 +1,4 @@
+import _ from "lodash";
 import React, { useContext, useId, useMemo, useState } from "react";
 import {
   copySparklineOptions,
@@ -12,6 +13,7 @@ import {
 import type {
   SparklineAxisType,
   SparklineColorKey,
+  SparklineColors,
   SparklineEmptyCells,
   SparklineGroupOptions,
   SparklineLocale,
@@ -19,7 +21,7 @@ import type {
 import WorkbookContext from "../../context";
 import { useDialog } from "../../hooks/useDialog";
 import { activateOnKey } from "../Toolbar/Button";
-import { startRangePick } from "./rangePicker";
+import { useRefPick } from "../CellTools/refPick";
 import { RangeField } from "./SparklineDataDialog";
 import { SparklineTypeIcon, SPARKLINE_TYPES } from "./icons";
 import SparklinePreview from "./SparklinePreview";
@@ -32,14 +34,15 @@ export type SparklineSettingsDialogProps = {
   groupIds: string[];
   /** Options being edited (kept while a range is picked on the sheet). */
   options?: SparklineGroupOptions;
+  /** Colours chosen so far (they are for every group, changed or not). */
+  chosenColors?: SparklineColorKey[];
   /** Data of the active sparkline, for the preview. */
   values?: (number | null)[];
 };
 
-/** Every option key a group can have (for a full replacement patch). */
+/** The options of a group, colours aside. */
 const OPTION_KEYS: (keyof SparklineGroupOptions)[] = [
   "type",
-  "colors",
   "markers",
   "high",
   "low",
@@ -172,19 +175,22 @@ const AxisSelect: React.FC<{
 const SparklineSettingsDialog: React.FC<SparklineSettingsDialogProps> = (
   props
 ) => {
-  const { sheetId, groupIds, values, options } = props;
+  const { sheetId, groupIds, values, options, chosenColors = [] } = props;
   const { context, setContext } = useContext(WorkbookContext);
   const { showDialog, hideDialog } = useDialog();
+  const pickRef = useRefPick();
   const t = sparklineLocale(context);
   const { button } = locale(context);
-  const initial = useMemo(() => {
-    if (options) return options;
+  /** The first group's options, which the dialog's changes are told from. */
+  const before = useMemo(() => {
     const group = getSparklineGroups(context, sheetId).find(
       (g) => g.id === groupIds[0]
     );
     return group ? copySparklineOptions(group) : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const initial = before && (options ?? before);
+  const [chosen, setChosen] = useState(chosenColors);
   const [opts, setOpts] = useState<SparklineGroupOptions | null>(initial);
   const [dateText, setDateText] = useState(initial?.dateAxis ?? "");
   const [useDates, setUseDates] = useState(!!initial?.dateAxis);
@@ -204,8 +210,14 @@ const SparklineSettingsDialog: React.FC<SparklineSettingsDialogProps> = (
   }
   const set = (patch: Partial<SparklineGroupOptions>) =>
     setOpts((o) => ({ ...(o as SparklineGroupOptions), ...patch }));
+  const setColors = (colors: Partial<SparklineColors>) => {
+    set({ colors: { ...(opts.colors ?? {}), ...colors } });
+    setChosen((keys) =>
+      _.union(keys, Object.keys(colors) as SparklineColorKey[])
+    );
+  };
   const setColor = (key: SparklineColorKey, value: string) =>
-    set({ colors: { ...(opts.colors ?? {}), [key]: value } });
+    setColors({ [key]: value });
   const color = (key: SparklineColorKey) => sparklineColor(opts, key);
 
   const current = (): SparklineGroupOptions => ({
@@ -214,19 +226,18 @@ const SparklineSettingsDialog: React.FC<SparklineSettingsDialogProps> = (
   });
 
   const pickDates = () => {
-    hideDialog();
     const reopen = (text?: string) =>
       showDialog(
         <SparklineSettingsDialog
           {...props}
           options={{ ...opts, dateAxis: text ?? (useDates ? dateText : "") }}
+          chosenColors={chosen}
         />
       );
-    startRangePick({
-      title: t.dateRange,
-      sheetId,
-      onDone: (text) => reopen(text),
-      onCancel: () => reopen(),
+    pickRef({
+      label: t.dateRange,
+      relative: true,
+      onDone: (text) => reopen(text ?? undefined),
     });
   };
 
@@ -241,15 +252,19 @@ const SparklineSettingsDialog: React.FC<SparklineSettingsDialogProps> = (
       }
       next.dateAxis = qualifiedSparklineRange(context, range);
     }
-    const patch: Partial<SparklineGroupOptions> = {};
-    OPTION_KEYS.forEach((k) => {
-      (patch as any)[k] = (next as any)[k];
-    });
-    if (next.minAxisType !== "custom") patch.manualMin = undefined;
-    if (next.maxAxisType !== "custom") patch.manualMax = undefined;
-    setContext((ctx) => {
-      setSparklineGroupOptions(ctx, sheetId, groupIds, patch);
-    });
+    if (next.minAxisType !== "custom") next.manualMin = undefined;
+    if (next.maxAxisType !== "custom") next.manualMax = undefined;
+    // the other options of the groups stay as they are (Excel)
+    const patch: Partial<SparklineGroupOptions> = _.pickBy(
+      _.pick(next, OPTION_KEYS),
+      (value, k) => !_.isEqual(value, before?.[k as keyof typeof before])
+    );
+    if (chosen.length) patch.colors = _.pick(next.colors, chosen);
+    if (!_.isEmpty(patch)) {
+      setContext((ctx) => {
+        setSparklineGroupOptions(ctx, sheetId, groupIds, patch);
+      });
+    }
     hideDialog();
   };
 
@@ -341,9 +356,7 @@ const SparklineSettingsDialog: React.FC<SparklineSettingsDialogProps> = (
                   className={`fortune-sparkline-style${
                     selected ? " fortune-sparkline-style-selected" : ""
                   }`}
-                  onClick={() =>
-                    set({ colors: { ...(opts.colors ?? {}), ...style } })
-                  }
+                  onClick={() => setColors(style)}
                   onKeyDown={activateOnKey}
                 >
                   <SparklinePreview

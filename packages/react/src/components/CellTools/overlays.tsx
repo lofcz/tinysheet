@@ -1,14 +1,18 @@
 import {
   applyDataTableUpdates,
-  Context,
   cellToolsLocale,
   dataTableUpdates,
   formatLocaleText,
   hasDataTables,
+  isCalculationPending,
+  produceContext,
 } from "@lofcz/tinysheet-core";
-import { produce } from "immer";
+import { original } from "immer";
+import _ from "lodash";
 import React, { useContext, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import WorkbookContext from "../../context";
+import { useRawContext } from "../PageLayout/shared";
 import { activateOnKey } from "../Toolbar/Button";
 
 /**
@@ -16,18 +20,28 @@ import { activateOnKey } from "../Toolbar/Button";
  * cells changed (with Undo) or records were found, or why nothing happened.
  */
 export const CellToolsNotice: React.FC = () => {
-  const { context, handleUndo } = useContext(WorkbookContext);
+  const { context, handleUndo, refs } = useContext(WorkbookContext);
   const notice = context.cellToolsNotice;
-  const [shown, setShown] = useState<number | null>(null);
+  const [shown, setShown] = useState<{ id: number; sheetId: string } | null>(
+    null
+  );
+  /** The undo step of the command: the notice's Undo is for that one only. */
+  const step = useRef<unknown>(undefined);
+  const lastStep = () => _.last(refs.globalCache?.undoList);
+  // (a later edit renders the notice again)
+  const files = context.luckysheetfile;
 
   useEffect(() => {
     if (!notice) return undefined;
-    setShown(notice.id);
+    step.current = lastStep();
+    setShown({ id: notice.id, sheetId: context.currentSheetId });
     const timer = setTimeout(() => setShown(null), notice.error ? 6000 : 4000);
     return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notice]);
 
-  if (!notice || shown !== notice.id) return null;
+  if (!notice || !files || shown?.id !== notice.id) return null;
+  if (shown.sheetId !== context.currentSheetId) return null;
   const t = cellToolsLocale(context);
   const sel = context.luckysheet_select_save?.[0];
   const range = notice.range ?? (sel && { row: sel.row, column: sel.column });
@@ -46,7 +60,7 @@ export const CellToolsNotice: React.FC = () => {
         notice.count === 1
           ? t.flashFill.filledOne
           : formatLocaleText(t.flashFill.filled, { count: notice.count });
-      undo = true;
+      undo = lastStep() === step.current;
     }
   } else if (notice.error) {
     text =
@@ -92,29 +106,48 @@ export const CellToolsNotice: React.FC = () => {
 /**
  * Keeps data table bodies up to date: after a workbook change, recompute
  * the tables on a throw-away draft and write the values that differ (no
- * undo step: the bodies follow the model, also after undo / redo).
+ * undo step: the bodies follow the model, also after undo / redo). Writing
+ * them is no such change: with RAND in the model they would never settle.
  */
 export const DataTableAutoRecalc: React.FC = () => {
   const { context, setContext } = useContext(WorkbookContext);
   const files = context.luckysheetfile;
-  const latest = useRef(context);
-  latest.current = context;
-  const active = hasDataTables(context);
+  const raw = useRawContext();
+  const active =
+    context.allowEdit !== false &&
+    hasDataTables(context) &&
+    // manual calculation: the tables follow F9, like the formulas
+    !isCalculationPending(context);
+  const latestFiles = useRef(files);
+  latestFiles.current = files;
+  const settled = useRef<unknown>(undefined);
 
   useEffect(() => {
     if (!active) return undefined;
     const timer = setTimeout(() => {
+      const from = raw().luckysheetfile;
+      if (from === settled.current) return;
       let updates: ReturnType<typeof dataTableUpdates> = [];
-      produce(latest.current, (draft) => {
-        updates = dataTableUpdates(draft as Context);
+      produceContext(raw(), (draft) => {
+        updates = dataTableUpdates(draft);
       });
-      if (updates.length > 0) {
-        setContext((ctx) => applyDataTableUpdates(ctx, updates), {
-          noHistory: true,
-        });
-      }
+      if (updates.length === 0) return;
+      let current = false;
+      flushSync(() =>
+        setContext(
+          (ctx) => {
+            // changed since: the bodies are computed again
+            current = original(ctx)?.luckysheetfile === from;
+            applyDataTableUpdates(ctx, updates);
+          },
+          { noHistory: true }
+        )
+      );
+      if (current) settled.current = latestFiles.current;
     }, 50);
     return () => clearTimeout(timer);
+    // (`raw` changes with the context outside a Workbook)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [files, active, setContext]);
 
   return null;

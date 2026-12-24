@@ -15,7 +15,8 @@ import { sparklineLocale } from "@lofcz/tinysheet-core";
 import { registerSheetOverlay } from "../../extensions";
 import { registerContextMenuItem } from "../ContextMenu/actions";
 import { editCommands } from "./commands";
-import { SparklineRangePicker } from "./rangePicker";
+import { RefPickBar } from "../CellTools/refPick";
+import "../CellTools/index.css";
 import "./index.css";
 
 let installed = false;
@@ -24,7 +25,7 @@ let installed = false;
 export function installSparklineUI() {
   if (installed) return;
   installed = true;
-  registerSheetOverlay("sparklineRangePicker", SparklineRangePicker);
+  registerSheetOverlay("refPick", RefPickBar);
   registerContextMenuItem("sparkline", (helpers) => {
     const commands = editCommands(helpers);
     if (commands.length === 0) return [];

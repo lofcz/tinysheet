@@ -12,7 +12,7 @@ import React, { useContext, useState } from "react";
 import WorkbookContext from "../../context";
 import { useDialog } from "../../hooks/useDialog";
 import DtCheck from "../DataVerification/DtCheck";
-import { RefField, startRefPick } from "./refPick";
+import { RefField, useRefPick } from "./refPick";
 import { Button, DialogShell } from "../ui";
 
 type Fields = {
@@ -24,16 +24,18 @@ type Fields = {
 };
 
 /** The last criteria / copy-to typed per sheet, offered again next time. */
-const remembered: Record<string, Partial<Fields>> = {};
+const remembered = new WeakMap<object, Record<string, Partial<Fields>>>();
 
 /** Data › Advanced Filter. */
 const AdvancedFilter: React.FC<{ initial?: Fields }> = ({ initial }) => {
-  const { context, setContext } = useContext(WorkbookContext);
+  const { context, setContext, refs } = useContext(WorkbookContext);
   const { showDialog, hideDialog } = useDialog();
+  const pickRef = useRefPick();
   const t = cellToolsLocale(context).advancedFilter;
   const [fields, setFields] = useState<Fields>(() => {
     if (initial) return initial;
-    const prev = remembered[context.currentSheetId] ?? {};
+    const prev =
+      remembered.get(refs.workbookContainer)?.[context.currentSheetId] ?? {};
     const state = getAdvancedFilter(context);
     let list = "";
     if (state) {
@@ -71,8 +73,7 @@ const AdvancedFilter: React.FC<{ initial?: Fields }> = ({ initial }) => {
   };
 
   const pick = (field: "list" | "criteria" | "copyTo", label: string) => {
-    hideDialog();
-    startRefPick({
+    pickRef({
       label,
       onDone: (ref) =>
         showDialog(
@@ -109,10 +110,13 @@ const AdvancedFilter: React.FC<{ initial?: Fields }> = ({ initial }) => {
         return;
       }
     }
-    remembered[context.currentSheetId] = {
-      criteria: fields.criteria,
-      copyTo: fields.copyTo,
-    };
+    remembered.set(refs.workbookContainer, {
+      ...remembered.get(refs.workbookContainer),
+      [context.currentSheetId]: {
+        criteria: fields.criteria,
+        copyTo: fields.copyTo,
+      },
+    });
     const options: AdvancedFilterOptions = {
       list,
       criteria,

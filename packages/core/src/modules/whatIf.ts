@@ -28,9 +28,12 @@
 import { Context, getFlowdata } from "../context";
 import type { Cell, CellMatrix, DataTableSpec, Sheet } from "../types";
 import { getSheetIndex } from "../utils";
-import { registerEditGuard } from "./extensions";
+import { calculateNow, getCalcMode } from "./calculation";
+import { checkEditGuards, registerEditGuard } from "./extensions";
 import { update } from "./format";
 import { groupValuesRefresh } from "./formula";
+import { canEditCells, checkProtection } from "./protection";
+import { withoutRecalcSlicing } from "./recalcScheduler";
 import { jfrefreshgrid } from "./refresh";
 import { cellToolsLocale } from "../locale/cellTools";
 
@@ -51,13 +54,43 @@ function numeric(cell: Cell | null | undefined): number | null {
   return null;
 }
 
+const inSheet = (data: CellMatrix, { r, c }: CellPos) =>
+  r < data.length && c < (data[0]?.length ?? 0);
+
+/** Whether Goal Seek may change `cell` (says nothing to the user). */
+export function canGoalSeek(ctx: Context, { r, c }: CellPos) {
+  const range = { row: [r, r], column: [c, c] };
+  return (
+    ctx.allowEdit !== false &&
+    canEditCells(ctx, [range]) &&
+    !checkEditGuards(ctx, [range], "edit") &&
+    !sheetById(ctx)?.pivotTables?.some(
+      ({ output }) => output && inRange(output, r, c)
+    )
+  );
+}
+
+/** May the cells be written? Tells the user why not. */
+function mayWrite(ctx: Context, range: { row: number[]; column: number[] }) {
+  if (ctx.allowEdit === false || !checkProtection(ctx, "editCells", [range])) {
+    return false;
+  }
+  const refused = checkEditGuards(ctx, [range], "edit");
+  if (refused) ctx.warnDialog = refused;
+  return !refused;
+}
+
 /** Recalculate what depends on the given cells of the current sheet. */
 function recalcFrom(ctx: Context, data: CellMatrix, cells: CellPos[]) {
-  jfrefreshgrid(
-    ctx,
-    data,
-    cells.map(({ r, c }) => ({ row: [r, r], column: [c, c] }))
-  );
+  // the values are read right away: no slices, no waiting for F9
+  withoutRecalcSlicing(() => {
+    jfrefreshgrid(
+      ctx,
+      data,
+      cells.map(({ r, c }) => ({ row: [r, r], column: [c, c] }))
+    );
+    if (getCalcMode(ctx) === "manual") calculateNow(ctx);
+  });
   if (ctx.groupValuesRefreshData?.length) groupValuesRefresh(ctx);
 }
 
@@ -110,7 +143,11 @@ export type GoalSeekResult = {
   iterations: number;
   /** The changing cell before Goal Seek (to restore on Cancel). */
   original: Cell | null;
-  error?: "setCellNotFormula" | "changingCellFormula" | "notNumeric";
+  error?:
+    | "setCellNotFormula"
+    | "changingCellFormula"
+    | "notNumeric"
+    | "notAllowed";
 };
 
 /**
@@ -140,9 +177,14 @@ export function goalSeek(
     return fail("setCellNotFormula");
   }
   if (original?.f) return fail("changingCellFormula");
+  if (!inSheet(data, changingCell)) return fail("notNumeric");
   const start =
     original?.v == null || original.v === "" ? 0 : numeric(original);
   if (start == null || !Number.isFinite(toValue)) return fail("notNumeric");
+  const { r, c } = changingCell;
+  if (!mayWrite(ctx, { row: [r, r], column: [c, c] })) {
+    return fail("notAllowed");
+  }
 
   const f = (x: number) => {
     putValue(data, changingCell, x);
@@ -254,6 +296,7 @@ export function setGoalSeekValue(
  */
 export function runGoalSeekCommand(ctx: Context, options: GoalSeekOptions) {
   const res = goalSeek(ctx, options);
+  if (res.error === "notAllowed") return res;
   ctx.goalSeekStatus = {
     id: (ctx.goalSeekStatus?.id ?? 0) + 1,
     setCell: options.setCell,
@@ -303,7 +346,8 @@ export type DataTableError =
   | "tooSmall"
   | "noInput"
   | "inputInTable"
-  | "overlapsTable";
+  | "overlapsTable"
+  | "notAllowed";
 
 function inRange(
   range: { row: number[]; column: number[] },
@@ -338,6 +382,11 @@ export function validateDataTable(
     return "tooSmall";
   }
   if (!rowInput && !colInput) return "noInput";
+  const sheet = sheetById(ctx);
+  const data = sheet?.data;
+  if ([rowInput, colInput].some((p) => p && data && !inSheet(data, p))) {
+    return "noInput";
+  }
   const body = bodyOf({ range });
   if (
     (rowInput && inRange(body, rowInput.r, rowInput.c)) ||
@@ -345,7 +394,6 @@ export function validateDataTable(
   ) {
     return "inputInTable";
   }
-  const sheet = sheetById(ctx);
   const clash = (sheet?.dataTables ?? []).some((t) => {
     const b = t.range;
     return !(
@@ -364,9 +412,13 @@ function computeTable(
   data: CellMatrix,
   t: DataTableSpec
 ): { r: number; c: number; v: unknown; fa?: string }[] {
-  const [r1, r2] = t.range.row;
-  const [c1, c2] = t.range.column;
+  const [r1] = t.range.row;
+  const [c1] = t.range.column;
+  const r2 = Math.min(t.range.row[1], data.length - 1);
+  const c2 = Math.min(t.range.column[1], (data[0]?.length ?? 0) - 1);
   const inputs = [t.rowInput, t.colInput].filter(Boolean) as CellPos[];
+  // without its input cells a table keeps its values
+  if (r1 >= r2 || c1 >= c2 || !inputs.every((p) => inSheet(data, p))) return [];
   const saved = inputs.map((p) => data[p.r]?.[p.c] ?? null);
   const out: { r: number; c: number; v: unknown; fa?: string }[] = [];
   const valueOf = (cell: Cell | null | undefined) =>
@@ -471,6 +523,7 @@ export function createDataTable(
   const data = getFlowdata(ctx);
   const sheet = sheetById(ctx);
   if (!data || !sheet) return "tooSmall";
+  if (!mayWrite(ctx, bodyOf(options))) return "notAllowed";
   const spec: DataTableSpec = {
     id: `dt_${Date.now().toString(36)}_${nextTableId}`,
     range: {

@@ -2,6 +2,7 @@ import React, { useContext, useEffect, useId, useRef, useState } from "react";
 import {
   editSparklineData,
   editSparklineGroup,
+  getSparklineGroups,
   insertSparklines,
   locale,
   parseSparklineRange,
@@ -16,7 +17,8 @@ import type {
 import WorkbookContext from "../../context";
 import { useDialog } from "../../hooks/useDialog";
 import { activateOnKey } from "../Toolbar/Button";
-import { startRangePick } from "./rangePicker";
+import { useRefPick } from "../CellTools/refPick";
+import { groupDataText, groupLocationText } from "./rangeText";
 import { SparklineTypeIcon, SPARKLINE_TYPES } from "./icons";
 import { SquareDashedMousePointer } from "lucide-react";
 import { Button, DialogShell, ICON_STROKE } from "../ui";
@@ -51,8 +53,7 @@ export const RangeField: React.FC<{
   onPick: () => void;
   pickLabel: string;
   inputRef?: React.Ref<HTMLInputElement>;
-  onEnter?: () => void;
-}> = ({ label, value, onChange, onPick, pickLabel, inputRef, onEnter }) => {
+}> = ({ label, value, onChange, onPick, pickLabel, inputRef }) => {
   const id = useId();
   return (
     <div className="fortune-sparkline-field">
@@ -66,12 +67,6 @@ export const RangeField: React.FC<{
           spellCheck={false}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && onEnter) {
-              e.preventDefault();
-              onEnter();
-            }
-          }}
         />
         <div
           className="fortune-sparkline-pick"
@@ -106,6 +101,7 @@ const SparklineDataDialog: React.FC<SparklineDataDialogProps> = (props) => {
   } = props;
   const { context, setContext } = useContext(WorkbookContext);
   const { showDialog, hideDialog } = useDialog();
+  const pickRef = useRefPick();
   const t = sparklineLocale(context);
   const { button } = locale(context);
   const [type, setType] = useState<SparklineType>(initialType ?? "line");
@@ -130,17 +126,27 @@ const SparklineDataDialog: React.FC<SparklineDataDialogProps> = (props) => {
     );
 
   const pick = (field: "data" | "location") => {
-    hideDialog();
-    startRangePick({
-      title: field === "data" ? t.dataRange : t.locationRange,
-      sheetId,
-      onDone: (text) => reopen({ [field]: text }),
-      onCancel: () => reopen({}),
+    pickRef({
+      label: field === "data" ? t.dataRange : t.locationRange,
+      relative: true,
+      onDone: (text) => reopen(text == null ? {} : { [field]: text }),
     });
   };
 
   const ok = () => {
     if (context.allowEdit === false) return;
+    const group =
+      mode === "group" &&
+      getSparklineGroups(context, sheetId).find((g) => g.id === groupId);
+    if (
+      group &&
+      data === groupDataText(context, group, sheetId) &&
+      location === groupLocationText(group)
+    ) {
+      // the shown ranges are the bounds of a group that need not fill them
+      hideDialog();
+      return;
+    }
     let err: SparklineRangeError | null = null;
     if (mode === "single") {
       const range = parseSparklineRange(context, data, sheetId);
@@ -230,7 +236,6 @@ const SparklineDataDialog: React.FC<SparklineDataDialogProps> = (props) => {
           setError(null);
         }}
         onPick={() => pick("data")}
-        onEnter={ok}
       />
       {mode !== "single" && (
         <>
@@ -244,7 +249,6 @@ const SparklineDataDialog: React.FC<SparklineDataDialogProps> = (props) => {
               setError(null);
             }}
             onPick={() => pick("location")}
-            onEnter={ok}
           />
         </>
       )}

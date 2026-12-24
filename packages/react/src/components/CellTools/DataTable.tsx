@@ -2,6 +2,7 @@ import {
   cellToolsLocale,
   createDataTable,
   DataTableOptions,
+  getFlowdata,
   parseRefText,
   refText,
   validateDataTable,
@@ -9,7 +10,7 @@ import {
 import React, { useContext, useState } from "react";
 import WorkbookContext from "../../context";
 import { useDialog } from "../../hooks/useDialog";
-import { RefField, startRefPick } from "./refPick";
+import { RefField, useRefPick } from "./refPick";
 import { Button, DialogShell } from "../ui";
 
 type Fields = { rowInput: string; colInput: string };
@@ -24,6 +25,7 @@ const DataTable: React.FC<{
 }> = ({ initial, range: initialRange }) => {
   const { context, setContext } = useContext(WorkbookContext);
   const { showDialog, hideDialog } = useDialog();
+  const pickRef = useRefPick();
   const t = cellToolsLocale(context).dataTable;
   const [range] = useState(() => {
     if (initialRange) return initialRange;
@@ -45,8 +47,7 @@ const DataTable: React.FC<{
   };
 
   const pick = (field: keyof Fields, label: string) => {
-    hideDialog();
-    startRefPick({
+    pickRef({
       label,
       onDone: (ref) =>
         showDialog(
@@ -61,8 +62,12 @@ const DataTable: React.FC<{
   const cellOf = (text: string) => {
     if (!text.trim()) return { ok: true as const, pos: null };
     const ref = parseRefText(context, text);
+    const data = getFlowdata(context);
     if (
       !ref ||
+      !data ||
+      ref.row[0] >= data.length ||
+      ref.column[0] >= data[0].length ||
       ref.sheetId !== context.currentSheetId ||
       ref.row[0] !== ref.row[1] ||
       ref.column[0] !== ref.column[1]
@@ -92,6 +97,7 @@ const DataTable: React.FC<{
           noInput: t.errInput,
           inputInTable: t.errInputInTable,
           overlapsTable: t.errOverlap,
+          notAllowed: "",
         }[err]
       );
       return;

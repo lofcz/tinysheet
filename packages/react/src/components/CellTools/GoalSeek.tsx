@@ -1,8 +1,11 @@
 import {
+  canGoalSeek,
   cellToolsLocale,
   finishGoalSeek,
   formatLocaleText,
+  genarate,
   getFlowdata,
+  getNumberSeparators,
   parseRefText,
   refText,
   runGoalSeekCommand,
@@ -11,13 +14,15 @@ import React, { useCallback, useContext, useState } from "react";
 import WorkbookContext from "../../context";
 import { useDialog } from "../../hooks/useDialog";
 import { Button, DialogShell } from "../ui";
-import { RefField, startRefPick } from "./refPick";
+import { RefField, useRefPick } from "./refPick";
 
 type Fields = { setCell: string; toValue: string; changingCell: string };
 
 /** Like Excel's General format in the status dialog: 10 significant digits. */
 const fmt = (n: number) =>
-  Number.isFinite(n) ? `${Number(n.toPrecision(10))}` : "#VALUE!";
+  Number.isFinite(n)
+    ? `${Number(n.toPrecision(10))}`.replace(".", getNumberSeparators().decimal)
+    : "#VALUE!";
 
 /** Goal Seek result: OK keeps the solution, Cancel restores the value. */
 export const GoalSeekStatus: React.FC = () => {
@@ -102,6 +107,7 @@ export const GoalSeekStatus: React.FC = () => {
 const GoalSeek: React.FC<{ initial?: Fields }> = ({ initial }) => {
   const { context, setContext } = useContext(WorkbookContext);
   const { showDialog, hideDialog } = useDialog();
+  const pickRef = useRefPick();
   const t = cellToolsLocale(context).goalSeek;
   const [fields, setFields] = useState<Fields>(() => {
     if (initial) return initial;
@@ -126,8 +132,7 @@ const GoalSeek: React.FC<{ initial?: Fields }> = ({ initial }) => {
   };
 
   const pick = (field: keyof Fields, label: string) => {
-    hideDialog();
-    startRefPick({
+    pickRef({
       label,
       onDone: (ref) =>
         showDialog(
@@ -155,8 +160,9 @@ const GoalSeek: React.FC<{ initial?: Fields }> = ({ initial }) => {
       setError(t.errSetCell);
       return;
     }
-    const toValue = Number(fields.toValue.trim().replace(/,/g, ""));
-    if (fields.toValue.trim() === "" || !Number.isFinite(toValue)) {
+    // read like a number typed into a cell
+    const toValue = genarate(fields.toValue.trim())?.[2];
+    if (typeof toValue !== "number" || !Number.isFinite(toValue)) {
       setError(t.errValue);
       return;
     }
@@ -167,7 +173,10 @@ const GoalSeek: React.FC<{ initial?: Fields }> = ({ initial }) => {
       changing.sheetId !== context.currentSheetId ||
       changing.row[0] !== changing.row[1] ||
       changing.column[0] !== changing.column[1] ||
-      data?.[changing.row[0]]?.[changing.column[0]]?.f
+      !data ||
+      changing.row[0] >= data.length ||
+      changing.column[0] >= data[0].length ||
+      data[changing.row[0]][changing.column[0]]?.f
     ) {
       setError(t.errChangingCell);
       return;
@@ -180,6 +189,11 @@ const GoalSeek: React.FC<{ initial?: Fields }> = ({ initial }) => {
     };
     // seek without an undo step; OK in the status dialog records one
     setContext((ctx) => runGoalSeekCommand(ctx, options), { noHistory: true });
+    if (!canGoalSeek(context, options.changingCell)) {
+      // the sheet's protection tells why
+      hideDialog();
+      return;
+    }
     showDialog(<GoalSeekStatus />, undefined, undefined, () => {
       hideDialog();
       setContext(
