@@ -25,6 +25,7 @@ import {
   dataToolsLocale,
 } from "../../src/modules/dataVerification";
 import { locale } from "../../src/locale";
+import { setNumberSeparators } from "../../src/modules/format";
 import { defaultContext } from "../../src/context";
 import {
   mockClipboard,
@@ -585,6 +586,38 @@ describe("named ranges and structural changes", () => {
     expect(getDropdownList(ctx, "MyList", 0, 0)).toEqual(["north", "south"]);
     // a one-item literal list is still literal
     expect(getDropdownList(ctx, "Yes", 0, 0)).toEqual(["Yes"]);
+  });
+
+  test("bounds are typed in the locale and stored for every locale", () => {
+    setNumberSeparators({ decimal: ",", group: "\u00a0" });
+    try {
+      const ctx = setupCtx();
+      const { generalDialog, dataVerification } = locale(ctx);
+      const confirm = (rule) => {
+        initDataVerificationDialog(ctx);
+        Object.assign(ctx.dataVerification.dataRegulation, {
+          rangeTxt: "A1",
+          ...rule,
+        });
+        return confirmDataVerification(ctx, generalDialog, dataVerification);
+      };
+      const number = { type: "number_decimal", type2: "between" };
+      expect(confirm({ ...number, value1: "10,5", value2: "9,5" })).toBe(false);
+      expect(confirm({ ...number, value1: "1,5", value2: "10" })).toBe(true);
+      const item = getDataVerificationItem(ctx, 0, 0);
+      expect([item.value1, item.value2]).toEqual(["1.5", "10"]);
+      expect(describeDataVerificationRule(ctx, item)).toContain("1,5 - 10");
+      initDataVerificationDialog(ctx, getDataVerificationRules(ctx)[0].id);
+      expect(ctx.dataVerification.dataRegulation.value1).toBe("1,5");
+
+      confirm({ type: "date", type2: "equal", value1: "24.12.2026" });
+      expect(getDataVerificationItem(ctx, 0, 0).value1).toBe("2026-12-24");
+      expect(
+        confirm({ type: "text_length", type2: "equal", value1: "1,5" })
+      ).toBe(false);
+    } finally {
+      setNumberSeparators();
+    }
   });
 
   test("no error alert, no error style; titles are saved for xlsx", () => {

@@ -28,7 +28,8 @@ import { setEditMode } from "./editMode";
 // eslint-disable-next-line import/no-cycle
 import { normalizeSelection } from "./selection";
 import { drawCornerMark } from "./cellMarks";
-import { genarate } from "./format";
+import { formatValue, genarate } from "./format";
+import { getInputSeparators } from "./inputParse";
 import { shiftFormula } from "./sort";
 import { registerReferenceAdjuster, ReferenceAdjuster } from "./refAdjust";
 
@@ -832,9 +833,8 @@ export function describeDataVerificationRule(
     case "text_length": {
       const opText = t.operators[op] ?? op;
       const two = op === "between" || op === "notBetween";
-      return `${typeName} ${opText} ${item.value1}${
-        two ? ` - ${item.value2}` : ""
-      }`;
+      const { value1, value2 } = shownBounds(item);
+      return `${typeName} ${opText} ${value1}${two ? ` - ${value2}` : ""}`;
     }
     case "text_content": {
       const labels = t.textOperators;
@@ -1314,7 +1314,7 @@ function isFormulaText(v: any) {
 }
 
 function isNumberLike(v: any) {
-  return isFormulaText(v) || (`${v ?? ""}`.trim() !== "" && isRealNum(v));
+  return isFormulaText(v) || toNumberValue(v) != null;
 }
 
 function isDateOrTimeLike(v: any) {
@@ -1325,6 +1325,47 @@ function isDateOrTimeLike(v: any) {
   const parsed = genarate(str);
   return !!parsed && typeof parsed[2] === "number";
 }
+
+function isLength(v: any) {
+  const length = toNumberValue(v);
+  return length != null && Number.isInteger(length) && length >= 0;
+}
+
+const NUMBER_TYPES = ["number", "number_integer", "number_decimal"];
+const isNumberRule = (type: any) =>
+  NUMBER_TYPES.includes(type) || type === "text_length";
+
+/**
+ * A typed bound as it is stored: with a decimal point, dates as 2026-12-24,
+ * so that it means the same in every locale.
+ */
+function storedBound(type: any, typed: any) {
+  const text = `${typed ?? ""}`.trim();
+  if (isFormulaText(text) || text === "" || isRealNum(text)) return text;
+  if (/^(?:\d{4}-\d\d-\d\d|\d{1,2}:\d\d)(?![^ \d:])/.test(text)) return text;
+  const value = toNumberValue(text);
+  if (value == null) return text;
+  if (isNumberRule(type)) return `${value}`;
+  if (type === "time" && value >= 0 && value < 1)
+    return formatValue("hh:mm:ss", value);
+  return formatValue(
+    Number.isInteger(value) ? "yyyy-mm-dd" : "yyyy-mm-dd hh:mm:ss",
+    value
+  );
+}
+
+/** A stored bound as it is shown and typed. */
+function shownBound(type: any, stored: any) {
+  const text = `${stored ?? ""}`;
+  return isNumberRule(type) && text.trim() !== "" && isRealNum(text)
+    ? text.replace(".", getInputSeparators().decimal)
+    : stored;
+}
+
+const shownBounds = (item: any) => ({
+  value1: shownBound(item.type, item.value1),
+  value2: shownBound(item.type, item.value2),
+});
 
 export function confirmMessage(
   ctx: Context,
@@ -1363,7 +1404,7 @@ export function confirmMessage(
       if (
         !isFormulaText(value1) &&
         !isFormulaText(value2) &&
-        Number(value2) < Number(value1)
+        toNumberValue(value2)! < toNumberValue(value1)!
       ) {
         return fail(dataVerification.tooltipInfo4);
       }
@@ -1372,24 +1413,18 @@ export function confirmMessage(
     if (!value1) return fail(dataVerification.tooltipInfo5);
   } else if (verifacationT === "text_length") {
     if (!isNumberLike(value1)) return fail(dataVerification.tooltipInfo3);
-    if (
-      !isFormulaText(value1) &&
-      (!Number.isInteger(Number(value1)) || Number(value1) < 0)
-    ) {
+    if (!isFormulaText(value1) && !isLength(value1)) {
       return fail(dataVerification.textlengthInteger);
     }
     if (twoValues) {
       if (!isNumberLike(value2)) return fail(dataVerification.tooltipInfo3);
-      if (
-        !isFormulaText(value2) &&
-        (!Number.isInteger(Number(value2)) || Number(value2) < 0)
-      ) {
+      if (!isFormulaText(value2) && !isLength(value2)) {
         return fail(dataVerification.textlengthInteger);
       }
       if (
         !isFormulaText(value1) &&
         !isFormulaText(value2) &&
-        Number(value2) < Number(value1)
+        toNumberValue(value2)! < toNumberValue(value1)!
       ) {
         return fail(dataVerification.tooltipInfo4);
       }
@@ -1441,6 +1476,10 @@ export function confirmDataVerification(
   if (item.hintTitle) item.promptTitle = item.hintTitle;
   else delete item.promptTitle;
   if (item.type === "dropdown") item.value1 = `${item.value1}`.trim();
+  if (isNumberRule(item.type) || item.type === "date" || item.type === "time") {
+    item.value1 = storedBound(item.type, item.value1);
+    item.value2 = storedBound(item.type, item.value2);
+  }
   if (item.type !== "dropdown") delete item.showDropdown;
   setDataVerification(ctx, `${regulation.rangeTxt}`, item);
   return true;
@@ -1491,6 +1530,7 @@ export function initDataVerificationDialog(ctx: Context, ruleId?: string) {
       ctx.dataVerification.dataRegulation = {
         ...defaults,
         ..._.omit(rule.item, ["checked", "anchor"]),
+        ...shownBounds(rule.item),
         hintTitle: rule.item.hintTitle ?? (rule.item as any).promptTitle ?? "",
         rangeTxt: rangesToText(ctx, rule.ranges),
       } as any;
@@ -1511,6 +1551,7 @@ export function initDataVerificationDialog(ctx: Context, ruleId?: string) {
   ctx.dataVerification.dataRegulation = {
     ...defaults,
     ...(item ? _.omit(item, ["checked", "anchor"]) : {}),
+    ...(item ? shownBounds(item) : {}),
     ...(item ? { hintTitle: item.hintTitle ?? item.promptTitle ?? "" } : {}),
     rangeTxt,
   } as any;
