@@ -104,10 +104,7 @@ function mergedElement(
   const next = find(edited);
   if (source == null || baseline == null || find(baseline) !== next)
     return next;
-  // an attribute of an extension, as Excel's x14ac:dyDescent, can go
-  const original = find(source).replace(/^<sheetFormatPr\b[^>]*>/, (open) =>
-    open.replace(/\s[\w.-]+:[\w.-]+\s*=\s*(?:"[^"]*"|'[^']*')/g, "")
-  );
+  const original = find(source);
   // names of other parts and namespaces of the source mean nothing here
   return /[<\s][\w.-]+:/.test(original) ? null : original;
 }
@@ -291,17 +288,15 @@ export async function mergeViewsAndFilters(
     // a source with prefixed elements cannot be compared as text
     const original = old && /<worksheet\b/.test(old) ? old : null;
     let out = xml;
-    ["sheetViews", "sheetFormatPr", "autoFilter", "ignoredErrors"].forEach(
-      (element) => {
-        // written with a prefix, it is not where it is looked for here
-        if (new RegExp(`<[\\w.-]+:${element}\\b`).test(xml)) return;
-        const chosen = mergedElement(element, original, base, next);
-        if (chosen != null)
-          out = replaceElement(out, element, chosen, (part) =>
-            insertWorksheetElement(part, element, chosen)
-          );
-      }
-    );
+    ["sheetViews", "autoFilter", "ignoredErrors"].forEach((element) => {
+      // written with a prefix, it is not where it is looked for here
+      if (new RegExp(`<[\\w.-]+:${element}\\b`).test(xml)) return;
+      const chosen = mergedElement(element, original, base, next);
+      if (chosen != null)
+        out = replaceElement(out, element, chosen, (part) =>
+          insertWorksheetElement(part, element, chosen)
+        );
+    });
     save(path, xml, mergeFilterMode(out, original, base, next));
 
     // the places of notes are in the legacy drawings
