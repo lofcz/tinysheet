@@ -273,6 +273,7 @@ export function clearFilter(ctx: Context) {
 }
 
 export function createFilter(ctx: Context) {
+  if (ctx.allowEdit === false) return;
   if (!checkProtection(ctx, "protected")) return;
   // if (!checkProtectionAuthorityNormal(ctx.currentSheetIndex, "filter")) {
   //   return;

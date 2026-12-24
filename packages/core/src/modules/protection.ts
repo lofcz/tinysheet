@@ -503,10 +503,11 @@ export function nextUnlockedCell(
 ): { r: number; c: number } | null {
   const aut = getSheetProtection(ctx, sheetId);
   if (!aut) return null;
-  const data = getSheetByIndex(ctx, sheetId)?.data;
+  // read without drafting (see peek)
+  const data = peek(getSheetByIndex(ctx, sheetId)?.data);
   if (!data?.length) return null;
   const rows = data.length;
-  const cols = data[0]?.length ?? 0;
+  const cols = peek(data[0])?.length ?? 0;
   const total = rows * cols;
   if (total === 0) return null;
   const hidden = (rr: number, cc: number) =>
@@ -517,7 +518,7 @@ export function nextUnlockedCell(
     const i = (((start + k * step) % total) + total) % total;
     const rr = Math.floor(i / cols);
     const cc = i % cols;
-    const cell = data[rr]?.[cc];
+    const cell = peekCell(data, rr, cc);
     if (cell?.mc && (cell.mc.r !== rr || cell.mc.c !== cc)) continue;
     if (hidden(rr, cc)) continue;
     if (!checkCellIsLocked(ctx, rr, cc, sheetId)) return { r: rr, c: cc };

@@ -39,6 +39,7 @@ import { peek } from "./dependencyGraph";
 import { execFunctionGroup, execfunction, groupValuesRefresh } from "./formula";
 import { invalidateDependencyGraph } from "./formulaHelper";
 import { setSelectionRange } from "./navigation";
+import { onSheetTabActivated } from "./sheet";
 import { extractStaticReferences } from "./formulaFunctions";
 import type { StructuredRefEnv } from "./tables";
 import { resolveStructuredReference, tableIndexOf } from "./tables";
@@ -1510,6 +1511,9 @@ export function goToNameRange(ctx: Context, range: NameRange): boolean {
   const switching = range.sheetId !== ctx.currentSheetId;
   if (switching) {
     const sheet = ctx.luckysheetfile[idx];
+    // shown by Unhide only
+    if (sheet.hide === 1) return false;
+    onSheetTabActivated(ctx, range.sheetId);
     if (ctx.sheetScrollRecord) {
       ctx.sheetScrollRecord[ctx.currentSheetId] = {
         scrollLeft: ctx.scrollLeft,

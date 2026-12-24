@@ -136,6 +136,7 @@ const MarginsCommand: React.FC<RibbonCommandProps> = ({ size }) => {
     {
       id: "margins-custom",
       label: t.customMargins,
+      disabled: !editable,
       onSelect: () => openPageSetup("margins"),
     },
   ];
@@ -207,6 +208,7 @@ const SizeCommand: React.FC<RibbonCommandProps> = ({ size }) => {
     {
       id: "size-more",
       label: t.moreSizes,
+      disabled: !editable,
       onSelect: () => openPageSetup("page"),
     },
   ];
@@ -314,11 +316,13 @@ const BreaksCommand: React.FC<RibbonCommandProps> = ({ size }) => {
 };
 
 const PrintTitlesCommand: React.FC<RibbonCommandProps> = ({ size }) => {
+  const { editable } = usePageSetup();
   const t = useTabsText().pageLayout;
   const { openPageSetup } = usePageLayoutDialogs();
   return (
     <Cmd
       size={size}
+      disabled={!editable}
       icon={PanelsTopLeft}
       label={t.printTitles}
       description={t.printTitlesTip}
@@ -328,11 +332,13 @@ const PrintTitlesCommand: React.FC<RibbonCommandProps> = ({ size }) => {
 };
 
 const PageSetupCommand: React.FC<RibbonCommandProps> = ({ size }) => {
+  const { editable } = usePageSetup();
   const t = useTabsText().pageLayout;
   const { openPageSetup } = usePageLayoutDialogs();
   return (
     <Cmd
       size={size}
+      disabled={!editable}
       icon={Settings2}
       label={t.pageSetup}
       text={size === "small" ? t.pageSetup : undefined}

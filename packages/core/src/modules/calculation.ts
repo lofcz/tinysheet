@@ -31,6 +31,8 @@ import {
   recalculate,
 } from "./formulaHelper";
 
+import { recalcDataTables } from "./whatIf";
+
 export type { CalcMode, CalcSettings } from "../types";
 
 export const DEFAULT_CALC_SETTINGS: Required<CalcSettings> = {
@@ -159,11 +161,8 @@ function runForced(ctx: Context, fn: () => void) {
   fc.execFunctionGlobalData = null;
 }
 
-/**
- * F9: recalculate the formulas that depend on cells changed since the last
- * calculation (plus volatile formulas) in every sheet.
- */
-export function calculateNow(ctx: Context) {
+/** The formulas of F9, without the data tables (which are made of them). */
+export function calculatePendingFormulas(ctx: Context) {
   const pending = ctx.formulaCache.pendingRecalc;
   runForced(ctx, () => {
     if (
@@ -178,6 +177,15 @@ export function calculateNow(ctx: Context) {
   clearPending(ctx);
 }
 
+/**
+ * F9: recalculate the formulas that depend on cells changed since the last
+ * calculation (plus volatile formulas) in every sheet, and the data tables.
+ */
+export function calculateNow(ctx: Context) {
+  calculatePendingFormulas(ctx);
+  recalcDataTables(ctx);
+}
+
 /** Shift+F9: recalculate every formula of the active sheet. */
 export function calculateSheet(ctx: Context, sheetId = ctx.currentSheetId) {
   runForced(ctx, () => {
@@ -190,6 +198,7 @@ export function calculateSheet(ctx: Context, sheetId = ctx.currentSheetId) {
     });
     if (pending.cells.size === 0) clearPending(ctx);
   }
+  recalcDataTables(ctx, sheetId);
 }
 
 /**
@@ -203,4 +212,5 @@ export function calculateFull(ctx: Context) {
     recalculate(ctx, [], null, { isForce: true });
   });
   clearPending(ctx);
+  recalcDataTables(ctx);
 }

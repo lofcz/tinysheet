@@ -217,6 +217,7 @@ const wait = (ms: number) =>
 describe("data tables", () => {
   it("wait for F9 in manual calculation", async () => {
     const view = mount([{ ...model, dataTables: [dataTable] }]);
+    await wait(200);
     act(() =>
       view.ref.current!.setContext((ctx) => {
         setCalcSettings(ctx, { mode: "manual" });

@@ -514,6 +514,8 @@ export function insertFunctionName(
   /** text typed after the name: "(" for functions, "" for defined names */
   suffix = "("
 ): { text: string; caret: number } {
+  // before the "=" of a formula there is nothing to insert into
+  if (text.startsWith("=")) caret = Math.max(caret, 1);
   const q = getFunctionQuery(text, caret);
   const start = q ? q.start : caret;
   const end = q ? q.end : caret;

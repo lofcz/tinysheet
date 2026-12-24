@@ -520,11 +520,13 @@ const TextBoxCommand: React.FC<RibbonCommandProps> = ({ size }) => {
 };
 
 const HeaderFooterCommand: React.FC<RibbonCommandProps> = ({ size }) => {
+  const { context } = useContext(WorkbookContext);
   const t = useTabsText().insert;
   const { openPageSetup } = usePageLayoutDialogs();
   return (
     <Cmd
       size={size}
+      disabled={context.allowEdit === false}
       icon={PanelTopBottomDashed}
       label={t.headerFooter}
       description={t.headerFooterTip}

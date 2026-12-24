@@ -28,7 +28,7 @@
 import { Context, getFlowdata } from "../context";
 import type { Cell, CellMatrix, DataTableSpec, Sheet } from "../types";
 import { getSheetIndex } from "../utils";
-import { calculateNow, getCalcMode } from "./calculation";
+import { calculatePendingFormulas, getCalcMode } from "./calculation";
 import { checkEditGuards, registerEditGuard } from "./extensions";
 import { update } from "./format";
 import { groupValuesRefresh } from "./formula";
@@ -89,7 +89,7 @@ function recalcFrom(ctx: Context, data: CellMatrix, cells: CellPos[]) {
       data,
       cells.map(({ r, c }) => ({ row: [r, r], column: [c, c] }))
     );
-    if (getCalcMode(ctx) === "manual") calculateNow(ctx);
+    if (getCalcMode(ctx) === "manual") calculatePendingFormulas(ctx);
   });
   if (ctx.groupValuesRefreshData?.length) groupValuesRefresh(ctx);
 }

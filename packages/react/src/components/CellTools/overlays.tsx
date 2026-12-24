@@ -4,7 +4,7 @@ import {
   dataTableUpdates,
   formatLocaleText,
   hasDataTables,
-  isCalculationPending,
+  isDataTableRecalcDeferred,
   produceContext,
 } from "@lofcz/tinysheet-core";
 import { original } from "immer";
@@ -116,8 +116,8 @@ export const DataTableAutoRecalc: React.FC = () => {
   const active =
     context.allowEdit !== false &&
     hasDataTables(context) &&
-    // manual calculation: the tables follow F9, like the formulas
-    !isCalculationPending(context);
+    // "Automatic except for data tables" and "Manual": F9 recalculates them
+    !isDataTableRecalcDeferred(context);
   const latestFiles = useRef(files);
   latestFiles.current = files;
   const settled = useRef<unknown>(undefined);

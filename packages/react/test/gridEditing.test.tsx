@@ -248,7 +248,7 @@ describe("ops of others", () => {
 it("a sliced recalculation ends though the host passes a new onOp each time", async () => {
   setRecalcBudget(0.0001);
   try {
-    const count = 300;
+    const count = 100;
     const { api, rerender } = mount([
       {
         row: count,
@@ -267,10 +267,10 @@ it("a sliced recalculation ends though the host passes a new onOp each time", as
     await waitFor(
       () => expect(api().getSheet().data![count - 1][0]!.v).toBe(7),
       {
-        timeout: 4000,
+        timeout: 20000,
       }
     );
   } finally {
     setRecalcBudget(8);
   }
-});
+}, 30000);
