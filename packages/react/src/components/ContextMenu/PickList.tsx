@@ -1,4 +1,9 @@
-import { updateCell } from "@lofcz/tinysheet-core";
+import {
+  Context,
+  getFlowdata,
+  resolveTypedInput,
+  updateCell,
+} from "@lofcz/tinysheet-core";
 import React, { useContext, useEffect, useRef, useState } from "react";
 import WorkbookContext from "../../context";
 import { useOutsideClick } from "../../hooks/useOutsideClick";
@@ -11,6 +16,14 @@ export type PickListState = {
   minWidth: number;
   values: string[];
 };
+
+/** What to type into the cell to get the picked text, not a number or formula. */
+function textEntry(ctx: Context, { r, c }: PickListState, text: string) {
+  const format = getFlowdata(ctx)?.[r]?.[c]?.ct?.fa;
+  const typed =
+    /^[='+@-]/.test(text) || resolveTypedInput(text, format).v !== text;
+  return typed && format !== "@" ? `'${text}` : text;
+}
 
 /** "Pick From Drop-down List…": a listbox under the active cell. */
 const PickList: React.FC<{ state: PickListState; onClose: () => void }> = ({
@@ -25,6 +38,18 @@ const PickList: React.FC<{ state: PickListState; onClose: () => void }> = ({
     listRef.current?.focus();
   }, []);
   useEffect(() => {
+    // the cell scrolls away from under the list
+    const onWheel = (e: WheelEvent) => {
+      if (!listRef.current?.contains(e.target as Node)) onClose();
+    };
+    document.addEventListener("wheel", onWheel, true);
+    window.addEventListener("resize", onClose);
+    return () => {
+      document.removeEventListener("wheel", onWheel, true);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [onClose]);
+  useEffect(() => {
     listRef.current
       ?.querySelector<HTMLElement>(`[data-index="${active}"]`)
       ?.scrollIntoView?.({ block: "nearest" });
@@ -38,7 +63,7 @@ const PickList: React.FC<{ state: PickListState; onClose: () => void }> = ({
         state.r,
         state.c,
         null,
-        value,
+        textEntry(draftCtx, state, value),
         refs.canvas.current?.getContext("2d") ?? undefined
       );
     });

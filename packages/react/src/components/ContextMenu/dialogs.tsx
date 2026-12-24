@@ -2,6 +2,8 @@ import {
   api,
   deleteCells,
   deleteRowCol,
+  filterOwnedRows,
+  getSheetIndex,
   insertCells,
   insertRowCol,
   locale,
@@ -240,9 +242,9 @@ export const SizeDialog: React.FC<{
     hide();
     refs.cellInput.current?.focus({ preventScroll: true });
   };
-  const { showAlert } = useAlert();
   const { cellMenu, info } = locale(context);
   const [value, setValue] = useState(initial === "" ? "" : String(initial));
+  const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const max = type === "row" ? 545 : 2038;
   useEffect(() => {
@@ -251,24 +253,40 @@ export const SizeDialog: React.FC<{
   }, []);
 
   const submit = () => {
-    const n = Number(value);
-    if (value.trim() === "" || !Number.isFinite(n) || n <= 0 || n > max) {
-      showAlert(
-        type === "row" ? info.tipRowHeightLimit : info.tipColumnWidthLimit,
-        "ok"
+    const size = Math.round(Number(value));
+    if (value.trim() === "" || !(size >= 0 && size <= max)) {
+      setError(
+        type === "row" ? info.tipRowHeightLimit : info.tipColumnWidthLimit
       );
+      inputRef.current?.select();
       return;
     }
     hideModal();
-    const size = Math.round(n);
+    const lines = targets.map(String);
     const list: Record<string, number> = {};
     targets.forEach((i) => {
       list[i] = size;
     });
     setContext((draftCtx) => {
-      if (type === "row") api.setRowHeight(draftCtx, list, {}, true);
-      else api.setColumnWidth(draftCtx, list, {}, true);
       draftCtx.contextMenu = {};
+      // Excel: 0 hides, any other size shows what was hidden by hand
+      if (size === 0) {
+        api.hideRowOrColumn(draftCtx, lines, type);
+        return;
+      }
+      if (type === "row") {
+        const index = getSheetIndex(draftCtx, draftCtx.currentSheetId)!;
+        const filtered = filterOwnedRows(draftCtx.luckysheetfile[index]);
+        api.showRowOrColumn(
+          draftCtx,
+          lines.filter((r) => !(r in filtered)),
+          type
+        );
+        api.setRowHeight(draftCtx, list, {}, true);
+      } else {
+        api.showRowOrColumn(draftCtx, lines, type);
+        api.setColumnWidth(draftCtx, list, {}, true);
+      }
     });
   };
 
@@ -293,11 +311,15 @@ export const SizeDialog: React.FC<{
             id={`fortune-${type}-size-input`}
             ref={inputRef}
             type="number"
-            min={1}
+            min={0}
+            aria-invalid={!!error}
             max={max}
             className="fortune-cellmenu-dialog-input"
             value={value}
-            onChange={(e) => setValue(e.target.value)}
+            onChange={(e) => {
+              setValue(e.target.value);
+              setError("");
+            }}
             onKeyDown={(e) => {
               e.stopPropagation();
               if (e.key === "Enter") {
@@ -309,6 +331,11 @@ export const SizeDialog: React.FC<{
             }}
           />
         </label>
+        {error && (
+          <div className="fortune-cellmenu-dialog-error" role="alert">
+            {error}
+          </div>
+        )}
       </div>
     </Dialog>
   );

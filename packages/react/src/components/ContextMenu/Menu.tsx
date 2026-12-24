@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from "react";
+import React, { useRef } from "react";
 
 type Props = React.PropsWithChildren<{
   onClick?: (
@@ -21,14 +21,6 @@ const Menu: React.FC<Props> = ({
   onMouseEnter,
   children,
 }) => {
-  useEffect(() => {
-    // focus on mount for keyboard nav
-    const element = document.querySelector(".luckysheet-cols-menuitem");
-    if (element) {
-      (element as HTMLDivElement).focus();
-    }
-  }, []);
-
   const containerRef = useRef<HTMLDivElement>(null);
 
   // Enter / Space activate the item; arrow keys move between items of the

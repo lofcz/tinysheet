@@ -157,3 +157,9 @@
   background: var(--fortune-accent-soft);
   color: var(--fortune-accent-text);
 }
+
+.fortune-cellmenu-dialog-error {
+  margin-top: 8px;
+  color: var(--ts-danger);
+  font-size: var(--ts-font-size-sm);
+}

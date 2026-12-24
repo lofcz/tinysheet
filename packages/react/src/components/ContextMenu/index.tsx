@@ -1,5 +1,6 @@
 import {
   locale,
+  clipboardState,
   handleCopy,
   handlePasteByClick,
   insertRowCol,
@@ -7,12 +8,13 @@ import {
   deleteSelectedCellText,
   clearGroupedSheetsContents,
   getInsertDeleteCellsShortcut,
+  isKeyFromForeignControl,
   sortSelection,
   createFilter,
   showImgChooser,
-  handleLink,
   hideSelected,
   showSelected,
+  handleLink,
   getSheetIndex,
   isAllowEdit,
   jfrefreshgrid,
@@ -54,7 +56,12 @@ import "./cellMenu.css";
 import { menuIcon } from "./icons";
 import { ContextMenuPopup, Icon, MenuItem } from "../ui";
 import { menuText } from "./text";
-import PasteOptions, { PasteOption } from "./PasteOptions";
+import PasteOptions, {
+  PASTE_KEYS,
+  PasteOption,
+  PasteOptionItem,
+} from "./PasteOptions";
+import { headerFilterMenu } from "./headerFilter";
 import CustomSort from "../CustomSort";
 import DataVerification from "../DataVerification";
 import {
@@ -105,6 +112,21 @@ const isMac =
   typeof navigator !== "undefined" &&
   /Mac|iP(hone|ad|od)/.test(navigator.platform);
 const mod = (key: string) => (isMac ? `⌘${key}` : `Ctrl+${key}`);
+
+/**
+ * The clipboard text: the system clipboard's, or this page's last copy when
+ * that cannot be read. Null when the clipboard holds something else by now.
+ */
+async function readClipboardText() {
+  let text: string;
+  try {
+    text = await navigator.clipboard.readText();
+  } catch {
+    return sessionStorage.getItem("localClipboard") || "";
+  }
+  // a copy of blank cells has no text either
+  return text || clipboardState.text === "" ? text : null;
+}
 
 /** Drop leading, trailing and doubled dividers left by hidden items. */
 function tidyDividers(entries: MenuEntry[]) {
@@ -166,7 +188,7 @@ const ContextMenu: React.FC = () => {
   const { context, setContext, settings, refs } = workbookCtx;
   const { contextMenu } = context;
   const { showAlert } = useAlert();
-  const { rightclick, drag, generalDialog, cellMenu } = locale(context);
+  const { rightclick, generalDialog, cellMenu } = locale(context);
   const text = menuText(context);
   const [pickList, setPickList] = useState<PickListState | null>(null);
   const runInsertDelete = useInsertDeleteRunner();
@@ -371,6 +393,7 @@ const ContextMenu: React.FC = () => {
               },
               { insertRowColOp }
             );
+            focusSheet();
           }}
         >
           <span className="ts-menu-icon">
@@ -400,6 +423,37 @@ const ContextMenu: React.FC = () => {
     }));
   };
 
+  // nothing copied, or a cut, which has only a plain paste (Excel)
+  const special =
+    multi ||
+    !editable ||
+    !!context.luckysheet_paste_iscut ||
+    !context.luckysheet_copy_save?.copyRange?.length;
+  const pasteOptions: PasteOptionItem[] = [
+    { id: "all", label: text.pasteAll, disabled: !editable },
+    { id: "values", label: text.pasteValues, disabled: special },
+    { id: "formulas", label: text.pasteFormulas, disabled: special },
+    { id: "transpose", label: text.pasteTranspose, disabled: special },
+    { id: "formats", label: text.pasteFormatting, disabled: special },
+    { id: "link", label: text.pasteLink, disabled: special },
+  ];
+  const paste = async (option: PasteOption) => {
+    if (option === "all") {
+      const clip = await readClipboardText();
+      run((draftCtx) => {
+        if (clip != null) handlePasteByClick(draftCtx, clip);
+      });
+      return;
+    }
+    let options: PasteSpecialOptions;
+    if (option === "transpose") options = { transpose: true };
+    else if (option === "link") options = { pasteLink: true };
+    else options = { paste: option };
+    run((draftCtx) => {
+      handlePasteSpecial(draftCtx, options);
+    });
+  };
+
   const buildEntry = (name: string, i: number): MenuEntry[] => {
     if (!last) return [];
     const item = (e: Omit<ItemEntry, "type">): MenuEntry[] => [
@@ -417,8 +471,7 @@ const ContextMenu: React.FC = () => {
           disabled: multi || !editable,
           onSelect: () =>
             run((draftCtx) => {
-              handleCopy(draftCtx);
-              draftCtx.luckysheet_paste_iscut = true;
+              if (handleCopy(draftCtx)) draftCtx.luckysheet_paste_iscut = true;
             }),
         });
       case "copy":
@@ -432,34 +485,6 @@ const ContextMenu: React.FC = () => {
         });
       case "paste": {
         if (!regeneratorRuntime) return [];
-        const hasCopy = !!context.luckysheet_copy_save?.copyRange?.length;
-        const special = multi || !editable || !hasCopy;
-        const paste = async (option: PasteOption) => {
-          if (option !== "all") {
-            const options: PasteSpecialOptions =
-              option === "transpose"
-                ? { transpose: true }
-                : option === "link"
-                  ? { pasteLink: true }
-                  : { paste: option };
-            run((draftCtx) => {
-              handlePasteSpecial(draftCtx, options);
-            });
-            return;
-          }
-          let clipboardText = "";
-          const sessionClipboardText =
-            sessionStorage.getItem("localClipboard") || "";
-          try {
-            clipboardText = await navigator.clipboard.readText();
-          } catch (err) {
-            console.warn(
-              "Clipboard access blocked. Attempting to use sessionStorage fallback."
-            );
-          }
-          const finalText = clipboardText || sessionClipboardText;
-          run((draftCtx) => handlePasteByClick(draftCtx, finalText));
-        };
         return [
           {
             type: "node",
@@ -468,26 +493,7 @@ const ContextMenu: React.FC = () => {
               <PasteOptions
                 title={text.pasteOptions}
                 onPaste={paste}
-                options={[
-                  { id: "all", label: text.pasteAll, disabled: !editable },
-                  { id: "values", label: text.pasteValues, disabled: special },
-                  {
-                    id: "formulas",
-                    label: text.pasteFormulas,
-                    disabled: special,
-                  },
-                  {
-                    id: "transpose",
-                    label: text.pasteTranspose,
-                    disabled: special,
-                  },
-                  {
-                    id: "formats",
-                    label: text.pasteFormatting,
-                    disabled: special,
-                  },
-                  { id: "link", label: text.pasteLink, disabled: special },
-                ]}
+                options={pasteOptions}
               />
             ),
           },
@@ -501,10 +507,7 @@ const ContextMenu: React.FC = () => {
           icon: "paste-special",
           shortcut: isMac ? "⌃⌘V" : "Ctrl+Alt+V",
           // pastes the last copy of the workbook
-          disabled:
-            multi ||
-            !editable ||
-            !context.luckysheet_copy_save?.copyRange?.length,
+          disabled: special,
           onSelect: () => runRegistered("pasteSpecial"),
         });
       case "insert-cells":
@@ -648,7 +651,8 @@ const ContextMenu: React.FC = () => {
           key: string,
           label: string,
           fn: typeof newComment,
-          icon?: string
+          icon?: string,
+          opensEditor = true
         ): ItemEntry => ({
           type: "item",
           key,
@@ -660,13 +664,26 @@ const ContextMenu: React.FC = () => {
               fn(draftCtx, refs.globalCache, activeR, activeC);
               draftCtx.contextMenu = {};
             });
+            if (!opensEditor) focusSheet();
           },
         });
         const out: MenuEntry[] = activeCell?.ps
           ? [
               noteItem("edit-note", cellMenu.editNote, editComment, "note"),
-              noteItem("delete-note", cellMenu.deleteNote, deleteComment),
-              noteItem("show-note", cellMenu.showNote, showHideComment),
+              noteItem(
+                "delete-note",
+                cellMenu.deleteNote,
+                deleteComment,
+                undefined,
+                false
+              ),
+              noteItem(
+                "show-note",
+                cellMenu.showNote,
+                showHideComment,
+                undefined,
+                false
+              ),
             ]
           : [noteItem("insert-note", cellMenu.insertNote, newComment, "note")];
         if (hasAnyNote) {
@@ -847,13 +864,7 @@ const ContextMenu: React.FC = () => {
         if (headerType !== type && !selected) return [];
         const act = (hide: boolean) => () =>
           run((draftCtx) => {
-            if (hide) {
-              if (hideSelected(draftCtx, type) === "noMulti") {
-                showDialog(drag.noMulti);
-              }
-            } else {
-              showSelected(draftCtx, type);
-            }
+            (hide ? hideSelected : showSelected)(draftCtx, type);
           });
         return [
           {
@@ -958,6 +969,18 @@ const ContextMenu: React.FC = () => {
     });
   const menuItems = open ? toMenuItems(entries) : [];
 
+  const onAccessKey = (e: React.KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || !names?.includes("paste")) return;
+    if ((e.target as HTMLElement).closest("input, textarea")) return;
+    const option = pasteOptions.find(
+      ({ id, disabled }) => !disabled && PASTE_KEYS[id] === e.key.toUpperCase()
+    );
+    if (!option) return;
+    e.preventDefault();
+    e.stopPropagation();
+    paste(option.id);
+  };
+
   // keyboard: Shift+F10 / the context-menu key open the menu at the active
   // cell (entire rows / columns get the header menu)
   const contextRef = useRef(context);
@@ -995,12 +1018,9 @@ const ContextMenu: React.FC = () => {
       if (!isMenuKey && !isPickKey) return;
       const ctx = contextRef.current;
       if (!ctx.allowEdit || ctx.luckysheetCellUpdate.length > 0) return;
-      const target = e.target as HTMLElement | null;
+      // buttons, tabs and fields have their own use for these keys
       if (
-        target &&
-        target !== refs.cellInput.current &&
-        (target.closest(".fortune-context-menu, .ts-context-menu") ||
-          /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+        isKeyFromForeignControl(e, refs.cellInput.current, refs.fxInput.current)
       ) {
         return;
       }
@@ -1011,12 +1031,31 @@ const ContextMenu: React.FC = () => {
       );
       if (!anchor) return;
       if (isPickKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        const filter = headerFilterMenu(ctx, anchor.r, anchor.c);
+        if (filter) {
+          setContext((draftCtx) => {
+            draftCtx.filterScope = filter.scope;
+            draftCtx.filterContextMenu = {
+              ...filter.menu,
+              x: anchor.cellLeft,
+              y: anchor.y,
+              listBoxMaxHeight: 400,
+            };
+          });
+          return;
+        }
+        if (!isAllowEdit(ctx)) return;
         const idx = getSheetIndex(ctx, ctx.currentSheetId);
         const dv =
           idx == null ? null : ctx.luckysheetfile[idx].dataVerification;
-        if (dv?.[`${anchor.r}_${anchor.c}`]) return;
-        e.preventDefault();
-        e.stopPropagation();
+        if (dv?.[`${anchor.r}_${anchor.c}`]?.type === "dropdown") {
+          setContext((draftCtx) => {
+            draftCtx.dataVerificationDropDownList = true;
+          });
+          return;
+        }
         const values = getPickListValues(ctx, anchor.r, anchor.c);
         if (values.length > 0) {
           setPickList({
@@ -1073,6 +1112,7 @@ const ContextMenu: React.FC = () => {
           popupClassName="fortune-context-menu-popup"
           submenuClassName="fortune-cell-submenu"
           minWidth={232}
+          panelProps={{ onKeyDownCapture: onAccessKey }}
           aria-label={
             contextMenu.imageMenu
               ? text.pictureMenu

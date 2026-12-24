@@ -26,8 +26,8 @@ const ICONS: Record<PasteOption, LucideIcon> = {
   link: Link2,
 };
 
-/** Excel's access keys of the paste options. */
-const KEYS: Record<PasteOption, string> = {
+/** Excel's access keys of the paste options (they work in the whole menu). */
+export const PASTE_KEYS: Record<PasteOption, string> = {
   all: "P",
   values: "V",
   formulas: "F",
@@ -36,13 +36,15 @@ const KEYS: Record<PasteOption, string> = {
   link: "N",
 };
 
+export type PasteOptionItem = {
+  id: PasteOption;
+  label: string;
+  disabled?: boolean;
+};
+
 type Props = {
   title: string;
-  options: {
-    id: PasteOption;
-    label: string;
-    disabled?: boolean;
-  }[];
+  options: PasteOptionItem[];
   onPaste: (id: PasteOption) => void;
 };
 
@@ -78,7 +80,7 @@ const PasteOptions: React.FC<Props> = ({ title, options, onPaste }) => (
       {options.map((o) => (
         <Tooltip
           key={o.id}
-          label={`${o.label} (${KEYS[o.id]})`}
+          label={`${o.label} (${PASTE_KEYS[o.id]})`}
           placement="bottom"
         >
           <div
