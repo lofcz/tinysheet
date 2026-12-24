@@ -137,3 +137,18 @@ test("every border of a long table is pasted", () => {
   paste(ctx, "I1");
   expect(ctx.config.borderInfo.length).toBe(n * 8 + 1);
 });
+
+test("whole columns are written down to the last cell in use", () => {
+  const ctx = makeContext({ rows: 500, cols: 8 });
+  input(ctx, "A2", "a");
+  input(ctx, "D3", "d");
+  const text = (from, to) => {
+    copy(ctx, from, to);
+    return written.text.split("\r\n");
+  };
+  expect(text("A1", "B500")).toEqual(["\t", "a\t", "\t"]);
+  expect(text("A1", "H500")).toEqual(["\t\t\t", "a\t\t\t", "\t\t\td"]);
+  expect(text("A2", "H2")).toEqual(["a\t\t\t"]);
+  // a block keeps its size
+  expect(text("A2", "B5")).toEqual(["a\t", "\t", "\t", "\t"]);
+});

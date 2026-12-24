@@ -16,6 +16,7 @@ import clipboard, {
 } from "./clipboard";
 import { getBorderInfoCompute } from "./border";
 import { cellFocus } from "./dataVerification";
+import { peek } from "./dependencyGraph";
 import { checkEditGuards } from "./extensions";
 import { checkboxClearMode, clearCheckboxCell } from "./checkbox";
 import { delFunctionGroup } from "./formula";
@@ -1667,6 +1668,45 @@ export function rangeValueToHtml(
   return `<table data-type="fortune-copy-action-table">${colgroup}${cpdata}</table>`;
 }
 
+/**
+ * What a copy of `ranges` writes for other programs: whole columns and rows
+ * end with the last cell in use (Excel).
+ */
+function rangesInUse(ctx: Context, ranges: Selection[]) {
+  const d = peek(getFlowdata(ctx));
+  if (!d?.length) return ranges;
+  const lastRow = d.length - 1;
+  const lastColumn = (d[0]?.length ?? 0) - 1;
+  const spans = ([from, to]: number[], last: number) =>
+    from === 0 && to >= last;
+  if (
+    !ranges.some(
+      ({ row, column }) => spans(row, lastRow) || spans(column, lastColumn)
+    )
+  ) {
+    return ranges;
+  }
+  const used = [0, 0];
+  const reach = (r: number, c: number) => {
+    used[0] = Math.max(used[0], r);
+    used[1] = Math.max(used[1], c);
+  };
+  for (let r = 0; r <= lastRow; r += 1) {
+    const c = _.findLastIndex(d[r], (cell) => cell != null);
+    if (c >= 0) reach(r, c);
+  }
+  if (ctx.config.borderInfo?.length) {
+    Object.keys(getBorderInfoCompute(ctx)).forEach((key) => {
+      const [r, c] = key.split("_").map(Number);
+      reach(r, c);
+    });
+  }
+  return ranges.map(({ row, column }) => ({
+    row: spans(row, lastRow) ? [0, used[0]] : row,
+    column: spans(column, lastColumn) ? [0, used[1]] : column,
+  }));
+}
+
 export function copy(ctx: Context) {
   const flowdata = getFlowdata(ctx);
 
@@ -1734,7 +1774,7 @@ export function copy(ctx: Context) {
   const cp = rangeToClipboard(
     ctx,
     ctx.currentSheetId,
-    ctx.luckysheet_select_save ?? [],
+    rangesInUse(ctx, ctx.luckysheet_select_save ?? []),
     token
   );
 
