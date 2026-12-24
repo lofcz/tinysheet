@@ -573,3 +573,75 @@ test.describe("sheet interplay", () => {
     );
   });
 });
+
+test.describe("Markers and combined types", () => {
+  const pane = (page) => page.locator(".fortune-chart-editor");
+
+  test("Marker type, size, fill and border of a series", async ({ page }) => {
+    await openChartBook(page, { type: "line", markers: true });
+    await selectChart(page);
+    const dot = await chartBox(page)
+      .locator('[data-chart-el="series:0"] circle')
+      .first()
+      .boundingBox();
+    await page.mouse.dblclick(dot.x + dot.width / 2, dot.y + dot.height / 2);
+    await pane(page).getByLabel("Marker type").selectOption("Diamond");
+    const size = pane(page).getByLabel("Marker size (pt)");
+    await size.fill("9");
+    await size.press("Enter");
+    await expect
+      .poll(async () => (await chartOf(page)).series[0].marker)
+      .toEqual({ symbol: "diamond", size: 9 });
+    await expect(
+      chartBox(page).locator('[data-chart-el="series:0"] circle')
+    ).toHaveCount(0);
+    if (process.env.PANE_SHOT)
+      await page.screenshot({ path: process.env.PANE_SHOT });
+    await pane(page).getByLabel("Marker type").selectOption("None");
+    await expect
+      .poll(async () => (await chartOf(page)).series[0].markers)
+      .toBe(false);
+    await expect(pane(page).getByLabel("Marker size (pt)")).toHaveCount(0);
+  });
+
+  test("a series of a combination becomes horizontal bars", async ({
+    page,
+  }) => {
+    await openChartBook(page, {
+      type: "combo",
+      series: [1, 2].map((c) => ({
+        type: c === 1 ? "column" : "line",
+        nameRef: { sheetId: "s1", row: [0, 0], column: [c, c] },
+        values: { sheetId: "s1", row: [1, 5], column: [c, c] },
+        categories: { sheetId: "s1", row: [1, 5], column: [0, 0] },
+      })),
+    });
+    await selectChart(page);
+    const column = await chartBox(page)
+      .locator('[data-chart-el="series:0"] rect')
+      .nth(1)
+      .boundingBox();
+    await page.mouse.dblclick(
+      column.x + column.width / 2,
+      column.y + column.height - 6
+    );
+    await pane(page)
+      .locator("select")
+      .filter({ has: page.locator('option[value="scatter"]') })
+      .first()
+      .selectOption("barClustered");
+    await expect
+      .poll(async () =>
+        (await chartOf(page)).series.map((s) => [s.type, !!s.secondary])
+      )
+      .toEqual([
+        ["bar", false],
+        ["line", true],
+      ]);
+    const bar = await chartBox(page)
+      .locator('[data-chart-el="series:0"] rect')
+      .first()
+      .boundingBox();
+    expect(bar.width).toBeGreaterThan(bar.height);
+  });
+});
