@@ -132,6 +132,10 @@ test.describe("grid visuals", () => {
   });
 
   test("copy marquee: marching ants on the grid lines", async ({ sheet }) => {
+    // a value to wait for on the clipboard: an empty cell copies as empty text
+    await sheet.click(1, 1);
+    await sheet.page.keyboard.type("5");
+    await sheet.page.keyboard.press("Enter");
     await sheet.click(1, 1);
     await sheet.copy();
     const top = sheet.page
