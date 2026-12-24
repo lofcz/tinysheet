@@ -389,7 +389,7 @@ function fillConditionalFormats(
 /**
  * Writes the fill described by `dropCellCache` (copyRange, applyRange,
  * direction, applyType, ctrlKey) into the current sheet. Returns whether the
- * cells could be filled.
+ * cells could be filled; ranges with merged cells are not.
  */
 export function updateDropCell(ctx: Context): boolean {
   const d = getFlowdata(ctx);
@@ -401,6 +401,14 @@ export function updateDropCell(ctx: Context): boolean {
   const refused = checkEditGuards(ctx, [dropCellCache.applyRange], "clear");
   if (refused) {
     ctx.warnDialog = refused;
+    return false;
+  }
+
+  if (
+    [dropCellCache.copyRange, dropCellCache.applyRange].some((range) =>
+      rangeHasMerge(d, range.row, range.column)
+    )
+  ) {
     return false;
   }
 

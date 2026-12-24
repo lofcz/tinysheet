@@ -334,4 +334,24 @@ describe("autoFillCell", () => {
     fill(ctx);
     expect(col(ctx, 0, 0, 4)).toEqual([1, 2, 3, 4, 5]);
   });
+
+  test.each([
+    ["the source", { r: 0, c: 0, rs: 1, cs: 2 }],
+    ["the cells to fill", { r: 3, c: 0, rs: 2, cs: 1 }],
+  ])("leaves merged cells in %s whole", (_what, merge) => {
+    const ctx = setup({
+      config: { merge: { [`${merge.r}_${merge.c}`]: merge } },
+    });
+    const data = getFlowdata(ctx);
+    for (let r = merge.r; r < merge.r + merge.rs; r += 1) {
+      for (let c = merge.c; c < merge.c + merge.cs; c += 1) {
+        const mc = { r: merge.r, c: merge.c };
+        data[r][c] = { ...data[r][c], mc };
+      }
+    }
+    data[merge.r][merge.c].mc = merge;
+    const before = JSON.stringify(data);
+    fill(ctx);
+    expect(JSON.stringify(getFlowdata(ctx))).toBe(before);
+  });
 });
