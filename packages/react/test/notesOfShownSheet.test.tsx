@@ -33,6 +33,10 @@ it("a shown note past the end of the sheet shown before has a place", async () =
     act(() => ref.current!.activateSheet({ id }));
     await waitFor(() => expect(boxes()).toBe(id === "b" ? 2 : 0));
   }
+  // and only one, also when the sizes change
+  act(() => ref.current!.setRowHeight({ 2: 50 }));
+  act(() => ref.current!.setColumnWidth({ 2: 90 }));
+  expect(boxes()).toBe(2);
   expect(
     errors.mock.calls.filter((call) => call.join(" ").includes("NaN"))
   ).toEqual([]);

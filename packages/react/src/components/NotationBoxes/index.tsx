@@ -24,8 +24,11 @@ import "./index.css";
 
 const NO_COLS: number[] = [];
 
-const isLaidOut = (ctx: Context, r: number, c: number) =>
-  r < ctx.visibledatarow.length && c < ctx.visibledatacolumn.length;
+const isLaidOut = (
+  ctx: Pick<Context, "visibledatarow" | "visibledatacolumn">,
+  r: number,
+  c: number
+) => r < ctx.visibledatarow.length && c < ctx.visibledatacolumn.length;
 
 const NotationBoxes: React.FC = () => {
   const { context, setContext, refs } = useContext(WorkbookContext);
@@ -109,12 +112,18 @@ const NotationBoxes: React.FC = () => {
   // shown notes stay with their cells when sizes or the zoom change
   const { visibledatarow, visibledatacolumn } = context;
   useEffect(() => {
-    if (!hasCommentBoxesRef.current && waiting.current.length === 0) return;
+    const waited = waiting.current;
+    if (!hasCommentBoxesRef.current && waited.length === 0) return;
+    const geometry = { visibledatarow, visibledatacolumn };
+    waiting.current = waited.filter(({ r, c }) => !isLaidOut(geometry, r, c));
     setContext(
       (ctx) =>
         showComments(
           ctx,
-          [...(ctx.commentBoxes ?? []), ...waiting.current]
+          _.uniqBy(
+            [...(ctx.commentBoxes ?? []), ...waited],
+            ({ r, c }) => `${r}_${c}`
+          )
             .filter(({ r, c }) => isLaidOut(ctx, r, c))
             .map(({ r, c }) => ({ r, c }))
         ),
