@@ -4,6 +4,7 @@ import {
   checkTableResize,
   createTable,
   resizeTable,
+  setTableOptions,
 } from "../../src/modules/tables";
 
 const id = "id_1";
@@ -48,4 +49,31 @@ test.each([
   type(host, entry, "7");
   expect(cellAt(host.ctx, entry).v).toBe(7);
   expect(table(host).range).toEqual(before);
+});
+
+test.each([
+  ["header", { headerRow: true }, [0, 1]],
+  ["total", { totalRow: true }, [4, 5]],
+])("the %s row is not switched on over merged cells", (_row, on, rows) => {
+  const host = sheet();
+  let error;
+  host.act((d) => setTableOptions(d, "Table1", { headerRow: false }));
+  host.act(merge(rows, [2, 2]));
+  const before = JSON.stringify(sheetOf(host.ctx));
+  host.act((d) => {
+    error = setTableOptions(d, "Table1", on);
+  });
+  expect(error).toBe("merged");
+  expect(JSON.stringify(sheetOf(host.ctx))).toBe(before);
+});
+
+test("the total row is not switched on over a blank table", () => {
+  const host = sheet();
+  let error;
+  host.act((d) => {
+    const below = { row: [4, 6], column: [1, 2] };
+    createTable(d, id, below, { hasHeaders: false });
+    error = setTableOptions(d, "Table1", { totalRow: true });
+  });
+  expect(error).toBe("noRoom");
 });

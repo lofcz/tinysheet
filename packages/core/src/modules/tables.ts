@@ -1246,7 +1246,10 @@ export function checkTotalRow(
   ) {
     if (!isEmptyCell(data[below]?.[c])) return "noRoom";
   }
-  return null;
+  const { column } = ref.table.range;
+  const added: Span = { row: [below, below], column };
+  if (isTaken(ctx, ref.sheetId, added, ref.table.name)) return "noRoom";
+  return holdsMerge(ctx, ref.sheetId, added) ? "merged" : null;
 }
 
 /** Whether the header row can be turned back on (the row above is empty). */
@@ -1267,19 +1270,10 @@ export function checkHeaderRow(
   ) {
     if (!isEmptyCell(data[above]?.[c])) return "noRoomAbove";
   }
-  if (
-    getTables(ctx, ref.sheetId).some(
-      (t) =>
-        t.table.name !== ref.table.name &&
-        rangesOverlap(t.table.range, {
-          row: [above, above],
-          column: ref.table.range.column,
-        })
-    )
-  ) {
-    return "noRoomAbove";
-  }
-  return null;
+  const { column } = ref.table.range;
+  const added: Span = { row: [above, above], column };
+  if (isTaken(ctx, ref.sheetId, added, ref.table.name)) return "noRoomAbove";
+  return holdsMerge(ctx, ref.sheetId, added) ? "merged" : null;
 }
 
 /** PivotTables reading table `name` read `source` from now on. */
