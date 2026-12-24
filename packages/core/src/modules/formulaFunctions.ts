@@ -110,8 +110,10 @@ type EngineState = {
   propagationDepth: number;
   /** Spills past the sheet edge, waiting for the sheet to grow (spill.ts). */
   pendingGrowth: SpillGrowthRequest[];
-  /** Set while spill.ts grows a sheet: no new growth requests. */
+  /** Set while spill.ts grows a sheet: new requests wait for the end of it. */
   growing: boolean;
+  /** no sheet grows: requests are dropped */
+  fixedSize: boolean;
 };
 
 const MAX_ROWS = 1048576;
@@ -134,6 +136,7 @@ function getState(ctx: Context): EngineState {
       propagationDepth: 0,
       pendingGrowth: [],
       growing: false,
+      fixedSize: false,
     };
     states.set(key, state);
   }
@@ -1725,13 +1728,18 @@ function spillAreaDependencies(
 }
 
 function requestSheetGrowth(state: EngineState, req: SpillGrowthRequest) {
-  if (state.growing || req.rows > MAX_ROWS || req.cols > MAX_COLS) return;
+  if (state.fixedSize || req.rows > MAX_ROWS || req.cols > MAX_COLS) return;
   state.pendingGrowth.push(req);
 }
 
 /** Whether spill.ts is growing a sheet right now. */
 export function isGrowingSheet(ctx: Context) {
   return !!states.get(ctx.formulaCache as object)?.growing;
+}
+
+/** Whether a spill waits for its sheet to grow. */
+export function isGrowthRequested(ctx: Context) {
+  return !!states.get(ctx.formulaCache as object)?.pendingGrowth.length;
 }
 
 /** Take (and reset) the pending sheet-growth requests. */
@@ -1743,8 +1751,8 @@ export function takeSpillGrowthRequests(ctx: Context) {
   return out;
 }
 
-/** Run `fn` with sheet-growth requests disabled (used while growing). */
-export function withoutSpillGrowth<T>(ctx: Context, fn: () => T): T {
+/** Run `fn`, which grows sheets: growth asked for meanwhile waits for it. */
+export function whileGrowingSheet<T>(ctx: Context, fn: () => T): T {
   const state = getState(ctx);
   const prev = state.growing;
   state.growing = true;
@@ -1752,6 +1760,18 @@ export function withoutSpillGrowth<T>(ctx: Context, fn: () => T): T {
     return fn();
   } finally {
     state.growing = prev;
+  }
+}
+
+/** Run `fn` with sheet-growth requests disabled. */
+export function withoutSpillGrowth<T>(ctx: Context, fn: () => T): T {
+  const state = getState(ctx);
+  const prev = state.fixedSize;
+  state.fixedSize = true;
+  try {
+    return whileGrowingSheet(ctx, fn);
+  } finally {
+    state.fixedSize = prev;
   }
 }
 

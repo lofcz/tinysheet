@@ -1,7 +1,7 @@
 import { Context, getFlowdata } from "../context";
 import { CellMatrix, FormulaCell, Selection } from "../types";
 import { execFunctionGroup } from "./formula";
-import { setFormulaCellInfoList } from "./formulaHelper";
+import { applyQueuedResults, setFormulaCellInfoList } from "./formulaHelper";
 
 function runExecFunction(
   ctx: Context,
@@ -25,7 +25,7 @@ function runExecFunction(
   ctx.formulaCache.execFunctionExist = changed.reverse();
   // @ts-ignore
   execFunctionGroup(ctx, null, null, null, null, data);
-  ctx.formulaCache.execFunctionGlobalData = null;
+  applyQueuedResults(ctx);
 }
 
 export function jfrefreshgrid(

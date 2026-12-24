@@ -17,7 +17,7 @@ import {
 import { getCellImage } from "./cellImageDraw";
 import { mergeBorder } from "./cell";
 import { delFunctionGroup, execFunctionGroup } from "./formula";
-import { setFormulaCellInfo } from "./formulaHelper";
+import { applyQueuedResults, setFormulaCellInfo } from "./formulaHelper";
 import { generateRandomId, saveImage } from "./image";
 import { getImageBox, setImageBox } from "./imageAnchor";
 import { colLocation, rowLocation } from "./location";
@@ -53,7 +53,7 @@ function canEdit(ctx: Context, r: number, c: number) {
 function recalcFrom(ctx: Context, r: number, c: number, value: any) {
   execFunctionGroup(ctx, r, c, value);
   setFormulaCellInfo(ctx, { r, c, id: ctx.currentSheetId });
-  ctx.formulaCache.execFunctionGlobalData = null;
+  applyQueuedResults(ctx);
 }
 
 /**

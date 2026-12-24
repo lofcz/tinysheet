@@ -1091,7 +1091,7 @@ export function updateCell(
   }
 
   setFormulaCellInfo(ctx, { r, c, id: ctx.currentSheetId });
-  ctx.formulaCache.execFunctionGlobalData = null;
+  applyQueuedResults(ctx);
   // typing next to a table extends it; header edits rename its columns
   onTableCellEdited(ctx, ctx.currentSheetId, r, c);
   return true;

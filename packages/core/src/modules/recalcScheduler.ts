@@ -184,11 +184,11 @@ export function recalcEpoch() {
  * The queue of the pending recalculation: evaluate `keys` from `from` on,
  * then report how far with `advanceRecalc`. `token` is the dependency graph
  * the keys were queued with (a rebuilt graph must index their sheets).
- * Not a copy: do not modify.
+ * Not a copy: only what is evaluated again is appended.
  */
 export function recalcQueue(
   ctx: Context
-): { keys: readonly string[]; from: number; token: unknown } | null {
+): { keys: string[]; from: number; token: unknown } | null {
   const fc = cacheOf(ctx);
   const job = fc ? jobs.get(fc) : undefined;
   if (!job || job.pos >= job.queue.length) return null;

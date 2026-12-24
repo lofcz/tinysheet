@@ -34,6 +34,7 @@ import { isChunkedMatrix } from "./rowStore";
 import { LineDeletion, LineInsertion, spanAfter } from "./lineChanges";
 import { tokenizeFormula } from "./formulaEditor";
 import { execFunctionGroup } from "./formula";
+import { applyQueuedResults } from "./formulaHelper";
 
 /** Excel's grid size: references beyond it become `#REF!`. */
 export const MAX_ROWS = 1048576;
@@ -1568,8 +1569,7 @@ export function workbookHasFormulas(ctx: Context) {
  * Recalculate every formula after a structural change (insert/delete of
  * rows, columns, cells or sheets, moves): references were rewritten and
  * position-dependent functions (ROW, COLUMN, OFFSET, ...) may now return
- * something else. Results are queued in `ctx.groupValuesRefreshData` like
- * any other recalculation.
+ * something else.
  */
 export function recalcAfterStructuralChange(ctx: Context) {
   finishReferenceChange();
@@ -1577,7 +1577,7 @@ export function recalcAfterStructuralChange(ctx: Context) {
   if (!fc) return;
   fc.formulaCellInfoMap = null;
   // results of earlier calculations are kept by address: cells have moved
-  fc.execFunctionGlobalData = null;
+  applyQueuedResults(ctx);
   if (!workbookHasFormulas(ctx)) return;
   if (!ctx.groupValuesRefreshData) ctx.groupValuesRefreshData = [];
   fc.execFunctionExist = undefined;
@@ -1590,5 +1590,5 @@ export function recalcAfterStructuralChange(ctx: Context) {
     undefined,
     true
   );
-  fc.execFunctionGlobalData = null;
+  applyQueuedResults(ctx);
 }

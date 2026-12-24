@@ -399,6 +399,8 @@ export class DependencyGraph {
   sheetState = new Map<string, SheetState>();
 
   volatile = new Set<string>();
+  /** How often the running recalculation has put formulas in a later place. */
+  reorderings = 0;
 
   /** formula keys detected on a reference cycle by the latest passes */
   circular = new Set<string>();

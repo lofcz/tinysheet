@@ -35,11 +35,13 @@ import {
   forgetDynamicDependencies,
   isGhostOf,
   isGrowingSheet,
+  isGrowthRequested,
   isRecalculating,
   pivotReportAreas,
   SpillCell,
+  type SpillGrowthRequest,
   takeSpillGrowthRequests,
-  withoutSpillGrowth,
+  whileGrowingSheet,
 } from "./formulaFunctions";
 import {
   getSheetDataCached,
@@ -572,51 +574,66 @@ function growSheet(
 /**
  * Called when a top-level recalculation ends: grows sheets for spills that
  * ran past their edge (up to Excel's 1,048,576 rows and 16,384 columns, in
- * chunks) and evaluates those anchors again. When a sheet cannot grow, the
- * anchor keeps showing #SPILL!.
+ * chunks) and evaluates those anchors again. What reads them may then spill
+ * past the edge as well; each anchor is served once, as the size of one can
+ * depend on the size of the sheet. When a sheet cannot grow, the anchor keeps
+ * showing #SPILL!.
  */
 export function settleSpillGrowth(ctx: Context) {
   if (isRecalculating(ctx) || isGrowingSheet(ctx)) return;
-  const requests = takeSpillGrowthRequests(ctx);
-  if (!requests) return;
+  if (!isGrowthRequested(ctx)) return;
   // growing starts from the sheets, not from results still to be written
   groupValuesRefresh(ctx);
-  withoutSpillGrowth(ctx, () => {
-    _.forEach(_.groupBy(requests, "id"), (all, id) => {
-      const data = getFlowdata(ctx, id);
-      if (!data) return;
-      const rows = data.length;
-      const cols = data[0]?.length ?? 0;
-      // one that asks for too much does not keep the others from spilling
-      const reqs = all.filter(
-        (q) =>
-          Math.max(q.rows, rows) * Math.max(q.cols, cols) - rows * cols <=
-          MAX_GROWN_CELLS
+  const served = new Set<string>();
+  const sizes = new Map<string, number>();
+  whileGrowingSheet(ctx, () => {
+    for (;;) {
+      const requests = takeSpillGrowthRequests(ctx)?.filter(
+        ({ r, c, id }) => !served.has(`${r}_${c}_${id}`)
       );
-      if (reqs.length === 0) return;
-      const needRows = _.max(reqs.map((q) => q.rows)) ?? 0;
-      const needCols = _.max(reqs.map((q) => q.cols)) ?? 0;
-      let ok = true;
-      if (needRows > rows) ok = growSheet(ctx, id, "row", rows, needRows);
-      if (ok && needCols > cols) {
-        ok = growSheet(ctx, id, "column", cols, needCols);
-      }
-      if (!ok) return;
-      _.uniqBy(reqs, (q) => `${q.r}_${q.c}`).forEach((q) => {
-        const cell = getFlowdata(ctx, id)?.[q.r]?.[q.c] as SpillCell | null;
-        // the anchor may still be on its way into the cell (cell editor)
-        if (cell?.f != null && cell.f !== q.f) return;
-        const v = execfunction(ctx, q.f, q.r, q.c, id, undefined, true);
-        ctx.groupValuesRefreshData.push({
-          r: q.r,
-          c: q.c,
-          v: v[1],
-          f: v[2],
-          id,
-        });
-        ctx.formulaCache.setGlobalCell(q.r, q.c, id, { v: v[1], f: v[2] });
+      if (!requests?.length) return;
+      requests.forEach(({ r, c, id }) => served.add(`${r}_${c}_${id}`));
+      _.forEach(_.groupBy(requests, "id"), (all, id) => {
+        growForSpills(ctx, id, all, sizes);
       });
-    });
+    }
+  });
+}
+
+/** Grows a sheet for `all` and evaluates them. `sizes`: its cells at first. */
+function growForSpills(
+  ctx: Context,
+  id: string,
+  all: SpillGrowthRequest[],
+  sizes: Map<string, number>
+) {
+  const data = getFlowdata(ctx, id);
+  if (!data) return;
+  const rows = data.length;
+  const cols = data[0]?.length ?? 0;
+  const size = sizes.get(id) ?? rows * cols;
+  sizes.set(id, size);
+  // one that asks for too much does not keep the others from spilling
+  const reqs = all.filter(
+    (q) =>
+      Math.max(q.rows, rows) * Math.max(q.cols, cols) - size <= MAX_GROWN_CELLS
+  );
+  if (reqs.length === 0) return;
+  const needRows = _.max(reqs.map((q) => q.rows)) ?? 0;
+  const needCols = _.max(reqs.map((q) => q.cols)) ?? 0;
+  let ok = true;
+  if (needRows > rows) ok = growSheet(ctx, id, "row", rows, needRows);
+  if (ok && needCols > cols) {
+    ok = growSheet(ctx, id, "column", cols, needCols);
+  }
+  if (!ok) return;
+  _.uniqBy(reqs, (q) => `${q.r}_${q.c}`).forEach((q) => {
+    const cell = getFlowdata(ctx, id)?.[q.r]?.[q.c] as SpillCell | null;
+    // the anchor may still be on its way into the cell (cell editor)
+    if (cell?.f != null && cell.f !== q.f) return;
+    const v = execfunction(ctx, q.f, q.r, q.c, id, undefined, true);
+    ctx.groupValuesRefreshData.push({ r: q.r, c: q.c, v: v[1], f: v[2], id });
+    ctx.formulaCache.setGlobalCell(q.r, q.c, id, { v: v[1], f: v[2] });
   });
 }
 

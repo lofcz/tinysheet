@@ -12,6 +12,7 @@ import {
   getcellrange,
   iscelldata,
 } from "./formula";
+import { applyQueuedResults } from "./formulaHelper";
 import { selectRangesOnSheet } from "./goTo";
 import { getInlineStringNoStyle, isInlineStringCell } from "./inline-string";
 import { colLocation, getGridPoint, rowLocation } from "./location";
@@ -115,7 +116,7 @@ export function saveHyperlink(
     flowdata[r][c] = cell;
     if (replaced) {
       execFunctionGroup(ctx, r, c, text);
-      ctx.formulaCache.execFunctionGlobalData = null;
+      applyQueuedResults(ctx);
     }
     ctx.linkCard = undefined;
   }

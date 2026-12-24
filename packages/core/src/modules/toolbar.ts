@@ -42,7 +42,7 @@ import {
 } from "./validation";
 import { canChangeLink, showLinkCard } from "./hyperlink";
 import { cellHasValue } from "./navigation";
-import { setFormulaCellInfo } from "./formulaHelper";
+import { applyQueuedResults, setFormulaCellInfo } from "./formulaHelper";
 import { FreezeMode, freezePanes, toggleSplitPanes } from "./freeze";
 
 type ToolbarItemClickHandler = (
@@ -633,7 +633,7 @@ export function autoSelectionFormula(
     .reverse();
   // @ts-ignore
   execFunctionGroup(ctx, null, null, null, null, d);
-  ctx.formulaCache.execFunctionGlobalData = null;
+  applyQueuedResults(ctx);
 }
 
 export function cancelPaintModel(ctx: Context) {

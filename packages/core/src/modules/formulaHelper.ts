@@ -421,21 +421,23 @@ function sameDependencies(a: FormulaDependency[], b: FormulaDependency[]) {
 /**
  * Re-merge a node's run-time dependencies after it was evaluated (an
  * INDIRECT target or spill size may have changed) and re-index it if needed.
+ * Returns the new dependencies when they changed.
  */
 function refreshDynamicDependencies(
   ctx: Context,
   graph: DependencyGraph,
   info: GraphFormulaInfo
-) {
+): FormulaDependency[] | null {
   const deps = getFormulaDependencies(ctx, {
     ...info,
     formulaDependency: info.staticDependency ?? info.formulaDependency,
   });
-  if (sameDependencies(deps, info.formulaDependency)) return;
+  if (sameDependencies(deps, info.formulaDependency)) return null;
   graph.setNode(
     { ...info, formulaDependency: deps },
     isVolatile(info.calc_funcStr)
   );
+  return deps;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -727,20 +729,121 @@ function openPendingSheet(ctx: Context, id: string) {
   delete sheet.celldata;
 }
 
+/** Reaching a formula of a partly indexed sheet: its dependents are indexed. */
+function indexOnVisit(
+  ctx: Context,
+  graph: DependencyGraph,
+  data?: CellMatrix | null
+) {
+  return (key: string) => {
+    const info = graph.nodes.get(key);
+    if (info && graph.getState(info.id) !== SHEET_FULL) {
+      ensureSheetIndexed(ctx, graph, info.id, SHEET_FULL, data);
+    }
+  };
+}
+
+/** How often one recalculation puts formulas behind what they turned out to
+ * read: references that keep changing on a cycle would never settle. */
+const MAX_REORDERINGS = 1000;
+
+/**
+ * The formulas that turned out to read (INDIRECT, OFFSET, a spill reference)
+ * one that comes after them in `order`. As in Excel they are calculated again
+ * after it, with what depends on them.
+ */
+class EarlyFormulas {
+  private keys: string[] = [];
+  private last: Map<string, number> | null = null;
+
+  constructor(
+    private graph: DependencyGraph,
+    private order: string[],
+    private beforeVisit: (key: string) => void
+  ) {}
+
+  private index(from: number) {
+    this.last ??= new Map();
+    for (let i = from; i < this.order.length; i += 1) {
+      this.last.set(this.order[i], i);
+    }
+    return this.last;
+  }
+
+  private readsLater(deps: FormulaDependency[], at: number) {
+    const last = this.last ?? this.index(0);
+    const { order, graph } = this;
+    return deps.some(({ row, column, sheetId }) => {
+      if (sheetId == null) return false;
+      const cells = (row[1] - row[0] + 1) * (column[1] - column[0] + 1);
+      if (cells <= order.length - at) {
+        for (let r = row[0]; r <= row[1]; r += 1) {
+          for (let c = column[0]; c <= column[1]; c += 1) {
+            if (last.get(formulaKey(r, c, sheetId))! > at) return true;
+          }
+        }
+        return false;
+      }
+      for (let i = at + 1; i < order.length; i += 1) {
+        const cell = graph.nodes.get(order[i]);
+        if (
+          cell &&
+          cell.id === sheetId &&
+          cell.r >= row[0] &&
+          cell.r <= row[1] &&
+          cell.c >= column[0] &&
+          cell.c <= column[1]
+        ) {
+          return true;
+        }
+      }
+      return false;
+    });
+  }
+
+  /**
+   * `key`, evaluated at position `at`, reads `deps` from now on. One that was
+   * on a cycle may have left it: its readers were not placed after it.
+   */
+  note(key: string, deps: FormulaDependency[], at: number, onCycle: boolean) {
+    if (onCycle || this.readsLater(deps, at)) {
+      this.keys.push(key);
+    }
+  }
+
+  /** Appends the noted formulas and their dependents to the order. */
+  append() {
+    const { keys, graph, order } = this;
+    if (keys.length === 0 || graph.reorderings >= MAX_REORDERINGS) return;
+    graph.reorderings += 1;
+    this.keys = [];
+    const from = order.length;
+    const again = graph.order(keys, this.beforeVisit);
+    again.order.forEach((key) => {
+      order.push(key);
+      graph.circular.delete(key);
+    });
+    again.cyclic.forEach((key) => graph.circular.add(key));
+    this.index(from);
+  }
+}
+
 /**
  * Evaluates the formulas of `order` in turn. With a `deadline`
  * (performance.now()) it stops once that has passed and returns how many
  * were evaluated (the caller queues the rest); otherwise all of them.
+ * `order` grows by the formulas that are evaluated again (EarlyFormulas).
  */
 export function executeAffectedFormulas(
   ctx: Context,
   graph: DependencyGraph,
-  order: readonly string[],
+  order: string[],
   data?: CellMatrix | null,
   deadline?: number | null,
   from = 0
 ): number {
   const fc = ctx.formulaCache;
+  const early = new EarlyFormulas(graph, order, indexOnVisit(ctx, graph, data));
   let openId: string | undefined;
   for (let i = from; i < order.length; i += 1) {
     // checked every 16 formulas: reading the clock costs too
@@ -750,6 +853,7 @@ export function executeAffectedFormulas(
       ((i - from) & 15) === 0 &&
       recalcNow() >= deadline
     ) {
+      early.append();
       return i;
     }
     let info: FormulaCellInfo | undefined = graph.nodes.get(order[i]);
@@ -792,7 +896,9 @@ export function executeAffectedFormulas(
         false,
         inChain
       );
-      refreshDynamicDependencies(ctx, graph, info);
+      const onCycle = graph.circular.has(info.key);
+      const deps = refreshDynamicDependencies(ctx, graph, info);
+      if (deps) early.note(info.key, deps, i, onCycle);
       ctx.groupValuesRefreshData.push({
         r,
         c,
@@ -803,6 +909,7 @@ export function executeAffectedFormulas(
       });
       fc.setGlobalCell(r, c, id, { v: v[1], f: v[2] });
     }
+    if (i === order.length - 1) early.append();
   }
   return order.length;
 }
@@ -1005,16 +1112,12 @@ export function recalculate(
     graph.volatile.forEach(push);
   }
 
-  const beforeVisit = (key: string) => {
-    // reaching a formula of a partially indexed sheet: its same-sheet
-    // dependents are not indexed yet
-    const info = graph.nodes.get(key);
-    if (info && graph.getState(info.id) !== SHEET_FULL) {
-      ensureSheetIndexed(ctx, graph, info.id, SHEET_FULL, data);
-    }
-  };
-
-  const { order, cyclic } = graph.order(roots, beforeVisit, originKey);
+  const { order, cyclic } = graph.order(
+    roots,
+    indexOnVisit(ctx, graph, data),
+    originKey
+  );
+  if (isForce || !hasPendingRecalc(ctx)) graph.reorderings = 0;
 
   for (let i = 0; i < order.length; i += 1) graph.circular.delete(order[i]);
   if (originKey) graph.circular.delete(originKey);
@@ -1066,13 +1169,12 @@ export function recalculate(
 }
 
 /**
- * Writes the results a recalculation has queued. An update that enters several
- * cells does so before each: the next one reads them, and a result queued for
- * a cell must not replace what is entered there later.
+ * Writes the results a recalculation has queued and ends it. What follows in
+ * the same update reads them in their cells, and a result queued for a cell
+ * must not replace what is entered there later.
  */
 export function applyQueuedResults(ctx: Context) {
-  if (!ctx.groupValuesRefreshData?.length) return;
-  groupValuesRefresh(ctx);
+  if (ctx.groupValuesRefreshData?.length) groupValuesRefresh(ctx);
   ctx.formulaCache.execFunctionGlobalData = null;
 }
 
@@ -1097,7 +1199,7 @@ export function recalculateOnce<T>(ctx: Context, enter: () => T): T {
         i: id,
       }));
       execFunctionGroup(ctx, null as any, null as any, null);
-      fc.execFunctionGlobalData = null;
+      applyQueuedResults(ctx);
     }
   }
 }

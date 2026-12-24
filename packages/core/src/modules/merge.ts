@@ -13,7 +13,11 @@ import {
   groupValuesRefresh,
   insertUpdateFunctionGroup,
 } from "./formula";
-import { recalculate, setFormulaCellInfoList } from "./formulaHelper";
+import {
+  applyQueuedResults,
+  recalculate,
+  setFormulaCellInfoList,
+} from "./formulaHelper";
 import { isInlineStringCT } from "./inline-string";
 import { STYLE_KEYS } from "./pasteSpecial";
 import type { SpillCell } from "./formulaFunctions";
@@ -190,7 +194,8 @@ export function mergeCells(
       for (let j = c; j < c + cs; j += 1) {
         const cell = d[i][j];
         const first = i === r && j === c;
-        if (hasContent(cell) && !(first && stays)) {
+        const spilled = !!(cell as SpillCell | null)?.spillFrom;
+        if (spilled || (hasContent(cell) && !(first && stays))) {
           if (cell!.f) delFunctionGroup(ctx, i, j, sheetId);
           changed.push({ r: i, c: j, id: sheetId });
         }
@@ -225,8 +230,8 @@ export function mergeCells(
       });
       recalculate(ctx, changed, null);
     } finally {
-      ctx.formulaCache.execFunctionGlobalData = null;
       ctx.currentSheetId = shown;
+      applyQueuedResults(ctx);
     }
   }
   if (spills) {
