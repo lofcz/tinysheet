@@ -3,6 +3,7 @@ import {
   Chart,
   chartAxisFor,
   chartSecondaryXHasValues,
+  resolveChartModel,
   chartCategoriesAreDates,
   chartCategoryDates,
   ChartDateAxisOptions,
@@ -577,6 +578,11 @@ export const SeriesShape: React.FC<Props & { series: ChartSeries }> = ({
       chart.markers !== false ||
       (kind === "scatter" && !lines));
   const at = chart.series.indexOf(series);
+  // what is automatic has the colour of the series
+  const markerColor =
+    marked && hasMarkers
+      ? resolveChartModel(context, chart).series[at]?.color
+      : undefined;
   const set = (recipe: (s: ChartSeries) => void) =>
     update((c) => {
       if (c.series[at]) recipe(c.series[at]);
@@ -629,7 +635,7 @@ export const SeriesShape: React.FC<Props & { series: ChartSeries }> = ({
         />
       )}
       {marked && hasMarkers && (
-        <div className="fortune-chart-editor-sub">
+        <>
           <NumberField
             label={`${tt.names.markerSize} (pt)`}
             value={marker.size ?? 5}
@@ -648,7 +654,7 @@ export const SeriesShape: React.FC<Props & { series: ChartSeries }> = ({
           {!["x", "star", "plus"].includes(marker.symbol ?? "") && (
             <ColorField
               label={tt.names.markerFill}
-              value={marker.fill ?? undefined}
+              value={marker.fill ?? markerColor}
               none={marker.fill === null}
               noneLabel={tt.format.noFill}
               autoLabel={tt.format.automatic}
@@ -658,14 +664,14 @@ export const SeriesShape: React.FC<Props & { series: ChartSeries }> = ({
           )}
           <ColorField
             label={tt.names.markerLine}
-            value={marker.line ?? undefined}
+            value={marker.line ?? markerColor}
             none={marker.line === null}
             noneLabel={tt.format.noOutline}
             autoLabel={tt.format.automatic}
             disabled={disabled}
             onChange={(line) => set((s) => patchMarker(s, { line }))}
           />
-        </div>
+        </>
       )}
       {lines && (
         <>
