@@ -31,7 +31,6 @@ import { update } from "./format";
 import { parseInput } from "./inputParse";
 import { jfrefreshgrid } from "./refresh";
 import { getSortRegion } from "./sort";
-import { registerShortcut } from "./extensions";
 import { mayWriteCells } from "./writeGuard";
 
 export type FlashFillSource = {
@@ -738,12 +737,3 @@ export function runFlashFillCommand(ctx: Context): FlashFillResult {
   };
   return res;
 }
-
-registerShortcut("flash-fill", {
-  key: "e",
-  mod: true,
-  handler: (ctx) => {
-    runFlashFillCommand(ctx);
-    return true;
-  },
-});

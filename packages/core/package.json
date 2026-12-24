@@ -25,7 +25,6 @@
   "type": "module",
   "sideEffects": [
     "**/modules/checkbox.ts",
-    "**/modules/flashFill.ts",
     "**/modules/whatIf.ts"
   ],
   "main": "./dist/index.js",

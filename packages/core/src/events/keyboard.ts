@@ -46,6 +46,7 @@ import * as nav from "../modules/navigation";
 import { openFormatCells } from "../modules/formatCells";
 import { handleNavigationShortcut } from "../modules/goTo";
 import { runShortcut } from "../modules/extensions";
+import { runFlashFillCommand } from "../modules/flashFill";
 import {
   clearEditMode,
   endPointMode,
@@ -530,6 +531,9 @@ export function handleWithCtrlOrMetaKey(
     nav.selectEntireColumns(ctx);
   } else if (e.key === "Backspace") {
     nav.scrollToActiveCell(ctx);
+  } else if (letter === "e" && !e.altKey) {
+    runFlashFillCommand(ctx);
+    e.stopPropagation();
   } else if (letter === "b") {
     handleBold(ctx, cellInput);
   } else if (letter === "i") {
