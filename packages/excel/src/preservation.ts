@@ -4,6 +4,7 @@ import type { ExcelImportResult } from "./parse/types";
 import { exportToXlsx } from "./ToExcel/buildWorkbook";
 import JSZip from "jszip";
 import { withoutUnchangedNames } from "./common/unchangedNames";
+import { mergePivotTables } from "./common/preservedPivots";
 import {
   mergeViewsAndFilters,
   type SheetMapping,
@@ -110,15 +111,16 @@ export async function preserveWorkbookEdits(
     trimmed?.edited ?? edited,
     { sheets: mapping }
   );
+  const data = await mergeViewsAndFilters(
+    bytes,
+    baseline,
+    edited,
+    trimmed ? await trimmed.restore(merged.data) : merged.data,
+    mapping
+  );
   return {
     ...merged,
-    data: await mergeViewsAndFilters(
-      bytes,
-      baseline,
-      edited,
-      trimmed ? await trimmed.restore(merged.data) : merged.data,
-      mapping
-    ),
+    data: await mergePivotTables(baseline, edited, data, mapping, sheets),
   };
 }
 

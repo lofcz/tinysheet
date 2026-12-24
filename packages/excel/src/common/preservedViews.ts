@@ -62,7 +62,7 @@ function sourcePackage(bytes: Uint8Array) {
   return openPackage(zip);
 }
 
-async function openPackage(zip: JSZip): Promise<Package> {
+export async function openPackage(zip: JSZip): Promise<Package> {
   const related = async (part: string) => {
     const path = relsPathFor(part);
     return internalRelationships(

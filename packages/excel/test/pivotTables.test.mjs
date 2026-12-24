@@ -78,7 +78,8 @@ test("export writes the report values and the PivotTable parts", async () => {
   assert.match(table, /<rowFields count="1"><field x="0"\/><\/rowFields>/);
   assert.match(table, /<colFields count="1"><field x="1"\/><\/colFields>/);
   assert.match(table, /<dataField name="Sum of Sales" fld="2"/);
-  assert.match(table, /rowGrandTotals="0"/);
+  // the grand total column, as in the files of Excel
+  assert.match(table, /colGrandTotals="0"/);
   const workbook = await zipText(bytes, "xl/workbook.xml");
   assert.match(
     workbook,
@@ -163,7 +164,7 @@ test("import reads the definition back into sheet.pivotTables", async () => {
   assert.deepEqual(after, before);
 });
 
-test("date-grouped PivotTables export their values only", async () => {
+test("texts in date groups: the report exports its values only", async () => {
   const { ctx } = await workbookWithPivot({
     rows: ["Region"],
     values: [{ field: "Sales", aggregate: "sum" }],
