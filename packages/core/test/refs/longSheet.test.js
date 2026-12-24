@@ -11,6 +11,13 @@ import { sortRange } from "../../src/modules/sort";
 import { mergeCells } from "../../src/modules/merge";
 
 const id = "id_1";
+const rowOp = (direction) => ({
+  type: "row",
+  index: 5,
+  count: 1,
+  direction,
+  id,
+});
 
 /** How many rows and cells `recipe` makes a working copy (a proxy) of. */
 function drafts(host, recipe) {
@@ -157,6 +164,37 @@ describe.each([
     });
   });
 });
+
+test.each([
+  ["rows inserted", (d) => insertRowCol(d, rowOp("lefttop"))],
+  [
+    "rows deleted",
+    (d) => deleteRowCol(d, { type: "row", start: 5, end: 5, id }),
+  ],
+  ["a row changed", (d) => (d.luckysheetfile[0].data[30][1] = { v: 1 })],
+])(
+  "%s and cells written leave the state before a matrix was given for alone",
+  (_what, change) => {
+    const host = makeHost({ rows: 9000, cols: 4 });
+    const { data } = sheetOf(host.ctx);
+    data[8000][0] = { v: "kept", m: "kept" };
+    expect(Object.isFrozen(data[8000])).toBe(false);
+    const before = JSON.stringify(data);
+    const state = host.ctx;
+    host.act((d) => {
+      change(d);
+      const cells = d.luckysheetfile[0].data;
+      [4, 1500, 8000, 8001].forEach((r) => {
+        cells[r][2] = { v: "new", m: "new" };
+      });
+    });
+    expect(JSON.stringify(sheetOf(state).data) === before).toBe(true);
+    host.undo();
+    expect(JSON.stringify(sheetOf(host.ctx).data) === before).toBe(true);
+    host.redo();
+    expect(sheetOf(host.ctx).data[8001][2].v).toBe("new");
+  }
+);
 
 test("cells that move with their rows can be written in the same update", () => {
   const host = makeHost({ rows: 30, cols: 6 });

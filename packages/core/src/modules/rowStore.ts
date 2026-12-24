@@ -897,6 +897,16 @@ export function isChunkedMatrix(value: any): boolean {
   return value != null && typeof value === "object" && value[MATRIX] != null;
 }
 
+/**
+ * The chunks of rows that become a committed state. Its rows must be frozen:
+ * that is how an update knows them from those it may write to (see getRow).
+ */
+function committedChunks(rows: Row[]) {
+  rows.forEach((row) => row && Object.freeze(row));
+  // eslint-disable-next-line no-use-before-define
+  return freezeList(chunkRows(rows));
+}
+
 function freezeList(list: ChunkList) {
   for (let i = 0; i < list.length; i += 1) Object.freeze(list[i]);
   return Object.freeze(list) as ChunkList;
@@ -904,11 +914,10 @@ function freezeList(list: ChunkList) {
 
 /**
  * A new (fresh) chunked matrix of `rows`, read-only like a frozen array
- * until it is stored in a sheet. The rows are used as they are (frozen rows
- * stay frozen).
+ * until it is stored in a sheet. The rows are used as they are, and frozen.
  */
 export function createChunkedMatrix(rows: Row[]): CellMatrix {
-  return makeState(freezeList(chunkRows(rows)), undefined, false).view;
+  return makeState(committedChunks(rows), undefined, false).view;
 }
 
 /**
@@ -1279,7 +1288,7 @@ function fixSheet(sheet: any, base: any, session?: DataSession) {
     return withChunks(sheet, view, list);
   }
   if (Array.isArray(data) && data.length >= chunkedRowThreshold) {
-    const list = freezeList(chunkRows(data as Row[]));
+    const list = committedChunks(data as Row[]);
     return withChunks(sheet, viewFor(list, sheet.id), list);
   }
   if (has) return withChunks(sheet, data, null);
