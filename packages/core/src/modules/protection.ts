@@ -26,6 +26,7 @@ import type {
 } from "../types";
 import { getSheetByIndex, getSheetIndex } from "../utils";
 import { peek, peekCell } from "./dependencyGraph";
+import { hasProtectionPassword, legacyPasswordHash } from "./protectionHash";
 import { parseSqref } from "./cfRules";
 import { scrollToHighlightCell } from "./selection";
 import { protectionLocale } from "../locale/protection";
@@ -642,6 +643,10 @@ export function setAllowEditRanges(
   const prev = getSheetProtectionSettings(ctx, sheetId);
   const clean = ranges.map((item) => {
     const out: AllowEditRange = { ...item };
+    // a password in plain text (Luckysheet data) is kept as its hash
+    if (out.password && !hasProtectionPassword(_.omit(out, "password"))) {
+      out.legacyHash = legacyPasswordHash(out.password);
+    }
     delete out.password;
     return out;
   });
