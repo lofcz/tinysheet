@@ -625,6 +625,13 @@ export function fromExcelFormula(formula: string): string {
   return `=${out.join("")}`;
 }
 
+/** A stored formula without "=" (rules, bounds): the bare function names. */
+export function withoutPrefixes(formula: string) {
+  return formula.startsWith("=")
+    ? fromExcelFormula(formula)
+    : fromExcelFormula(formula).slice(1);
+}
+
 /** The rparen of every lparen, and the lparens of calls with one argument. */
 function callShapes(tokens: FormulaToken[]) {
   const closes: number[] = [];
@@ -683,17 +690,6 @@ const CELL_RE = /^(\$?)([A-Za-z]{1,3})(\$?)(\d+)$/;
 const COL_RE = /^(\$?)([A-Za-z]{1,3})$/;
 const ROW_RE = /^(\$?)(\d+)$/;
 
-function shiftCell(text: string, dr: number, dc: number): string | null {
-  const m = CELL_RE.exec(text);
-  if (!m) return text;
-  let col = columnToIndex(m[2]);
-  let row = parseInt(m[4], 10) - 1;
-  if (!m[1]) col += dc;
-  if (!m[3]) row += dr;
-  if (col < 0 || row < 0 || col >= MAX_COL || row >= MAX_ROW) return null;
-  return `${m[1]}${indexToColumn(col)}${m[3]}${row + 1}`;
-}
-
 function isCellRef(text: string) {
   const m = CELL_RE.exec(text);
   if (!m) return false;
@@ -704,31 +700,41 @@ function isCellRef(text: string) {
   );
 }
 
+type Shift = (dr: number, dc: number) => string;
+
+/** A part that is `text` until it moves; off the sheet it is #REF!. */
+function movingCell(text: string): Shift {
+  const [, colLock, letters, rowLock, digits] = CELL_RE.exec(text)!;
+  const col = columnToIndex(letters);
+  const row = parseInt(digits, 10) - 1;
+  return (dr, dc) => {
+    const r = rowLock ? row : row + dr;
+    const c = colLock ? col : col + dc;
+    if (c < 0 || r < 0 || c >= MAX_COL || r >= MAX_ROW) return "#REF!";
+    return `${colLock}${indexToColumn(c)}${rowLock}${r + 1}`;
+  };
+}
+
 /**
- * Shift the relative references of a formula by (dr, dc), the way Excel
- * derives the formulas of a shared-formula group from its master cell.
+ * The formulas of a shared-formula group: reads the master's formula once and
+ * returns what derives the formula (dr, dc) away, the way Excel does.
  * References that move off the sheet become #REF!.
  */
-export function shiftFormula(formula: string, dr: number, dc: number) {
-  if (dr === 0 && dc === 0) return formula;
+export function formulaShifter(formula: string): Shift {
   const lead = formula.startsWith("=") ? "=" : "";
   const tokens = tokenizeFormula(lead ? formula.slice(1) : formula);
-  const out = tokens.map((t) => t.text);
+  const isRangeColon = (tok?: FormulaToken) =>
+    tok?.type === "op" && tok.text === ":";
 
-  for (let i = 0; i < tokens.length; i += 1) {
-    const t = tokens[i];
+  const moving = (t: FormulaToken, i: number): Shift | null => {
     const next = tokens[i + 1];
     const prev = tokens[i - 1];
-    const isRangeColon = (tok?: FormulaToken) =>
-      tok?.type === "op" && tok.text === ":";
-    if (t.type === "ident" && next?.type === "lparen") continue;
+    if (t.type === "ident" && next?.type === "lparen") return null;
     if (t.type === "ident" && next?.type === "op" && next.text === "!")
-      continue; // sheet name
+      return null; // sheet name
     if (t.type === "ident" && isCellRef(t.text)) {
-      if (prev?.type === "op" && prev.text === ".") continue;
-      const shifted = shiftCell(t.text, dr, dc);
-      out[i] = shifted ?? "#REF!";
-      continue;
+      if (prev?.type === "op" && prev.text === ".") return null;
+      return movingCell(t.text);
     }
     // Whole columns (A:C) and whole rows (1:3).
     if (
@@ -736,23 +742,48 @@ export function shiftFormula(formula: string, dr: number, dc: number) {
       (isRangeColon(next) || isRangeColon(prev))
     ) {
       const other = isRangeColon(next) ? tokens[i + 2] : tokens[i - 2];
-      if (!other) continue;
+      if (!other) return null;
       const col = COL_RE.exec(t.text);
       if (col && COL_RE.test(other.text)) {
-        if (!col[1]) {
-          const c = columnToIndex(col[2]) + dc;
-          out[i] = c < 0 || c >= MAX_COL ? "#REF!" : indexToColumn(c);
-        }
-        continue;
+        if (col[1]) return null;
+        const index = columnToIndex(col[2]);
+        return (_dr, dc) =>
+          index + dc < 0 || index + dc >= MAX_COL
+            ? "#REF!"
+            : indexToColumn(index + dc);
       }
       const row = ROW_RE.exec(t.text);
-      if (row && ROW_RE.test(other.text)) {
-        if (!row[1]) {
-          const r = parseInt(row[2], 10) - 1 + dr;
-          out[i] = r < 0 || r >= MAX_ROW ? "#REF!" : String(r + 1);
-        }
+      if (row && ROW_RE.test(other.text) && !row[1]) {
+        const index = parseInt(row[2], 10) - 1;
+        return (dr) =>
+          index + dr < 0 || index + dr >= MAX_ROW
+            ? "#REF!"
+            : String(index + dr + 1);
       }
     }
-  }
-  return lead + out.join("");
+    return null;
+  };
+
+  // the text before each moving part, and after the last one
+  const texts = [lead];
+  const parts: Shift[] = [];
+  tokens.forEach((t, i) => {
+    const part = moving(t, i);
+    if (part) {
+      parts.push(part);
+      texts.push("");
+    } else texts[texts.length - 1] += t.text;
+  });
+  return (dr, dc) => {
+    if (dr === 0 && dc === 0) return formula;
+    let out = texts[0];
+    for (let i = 0; i < parts.length; i += 1)
+      out += parts[i](dr, dc) + texts[i + 1];
+    return out;
+  };
+}
+
+/** Shift the relative references of a formula by (dr, dc). */
+export function shiftFormula(formula: string, dr: number, dc: number) {
+  return dr === 0 && dc === 0 ? formula : formulaShifter(formula)(dr, dc);
 }

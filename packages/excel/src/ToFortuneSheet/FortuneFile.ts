@@ -791,6 +791,10 @@ export class FortuneFile {
         sheetout.frozen = sheet.frozen;
       }
 
+      if (sheet.sharedFormulas.length > 0) {
+        sheetout.sharedFormulas = sheet.sharedFormulas;
+      }
+
       if (sheet.calcChain != null) {
         sheetout.calcChain = sheet.calcChain;
       }

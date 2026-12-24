@@ -22,7 +22,12 @@ import {
   IfortunesheetDataVerificationValue,
 } from "./IFortune";
 import { FortuneSheetCelldata, FortuneCellWorkbookInfo } from "./FortuneCell";
-import { MAX_COL, MAX_ROW, shiftFormula } from "../common/formulaText";
+import {
+  formulaShifter,
+  MAX_COL,
+  MAX_ROW,
+  withoutPrefixes,
+} from "../common/formulaText";
 import { IattributeList } from "../common/ICommon";
 import {
   getXmlAttibute,
@@ -225,6 +230,11 @@ export class FortuneSheet extends FortuneSheetBase {
   /** Live chart objects with their drawing anchors (positioned later). */
   chartObjects: any[] = [];
 
+  /**
+   * Master formulas of shared-formula groups. Their other cells carry
+   * `sharedFormula: [index, rows, columns from the master]` until read.
+   */
+  sharedFormulas: string[] = [];
   private formulaRefList: IFormulaSI;
   private workbookInfo: FortuneCellWorkbookInfo;
   private customDefaultRowHeight: boolean;
@@ -403,6 +413,13 @@ export class FortuneSheet extends FortuneSheetBase {
         }
         let mainCellValue = mainFunc.cellValue;
         let formulaTxt = mainFunc.fv;
+        if (formulaTxt == null) {
+          continue;
+        }
+        // Source cells take their formula from the group when they are read.
+        const lazy = this.workbookInfo.sourceBacked;
+        if (lazy) this.sharedFormulas.push(formulaTxt);
+        const shifted = lazy ? null : formulaShifter(formulaTxt);
         let mainR = mainCellValue.r,
           mainC = mainCellValue.c;
         // let refRange = getcellrange(ref);
@@ -419,14 +436,22 @@ export class FortuneSheet extends FortuneSheetBase {
           let r = cellValue.r,
             c = cellValue.c;
 
-          if (formulaTxt == null) {
-            continue;
-          }
-          let func = shiftFormula(formulaTxt, r - mainR, c - mainC);
           if (cellValue.v == null || typeof cellValue.v !== "object") {
             cellValue.v = new FortuneSheetCelldataValue();
           }
-          (cellValue.v as IfortuneSheetCelldataValue).f = func;
+          if (shifted) {
+            (cellValue.v as IfortuneSheetCelldataValue).f = shifted(
+              r - mainR,
+              c - mainC
+            );
+          } else {
+            delete (cellValue.v as any).f;
+            (cellValue.v as any).sharedFormula = [
+              this.sharedFormulas.length - 1,
+              r - mainR,
+              c - mainC,
+            ];
+          }
 
           addFormula(cellValue.r, cellValue.c);
         }
@@ -2447,7 +2472,7 @@ export class FortuneSheet extends FortuneSheetBase {
           childElement(formulaValue, name) ??
           childElement(formulaValue, `x14:${name}`);
         const text = el ? (childElement(el.inner, "xm:f") ?? el).inner : "";
-        return escapeCharacter(text);
+        return withoutPrefixes(escapeCharacter(text));
       };
       sqref =
         childElement(formulaValue, "xm:sqref")?.inner ??

@@ -9,6 +9,7 @@ import type {
 import { ReadXml, IStyleCollections, Element, getColor } from "./ReadXml";
 import { stylesFile } from "../common/constant";
 import { escapeCharacter } from "../common/method";
+import { withoutPrefixes } from "../common/formulaText";
 import { elementContent, parseAttributes, scanElements } from "./xmlScan";
 
 /*
@@ -192,13 +193,13 @@ function readCfvo(node: XNode): CFValueObject {
   const raw = node.attrs.val ?? kid(node, "f")?.text;
   const out: CFValueObject = { type };
   if (type === "formula") {
-    const f = `${raw ?? ""}`.trim();
+    const f = withoutPrefixes(`${raw ?? ""}`.trim());
     if (AUTO_MIN_RE.test(f)) return { type: "autoMin" };
     if (AUTO_MAX_RE.test(f)) return { type: "autoMax" };
     out.value = `=${f}`;
   } else if (raw !== undefined && raw !== "") {
     const n = Number(raw);
-    out.value = Number.isNaN(n) ? `=${raw}` : n;
+    out.value = Number.isNaN(n) ? `=${withoutPrefixes(raw)}` : n;
   }
   if (node.attrs.gte !== undefined) out.gte = bool(node.attrs.gte, true);
   return out;
@@ -217,7 +218,7 @@ function operandFromFormula(f: string | undefined): any {
 function formulasOf(rule: XNode) {
   return rule.children
     .filter((c) => c.local === "formula" || c.local === "f")
-    .map((c) => c.text);
+    .map((c) => withoutPrefixes(c.text));
 }
 
 /**

@@ -24,6 +24,8 @@ import { encodeWorkbookBytes } from "../preservation";
 import type { IuploadfileList } from "../common/ICommon";
 import type { ExcelImportResult } from "./types";
 import { checkboxXfIndexes, FEATURE_BAG_PATH } from "../ToExcel/ExcelCheckbox";
+import { formulaShifter } from "../common/formulaText";
+import { unqualifyStructuredReferences } from "../common/structuredRefs";
 import { sourceRangeLookup } from "./sourceRanges";
 import { tableFiltersFromXlsx } from "../ToFortuneSheet/tableExtras";
 
@@ -103,7 +105,10 @@ export function bindSourceImport(result: ExcelImportResult): ExcelImportResult {
     source.files["xl/styles.xml"],
     source.files[FEATURE_BAG_PATH]
   );
-  const sheets = source.sheets.map((metadata) => {
+  const sheets = source.sheets.map((parsed) => {
+    const { sharedFormulas = [], ...metadata } = parsed as Sheet & {
+      sharedFormulas?: string[];
+    };
     const backing = source.worksheets.find(
       (item) => item.name === metadata.name
     );
@@ -121,6 +126,30 @@ export function bindSourceImport(result: ExcelImportResult): ExcelImportResult {
     const mergeAt = sourceRangeLookup(
       Object.values(metadata.config?.merge ?? {})
     );
+    const shifters = new Map<number, ReturnType<typeof formulaShifter>>();
+    const sharedFormulaAt = (
+      [index, dr, dc]: [number, number, number],
+      r: number,
+      c: number
+    ) => {
+      let shifted = shifters.get(index);
+      if (!shifted) {
+        shifted = formulaShifter(sharedFormulas[index]);
+        shifters.set(index, shifted);
+      }
+      const formula = shifted(dr, dc);
+      if (!formula.includes("[")) return formula;
+      const table = (metadata.tables ?? []).find(
+        ({ range }) =>
+          r >= range.row[0] &&
+          r <= range.row[1] &&
+          c >= range.column[0] &&
+          c <= range.column[1]
+      );
+      return table
+        ? unqualifyStructuredReferences(formula, table.name)
+        : formula;
+    };
     const hyperlinks = Object.keys(metadata.hyperlink ?? {}).length
       ? metadata.hyperlink
       : undefined;
@@ -164,7 +193,11 @@ export function bindSourceImport(result: ExcelImportResult): ExcelImportResult {
       let cell: any = raw ? parser.readSourceCell(raw, r, c) : null;
       if (cell && raw && checkboxStyles.has(Number(raw.attrs.s))) cell.cb = 1;
       const override = overrides.get(r)?.get(c);
-      if (override) cell = { ...cell, ...override };
+      if (override) {
+        const { sharedFormula, ...own } = override;
+        cell = { ...cell, ...own };
+        if (sharedFormula) cell.f = sharedFormulaAt(sharedFormula, r, c);
+      }
       const merge = mergeAt(r, c);
       if (merge) {
         if (merge.r !== r || merge.c !== c)

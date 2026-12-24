@@ -651,3 +651,70 @@ test("a system colour without its last value is black, the window white", async 
   assert.equal(cells.get("0_0").fc, "#000000");
   assert.equal(cells.get("0_1").fc, "#FFFFFF");
 });
+
+test("a long shared formula imports without delay and is right in every cell", async () => {
+  const count = 50000;
+  const terms = 2000;
+  const sheet = await quickly({
+    sheet: `<sheetData>${Array.from(
+      { length: count },
+      (_, i) =>
+        `<row r="${i + 1}"><c r="A${i + 1}"><f t="shared" si="0" ${
+          i ? "/>" : `ref="A1:A${count}">${"B1+".repeat(terms)}$C$1</f>`
+        }<v>1</v></c></row>`
+    ).join("")}</sheetData>`,
+  });
+  for (const r of [0, 1, count - 1]) {
+    assert.equal(
+      sheet.data[r][0].f,
+      `=${`B${r + 1}+`.repeat(terms)}$C$1`,
+      `row ${r + 1}`
+    );
+    assert.equal(sheet.data[r][0].sharedFormula, undefined);
+  }
+  assert.equal(sheet.sharedFormulas, undefined);
+});
+
+test("a shared formula of a table column names its columns alone", async () => {
+  const sheet = await importSheet({
+    sheet:
+      '<sheetData><row r="1"><c r="A1" t="str"><v>x</v></c><c r="B1" t="str"><v>y</v></c></row><row r="2"><c r="A2"><v>1</v></c><c r="B2"><f t="shared" si="0" ref="B2:B4">T[[#This Row],[x]]*A2</f><v>1</v></c></row><row r="3"><c r="A3"><v>2</v></c><c r="B3"><f t="shared" si="0"/><v>4</v></c></row><row r="4"><c r="B4"><f t="shared" si="0"/><v>0</v></c></row></sheetData><tableParts count="1"><tablePart r:id="rId1"/></tableParts>',
+    rels: `<Relationship Id="rId1" Type="${REL}/table" Target="../tables/table1.xml"/>`,
+    parts: {
+      "xl/tables/table1.xml": `<table ${NS} id="1" name="T" displayName="T" ref="A1:B3"><tableColumns count="2"><tableColumn id="1" name="x"/><tableColumn id="2" name="y"/></tableColumns></table>`,
+    },
+  });
+  assert.equal(sheet.data[1][1].f, "=[@x]*A2");
+  assert.equal(sheet.data[2][1].f, "=[@x]*A3");
+  assert.equal(sheet.data[3][1].f, "=T[[#This Row],[x]]*A4");
+});
+
+test("formulas of rules show the bare function names", async () => {
+  const sheet = await importSheet({
+    sheet:
+      '<sheetData/><conditionalFormatting sqref="A1:A9"><cfRule type="expression" priority="2"><formula>_xlfn.ISFORMULA(A1)</formula></cfRule><cfRule type="cellIs" priority="1" operator="equal"><formula>_xlfn.XLOOKUP(1,B:B,C:C)</formula></cfRule></conditionalFormatting><dataValidations><dataValidation type="custom" sqref="A1"><formula1>_xlfn.ISFORMULA(A1)</formula1></dataValidation><dataValidation type="list" sqref="A2"><formula1>_xlfn.ANCHORARRAY(D1)</formula1></dataValidation><dataValidation type="list" sqref="A3"><formula1>"_xlfn.a,b"</formula1></dataValidation></dataValidations>',
+  });
+  assert.deepEqual(
+    sheet.luckysheet_conditionformat_save.map((x) => x.conditionValue),
+    [["=ISFORMULA(A1)"], ["=XLOOKUP(1,B:B,C:C)"]]
+  );
+  const { dataVerification: dv } = sheet;
+  assert.equal(dv["0_0"].value1, "ISFORMULA(A1)");
+  assert.equal(dv["1_0"].value1, "=D1#");
+  assert.equal(dv["2_0"].value1, "_xlfn.a,b");
+});
+
+test("a time rule survives export and import", async () => {
+  const sheet = await importSheet({
+    sheet:
+      '<sheetData/><dataValidations><dataValidation type="time" operator="between" sqref="A1"><formula1>0.375</formula1><formula2>0.75</formula2></dataValidation></dataValidations>',
+  });
+  const again = (await importXlsx(await exportToXlsx([sheet]))).sheets[0];
+  for (const { dataVerification: dv } of [sheet, again]) {
+    const { type, type2, value1, value2 } = dv["0_0"];
+    assert.deepEqual(
+      [type, type2, value1, value2],
+      ["time", "between", "09:00:00", "18:00:00"]
+    );
+  }
+});
