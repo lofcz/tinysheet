@@ -38,50 +38,31 @@ export function updateMoreCell(
   // selectHightlightShow();
 }
 
-export function getRegStr(regStr: string, splitSymbols: any) {
-  regStr = "";
-  let mark = 0;
+/**
+ * Pattern of the checked delimiters, the source of a RegExp ("" for none).
+ * `splitSymbols` are the elements of the old dialog; "splitsimple" takes
+ * delimiters that follow one another as one.
+ */
+export function getRegStr(_regStr: string, splitSymbols: any) {
+  const patterns: string[] = [];
+  let consecutive = false;
   for (let i = 0; i < splitSymbols.length; i += 1) {
     const split = splitSymbols[i];
-    const inputNode = split.childNodes[0];
-    if (inputNode.checked) {
-      const { id } = inputNode;
-      if (id === "Tab") {
-        regStr += "\\t";
-        mark += 1;
-      } else if (id === "semicolon") {
-        if (mark > 0) {
-          regStr += "|";
-        }
-        regStr += ";";
-        mark = 1;
-      } else if (id === "comma") {
-        if (mark > 0) {
-          regStr += "|";
-        }
-        regStr += ",";
-        mark += 1;
-      } else if (id === "space") {
-        if (mark > 0) {
-          regStr += "|";
-        }
-
-        regStr += "\\s";
-        mark += 1;
-      } else if (id === "splitsimple") {
-        regStr = `[${regStr}]+`;
-      } else if (id === "other") {
-        const txt = split.childNodes[2].value;
-        if (txt !== "") {
-          if (mark > 0) {
-            regStr += "|";
-          }
-          regStr += txt;
-        }
-      }
+    const { checked, id } = split.childNodes[0];
+    if (!checked) continue;
+    if (id === "Tab") patterns.push("\\t");
+    else if (id === "semicolon") patterns.push(";");
+    else if (id === "comma") patterns.push(",");
+    else if (id === "space") patterns.push(" ");
+    else if (id === "splitsimple") consecutive = true;
+    else if (id === "other") {
+      const text = split.childNodes[2].value;
+      if (text !== "") patterns.push(_.escapeRegExp(text));
     }
   }
-  return regStr;
+  if (patterns.length === 0) return "";
+  const any = patterns.join("|");
+  return consecutive ? `(?:${any})+` : any;
 }
 
 export function getDataArr(regStr: string, ctx: Context) {
