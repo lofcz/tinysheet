@@ -1075,6 +1075,18 @@ export function occupiedCells(data: CellMatrix): CellMatrix {
   return rows;
 }
 
+/** How many cells a source has; null for matrices that are no source. */
+export function countSourceCells(data: CellMatrix): number | null {
+  const st: MatrixState | undefined =
+    (data as any)?.[MATRIX] ?? (data as any)?.[ROWS_OF];
+  if (!st?.source?.cells) return null;
+  let count = 0;
+  st.source.cells(() => {
+    count += 1;
+  });
+  return count;
+}
+
 /** Rows that may contain shown notes, including rows changed since import. */
 export function sourceCommentRows(data: CellMatrix): number[] | undefined {
   const st: MatrixState | undefined = (data as any)?.[MATRIX];

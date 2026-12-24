@@ -15,7 +15,7 @@ export function isTooLarge(error: unknown) {
   // the engine's own word for a text or a list beyond its limits
   if (error instanceof RangeError && /length|allocation/i.test(error.message))
     return true;
-  return /refusing to inflate|too (?:large|many)/i.test(
+  return /refusing to inflate|too (?:large|many)|workbook has more than \d+/i.test(
     error instanceof Error ? error.message : ""
   );
 }

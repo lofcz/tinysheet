@@ -102,6 +102,10 @@ test("a cell at the end of the grid does not stand for the whole grid", async ()
     { name: "S", celldata: [cell(0, 0, 1), cell(1048575, 16383, "far")] },
   ]);
   const { sheets } = await importXlsx(bytes);
+  await assert.rejects(exportToXlsx(sheets, { maxCells: 1 }), {
+    name: "RangeError",
+    message: /too large/,
+  });
   // as the workbook on the page gives its sheets
   const live = api.getAllSheets({ luckysheetfile: [{ ...sheets[0] }] });
   assert.ok(Array.isArray(live[0].data));
@@ -130,6 +134,14 @@ test("a file that unfolds beyond the memory of a page is refused", async () => {
       xml.replace(
         /<cellXfs.*<\/cellXfs>/s,
         `<cellXfs>${"<xf/>".repeat(10_000_001)}</cellXfs>`
+      ),
+  });
+  // more cells than the reader takes: 40 million
+  await refused({
+    [SHEET1]: (xml) =>
+      xml.replace(
+        /<sheetData>.*<\/sheetData>/s,
+        `<sheetData>${`<row>${"<c/>".repeat(16000)}</row>`.repeat(2501)}</sheetData>`
       ),
   });
   const formula = `SUM(${"A1,".repeat(2600)}A1)`;

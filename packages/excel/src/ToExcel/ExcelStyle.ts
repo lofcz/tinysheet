@@ -41,6 +41,7 @@ const ERROR_VALUES = new Set([
   "#BUSY!",
   "#UNKNOWN!",
 ]);
+const MAX_ERROR_LENGTH = "#GETTING_DATA".length;
 
 const MAX_ROW = 1048576;
 const MAX_COLUMN = 16384;
@@ -94,7 +95,10 @@ function toBoolean(v: any): boolean | null {
 }
 
 function errorValue(v: any): Xlsx.ErrorValue | null {
-  const s = String(v ?? "").toUpperCase();
+  const text = String(v ?? "");
+  // a long text is not changed to upper case for every cell that has it
+  if (text[0] !== "#" || text.length > MAX_ERROR_LENGTH) return null;
+  const s = text.toUpperCase();
   return ERROR_VALUES.has(s) ? ({ error: s } as Xlsx.ErrorValue) : null;
 }
 

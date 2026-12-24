@@ -10,7 +10,12 @@
  * Import: `parseCsv(file)` (async, bytes/Blob/string) or `csvToSheet(text)`.
  * Export: `sheetToCsv(sheet)` / `exportCsv(sheet)` (Blob).
  */
-import { formatValue, genarate, occupiedCells } from "@lofcz/tinysheet-core";
+import {
+  formatValue,
+  genarate,
+  occupiedCells,
+  countSourceCells,
+} from "@lofcz/tinysheet-core";
 import { MAX_COL, MAX_ROW } from "../common/formulaText";
 
 export type CsvDelimiter = "," | ";" | "\t" | "|";
@@ -490,8 +495,15 @@ export async function parseCsv(
 const isIndex = (value: unknown, count: number) =>
   Number.isInteger(value) && Number(value) >= 0 && Number(value) < count;
 
+/** An imported cell takes about 240 bytes meanwhile; a page has 4 GB. */
+const MAX_CSV_CELLS = 15_000_000;
+
 function cellMatrix(sheet: any): any[][] {
-  if (sheet?.data?.length > 0) return occupiedCells(sheet.data);
+  if (sheet?.data?.length > 0) {
+    if ((countSourceCells(sheet.data) ?? 0) > MAX_CSV_CELLS)
+      throw new RangeError("The sheet is too large for a CSV file");
+    return occupiedCells(sheet.data);
+  }
   const matrix: any[][] = [];
   (sheet?.celldata || []).forEach((cell: any) => {
     if (!isIndex(cell?.r, MAX_ROW) || !isIndex(cell.c, MAX_COL)) return;

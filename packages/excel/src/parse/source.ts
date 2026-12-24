@@ -157,7 +157,7 @@ function withHiddenRows({ metadataXml, rows, rowCount }: WorksheetSource) {
 const MAX_FORMATTED_BLANKS = 1000000;
 
 /** The objects a list of all cells may have; more end the memory of a page. */
-const MAX_LISTED_OBJECTS = 30_000_000;
+const MAX_LISTED_OBJECTS = 16_000_000;
 
 /** The style records of the columns: `[first, last, record]`, 0-based. */
 function columnStyles(metadataXml: string) {

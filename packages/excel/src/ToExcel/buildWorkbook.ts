@@ -15,7 +15,7 @@
  * -> merges ->
  * borders -> images -> data validation -> views.
  */
-import { occupiedCells } from "@lofcz/tinysheet-core";
+import { countSourceCells, occupiedCells } from "@lofcz/tinysheet-core";
 import * as Xlsx from "@lofcz/ts-xlsx/core";
 import { writeXlsx } from "@lofcz/ts-xlsx/xlsx";
 import { writeCharts } from "./ExcelChart";
@@ -82,7 +82,26 @@ export type XlsxExportOptions = {
    * package with these links. Else their last values are written.
    */
   keepExternalReferences?: boolean;
+  /**
+   * The most cells of imported sheets to export (default 7,000,000). One takes
+   * about 670 bytes while the file is made, and the 4 GB a page has are not
+   * enough for more; where there is more memory, the limit can be higher.
+   */
+  maxCells?: number;
 };
+
+const MAX_CELLS = 7_000_000;
+
+/** Refuses a workbook whose cells are beyond the memory of a page. */
+function checkCellCount(sheets: any[], max = MAX_CELLS) {
+  let left = max;
+  sheets.forEach((sheet) => {
+    // (cells that are not a source's are in memory already)
+    left -= (sheet?.data && countSourceCells(sheet.data)) ?? 0;
+  });
+  if (left < 0)
+    throw new RangeError(`The workbook is too large: more than ${max} cells`);
+}
 
 export type ExportCell = Record<string, any>;
 export type ExportCellMatrix = (ExportCell | null)[][];
@@ -291,6 +310,7 @@ export function buildExcelWorkbookWithInfo(
   sheets: any[],
   options: XlsxExportOptions = {}
 ): BuiltWorkbook {
+  checkCellCount(sheets ?? [], options.maxCells);
   const workbook = new Xlsx.Workbook();
   workbook.properties.creator = options.creator ?? "TinySheet";
   workbook.properties.created = options.timestamp ?? new Date();
