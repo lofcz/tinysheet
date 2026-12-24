@@ -1,5 +1,4 @@
 import {
-  activeCellRange,
   Context,
   getFlowdata,
   resolveTypedInput,
@@ -45,7 +44,7 @@ const PickList: React.FC<{ state: PickListState; onClose: () => void }> = ({
   state,
   onClose,
 }) => {
-  const { setContext, refs } = useContext(WorkbookContext);
+  const { context, setContext, refs } = useContext(WorkbookContext);
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -73,6 +72,20 @@ const PickList: React.FC<{ state: PickListState; onClose: () => void }> = ({
   useEffect(() => {
     listRef.current?.focus();
   }, []);
+  // another editor's rows and columns move the cell from under the list, or
+  // delete it
+  const data = getFlowdata(context);
+  const place = [
+    context.currentSheetId,
+    data?.length,
+    data?.[0]?.length,
+  ].join();
+  const openedAt = useRef(place);
+  useEffect(() => {
+    if (place === openedAt.current) return;
+    onClose();
+    refs.cellInput.current?.focus();
+  }, [place, onClose, refs]);
   useEffect(() => {
     // the cell scrolls away from under the list
     const onWheel = (e: WheelEvent) => {
@@ -99,11 +112,7 @@ const PickList: React.FC<{ state: PickListState; onClose: () => void }> = ({
   const choose = (value: string) => {
     onClose();
     setContext((draftCtx) => {
-      // the active cell: rows of another editor may have moved it
-      const [cell] = activeCellRange(draftCtx);
-      if (!cell) return;
-      const [r] = cell.row;
-      const [c] = cell.column;
+      const { r, c } = state;
       updateCell(
         draftCtx,
         r,
