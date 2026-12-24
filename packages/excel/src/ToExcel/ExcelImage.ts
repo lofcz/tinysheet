@@ -41,7 +41,23 @@ export function decodeImageDataUrl(
 /** Kinds Excel shows as pictures; SVG needs a PNG next to it. */
 const PICTURE_KINDS = new Set(["png", "jpeg", "gif", "bmp", "webp", "tiff"]);
 
-/** Floating pictures, anchored at the cell under their top-left corner. */
+/** How imported pictures follow their cells (xdr editAs). */
+const PLACEMENTS: Record<string, "twoCell" | "oneCell" | "absolute"> = {
+  "1": "twoCell",
+  "2": "oneCell",
+  "3": "absolute",
+};
+
+type Offset = { index: number; offsetPx: number };
+
+const anchorPoint = (column: Offset, row: Offset) => ({
+  col: column.index,
+  colOff: Math.round(column.offsetPx * EMU_PER_PX),
+  row: row.index,
+  rowOff: Math.round(row.offsetPx * EMU_PER_PX),
+});
+
+/** Floating pictures, anchored to the cells under them. */
 export function setImages(
   sheet: any,
   worksheet: Xlsx.Worksheet,
@@ -58,6 +74,39 @@ export function setImages(
   const rowHidden = (r: number) => config.rowhidden?.[r] != null;
   const px = (value: unknown) => Math.max(0, Number(value) || 0);
 
+  /** A corner in the cell at a position, or at an offset in a cell (px). */
+  const corner = (left: number, top: number) =>
+    anchorPoint(
+      pixelToCell(left, columnWidth, columnHidden, MAX_COLUMNS - 1),
+      pixelToCell(top, rowHeight, rowHidden, MAX_ROWS - 1)
+    );
+  const anchoredCorners = ({ anchor, ...item }: any) => {
+    const sides = ["left", "top", "width", "height"];
+    const points = [anchor?.from, anchor?.to];
+    // an anchor counts for the box it was made for (core's imageAnchor.ts)
+    if (
+      !sides.every((side) => anchor?.box?.[side] === item[side]) ||
+      !points.every(
+        (p) =>
+          Number.isInteger(p?.row) &&
+          Number.isInteger(p.col) &&
+          p.row >= 0 &&
+          p.col >= 0 &&
+          p.row < MAX_ROWS &&
+          p.col < MAX_COLUMNS
+      )
+    ) {
+      return null;
+    }
+    const [from, to] = points.map((p) =>
+      anchorPoint(
+        { index: p.col, offsetPx: Math.min(px(p.colOff), columnWidth(p.col)) },
+        { index: p.row, offsetPx: Math.min(px(p.rowOff), rowHeight(p.row)) }
+      )
+    );
+    return { from, to };
+  };
+
   Object.values<any>(sheet.images).forEach((item) => {
     // charts (chartSpec) are exported by the chart feature
     if (!item || item.chartSpec) return;
@@ -65,30 +114,26 @@ export function setImages(
     const svg = image?.extension === "svg" && post ? image.buffer : null;
     if (!image || !(svg || PICTURE_KINDS.has(image.extension))) return;
     const size = { width: px(item.width), height: px(item.height) };
-    const column = pixelToCell(
-      px(item.left),
-      columnWidth,
-      columnHidden,
-      MAX_COLUMNS - 1
-    );
-    const row = pixelToCell(px(item.top), rowHeight, rowHidden, MAX_ROWS - 1);
     // a fixed size keeps the aspect ratio whatever the cells below measure
     const picture = svg ? placeholderPicture() : image;
-    const anchor = {
-      tl: {
-        col: column.index,
-        colOff: Math.round(column.offsetPx * EMU_PER_PX),
-        row: row.index,
-        rowOff: Math.round(row.offsetPx * EMU_PER_PX),
-      },
-      ext: size,
-    };
-    worksheet.addImage(
-      workbook.addImage(picture),
-      anchor,
+    const placement =
+      Object.values(PLACEMENTS).find((kind) => kind === item.placement) ??
+      PLACEMENTS[item.type] ??
+      "oneCell";
+    const at = placement !== "absolute" && anchoredCorners(item);
+    const left = px(item.left);
+    const top = px(item.top);
+    const tl = at ? at.from : corner(left, top);
+    const properties =
       svg && post
         ? { description: registerSvgPicture(post, { svg, ...size }) }
-        : undefined
-    );
+        : undefined;
+    const id = workbook.addImage(picture);
+    if (placement === "oneCell") {
+      worksheet.addImage(id, { tl, ext: size }, properties);
+    } else {
+      const br = at ? at.to : corner(left + size.width, top + size.height);
+      worksheet.addImage(id, { tl, br, editAs: placement }, properties);
+    }
   });
 }
