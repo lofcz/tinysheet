@@ -39,6 +39,7 @@ import {
 import { registerSortListener, SortMove } from "./sort";
 import { selectRangesOnSheet } from "./goTo";
 import { drawCornerMark } from "./cellMarks";
+import { checkProtection } from "./protection";
 
 export { threadedCommentsLocale } from "../locale/threadedComments";
 export type { ThreadedCommentsLocale } from "../locale/threadedComments";
@@ -47,7 +48,7 @@ export type { ThreadedCommentsLocale } from "../locale/threadedComments";
 /*                                  Mentions                                  */
 /* -------------------------------------------------------------------------- */
 
-const MENTION_RE = /@\[([^\]\n]*)\]\(([^)\n]*)\)/g;
+const MENTION_RE = /@\[([^[\]\n]*)\]\(([^()\n]*)\)/g;
 
 export type CommentTextSegment =
   | { type: "text"; text: string }
@@ -172,7 +173,11 @@ export function commentTextFromInput(input: string, mentions: CommentUser[]) {
     const at = i;
     const user =
       ch === "@"
-        ? people.find((u) => input.startsWith(`@${u.name}`, at))
+        ? people.find(
+            (u) =>
+              input.startsWith(`@${u.name}`, at) &&
+              !/[\p{L}\p{N}]/u.test(input[at + u.name.length + 1] ?? "")
+          )
         : null;
     if (user) {
       out += mentionToken(user);
@@ -198,8 +203,12 @@ function sheetById(ctx: Context, sheetId?: string): Sheet | undefined {
   return ctx.luckysheetfile?.find((s) => s.id === id);
 }
 
-function canEdit(ctx: Context) {
-  return ctx.allowEdit !== false;
+/** On a protected sheet comments need the "Edit objects" permission (Excel). */
+function canEdit(ctx: Context, sheetId?: string) {
+  return (
+    ctx.allowEdit !== false &&
+    checkProtection(ctx, "editObjects", null, sheetId ?? ctx.currentSheetId)
+  );
 }
 
 /** The threads of a sheet (the current one by default). */
@@ -288,9 +297,8 @@ function updateThread(
   threadId: string,
   fn: (thread: ThreadedComment) => ThreadedComment | null
 ) {
-  if (!canEdit(ctx)) return false;
   const found = findThreadedComment(ctx, threadId);
-  if (!found) return false;
+  if (!found || !canEdit(ctx, found.sheet.id)) return false;
   const { sheet, index } = found;
   const threads = [...sheet.threadedComments!];
   const next = fn(threads[index]);
@@ -332,9 +340,9 @@ export function addThreadedComment(
     sheetId?: string;
   } & NewCommentPostOptions
 ): ThreadedComment | null {
-  if (!canEdit(ctx) || !args.text.trim()) return null;
+  if (!args.text.trim()) return null;
   const sheet = sheetById(ctx, args.sheetId);
-  if (!sheet) return null;
+  if (!sheet || !canEdit(ctx, sheet.id)) return null;
   const existing = getThreadedCommentAt(ctx, args.r, args.c, sheet.id);
   if (existing) {
     replyToThreadedComment(ctx, existing.id, args.text, args.author, args);
@@ -411,7 +419,6 @@ export function deleteThreadedCommentsInRanges(
   ranges: { row: number[]; column: number[] }[],
   sheetId?: string
 ) {
-  if (!canEdit(ctx)) return 0;
   const sheet = sheetById(ctx, sheetId);
   const threads = sheet?.threadedComments;
   if (!sheet || !threads?.length) return 0;
@@ -425,7 +432,7 @@ export function deleteThreadedCommentsInRanges(
           t.c <= rg.column[rg.column.length - 1]
       )
   );
-  if (keep.length === threads.length) return 0;
+  if (keep.length === threads.length || !canEdit(ctx, sheet.id)) return 0;
   setThreads(sheet, keep);
   return threads.length - keep.length;
 }

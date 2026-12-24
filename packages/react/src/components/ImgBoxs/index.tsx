@@ -22,8 +22,8 @@ const ImgBoxs: React.FC = () => {
     setContext((ctx) => {
       ctx.activeImg = id;
       ctx.contextMenu = {
-        x: e.pageX - wb.left,
-        y: e.pageY - wb.top,
+        x: e.clientX - wb.left,
+        y: e.clientY - wb.top,
         pageX: e.pageX,
         pageY: e.pageY,
         imageMenu: true,

@@ -296,10 +296,13 @@ const ColumnHeader: React.FC = () => {
             <span
               className="header-arrow"
               onClick={(e) => {
+                const arrow = e.currentTarget.getBoundingClientRect();
+                const wb =
+                  refs.workbookContainer.current!.getBoundingClientRect();
                 setContext((ctx) => {
                   ctx.contextMenu = {
-                    x: e.pageX,
-                    y: 90,
+                    x: arrow.left - wb.left,
+                    y: arrow.bottom - wb.top,
                     headerMenu: true,
                   };
                 });
