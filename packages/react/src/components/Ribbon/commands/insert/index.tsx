@@ -216,6 +216,32 @@ const PicturesCommand: React.FC<RibbonCommandProps> = ({ size }) => {
   );
 };
 
+/** The tile an arrow key, Home or End moves to from `from`. */
+function nextTile(tiles: HTMLElement[], from: number, key: string) {
+  if (key === "ArrowRight") return tiles[(from + 1) % tiles.length];
+  if (key === "ArrowLeft") {
+    return tiles[(from - 1 + tiles.length) % tiles.length];
+  }
+  if (key === "Home") return tiles[0];
+  if (key === "End") return tiles[tiles.length - 1];
+  if (key !== "ArrowDown" && key !== "ArrowUp") return null;
+  // the nearest tile of the next row; categories fill their rows unevenly
+  const at = tiles[from].getBoundingClientRect();
+  let best: HTMLElement | null = null;
+  let bestScore = Infinity;
+  tiles.forEach((tile) => {
+    const rect = tile.getBoundingClientRect();
+    const dy =
+      key === "ArrowDown" ? rect.top - at.bottom : at.top - rect.bottom;
+    const score = dy * 1000 + Math.abs(rect.left - at.left);
+    if (dy >= -1 && score < bestScore) {
+      best = tile;
+      bestScore = score;
+    }
+  });
+  return best ?? tiles[from];
+}
+
 const SHAPE_CATEGORIES: ShapeGalleryItem["category"][] = [
   "lines",
   "basic",
@@ -261,15 +287,14 @@ const ShapesCommand: React.FC<RibbonCommandProps> = ({ size }) => {
           role="menu"
           aria-label={st.insertShapes ?? t.shapes}
           onKeyDown={(e) => {
-            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
             const tiles = Array.from(
               e.currentTarget.querySelectorAll<HTMLElement>("[role=menuitem]")
             );
             const i = tiles.indexOf(e.target as HTMLElement);
-            if (i < 0) return;
+            const next = i < 0 ? null : nextTile(tiles, i, e.key);
+            if (!next) return;
             e.preventDefault();
-            const next = e.key === "ArrowRight" ? i + 1 : i - 1;
-            tiles[(next + tiles.length) % tiles.length]?.focus();
+            next.focus();
           }}
         >
           {SHAPE_CATEGORIES.map((category) => (

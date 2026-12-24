@@ -104,6 +104,25 @@ const locked = (allow: Record<string, number> = {}) => ({
   authority: { sheet: 1, selectLockedCells: 1, ...allow },
 });
 
+class DOMRectStub {
+  constructor(
+    public left: number,
+    public top: number
+  ) {}
+
+  width = 32;
+
+  height = 32;
+
+  get right() {
+    return this.left + 32;
+  }
+
+  get bottom() {
+    return this.top + 32;
+  }
+}
+
 const alerted = () => !!document.querySelector(".fortune-modal-container");
 
 function caret(el: HTMLElement, offset: number) {
@@ -719,5 +738,40 @@ describe("scaling", () => {
     } finally {
       (window as any).ResizeObserver = original;
     }
+  });
+});
+
+describe("a locked cell", () => {
+  it.each(["calculate-now", "calculate-sheet"])(
+    "leaves %s available",
+    (item) => {
+      const book = mount({ config: locked() });
+      expect((book.button(item) as HTMLButtonElement).disabled).toBe(false);
+    }
+  );
+});
+
+describe("the shape gallery", () => {
+  it("moves by rows with Up and Down", () => {
+    const book = mount();
+    book.open("shapes");
+    const tiles = Array.from(
+      document.querySelectorAll<HTMLElement>(".ts-shape-gallery-tile")
+    );
+    // four tiles to a row
+    tiles.forEach((tile, i) => {
+      const x = (i % 4) * 32;
+      const y = Math.floor(i / 4) * 32;
+      tile.getBoundingClientRect = () => new DOMRectStub(x, y) as DOMRect;
+    });
+    tiles[1].focus();
+    fireEvent.keyDown(tiles[1], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(tiles[5]);
+    fireEvent.keyDown(tiles[5], { key: "ArrowUp" });
+    expect(document.activeElement).toBe(tiles[1]);
+    fireEvent.keyDown(tiles[1], { key: "End" });
+    expect(document.activeElement).toBe(tiles[tiles.length - 1]);
+    fireEvent.keyDown(tiles[tiles.length - 1], { key: "Home" });
+    expect(document.activeElement).toBe(tiles[0]);
   });
 });

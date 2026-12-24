@@ -18,7 +18,6 @@ import {
   getCircularReferences,
   getDefinedNames,
   getFlowdata,
-  isAllowEdit,
   isShowFormulas,
   locale,
   selectRangesOnSheet,
@@ -715,7 +714,7 @@ export const CalculateNowCommand: React.FC<RibbonCommandProps> = ({ size }) => {
       label={t.calculateNow}
       shortcut={shortcutText(f.calculateNowShortcut)}
       description={f.calculateNowTip}
-      disabled={!isAllowEdit(h.context)}
+      disabled={h.context.allowEdit === false}
       onClick={() =>
         h.setContext((ctx) => {
           calculateNow(ctx);
@@ -739,7 +738,7 @@ export const CalculateSheetCommand: React.FC<RibbonCommandProps> = ({
       label={t.calculateSheet}
       shortcut={shortcutText(f.calculateSheetShortcut)}
       description={f.calculateSheetTip}
-      disabled={!isAllowEdit(h.context)}
+      disabled={h.context.allowEdit === false}
       onClick={() =>
         h.setContext((ctx) => {
           calculateSheet(ctx);
