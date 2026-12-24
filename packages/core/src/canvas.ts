@@ -13,6 +13,7 @@ import {
   HEADER_FONT_FAMILY,
   HEADER_FONT_SIZE,
 } from "./modules/fonts";
+import type { Cell } from "./types";
 import { getSheetIndex, indexToColumnChar } from "./utils";
 import { getBorderInfoComputeRange } from "./modules/border";
 import {
@@ -21,6 +22,7 @@ import {
   drawDataVerificationMarks,
   drawDropdownArrow,
   getComputeMap,
+  isShowFormulas,
 } from "./modules";
 import { cfTextCell, drawCFDecorations } from "./modules/cfDraw";
 import { drawCornerMark } from "./modules/cellMarks";
@@ -88,6 +90,27 @@ function textFitsCell(
     word.top - asc >= 0 &&
     word.top + desc <= cellHeight
   );
+}
+
+/**
+ * Whether a text that is too long runs over the blank cells next to it: not
+ * wrapped, clipped ("0") or shrunk text, nor numbers, booleans and errors.
+ */
+function textMayOverflow(cell: Cell) {
+  if (
+    cell.img ||
+    (cell as any).sk ||
+    (cell.tb != null && `${cell.tb}` !== "1")
+  ) {
+    return false;
+  }
+  const t = cell.ct?.t;
+  return t !== "n" && t !== "d" && t !== "b" && t !== "e";
+}
+
+/** Whether the text of another cell may run over this one. */
+function isBlankForText(cell: Cell | null | undefined) {
+  return !cell || !(cellHasValue(cell) || cell.img || cell.mc);
 }
 
 /** Left/right indent (Format Cells > Alignment > Indent) in px. */
@@ -1552,9 +1575,15 @@ export class Canvas {
     const flowdata = getFlowdata(this.sheetCtx);
     const map: any = {};
     const data = flowdata;
-    if (!data) {
+    // Show Formulas draws every cell in its own column
+    if (!data || isShowFormulas(this.sheetCtx)) {
       return map;
     }
+    const index = getSheetIndex(this.sheetCtx, this.sheetCtx.currentSheetId);
+    const rules =
+      index == null
+        ? undefined
+        : this.sheetCtx.luckysheetfile[index].dataVerification;
 
     for (let r = rowStart; r <= rowEnd; r += 1) {
       if (this.sheetCtx.config?.rowhidden?.[r] != null) continue;
@@ -1572,10 +1601,8 @@ export class Canvas {
       for (let c = 0; c < data[r].length; c += 1) {
         const cell = data[r][c];
 
-        // cheapest test first: only overflow-mode (tb "1") cells matter
-        if (!cell || cell.tb !== "1" || cell.img) {
-          continue;
-        }
+        if (!cell || !textMayOverflow(cell)) continue;
+        if (rules?.[`${r}_${c}`]?.type === "checkbox") continue;
 
         if (this.sheetCtx.config?.colhidden?.[c] != null) {
           continue;
@@ -1583,10 +1610,18 @@ export class Canvas {
 
         if (
           (!_.isEmpty(cell.v) || isInlineStringCell(cell)) &&
-          _.isNil(cell.mc) &&
-          cell.tb === "1"
+          _.isNil(cell.mc)
         ) {
           const horizonAlign = normalizedAttr(data, r, c, "ht");
+          const blocked = (n: number) =>
+            n < 0 || n >= data[r].length || !isBlankForText(data[r][n]);
+          // most texts have neighbours: those need no measuring
+          if (
+            (horizonAlign === "2" || blocked(c + 1)) &&
+            (horizonAlign === "1" || blocked(c - 1))
+          ) {
+            continue;
+          }
 
           const textMetricsObj = getCellTextInfo(cell, canvas, this.sheetCtx, {
             r,
@@ -1675,6 +1710,11 @@ export class Canvas {
             edc = c;
           }
 
+          // the text is drawn with its last column, which has to be drawn
+          while (edc > c && this.sheetCtx.config?.colhidden?.[edc] != null) {
+            edc -= 1;
+          }
+
           if ((stc <= colEnd || edc >= colStart) && stc < edc) {
             const item = {
               r,
@@ -1693,9 +1733,7 @@ export class Canvas {
         }
       }
 
-      if (hasCellOver) {
-        this.cellOverflowMapCache[r] = map[r];
-      }
+      this.cellOverflowMapCache[r] = hasCellOver ? map[r] : {};
     }
 
     return map;
@@ -2130,11 +2168,38 @@ export class Canvas {
       colEnd
     );
 
-    // set in the plain-text branch below: registered decorators and the
-    // cell's text are drawn only there
+    const checkbox = dataVerification?.[`${r}_${c}`]?.type === "checkbox";
     let cellDecor: CellDecoratorArgs | null = null;
+    if (!checkbox) {
+      // conditional formatting: data bar, icon and border
+      drawCFDecorations(
+        renderCtx,
+        checksCF,
+        startX + offsetLeft,
+        startY + offsetTop,
+        endX - startX,
+        endY - startY,
+        this.sheetCtx.zoomRatio
+      );
+      cellDecor = hasCellDecorators()
+        ? this.decoratorArgs(
+            renderCtx,
+            r,
+            c,
+            cell,
+            startX,
+            startY,
+            endX,
+            endY,
+            offsetLeft,
+            offsetTop
+          )
+        : null;
+      if (cellDecor) drawCellBackgroundDecorators(cellDecor);
+    }
+
     let textPending = false;
-    if (cell?.tb === "1" && cellOverflow_colInObj.colIn) {
+    if (cellOverflow_colInObj.colIn) {
       if (
         cellOverflow_colInObj.colLast &&
         !_.isNil(cellOverflow_colInObj.rowIndex) &&
@@ -2158,7 +2223,7 @@ export class Canvas {
       } else {
         cellOverflow_bd_r_render = false;
       }
-    } else if (dataVerification?.[`${r}_${c}`]?.type === "checkbox") {
+    } else if (checkbox) {
       const pos_x = startX + offsetLeft;
       const pos_y = startY + offsetTop + 1;
 
@@ -2237,38 +2302,11 @@ export class Canvas {
 
       renderCtx.restore();
     } else {
-      // conditional formatting: data bar, icon and border
-      drawCFDecorations(
-        renderCtx,
-        checksCF,
-        startX + offsetLeft,
-        startY + offsetTop,
-        endX - startX,
-        endY - startY,
-        this.sheetCtx.zoomRatio
-      );
-      cellDecor = hasCellDecorators()
-        ? this.decoratorArgs(
-            renderCtx,
-            r,
-            c,
-            cell,
-            startX,
-            startY,
-            endX,
-            endY,
-            offsetLeft,
-            offsetTop
-          )
-        : null;
-      if (cellDecor) drawCellBackgroundDecorators(cellDecor);
       textPending = true;
     }
     // a registered decorator (image in cell, checkbox, sparkline, ...) may
     // draw the content instead of the text
-    if (cellDecor && drawCellContentDecorators(cellDecor)) {
-      // content drawn by the decorator
-    } else if (textPending) {
+    if (textPending && !(cellDecor && drawCellContentDecorators(cellDecor))) {
       const pos_x = startX + offsetLeft;
       const pos_y = startY + offsetTop + 1;
 
@@ -2549,7 +2587,7 @@ export class Canvas {
     for (let c = traceC; ; c += step) {
       if (c < 0 || c > row.length - 1) return { success: false, r, c };
       const cell = row[c];
-      if (cell && (cellHasValue(cell) || cell.img || cell.mc)) {
+      if (!isBlankForText(cell)) {
         return { success: false, r, c };
       }
       const passes = toLeft ? textStart < leftOf(c) : textEnd > columns[c];
