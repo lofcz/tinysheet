@@ -41,6 +41,7 @@ const cs = {
   repeatLabels: "Opakovat popisky položek",
   emptyCells: "U prázdných buněk zobrazit",
   preserveFormatting: "Zachovat formátování buňky při aktualizaci",
+  autofitColumns: "Při aktualizaci přizpůsobit šířky sloupců",
   autoRefresh: "Obnovit, když se změní zdrojová data",
   pivotName: "Název kontingenční tabulky",
   moveUp: "Přesunout nahoru",

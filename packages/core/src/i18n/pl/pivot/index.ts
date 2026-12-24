@@ -41,6 +41,7 @@ const pl = {
   repeatLabels: "Powtórz etykiety elementów",
   emptyCells: "Dla pustych komórek pokaż",
   preserveFormatting: "Zachowaj formatowanie komórek podczas aktualizacji",
+  autofitColumns: "Dopasuj szerokości kolumn podczas aktualizacji",
   autoRefresh: "Odśwież, gdy zmienią się dane źródłowe",
   pivotName: "Nazwa tabeli przestawnej",
   moveUp: "Przenieś w górę",

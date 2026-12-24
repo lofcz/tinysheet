@@ -41,6 +41,7 @@ const en = {
   repeatLabels: "Repeat item labels",
   emptyCells: "For empty cells show",
   preserveFormatting: "Preserve cell formatting on update",
+  autofitColumns: "Autofit column widths on update",
   autoRefresh: "Refresh when the source data changes",
   pivotName: "PivotTable Name",
   moveUp: "Move Up",

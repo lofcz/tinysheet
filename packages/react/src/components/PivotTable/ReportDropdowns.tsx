@@ -1,97 +1,26 @@
 import React, { useContext, useEffect, useMemo, useState } from "react";
 import {
+  PIVOT_BUTTON,
+  pivotDropdowns,
   pivotFieldItems,
   pivotFieldList,
   pivotLocale,
 } from "@lofcz/tinysheet-core";
-import type { PivotFieldSettings, PivotTable } from "@lofcz/tinysheet-core";
+import type {
+  PivotDropdown,
+  PivotFieldSettings,
+  PivotTable,
+} from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
 import { useDialog } from "../../hooks/useDialog";
 import { PivotButton, PivotCheck } from "./CreatePivotDialog";
 import { FieldSettingsDialog, hiddenItemsOf } from "./FieldSettingsDialog";
 import { usePivotUpdate } from "./usePivotUpdate";
 
-const BUTTON = 16;
-
-type Dropdown = {
-  key: string;
-  r: number;
-  c: number;
-  /** "filter": a report filter; "axis": sort / filter a row or column field */
-  kind: "filter" | "axis";
-  fields: string[];
-  filterIndex?: number;
-};
-
-/** Where a report has drop-down buttons (Excel's field buttons). */
-function dropdownsOf(pivot: PivotTable): Dropdown[] {
-  const { layout, output } = pivot;
-  if (!layout || !output) return [];
-  const out: Dropdown[] = [];
-  pivot.filters.forEach((f, i) => {
-    out.push({
-      key: `f${i}`,
-      r: output.row[0] + i,
-      c: layout.col + 1,
-      kind: "filter",
-      fields: [f.field],
-      filterIndex: i,
-    });
-  });
-  // without the names of the fields there are no buttons on them
-  if (pivot.options.fieldHeaders === false) return out;
-  const compact = pivot.options.layout === "compact";
-  const { rowLevels, colLevels } = layout;
-  if (rowLevels.length) {
-    const r = layout.row + layout.headerRows - 1;
-    if (compact) {
-      out.push({
-        key: "rows",
-        r,
-        c: layout.col,
-        kind: "axis",
-        fields: rowLevels,
-      });
-    } else {
-      rowLevels.forEach((id, i) =>
-        out.push({
-          key: `r${i}`,
-          r,
-          c: layout.col + i,
-          kind: "axis",
-          fields: [id],
-        })
-      );
-    }
-  }
-  if (colLevels.length) {
-    if (compact) {
-      out.push({
-        key: "cols",
-        r: layout.row,
-        c: layout.col + layout.labelCols,
-        kind: "axis",
-        fields: colLevels,
-      });
-    } else {
-      colLevels.forEach((id, i) =>
-        out.push({
-          key: `c${i}`,
-          r: layout.row,
-          c: layout.col + layout.labelCols + i,
-          kind: "axis",
-          fields: [id],
-        })
-      );
-    }
-  }
-  return out;
-}
-
 const Popover: React.FC<{
   sheetId: string;
   pivot: PivotTable;
-  dropdown: Dropdown;
+  dropdown: PivotDropdown;
   onClose: () => void;
 }> = ({ sheetId, pivot, dropdown, onClose }) => {
   const { context } = useContext(WorkbookContext);
@@ -283,7 +212,7 @@ const ReportDropdowns: React.FC<{
   const [open, setOpen] = useState<string | null>(null);
   const { visibledatarow: rows, visibledatacolumn: cols } = context;
   if (!rows.length || !cols.length || context.allowEdit === false) return null;
-  const list = dropdownsOf(pivot).filter(
+  const list = pivotDropdowns(pivot).filter(
     (d) =>
       d.r < rows.length &&
       d.c < cols.length &&
@@ -298,14 +227,14 @@ const ReportDropdowns: React.FC<{
         const bottom = rows[d.r];
         const left = d.c === 0 ? 0 : cols[d.c - 1];
         const right = cols[d.c];
-        const h = Math.min(BUTTON, bottom - top - 2);
+        const h = Math.min(PIVOT_BUTTON, bottom - top - 2);
         // frozen panes: the cell moves along with the scroll, or is (partly)
         // under them
         const cell = style(d.r, d.c, d.r, d.c);
         if (
           cell.display === "none" ||
           (cell.height != null && Number(cell.height) < h) ||
-          (cell.width != null && Number(cell.width) < BUTTON)
+          (cell.width != null && Number(cell.width) < PIVOT_BUTTON)
         ) {
           return null;
         }
@@ -316,9 +245,9 @@ const ReportDropdowns: React.FC<{
             ? Number(cell.left) - left
             : 0;
         const box: React.CSSProperties = {
-          left: right - BUTTON - 2 + dx,
+          left: right - PIVOT_BUTTON - 2 + dx,
           top: bottom - h - 2 + dy,
-          width: BUTTON,
+          width: PIVOT_BUTTON,
           height: h,
         };
         const isOpen = open === d.key;
@@ -361,7 +290,7 @@ const ReportDropdowns: React.FC<{
               <div
                 className="fortune-pivot-popover-anchor"
                 style={{
-                  left: right - BUTTON - 2 + dx,
+                  left: right - PIVOT_BUTTON - 2 + dx,
                   top: bottom + 2 + dy,
                 }}
               >

@@ -892,6 +892,17 @@ test("the names of Σ Values and of subtotals, the classic layout", async () => 
   assert.ok(named.report.includes("All of East|30"));
 });
 
+test("columns fitted on update", async () => {
+  const report = { rows: ["Region"], values: [sum] };
+  const { table } = await roundTrip(report);
+  assert.match(table, / useAutoFormatting="1"/);
+  const kept = await roundTrip({
+    ...report,
+    options: { autofitColumns: false },
+  });
+  assert.doesNotMatch(kept.table, /useAutoFormatting/);
+});
+
 test("values of an item without records", async () => {
   // PivotMixedDataTypesInTableColumn, saved by Excel: #NULL! where there is no
   // value to compare, nothing where there is none to compare with

@@ -15627,6 +15627,10 @@ export type NamespacePivotTranslation = {
 	 */
 	preserveFormatting: string
 	/**
+	 * A​u​t​o​f​i​t​ ​c​o​l​u​m​n​ ​w​i​d​t​h​s​ ​o​n​ ​u​p​d​a​t​e
+	 */
+	autofitColumns: string
+	/**
 	 * R​e​f​r​e​s​h​ ​w​h​e​n​ ​t​h​e​ ​s​o​u​r​c​e​ ​d​a​t​a​ ​c​h​a​n​g​e​s
 	 */
 	autoRefresh: string
@@ -34546,6 +34550,10 @@ export type TranslationFunctions = {
 		 * Preserve cell formatting on update
 		 */
 		preserveFormatting: () => LocalizedString
+		/**
+		 * Autofit column widths on update
+		 */
+		autofitColumns: () => LocalizedString
 		/**
 		 * Refresh when the source data changes
 		 */

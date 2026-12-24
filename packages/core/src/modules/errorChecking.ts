@@ -10,7 +10,7 @@
  *   next cell along that range holds a number;
  * - unlockedFormula: a formula in an unlocked cell (`lo: 0`);
  * - emptyCellRef (off by default): a formula refers to an empty cell;
- * - numberAsText: a constant number stored as text.
+ * - numberAsText: a constant number stored as text, outside of PivotTables.
  *
  * Cost: results are computed lazily per drawn cell and cached per sheet;
  * any edit of the sheet replaces its data matrix (immer), which drops the
@@ -30,6 +30,7 @@ import { isRealNum } from "./validation";
 import { isErrorValue } from "./formulaAudit";
 import { sheetIdByName, sheetNameById } from "./names";
 import { updateCell } from "./cell";
+import { pivotAt } from "./pivot";
 import { checkProtection } from "./protection";
 import { jfrefreshgrid } from "./refresh";
 import { registerCellDecorator } from "./extensions";
@@ -338,7 +339,13 @@ function computeCellError(
     }
     return null;
   }
-  if (on("numberAsText") && typeof cell.v === "string" && isRealNum(cell.v)) {
+  if (
+    on("numberAsText") &&
+    typeof cell.v === "string" &&
+    isRealNum(cell.v) &&
+    // the years of a report are texts in Excel as well, without a mark
+    !pivotAt(ctx, sheetId, r, c)
+  ) {
     return { rule: "numberAsText" };
   }
   return null;

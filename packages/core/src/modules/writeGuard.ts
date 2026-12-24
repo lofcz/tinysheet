@@ -1,8 +1,8 @@
-import _ from "lodash";
 import type { Context } from "../context";
 import { locale } from "../locale";
 import { getSheetIndex, isAllowEdit } from "../utils";
 import { checkEditGuards } from "./extensions";
+import { pivotAreas } from "./pivot";
 import { canEditCells, checkProtection, isSheetProtected } from "./protection";
 
 type Range = { row: number[]; column: number[] };
@@ -48,12 +48,9 @@ export function keptCells(ctx: Context, sheetId: string) {
       : ctx.luckysheetfile[index].config;
   const { rowReadOnly, colReadOnly, cellReadOnly } = config ?? {};
   const locked = isSheetProtected(ctx, sheetId);
-  const reports = _.compact(
-    (index == null ? [] : (ctx.luckysheetfile[index].pivotTables ?? [])).map(
-      ({ output }) =>
-        output && { row: [...output.row], column: [...output.column] }
-    )
-  );
+  const reports = (
+    index == null ? [] : (ctx.luckysheetfile[index].pivotTables ?? [])
+  ).flatMap(pivotAreas);
   return (r: number, c: number) =>
     !!rowReadOnly?.[r] ||
     !!colReadOnly?.[c] ||

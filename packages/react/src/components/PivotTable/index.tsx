@@ -265,7 +265,7 @@ function usePivotGuards() {
   const { luckysheetfile } = context;
   useEffect(() => {
     const ctx = contextRef.current;
-    const due: { sheetId: string; id: string }[] = [];
+    const due: { sheetId: string; id: string; autofit?: boolean }[] = [];
     getPivotTables(ctx).forEach(({ sheetId, pivot }) => {
       // reports loaded without a layout (a saved model, an xlsx import) are
       // refreshed once their source is loaded
@@ -275,7 +275,8 @@ function usePivotGuards() {
           initialized.current.add(pivot.id);
           // a report whose source lost fields keeps what it shows
           if (!error && hasItsFields(ctx, pivot)) {
-            due.push({ sheetId, id: pivot.id });
+            // a saved report was fitted when it was made
+            due.push({ sheetId, id: pivot.id, autofit: !pivot.output });
           }
         }
       }
@@ -297,7 +298,7 @@ function usePivotGuards() {
     if (runnable.length) {
       setContext(
         (draft) => {
-          runnable.forEach((d) => refreshPivotTable(draft, d.sheetId, d.id));
+          runnable.forEach((d) => refreshPivotTable(draft, d.sheetId, d.id, d));
         },
         { noHistory: true }
       );

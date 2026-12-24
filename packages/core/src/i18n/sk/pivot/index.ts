@@ -41,6 +41,7 @@ const sk = {
   repeatLabels: "Opakovať označenia položiek",
   emptyCells: "Pre prázdne bunky ukáž",
   preserveFormatting: "Zachovať formátovanie buniek pri aktualizácii",
+  autofitColumns: "Pri aktualizácii prispôsobiť šírky stĺpcov",
   autoRefresh: "Obnoviť, keď sa zmenia zdrojové dáta",
   pivotName: "Názov kontingenčnej tabuľky",
   moveUp: "Presunúť nahor",

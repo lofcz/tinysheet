@@ -765,6 +765,8 @@ export type PivotOptions = {
   style?: PivotStyle;
   /** Keep formatting applied to the report's cells on refresh. */
   preserveFormatting: boolean;
+  /** false: the columns keep their widths when the report is written. */
+  autofitColumns?: boolean;
   /** Refresh when the source data changes. */
   autoRefresh: boolean;
   /** Tabular / outline: repeat item labels on every row. */

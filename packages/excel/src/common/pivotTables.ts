@@ -387,7 +387,6 @@ const TABLE_ATTRIBUTES: Record<string, [missing: string, own?: string]> = {
   enableWizard: ["1"],
   enableDrill: ["1"],
   enableFieldProperties: ["1"],
-  useAutoFormatting: ["0", "1"],
   pageWrap: ["0"],
   pageOverThenDown: ["0"],
   subtotalHiddenItems: ["0"],
@@ -1332,6 +1331,7 @@ export function pivotToXlsxParts(
   if (!options.grandTotalRow) root.push('rowGrandTotals="0"');
   if (!options.grandTotalColumn) root.push('colGrandTotals="0"');
   if (options.fieldHeaders === false) root.push('showHeaders="0"');
+  if (options.autofitColumns !== false) root.push('useAutoFormatting="1"');
   if (options.classic) root.push('gridDropZones="1"');
   if (!compact) root.push('compact="0" compactData="0"');
   if (!tabular) root.push('outline="1" outlineData="1"');
@@ -2133,6 +2133,7 @@ export function parsePivotTableXml(
   }
   if (repeatLabels) options.repeatLabels = true;
   if (isXmlFalse(root.showHeaders)) options.fieldHeaders = false;
+  if (!isXmlTrue(root.useAutoFormatting)) options.autofitColumns = false;
   if (isXmlTrue(root.gridDropZones)) options.classic = true;
   else if (
     sigmaAt[1] === 0 &&

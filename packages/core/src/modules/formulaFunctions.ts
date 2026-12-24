@@ -58,7 +58,7 @@ import {
   offsetRelativeReferences,
 } from "./names";
 import { cellImageFromValue, isImageValue, sameImageValue } from "./cellImage";
-import { getPivotData, pivotAt } from "./pivot";
+import { getPivotData, pivotAreas, pivotAt } from "./pivot";
 
 // ---------------------------------------------------------------------------
 // Types and per-workbook state
@@ -1377,15 +1377,16 @@ function getPivotDataFn(args: any[], frame: EvalFrame) {
     pairs.push([f, item]);
   }
   const pivot = pivotAt(frame.ctx, ref.sheetId, ref.r1, ref.c1);
-  if (pivot?.output) {
+  // a formula may be beside the report filters
+  (pivot ? pivotAreas(pivot) : []).forEach(({ row, column }) =>
     recordDependency(frame, {
       sheetId: ref.sheetId,
-      r1: pivot.output.row[0],
-      c1: pivot.output.column[0],
-      r2: pivot.output.row[1],
-      c2: pivot.output.column[1],
-    });
-  }
+      r1: row[0],
+      c1: column[0],
+      r2: row[1],
+      c2: column[1],
+    })
+  );
   const res = getPivotData(
     frame.ctx,
     ref.sheetId,
@@ -2036,8 +2037,12 @@ function clearBlockedSpill(
 /** The PivotTable reports of a sheet; their empty cells are taken as well. */
 export function pivotReportAreas(ctx: Context, id: string) {
   return (peek(peekSheet(ctx, id)?.pivotTables) ?? []).flatMap((pivot) => {
-    const output = peek(peek(pivot).output);
-    return output ? [output] : [];
+    const { output, layout, filters } = peek(pivot);
+    return pivotAreas({
+      output: peek(output),
+      layout: peek(layout),
+      filters: peek(filters),
+    });
   });
 }
 

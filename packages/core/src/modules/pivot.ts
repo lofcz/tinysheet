@@ -46,6 +46,7 @@ import type {
 import { generateRandomSheetName, getSheetIndex } from "../utils";
 import { pivotLocale, pivotText, PivotLocale } from "../locale/pivot";
 import { customListOf, serialToDateParts } from "./autofill";
+import { canvasAutofitMeasure, type AutofitMeasure } from "./autofit";
 import { peek } from "./dependencyGraph";
 import { datePeriodRange, type DatePeriod } from "./filter";
 import { is_date, update as formatWithCode } from "./format";
@@ -267,6 +268,36 @@ function spansOverlap(a: Span, b: Span) {
   );
 }
 
+/** The cells of a report from `body` on, and the report filters above it. */
+function areasOf({ row, column }: Span, body: number): Span[] {
+  const areas: Span[] = [{ row: [body, row[1]], column: [...column] }];
+  // a blank row follows the filters
+  if (body - 2 >= row[0]) {
+    areas.push({
+      row: [row[0], body - 2],
+      column: [column[0], column[0] + 1],
+    });
+  }
+  return areas;
+}
+
+/**
+ * The areas of a report. As in Excel, what is beside and right below its
+ * report filters isn't part of it.
+ */
+export function pivotAreas({
+  output,
+  layout,
+  filters,
+}: Pick<PivotTable, "output" | "layout" | "filters">): Span[] {
+  if (!output) return [];
+  const above = filters?.length ? filters.length + 1 : 0;
+  return areasOf(output, layout?.row ?? output.row[0] + above);
+}
+
+const inAreas = (areas: Span[], r: number, c: number) =>
+  areas.some((area) => inSpan(area, r, c));
+
 /** The PivotTable whose report covers cell (r, c) of a sheet. */
 export function pivotAt(
   ctx: Context,
@@ -275,7 +306,7 @@ export function pivotAt(
   c: number
 ): PivotTable | null {
   return (
-    getPivotTables(ctx, sheetId).find((p) => inSpan(p.pivot.output, r, c))
+    getPivotTables(ctx, sheetId).find((p) => inAreas(pivotAreas(p.pivot), r, c))
       ?.pivot ?? null
   );
 }
@@ -291,8 +322,8 @@ export function pivotInRange(
     column: [range.column[0], range.column[1] ?? range.column[0]],
   };
   return (
-    getPivotTables(ctx, sheetId).find(
-      (p) => p.pivot.output && spansOverlap(p.pivot.output, span)
+    getPivotTables(ctx, sheetId).find((p) =>
+      pivotAreas(p.pivot).some((area) => spansOverlap(area, span))
     )?.pivot ?? null
   );
 }
@@ -2489,11 +2520,123 @@ function ensureSize(sheet: Sheet, rows: number, cols: number) {
   if (sheet.column != null && sheet.column < width) sheet.column = width;
 }
 
+/** Width and height of the drop-down buttons of a report. */
+export const PIVOT_BUTTON = 16;
+/** What Excel leaves around the text of a fitted column. */
+const FIT_PADDING = 6;
+const MAX_COLUMN_WIDTH = 2038;
+/** Width of one step of a cell's indent. */
+const CELL_INDENT = 9;
+type CellIndent = { ind?: number };
+
+/** A cell of a report with a drop-down button (Excel's field buttons). */
+export type PivotDropdown = {
+  key: string;
+  r: number;
+  c: number;
+  /** "filter": a report filter; "axis": sort / filter a row or column field */
+  kind: "filter" | "axis";
+  fields: string[];
+  filterIndex?: number;
+};
+
+/** Where a report has drop-down buttons. */
+export function pivotDropdowns(pivot: PivotTable): PivotDropdown[] {
+  const { layout, output } = pivot;
+  if (!layout || !output) return [];
+  const out: PivotDropdown[] = pivot.filters.map((f, i) => ({
+    key: `f${i}`,
+    r: output.row[0] + i,
+    c: layout.col + 1,
+    kind: "filter",
+    fields: [f.field],
+    filterIndex: i,
+  }));
+  // without the names of the fields there are no buttons on them
+  if (pivot.options.fieldHeaders === false) return out;
+  const compact = pivot.options.layout === "compact";
+  const add = (id: string, levels: string[], r: number, c: number) => {
+    if (!levels.length) return;
+    if (compact) {
+      out.push({ key: `${id}s`, r, c, kind: "axis", fields: levels });
+      return;
+    }
+    levels.forEach((level, i) =>
+      out.push({
+        key: `${id.charAt(0)}${i}`,
+        r,
+        c: c + i,
+        kind: "axis",
+        fields: [level],
+      })
+    );
+  };
+  add("row", layout.rowLevels, layout.row + layout.headerRows - 1, layout.col);
+  add("col", layout.colLevels, layout.row, layout.col + layout.labelCols);
+  return out;
+}
+
+/**
+ * Fits the columns of a report to its cells and their drop-down buttons;
+ * what is above and below the report doesn't count, as in Excel.
+ */
+function fitReportColumns(
+  ctx: Context,
+  sheet: Sheet,
+  pivot: PivotTable,
+  measure: AutofitMeasure | null
+) {
+  const { output } = pivot;
+  if (!output || !measure) return;
+  const data = peek(sheet.data!);
+  const buttons = new Set(pivotDropdowns(pivot).map(({ r, c }) => `${r}|${c}`));
+  const areas = pivotAreas(pivot);
+  const config = (sheet.config ??= {});
+  const normal = sheet.defaultColWidth || ctx.defaultcollen;
+  // most cells of a report look like others
+  const widths = new Map<string, number>();
+  const widthOf = (cell: Cell, r: number, c: number) => {
+    const key = JSON.stringify({ ...cell, v: undefined, pvs: undefined });
+    let width = widths.get(key);
+    if (width == null) {
+      width =
+        measure.width(cell, r, c) +
+        ((cell as CellIndent).ind ?? 0) * CELL_INDENT;
+      widths.set(key, width);
+    }
+    return width;
+  };
+  for (let c = output.column[0]; c <= output.column[1]; c += 1) {
+    let best = 0;
+    for (let r = output.row[0]; r <= output.row[1]; r += 1) {
+      const cell = peek(peek(data[r])?.[c]);
+      if (cell && !cell.mc && !isBlankCell(cell)) {
+        const button = buttons.has(`${r}|${c}`) ? PIVOT_BUTTON + 2 : 0;
+        if (inAreas(areas, r, c)) {
+          best = Math.max(best, widthOf(cell, r, c) + button);
+        }
+      }
+    }
+    if (best > 0 && config.colhidden?.[c] == null) {
+      const width = Math.min(MAX_COLUMN_WIDTH, Math.ceil(best + FIT_PADDING));
+      if (width !== (config.columnlen?.[c] ?? normal)) {
+        (config.columnlen ??= {})[c] = width;
+      }
+      if (config.customWidth?.[c] != null) delete config.customWidth[c];
+    }
+  }
+  if (sheet.id === ctx.currentSheetId) ctx.config = config;
+}
+
 export type RefreshOptions = {
   /** Overwrite non-empty cells in the way (after the user confirmed). */
   force?: boolean;
   /** default true */
   recalculate?: boolean;
+  /** false: the columns keep their widths, whatever the report's options say */
+  autofit?: boolean;
+  /** How texts are measured; on a canvas by default. */
+  measure?: AutofitMeasure | null;
 };
 
 type RefreshPlan = {
@@ -2562,21 +2705,22 @@ function planRefresh(
   if (getTables(ctx, sheetId).some((t) => spansOverlap(t.table.range, span))) {
     return { error: "overlapTable" };
   }
-  if (holdReadOnlyCells(ctx, [span], sheetId)) return { error: "location" };
+  const areas = areasOf(span, anchor.r);
+  if (holdReadOnlyCells(ctx, areas, sheetId)) return { error: "location" };
   const data = peek(sheet.data);
-  const old = pivot.output;
-  if (!force) {
-    for (let r = span.row[0]; r <= span.row[1]; r += 1) {
-      for (let c = span.column[0]; c <= span.column[1]; c += 1) {
-        if (!inSpan(old, r, c)) {
-          const cell = peek(peek(data[r])?.[c]);
-          if (cell && (!isBlankCell(cell) || cell.f)) {
-            return { error: "replaceData" };
-          }
+  const old = pivotAreas(pivot);
+  const inTheWay = ({ row, column }: Span) => {
+    for (let r = row[0]; r <= row[1]; r += 1) {
+      for (let c = column[0]; c <= column[1]; c += 1) {
+        const cell = peek(peek(data[r])?.[c]);
+        if (cell && (!isBlankCell(cell) || cell.f) && !inAreas(old, r, c)) {
+          return true;
         }
       }
     }
-  }
+    return false;
+  };
+  if (!force && areas.some(inTheWay)) return { error: "replaceData" };
   return { report, anchor, span, top };
 }
 
@@ -2658,17 +2802,17 @@ export function refreshPivotTable(
   if ("error" in plan) return { error: plan.error };
   const { report, anchor, span, top } = plan;
   const { data } = sheet;
-  const old = pivot.output;
+  const old = pivotAreas(pivot);
   const preserve = pivot.options.preserveFormatting !== false;
-  if (old) {
-    for (let r = old.row[0]; r <= old.row[1]; r += 1) {
+  old.forEach((area) => {
+    for (let r = area.row[0]; r <= area.row[1]; r += 1) {
       const row = data[r];
       if (!row) continue;
-      for (let c = old.column[0]; c <= old.column[1]; c += 1) {
+      for (let c = area.column[0]; c <= area.column[1]; c += 1) {
         if (row[c]) row[c] = clearPivotCell(row[c], preserve);
       }
     }
-  }
+  });
   ensureSize(sheet, span.row[1] + 1, span.column[1] + 1);
   report.filters.forEach(([name, sel], i) => {
     const r = top + i;
@@ -2687,13 +2831,17 @@ export function refreshPivotTable(
       const r = anchor.r + i;
       const c = anchor.c + j;
       let base: Cell | null = null;
-      if (inSpan(old, r, c) || !options.force) base = data[r][c];
+      if (inAreas(old, r, c) || !options.force) base = data[r][c];
       data[r][c] = writePivotCell(base, rc);
     });
   });
   pivot.anchor = anchor;
   pivot.output = span;
   pivot.layout = { ...report.layout, row: anchor.r, col: anchor.c };
+  if (options.autofit !== false && pivot.options.autofitColumns !== false) {
+    const measure = options.measure ?? canvasAutofitMeasure(ctx);
+    fitReportColumns(ctx, sheet, pivot, measure);
+  }
   if (options.recalculate !== false) recalculateWorkbook(ctx);
   return {};
 }
@@ -2740,14 +2888,13 @@ export function deletePivotTable(ctx: Context, sheetId: string, id: string) {
   const sheet = sheetOf(ctx, sheetId);
   const pivot = sheet?.pivotTables?.find((p) => p.id === id);
   if (!sheet?.data || !pivot) return false;
-  const old = pivot.output;
-  if (old) {
-    for (let r = old.row[0]; r <= old.row[1]; r += 1) {
-      const row = sheet.data[r];
+  pivotAreas(pivot).forEach((area) => {
+    for (let r = area.row[0]; r <= area.row[1]; r += 1) {
+      const row = sheet.data![r];
       if (!row) continue;
-      for (let c = old.column[0]; c <= old.column[1]; c += 1) row[c] = null;
+      for (let c = area.column[0]; c <= area.column[1]; c += 1) row[c] = null;
     }
-  }
+  });
   sheet.pivotTables = sheet.pivotTables!.filter((p) => p.id !== id);
   if (!sheet.pivotTables.length) delete sheet.pivotTables;
   recalculateWorkbook(ctx);

@@ -494,13 +494,18 @@ const FieldsPane: React.FC<{ sheetId: string; pivot: PivotTable }> = ({
                 ["grandTotalColumn", t.grandTotalColumn],
                 ["repeatLabels", t.repeatLabels],
                 ["preserveFormatting", t.preserveFormatting],
+                ["autofitColumns", t.autofitColumns],
                 ["autoRefresh", t.autoRefresh],
               ] as [keyof PivotOptions, string][]
             ).map(([key, label]) => (
               <Checkbox
                 key={key}
                 className="fortune-pivot-pane-check"
-                checked={!!pivot.options[key]}
+                checked={
+                  key === "autofitColumns"
+                    ? pivot.options.autofitColumns !== false
+                    : !!pivot.options[key]
+                }
                 disabled={readonly}
                 onChange={(on) => setOption({ [key]: on })}
                 label={label}

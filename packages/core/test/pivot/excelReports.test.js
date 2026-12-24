@@ -1,8 +1,13 @@
 import { input, makeContext } from "../formula/helpers";
+import { getCellError } from "../../src/modules/errorChecking";
+import { getCircularReferences } from "../../src/modules/formulaHelper";
 import {
   createPivotTable,
+  deletePivotTable,
   findPivotTable,
+  pivotAt,
   pivotDateGroupPatch,
+  pivotInRange,
   pivotMoveField,
   pivotTogglePatch,
   refreshPivotTable,
@@ -315,5 +320,82 @@ describe("where a report can be", () => {
     ctx.luckysheetfile[1].config = { rowReadOnly: { 8: 1 } };
     expect(update({ rows: ["Region", "Product"] })).toBe("location");
     expect(update({ options: { grandTotalRow: false } })).toBeUndefined();
+  });
+});
+
+describe("the sheet around a report", () => {
+  /** Every character is 7 wide. */
+  const measure = { width: (cell) => String(cell.m ?? cell.v).length * 7 };
+  const fitted = (patch, before = {}) => {
+    const { ctx, id, update } = setup(REGION);
+    const sheet = ctx.luckysheetfile[1];
+    sheet.config = { columnlen: { 0: 30, 1: 200 }, ...before };
+    expect(update(patch)).toBeUndefined();
+    // a title above the report doesn't widen its column
+    input(ctx, "A1", "Sales of the last years by region", "id_2");
+    const { error } = refreshPivotTable(ctx, "id_2", id, { measure });
+    expect(error).toBeUndefined();
+    return sheet.config.columnlen;
+  };
+  test("its columns fit the texts and the drop-down buttons", () => {
+    // "Row Labels" and "Grand Total"; "Sum of Sales" has no button
+    expect(fitted({})).toEqual({ 0: 94, 1: 90 });
+    const fields = { Region: { collapsedItems: [] } };
+    const rows = ["Region", "Product"];
+    const layout = "tabular";
+    expect(fitted({ rows, fields, options: { layout } })).toEqual({
+      0: 83,
+      1: 73,
+      2: 90,
+    });
+  });
+  test("they keep their widths when the option is off, or hidden", () => {
+    expect(fitted({ options: { autofitColumns: false } })).toEqual({
+      0: 30,
+      1: 200,
+    });
+    expect(fitted({}, { colhidden: { 1: 0 } })).toEqual({ 0: 94, 1: 200 });
+  });
+  test("grouped years are texts, as in Excel, without an error mark", () => {
+    const { ctx, now } = setup({
+      rows: ["Day"],
+      values: [SUM],
+      fields: { Day: { dateGroups: ["years"] } },
+    });
+    const { row } = now().output;
+    expect(ctx.luckysheetfile[1].data[row[0] + 1][0].v).toBe("2023");
+    expect(getCellError(ctx, row[0] + 1, 0, "id_2")).toBeNull();
+    ctx.luckysheetfile[1].data[40][5] = { v: "2023", m: "2023" };
+    expect(getCellError(ctx, 40, 5, "id_2")).toEqual({ rule: "numberAsText" });
+  });
+  // the cell C2 of cx_s.xlsx, saved by Excel, is beside the report filters
+  test("cells beside the report filters aren't part of it", () => {
+    const { ctx, id, update } = setup({
+      rows: ["Region"],
+      columns: ["Product"],
+      values: [SUM],
+    });
+    input(ctx, "D1", "note", "id_2");
+    input(ctx, "E1", '=GETPIVOTDATA("Sales",A4,"Region","East")', "id_2");
+    const Day = { field: "Day" };
+    expect(update({ filters: [Day] })).toBeUndefined();
+    expect(refreshPivotTable(ctx, "id_2", id)).toEqual({});
+    const { data } = ctx.luckysheetfile[1];
+    expect(data[0].slice(0, 4).map((c) => c?.v)).toEqual([
+      "Day",
+      "(All)",
+      undefined,
+      "note",
+    ]);
+    // it reads the report without being in it: no circular reference
+    expect(data[0][4].v).toBe(30);
+    expect(getCircularReferences(ctx)).toEqual([]);
+    expect(pivotAt(ctx, "id_2", 0, 1)?.id).toBe(id);
+    expect(pivotAt(ctx, "id_2", 0, 3)).toBeNull();
+    expect(
+      pivotInRange(ctx, "id_2", { row: [0, 0], column: [2, 3] })
+    ).toBeNull();
+    deletePivotTable(ctx, "id_2", id);
+    expect(data[0][3].v).toBe("note");
   });
 });
