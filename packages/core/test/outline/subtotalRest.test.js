@@ -76,6 +76,30 @@ describe("Data › Subtotal and the rest of the sheet", () => {
   });
 });
 
+test("a sheet of many rows keeps them", () => {
+  const rows = 9000;
+  const host = makeHost({ rows, cols: 2 });
+  host.act((d) => {
+    const { data } = d.luckysheetfile[0];
+    for (let r = 0; r < rows; r += 1) data[r][0] = { v: r, m: `${r}` };
+  });
+  host.act((d) =>
+    applySubtotals(d, {
+      range: { row: [0, 3], column: [0, 1] },
+      groupBy: 1,
+      fn: "sum",
+      columns: [0],
+    })
+  );
+  const after = sheetOf(host.ctx).data;
+  expect(after).toHaveLength(rows + 2);
+  expect(after[4][0]).toMatchObject({ f: "=SUBTOTAL(9,A2:A4)", v: 6 });
+  expect(after[rows + 1][0].v).toBe(rows - 1);
+  host.undo();
+  expect(sheetOf(host.ctx).data).toHaveLength(rows);
+  expect(val(host.ctx, "A5")).toBe(4);
+});
+
 test("a data table does not hold the rows of other sheets", () => {
   const host = list();
   host.act((d) => {

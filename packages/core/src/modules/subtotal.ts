@@ -8,7 +8,7 @@
 import _ from "lodash";
 import { current, isDraft } from "immer";
 import type { Context } from "../context";
-import type { Cell, CellMatrix, SheetConfig } from "../types";
+import type { Cell, CellMatrix, Sheet, SheetConfig } from "../types";
 import { getSheetIndex } from "../utils";
 import { formatLocaleText } from "../locale/dataTools";
 import { outlineLocale } from "../locale/outline";
@@ -26,6 +26,7 @@ import {
 import { MAX_OUTLINE_LEVEL, getCollapsedIndices } from "./outline";
 import { refreshFilterFormulas } from "./filter";
 import { checkDataTables } from "./dataTableMoves";
+import { cloneWithMatrices } from "./rowStore";
 import { holdReadOnlyCells } from "./writeGuard";
 
 export type SubtotalFunction =
@@ -122,6 +123,14 @@ function storeConfig(ctx: Context, sheetId: string, cfg: SheetConfig) {
   if (sheetId === ctx.currentSheetId) ctx.config = cfg;
 }
 
+function sameSheet(a: Sheet, b: Sheet) {
+  if (!_.isEqual(_.omit(a, "data"), _.omit(b, "data"))) return false;
+  return (
+    a.data?.length === b.data?.length &&
+    (a.data ?? []).every((row, r) => _.isEqual(row, b.data![r]))
+  );
+}
+
 /**
  * Run `fn` on a plain (non-immer) copy of the workbook and write back the
  * sheets it changed. Subtotals insert or delete a row per group; on immer
@@ -132,7 +141,9 @@ function storeConfig(ctx: Context, sheetId: string, cfg: SheetConfig) {
 function onPlainCopy<T>(ctx: Context, fn: (work: Context) => T): T {
   if (!isDraft(ctx)) return fn(ctx);
   const base = current(ctx) as Context;
-  const files = _.cloneDeep(base.luckysheetfile);
+  const files = base.luckysheetfile.map((file) =>
+    cloneWithMatrices(file, _.cloneDeepWith)
+  );
   const work: Context = {
     ...base,
     luckysheetfile: files,
@@ -149,7 +160,7 @@ function onPlainCopy<T>(ctx: Context, fn: (work: Context) => T): T {
   }
   const result = fn(work);
   files.forEach((file, i) => {
-    if (!_.isEqual(file, base.luckysheetfile[i])) ctx.luckysheetfile[i] = file;
+    if (!sameSheet(file, base.luckysheetfile[i])) ctx.luckysheetfile[i] = file;
   });
   if (idx != null && !_.isEqual(work.config, base.config)) {
     ctx.config = ctx.luckysheetfile[idx].config!;
