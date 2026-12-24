@@ -22,7 +22,8 @@ import {
   isCFTruthy,
   shiftCFFormula,
 } from "./cfFormula";
-import { peek, peekSheet } from "./dependencyGraph";
+import { peek, peekCell, peekSheet } from "./dependencyGraph";
+import { committedRows } from "./rowStore";
 import { createWildcardMatcher } from "./wildcard";
 
 /*
@@ -33,9 +34,10 @@ import { createWildcardMatcher } from "./wildcard";
  * priority (the last array element) down; a property set by a higher-priority
  * rule wins over lower ones, and "stop if true" ends the evaluation of a cell.
  *
- * `getCFComputeMap` caches the result per recalculation: it is reused while
- * the rules and every sheet's cell matrix are the same (frozen) objects, so
- * painting never re-evaluates rules.
+ * `withCFCells` and `getCFCells` evaluate the cells asked for (painting: those
+ * in view) and `getCFComputeMap` all of them. Results are kept per recalculation: they
+ * are reused while the rules and every sheet's cell matrix are the same
+ * (frozen) objects, so painting never re-evaluates rules.
  */
 
 /* Values */
@@ -351,7 +353,12 @@ function resolveValue(
   }
 }
 
-type Emit = (r: number, c: number, patch: CFCellResult) => boolean;
+/** What a rule does to a cell of its ranges, null for nothing. */
+type CellRule = (
+  r: number,
+  c: number,
+  cell: Cell | null
+) => CFCellResult | null;
 
 function clamp01(x: number) {
   return Math.min(1, Math.max(0, x));
@@ -399,10 +406,10 @@ export function dataBarGeometry(
   return { start, end, axis, solidSide };
 }
 
-function evalDataBar(env: EvalEnv, rule: CFRule, emit: Emit) {
+function dataBarRule(env: EvalEnv, rule: CFRule): CellRule | null {
   const db = rule.dataBar!;
   const stats = makeStats(collectNumbers(env, rule.cellrange));
-  if (stats.values.length === 0) return;
+  if (stats.values.length === 0) return null;
   let lo = resolveValue(
     env,
     db.min ?? { type: "autoMin" },
@@ -420,9 +427,9 @@ function evalDataBar(env: EvalEnv, rule: CFRule, emit: Emit) {
   if (Number.isNaN(lo)) lo = Math.min(0, stats.min);
   if (Number.isNaN(hi)) hi = Math.max(0, stats.max);
   if (lo > hi) [lo, hi] = [hi, lo];
-  forEachCell(env, rule.cellrange, (r, c, cell) => {
+  return (_r, _c, cell) => {
     const v = numericValue(cell);
-    if (v === null) return;
+    if (v === null) return null;
     const geo = dataBarGeometry(v, lo, hi, db);
     const negative = v < 0 && !db.sameNegativeColor;
     const color = negative ? db.negativeColor || "#FF0000" : db.color;
@@ -433,7 +440,7 @@ function evalDataBar(env: EvalEnv, rule: CFRule, emit: Emit) {
         ? db.negativeBorderColor || db.negativeColor || "#FF0000"
         : db.borderColor || db.color;
     }
-    emit(r, c, {
+    return {
       dataBar: {
         start: geo.start,
         end: geo.end,
@@ -445,15 +452,15 @@ function evalDataBar(env: EvalEnv, rule: CFRule, emit: Emit) {
         axisColor: db.axisColor || "#000000",
       },
       hideValue: db.showValue === false ? true : undefined,
-    });
-  });
+    };
+  };
 }
 
-function evalColorScale(env: EvalEnv, rule: CFRule, emit: Emit) {
+function colorScaleRule(env: EvalEnv, rule: CFRule): CellRule | null {
   const stops = rule.colorScale?.stops ?? [];
-  if (stops.length < 2) return;
+  if (stops.length < 2) return null;
   const stats = makeStats(collectNumbers(env, rule.cellrange));
-  if (stats.values.length === 0) return;
+  if (stats.values.length === 0) return null;
   const last = stops.length - 1;
   const points = stops.map((s, i) =>
     resolveValue(env, s, stats, rule.cellrange, i === last ? "max" : "min")
@@ -464,9 +471,9 @@ function evalColorScale(env: EvalEnv, rule: CFRule, emit: Emit) {
       points[i] = points[i - 1];
     }
   }
-  forEachCell(env, rule.cellrange, (r, c, cell) => {
+  return (_r, _c, cell) => {
     const v = numericValue(cell);
-    if (v === null) return;
+    if (v === null) return null;
     let color: string;
     if (v <= points[0]) color = stops[0].color;
     else if (v >= points[last]) color = stops[last].color;
@@ -477,22 +484,22 @@ function evalColorScale(env: EvalEnv, rule: CFRule, emit: Emit) {
       const t = span === 0 ? 1 : (v - points[i]) / span;
       color = mixCFColors(stops[i].color, stops[i + 1].color, t);
     }
-    emit(r, c, { cellColor: color });
-  });
+    return { cellColor: color };
+  };
 }
 
-function evalIconSet(env: EvalEnv, rule: CFRule, emit: Emit) {
+function iconSetRule(env: EvalEnv, rule: CFRule): CellRule | null {
   const set = rule.iconSet!;
-  if (!CF_ICON_SETS[set.name]) return;
+  if (!CF_ICON_SETS[set.name]) return null;
   const n = iconSetSize(set.name);
   const stats = makeStats(collectNumbers(env, rule.cellrange));
-  if (stats.values.length === 0) return;
+  if (stats.values.length === 0) return null;
   const bounds = set.thresholds
     .slice(0, n - 1)
     .map((t) => resolveValue(env, t, stats, rule.cellrange, "min"));
-  forEachCell(env, rule.cellrange, (r, c, cell) => {
+  return (_r, _c, cell) => {
     const v = numericValue(cell);
-    if (v === null) return;
+    if (v === null) return null;
     let index = 0;
     for (let k = 0; k < bounds.length; k += 1) {
       const gte = set.thresholds[k]?.gte !== false;
@@ -500,11 +507,11 @@ function evalIconSet(env: EvalEnv, rule: CFRule, emit: Emit) {
       if (gte ? cmp >= 0 : cmp > 0) index = k + 1;
     }
     if (set.reverse) index = n - 1 - index;
-    emit(r, c, {
+    return {
       icon: { set: set.name, index },
       hideValue: set.showValue === false ? true : undefined,
-    });
-  });
+    };
+  };
 }
 
 function styleOf(format: any): CFCellResult {
@@ -529,13 +536,13 @@ function styleOf(format: any): CFCellResult {
   return out;
 }
 
-function evalHighlight(env: EvalEnv, rule: CFRule, emit: Emit) {
+function highlightRule(env: EvalEnv, rule: CFRule): CellRule | null {
   const name = rule.conditionName;
   const ranges = rule.cellrange;
   const style = styleOf(rule.format);
   const values = rule.conditionValue ?? [];
   const tl = cfFormulaCell(ranges);
-  const mark = (r: number, c: number) => emit(r, c, style);
+  const markIf = (ok: boolean) => (ok ? style : null);
 
   // operand i for cell (r, c): formulas shift relative to the top-left cell
   const memo = new Map<string, any>();
@@ -573,36 +580,32 @@ function evalHighlight(env: EvalEnv, rule: CFRule, emit: Emit) {
     case "equal":
     case "notEqual":
     case "between":
-    case "notBetween": {
-      forEachCell(env, ranges, (r, c, cell) => {
+    case "notBetween":
+      return (r, c, cell) => {
         let v = cfCellValue(cell);
-        if (isCFError(v)) return;
+        if (isCFError(v)) return null;
         const a = operand(0, r, c);
-        if (isCFError(a)) return;
+        if (isCFError(a)) return null;
         if (isBlankValue(v)) v = typeof a === "string" ? "" : 0;
-        let ok = false;
         if (name === "between" || name === "notBetween") {
           const b = operand(1, r, c);
-          if (isCFError(b)) return;
+          if (isCFError(b)) return null;
           const lo = compareCFValues(a, b) <= 0 ? a : b;
           const hi = lo === a ? b : a;
           const inside =
             compareCFValues(v, lo) >= 0 && compareCFValues(v, hi) <= 0;
-          ok = name === "between" ? inside : !inside;
-        } else {
-          const cmp = compareCFValues(v, a);
-          ok =
-            (name === "greaterThan" && cmp > 0) ||
+          return markIf(name === "between" ? inside : !inside);
+        }
+        const cmp = compareCFValues(v, a);
+        return markIf(
+          (name === "greaterThan" && cmp > 0) ||
             (name === "lessThan" && cmp < 0) ||
             (name === "greaterThanOrEqual" && cmp >= 0) ||
             (name === "lessThanOrEqual" && cmp <= 0) ||
             (name === "equal" && cmp === 0) ||
-            (name === "notEqual" && cmp !== 0);
-        }
-        if (ok) mark(r, c);
-      });
-      break;
-    }
+            (name === "notEqual" && cmp !== 0)
+        );
+      };
     case "textContains":
     case "textNotContains":
     case "textBeginsWith":
@@ -618,94 +621,86 @@ function evalHighlight(env: EvalEnv, rule: CFRule, emit: Emit) {
         }
         return search.test(text);
       };
-      forEachCell(env, ranges, (r, c, cell) => {
+      return (r, c, cell) => {
         const v = cfCellValue(cell);
-        if (isCFError(v)) return;
+        if (isCFError(v)) return null;
         const text = _.isNil(v) ? "" : `${v}`.toLowerCase();
         const raw = operandTemplates[0]
           ? evalShifted(operandTemplates[0], r, c)
           : values[0];
         const needle = _.isNil(raw) ? "" : `${raw}`.toLowerCase();
-        let ok: boolean;
-        if (name === "textContains") ok = text !== "" && contains(text, needle);
-        else if (name === "textNotContains")
-          ok = text === "" || !contains(text, needle);
-        else if (name === "textBeginsWith")
-          ok = text !== "" && text.startsWith(needle);
-        else ok = text !== "" && text.endsWith(needle);
-        if (ok) mark(r, c);
-      });
-      break;
+        if (name === "textContains")
+          return markIf(text !== "" && contains(text, needle));
+        if (name === "textNotContains")
+          return markIf(text === "" || !contains(text, needle));
+        if (name === "textBeginsWith")
+          return markIf(text !== "" && text.startsWith(needle));
+        return markIf(text !== "" && text.endsWith(needle));
+      };
     }
     case "occurrenceDate": {
       const period = cfDatePeriod(`${values[0] ?? ""}`, env.today);
-      if (!period) break;
-      forEachCell(env, ranges, (r, c, cell) => {
+      if (!period) return null;
+      return (_r, _c, cell) => {
         const v = numericValue(cell);
-        if (v === null) return;
+        if (v === null) return null;
         const day = Math.floor(v);
-        if (day >= period[0] && day <= period[1]) mark(r, c);
-      });
-      break;
+        return markIf(day >= period[0] && day <= period[1]);
+      };
     }
     case "blanks":
     case "noBlanks":
-      forEachCell(env, ranges, (r, c, cell) => {
-        const blank = isBlankValue(cfCellValue(cell));
-        if (blank === (name === "blanks")) mark(r, c);
-      });
-      break;
+      return (_r, _c, cell) =>
+        markIf(isBlankValue(cfCellValue(cell)) === (name === "blanks"));
     case "errors":
     case "noErrors":
-      forEachCell(env, ranges, (r, c, cell) => {
-        const err = isCFError(cfCellValue(cell));
-        if (err === (name === "errors")) mark(r, c);
-      });
-      break;
+      return (_r, _c, cell) =>
+        markIf(isCFError(cfCellValue(cell)) === (name === "errors"));
     case "duplicateValue": {
       const unique = `${values[0] ?? "0"}` === "1";
-      const counts = new Map<string, number>();
-      const keys: [number, number, string][] = [];
-      forEachCell(env, ranges, (r, c, cell) => {
+      const keyOf = (cell: Cell | null) => {
         const v = cfCellValue(cell);
-        if (isBlankValue(v)) return;
-        let key = `s${`${v}`.toLowerCase()}`;
-        if (typeof v === "number") key = `n${v}`;
-        else if (typeof v === "boolean") key = `b${v}`;
-        counts.set(key, (counts.get(key) ?? 0) + 1);
-        keys.push([r, c, key]);
+        if (isBlankValue(v)) return null;
+        if (typeof v === "number") return `n${v}`;
+        if (typeof v === "boolean") return `b${v}`;
+        return `s${`${v}`.toLowerCase()}`;
+      };
+      const counts = new Map<string, number>();
+      forEachCell(env, ranges, (_r, _c, cell) => {
+        const key = keyOf(cell);
+        if (key !== null) counts.set(key, (counts.get(key) ?? 0) + 1);
       });
-      keys.forEach(([r, c, key]) => {
+      return (_r, _c, cell) => {
+        const key = keyOf(cell);
+        if (key === null) return null;
         const n = counts.get(key)!;
-        if (unique ? n === 1 : n > 1) mark(r, c);
-      });
-      break;
+        return markIf(unique ? n === 1 : n > 1);
+      };
     }
     case "top10":
     case "top10_percent":
     case "last10":
     case "last10_percent": {
       const nums = collectNumbers(env, ranges).sort((a, b) => b - a);
-      if (nums.length === 0) break;
+      if (nums.length === 0) return null;
       let count = Math.floor(Number(values[0] ?? 10));
-      if (!(count > 0)) break;
+      if (!(count > 0)) return null;
       if (name.endsWith("_percent")) {
         count = Math.max(1, Math.floor((nums.length * count) / 100));
       }
       count = Math.min(count, nums.length);
       const top = name.startsWith("top");
       const threshold = top ? nums[count - 1] : nums[nums.length - count];
-      forEachCell(env, ranges, (r, c, cell) => {
+      return (_r, _c, cell) => {
         const v = numericValue(cell);
-        if (v === null) return;
-        if (top ? v >= threshold : v <= threshold) mark(r, c);
-      });
-      break;
+        if (v === null) return null;
+        return markIf(top ? v >= threshold : v <= threshold);
+      };
     }
     case "aboveAverage":
     case "belowAverage": {
       const nums = collectNumbers(env, ranges);
-      if (nums.length === 0) break;
+      if (nums.length === 0) return null;
       const avg = nums.reduce((s, x) => s + x, 0) / nums.length;
       let bound = avg;
       const k = Number(rule.stdDev ?? 0);
@@ -717,30 +712,170 @@ function evalHighlight(env: EvalEnv, rule: CFRule, emit: Emit) {
         bound = name === "aboveAverage" ? avg + k * sd : avg - k * sd;
       }
       const equal = !!rule.equalAverage && !(k > 0);
-      forEachCell(env, ranges, (r, c, cell) => {
+      return (_r, _c, cell) => {
         const v = numericValue(cell);
-        if (v === null) return;
+        if (v === null) return null;
         const cmp = compareCFValues(v, bound);
-        const ok =
-          name === "aboveAverage"
-            ? cmp > 0 || (equal && cmp === 0)
-            : cmp < 0 || (equal && cmp === 0);
-        if (ok) mark(r, c);
-      });
-      break;
+        return markIf(
+          (name === "aboveAverage" ? cmp > 0 : cmp < 0) || (equal && cmp === 0)
+        );
+      };
     }
     case "formula": {
       let f = `${values[0] ?? ""}`.trim();
       if (f.startsWith("=")) f = f.substring(1);
-      if (!f) break;
+      if (!f) return null;
       const tpl = compileCFFormula(f);
-      forEachCell(env, ranges, (r, c) => {
-        if (isCFTruthy(evalShifted(tpl, r, c))) mark(r, c);
-      });
-      break;
+      return (r, c) => markIf(isCFTruthy(evalShifted(tpl, r, c)));
     }
     default:
-      break;
+      return null;
+  }
+}
+
+function cellRuleOf(env: EvalEnv, rule: CFRule): CellRule | null {
+  if (rule.type === "dataBar" && rule.dataBar) return dataBarRule(env, rule);
+  if (rule.type === "colorGradation" && rule.colorScale)
+    return colorScaleRule(env, rule);
+  if (rule.type === "icons" && rule.iconSet) return iconSetRule(env, rule);
+  if (rule.type === "default" || rule.conditionName)
+    return highlightRule(env, rule);
+  return null;
+}
+
+type PreparedRule = {
+  ranges: SingleRange[];
+  stop: boolean;
+  /** made with the first cell asked for: it may read all of the ranges */
+  apply: () => CellRule | null;
+};
+
+/** What the rules of a sheet do to its cells, one at a time. */
+class CFRules {
+  env: EvalEnv | null = null;
+
+  /** the highest priority first */
+  private rules: PreparedRule[] = [];
+
+  private known = new Map<number, CFCellResult | null>();
+
+  /** the results of all cells, once they were asked for */
+  private map: CFComputeMap | null = null;
+
+  constructor(
+    ctx: Context,
+    rules: CFRule[] | null | undefined,
+    data: CellMatrix | null | undefined,
+    sheetId: string
+  ) {
+    const list = peek(rules);
+    const matrix = peek(data);
+    if (!list || list.length === 0 || !matrix) return;
+    let cols = 0;
+    for (let r = 0; r < Math.min(matrix.length, 5); r += 1) {
+      cols = Math.max(cols, peek(matrix[r])?.length ?? 0);
+    }
+    const env: EvalEnv = {
+      ctx,
+      sheetId,
+      data: matrix,
+      rows: matrix.length,
+      cols,
+      today: cfToday(),
+    };
+    this.env = env;
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const rule = normalizeRule(peek(list[i]));
+      if (rule && Array.isArray(rule.cellrange)) {
+        this.rules.push({
+          ranges: rule.cellrange.filter((rg) => rg?.row && rg?.column),
+          stop: !!rule.stopIfTrue,
+          apply: _.once(() => {
+            try {
+              return cellRuleOf(env, rule);
+            } catch (e) {
+              // a broken rule must never break painting
+              return null;
+            }
+          }),
+        });
+      }
+    }
+  }
+
+  private evaluate(r: number, c: number, cell: Cell | null) {
+    let result: CFCellResult | null = null;
+    for (let i = 0; i < this.rules.length; i += 1) {
+      const { ranges, stop, apply } = this.rules[i];
+      const inside = ranges.some(
+        ({ row, column }) =>
+          r >= row[0] && r <= row[1] && c >= column[0] && c <= column[1]
+      );
+      if (inside) {
+        let patch: CFCellResult | null = null;
+        try {
+          patch = apply()?.(r, c, cell) ?? null;
+        } catch (e) {
+          // as above
+        }
+        if (patch) {
+          result ??= {};
+          const keys = Object.keys(patch) as (keyof CFCellResult)[];
+          for (let k = 0; k < keys.length; k += 1) {
+            const prop = keys[k];
+            const value = patch[prop];
+            if (value !== undefined && result[prop] === undefined) {
+              (result as any)[prop] = value;
+            }
+          }
+          if (stop) break;
+        }
+      }
+    }
+    return result;
+  }
+
+  /** What the rules do to cell (r, c), null for nothing. */
+  at = (r: number, c: number): CFCellResult | null => {
+    const { env } = this;
+    if (!env || !(r >= 0 && r < env.rows && c >= 0 && c < env.cols)) {
+      return null;
+    }
+    if (this.map) return this.map[`${r}_${c}`] ?? null;
+    const key = r * env.cols + c;
+    let result = this.known.get(key);
+    if (result === undefined) {
+      result = this.evaluate(r, c, (peekCell(env.data, r, c) as Cell) ?? null);
+      this.known.set(key, result);
+    }
+    return result;
+  };
+
+  /** Runs `calculate`, for which the ranges that rules read are kept. */
+  whileStable<T>(calculate: () => T): T {
+    const cache = this.env?.ctx.formulaCache;
+    return cache ? cache.whileSheetsAreStable(calculate) : calculate();
+  }
+
+  /** The results of all cells. */
+  all(): CFComputeMap {
+    const { env } = this;
+    if (this.map || !env) return (this.map ??= {});
+    const map: CFComputeMap = {};
+    this.whileStable(() =>
+      forEachCell(
+        env,
+        this.rules.flatMap(({ ranges }) => ranges),
+        (r, c, cell) => {
+          const known = this.known.get(r * env.cols + c);
+          const result =
+            known === undefined ? this.evaluate(r, c, cell) : known;
+          if (result) map[`${r}_${c}`] = result;
+        }
+      )
+    );
+    this.map = map;
+    return map;
   }
 }
 
@@ -751,66 +886,7 @@ export function computeCFRules(
   data: CellMatrix | null | undefined,
   sheetId: string = ctx.currentSheetId
 ): CFComputeMap {
-  const map: CFComputeMap = {};
-  const list = peek(rules);
-  const matrix = peek(data);
-  if (!list || list.length === 0 || !matrix) return map;
-  let cols = 0;
-  for (let r = 0; r < Math.min(matrix.length, 5); r += 1) {
-    cols = Math.max(cols, peek(matrix[r])?.length ?? 0);
-  }
-  const env: EvalEnv = {
-    ctx,
-    sheetId,
-    data: matrix,
-    rows: matrix.length,
-    cols,
-    today: cfToday(),
-  };
-  const evaluate = () => evaluateRules(env, list, map);
-  // rules read the same ranges for cell after cell (=A1>AVERAGE(A:A))
-  if (ctx.formulaCache) ctx.formulaCache.whileSheetsAreStable(evaluate);
-  else evaluate();
-  return map;
-}
-
-function evaluateRules(env: EvalEnv, list: CFRule[], map: CFComputeMap) {
-  const stopped = new Set<string>();
-  for (let i = list.length - 1; i >= 0; i -= 1) {
-    const rule = normalizeRule(peek(list[i]));
-    if (!rule || !Array.isArray(rule.cellrange)) continue;
-    const stop = !!rule.stopIfTrue;
-    const emit: Emit = (r, c, patch) => {
-      const key = `${r}_${c}`;
-      if (stopped.has(key)) return false;
-      let res = map[key];
-      if (!res) {
-        res = {};
-        map[key] = res;
-      }
-      const keys = Object.keys(patch) as (keyof CFCellResult)[];
-      for (let k = 0; k < keys.length; k += 1) {
-        const prop = keys[k];
-        const value = patch[prop];
-        if (value !== undefined && res[prop] === undefined) {
-          (res as any)[prop] = value;
-        }
-      }
-      if (stop) stopped.add(key);
-      return true;
-    };
-    try {
-      if (rule.type === "dataBar" && rule.dataBar) evalDataBar(env, rule, emit);
-      else if (rule.type === "colorGradation" && rule.colorScale)
-        evalColorScale(env, rule, emit);
-      else if (rule.type === "icons" && rule.iconSet)
-        evalIconSet(env, rule, emit);
-      else if (rule.type === "default" || rule.conditionName)
-        evalHighlight(env, rule, emit);
-    } catch (e) {
-      // a broken rule must never break painting
-    }
-  }
+  return new CFRules(ctx, rules, data, sheetId).all();
 }
 
 /** Evaluate the rules of a sheet (default: the current sheet), uncached. */
@@ -829,36 +905,42 @@ export function computeCFMap(ctx: Context, sheetId?: string): CFComputeMap {
 interface CacheEntry {
   sheetId: string;
   fingerprint: any[];
-  map: CFComputeMap;
+  rules: CFRules;
 }
 
 const cache = new WeakMap<object, CacheEntry>();
 
 /**
- * All sheets' cell matrices plus today's date, or null when some matrix may
- * still change in place (plain objects or immer drafts are not frozen).
+ * All that rules read: the cells, names and tables of all sheets and today's
+ * date, or null when some of it may still change in place (plain objects or
+ * immer drafts are not frozen).
  */
 function fingerprintOf(ctx: Context): any[] | null {
   const files = peek(peek(ctx).luckysheetfile);
   if (!files) return null;
   const out: any[] = [cfToday()];
   for (let i = 0; i < files.length; i += 1) {
-    const data = peek(peek(files[i])?.data);
-    if (data && !Object.isFrozen(data)) return null;
-    out.push(data);
+    const file = peek(files[i]);
+    const parts = [
+      committedRows(file?.data),
+      peek(file?.definedNames),
+      peek(file?.tables),
+    ];
+    if (parts.some((part) => part && !Object.isFrozen(part))) return null;
+    out.push(file?.id, file?.name, ...parts);
   }
   return out;
 }
 
 /**
- * The conditional-formatting map of a sheet, cached per recalculation: it is
- * recomputed only when the rules, any sheet's cells or the date change.
+ * The rules of a sheet with what they gave for its cells so far, kept until
+ * the rules, any sheet's cells or the date change; null without rules.
  */
-export function getCFComputeMap(ctx: Context, sheetId?: string): CFComputeMap {
+function rulesOf(ctx: Context, sheetId?: string): CFRules | null {
   const id = sheetId ?? ctx.currentSheetId;
   const sheet = peekSheet(ctx, id);
   const rules = peek(sheet?.luckysheet_conditionformat_save);
-  if (!sheet || !rules || rules.length === 0) return {};
+  if (!sheet || !rules || rules.length === 0) return null;
   const fingerprint = Object.isFrozen(rules) ? fingerprintOf(ctx) : null;
   if (fingerprint) {
     const hit = cache.get(rules);
@@ -868,10 +950,50 @@ export function getCFComputeMap(ctx: Context, sheetId?: string): CFComputeMap {
       hit.fingerprint.length === fingerprint.length &&
       hit.fingerprint.every((x, i) => x === fingerprint[i])
     ) {
-      return hit.map;
+      // the rest is evaluated in the state of today
+      if (hit.rules.env) hit.rules.env.ctx = ctx;
+      return hit.rules;
     }
   }
-  const map = computeCFRules(ctx, rules, sheet.data as CellMatrix, id);
-  if (fingerprint) cache.set(rules, { sheetId: id, fingerprint, map });
-  return map;
+  const evaluated = new CFRules(ctx, rules, sheet.data as CellMatrix, id);
+  if (fingerprint) {
+    cache.set(rules, { sheetId: id, fingerprint, rules: evaluated });
+  }
+  return evaluated;
+}
+
+/**
+ * What conditional formats do to every cell of a sheet, cached per
+ * recalculation. Where only some cells matter, {@link withCFCells} reads
+ * those.
+ */
+export function getCFComputeMap(ctx: Context, sheetId?: string): CFComputeMap {
+  return rulesOf(ctx, sheetId)?.all() ?? {};
+}
+
+/** What conditional formats do to a cell, null for nothing. */
+export type CFCells = (r: number, c: number) => CFCellResult | null;
+
+/**
+ * Runs `read` with a function that evaluates the conditional formats of the
+ * current sheet for the cells it is asked for, once each. No cell may be
+ * written to meanwhile.
+ */
+export function withCFCells<T>(ctx: Context, read: (cells: CFCells) => T): T {
+  const rules = rulesOf(ctx);
+  return rules ? rules.whileStable(() => read(rules.at)) : read(() => null);
+}
+
+/**
+ * The conditional formats of `cells`, evaluated together; those of other
+ * cells are when they are asked for.
+ */
+export function getCFCells(
+  ctx: Context,
+  cells: readonly { r: number; c: number }[]
+): CFCells {
+  const rules = rulesOf(ctx);
+  if (!rules) return () => null;
+  rules.whileStable(() => cells.forEach(({ r, c }) => rules.at(r, c)));
+  return rules.at;
 }

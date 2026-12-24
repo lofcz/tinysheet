@@ -5,7 +5,8 @@ import { Cell, CellMatrix, Context, getFlowdata, isRealNull } from "..";
 import { locale } from "../locale";
 import { getSheetIndex, rgbToHex } from "../utils";
 import { normalizedCellAttr } from "./cell";
-import { checkCF, getComputeMap } from "./ConditionFormat";
+import { checkCF, withCFCells } from "./ConditionFormat";
+import type { CFCells } from "./ConditionFormat";
 import { peekCell } from "./dependencyGraph";
 import { jfrefreshgrid } from "./refresh";
 import { latestRow, writeRowCells } from "./rowWrites";
@@ -486,17 +487,19 @@ export function sortRange(ctx: Context, options: SortOptions): string | null {
   const needsColors = levels.some(
     (l) => l.sortOn === "cellColor" || l.sortOn === "fontColor"
   );
-  const cfCompute = needsColors ? getComputeMap(ctx) : null;
-  const comparators = levels.map((l) =>
-    makeLevelComparator(data, byColumns, l, !!options.caseSensitive, cfCompute)
-  );
-  const order = lines.slice().sort((a, b) => {
-    for (let i = 0; i < comparators.length; i += 1) {
-      const res = comparators[i](a, b);
-      if (res !== 0) return res;
-    }
-    return a - b; // stable
-  });
+  const sortLines = (cfCells: CFCells | null) => {
+    const comparators = levels.map((l) =>
+      makeLevelComparator(data, byColumns, l, !!options.caseSensitive, cfCells)
+    );
+    return lines.slice().sort((a, b) => {
+      for (let i = 0; i < comparators.length; i += 1) {
+        const res = comparators[i](a, b);
+        if (res !== 0) return res;
+      }
+      return a - b; // stable
+    });
+  };
+  const order = needsColors ? withCFCells(ctx, sortLines) : sortLines(null);
   if (order.every((l, i) => l === lines[i])) return null;
   const moving = byColumns
     ? { row: [r1, r2], column: [l1, l2] }

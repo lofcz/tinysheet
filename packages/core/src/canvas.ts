@@ -21,7 +21,7 @@ import {
   drawCellPlaceholder,
   drawDataVerificationMarks,
   drawDropdownArrow,
-  getComputeMap,
+  getCFCells,
   isShowFormulas,
 } from "./modules";
 import { cfTextCell, drawCFDecorations } from "./modules/cfDraw";
@@ -972,7 +972,7 @@ export class Canvas {
     const afCompute: any = {};
 
     // const cfCompute = conditionformat.getComputeMap();
-    const cfCompute: any = getComputeMap(this.sheetCtx);
+    const cfCompute: any = getCFCells(this.sheetCtx, cellupdate);
 
     const cellOverflowMap = this.getCellOverflowMap(
       renderCtx,

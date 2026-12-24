@@ -15,7 +15,7 @@ import {
   indexToColumnChar,
   rgbToHex,
 } from "../utils";
-import { checkCF, getComputeMap } from "./ConditionFormat";
+import { getCFCells } from "./ConditionFormat";
 import { checkDataVerificationInput } from "./dataVerification";
 import { checkEditGuards } from "./extensions";
 import {
@@ -1355,8 +1355,7 @@ export function getStyleByCell(
   //   const checksAF = alternateformat.checksAF(r, c, af_compute);
   const checksAF: any = [];
 
-  const cf_compute = getComputeMap(ctx);
-  const checksCF = checkCF(r, c, cf_compute);
+  const checksCF = getCFCells(ctx, [])(r, c);
 
   const cell = d?.[r]?.[c];
   if (!cell) return {};

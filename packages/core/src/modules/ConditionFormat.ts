@@ -14,7 +14,9 @@ export * from "./cfManage";
 export {
   computeCFMap,
   computeCFRules,
+  getCFCells,
   getCFComputeMap,
+  withCFCells,
   cfDatePeriod,
   cfCellValue,
   compareCFValues,
@@ -23,6 +25,7 @@ export {
   dataBarGeometry,
   cfClock,
 } from "./cfEngine";
+export type { CFCells } from "./cfEngine";
 export {
   compileCFFormula,
   shiftCFFormula,
@@ -254,7 +257,10 @@ export function compute(
   return computeCFRules(ctx, ruleArr, d, sheetId ?? ctx.currentSheetId);
 }
 
-/** Conditional formatting of the current sheet, cached per recalculation. */
+/**
+ * Conditional formatting of all cells of the current sheet, cached per
+ * recalculation.
+ */
 export function getComputeMap(ctx: Context): CFComputeMap | null {
   const index = getSheetIndex(ctx, ctx.currentSheetId);
   if (index == null || _.isNil(ctx.luckysheetfile[index]?.data)) return null;
@@ -264,8 +270,10 @@ export function getComputeMap(ctx: Context): CFComputeMap | null {
 export function checkCF(
   r: number,
   c: number,
+  /** a map of all cells, or a function (see withCFCells) */
   computeMap: any
 ): CFCellResult | null {
+  if (typeof computeMap === "function") return computeMap(r, c);
   if (!_.isNil(computeMap)) {
     const hit = computeMap[`${r}_${c}`];
     if (hit !== undefined) return hit;

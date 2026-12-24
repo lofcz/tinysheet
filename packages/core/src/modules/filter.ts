@@ -18,7 +18,7 @@ import {
 } from "./sort";
 import { execFunctionGroup, groupValuesRefresh } from "./formula";
 import { dateToSerial, serialToDateParts } from "./autofill";
-import { checkCF, getComputeMap } from "./ConditionFormat";
+import { getCFCells } from "./ConditionFormat";
 import type { CFCellResult } from "./cfTypes";
 import { filterOwnedRows } from "./tables";
 import {
@@ -603,7 +603,10 @@ export function getFilterColumnColors(
   if (flowdata == null) return { bgColors: [], fcColors: [], icons: [] };
   const sheet = ctx.luckysheetfile.find((s) => s.id === ctx.currentSheetId);
   const cf = sheet?.luckysheet_conditionformat_save?.length
-    ? getComputeMap(ctx)
+    ? getCFCells(
+        ctx,
+        _.range(startRow + 1, endRow + 1).map((r) => ({ r, c: col }))
+      )
     : null;
   // a colour is left out when this column's filter hides all its cells; rows
   // another filter hides are not part of the list
@@ -635,7 +638,7 @@ export function getFilterColumnColors(
   for (let r = startRow + 1; r <= endRow; r += 1) {
     if (r in others) continue;
     const cell = peekCell(flowdata, r, col);
-    const style = cf ? checkCF(r, col, cf) : null;
+    const style = cf?.(r, col);
     if (cf) {
       const key = iconKey(style?.icon);
       let group = iconMap.get(key);
@@ -1083,6 +1086,11 @@ export function computeFilterConditionRows(
   for (let r = startRow + 1; r <= endRow; r += 1) rows.push(r);
   const cellOf = (r: number) => peekCell(data, r, col) ?? null;
   let keep: (r: number) => boolean = () => true;
+  const cfCells = () =>
+    getCFCells(
+      ctx,
+      rows.map((r) => ({ r, c: col }))
+    );
 
   if (condition.type === "custom") {
     const { op1, value1, op2, value2, join } = condition;
@@ -1122,18 +1130,18 @@ export function computeFilterConditionRows(
   } else if (condition.type === "datePeriod") {
     keep = (r) => matchDatePeriod(cellOf(r), condition.period, now);
   } else if (condition.type === "cellColor" || condition.type === "fontColor") {
-    const cfCompute = getComputeMap(ctx);
+    const cf = cfCells();
     const wanted = condition.colors.map((c) => c.toLowerCase());
     keep = (r) => {
-      const colors = getCellDisplayColors(data, r, col, cfCompute);
+      const colors = getCellDisplayColors(data, r, col, cf);
       return wanted.includes(
         condition.type === "cellColor" ? colors.bg : colors.fc
       );
     };
   } else if (condition.type === "icon") {
-    const cfCompute = getComputeMap(ctx);
+    const cf = cfCells();
     const wanted = new Set(condition.icons.map(iconKey));
-    keep = (r) => wanted.has(iconKey(checkCF(r, col, cfCompute)?.icon));
+    keep = (r) => wanted.has(iconKey(cf(r, col)?.icon));
   }
 
   rows.forEach((r) => {

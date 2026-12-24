@@ -4,7 +4,7 @@ import {
   dataToolsLocale,
   detectHeaderRow,
   getCellDisplayColors,
-  getComputeMap,
+  getCFCells,
   getSortRegion,
   getFilterColumnKind,
   getFlowdata,
@@ -130,22 +130,23 @@ const CustomSort: React.FC = () => {
     ];
   });
 
-  const cfCompute = useMemo(() => getComputeMap(context), [context]);
-
   const colorsOf = useCallback(
     (index: number, sortOn: "cellColor" | "fontColor") => {
       if (!range || !data) return [];
       const set: string[] = [];
       const [l1, l2] = leftToRight ? range.column : range.row;
-      for (let l = l1 + (hasHeaders ? 1 : 0); l <= l2; l += 1) {
-        const [r, c] = leftToRight ? [index, l] : [l, index];
-        const colors = getCellDisplayColors(data, r, c, cfCompute);
+      const cells = _.range(l1 + (hasHeaders ? 1 : 0), l2 + 1).map((l) =>
+        leftToRight ? { r: index, c: l } : { r: l, c: index }
+      );
+      const cfCells = getCFCells(context, cells);
+      cells.forEach(({ r, c }) => {
+        const colors = getCellDisplayColors(data, r, c, cfCells);
         const color = sortOn === "cellColor" ? colors.bg : colors.fc;
         if (!set.includes(color)) set.push(color);
-      }
+      });
       return set;
     },
-    [cfCompute, data, hasHeaders, leftToRight, range]
+    [context, data, hasHeaders, leftToRight, range]
   );
 
   const kindOf = useCallback(
