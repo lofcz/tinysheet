@@ -8,9 +8,13 @@ import {
   setCellValue as setCellValueInternal,
   updateCell,
   updateDropCell,
-  updateFormatCell,
 } from "../modules";
-import { Cell, CellStyle, Sheet, SingleRange } from "../types";
+import {
+  isInlineStringCell,
+  isInlineStringCT,
+  updateInlineStringFormatOutside,
+} from "../modules/inline-string";
+import { Cell, Sheet, SingleRange } from "../types";
 import { CommonOptions, getSheet } from "./common";
 import { INVALID_PARAMS, SHEET_NOT_FOUND } from "./errors";
 // @ts-ignore
@@ -101,6 +105,49 @@ export function setCellValue(
   }
 }
 
+/** Formats given by name, as the toolbar takes them. */
+const NAMED_FORMATS: Record<string, Record<string, string>> = {
+  ht: { left: "1", center: "0", right: "2" },
+  vt: { top: "1", middle: "0", bottom: "2" },
+  tb: { overflow: "1", clip: "0", wrap: "2" },
+  tr: {
+    none: "0",
+    angleup: "1",
+    angledown: "2",
+    vertical: "3",
+    "rotation-up": "4",
+    "rotation-down": "5",
+  },
+};
+
+/** Set an attribute of a cell whose content stays. */
+function setAttribute(cell: Cell, attr: string, value: any) {
+  if (attr !== "ct") {
+    const next = NAMED_FORMATS[attr]?.[value] ?? value;
+    updateInlineStringFormatOutside(cell, attr, next);
+    (cell as any)[attr] = next;
+  } else if (isInlineStringCell(cell) && !isInlineStringCT(value)) {
+    // a number format does not change rich text
+    cell.ct!.fa = value?.fa ?? cell.ct!.fa;
+  } else {
+    cell.ct = value;
+    if (value?.fa != null && !_.isNil(cell.v) && !cell.img) {
+      cell.m = SSF.format(value.fa, cell.v);
+    }
+  }
+}
+
+/** Whether an object of cell attributes brings content, not formats alone. */
+const holdsContent = ({ v, f, m, ct, img }: Cell) =>
+  [v, f, m, img].some((part) => part != null) || isInlineStringCT(ct);
+
+/** The number format of rich text stays when its text goes. */
+function dropRichText(cell: Cell) {
+  if (isInlineStringCell(cell)) {
+    cell.ct = { fa: cell.ct?.fa ?? "General", t: "g" };
+  }
+}
+
 function setCellValueOnSheet(
   ctx: Context,
   row: number,
@@ -139,9 +186,16 @@ function setCellValueOnSheet(
 
   if (value == null || value.toString().length === 0) {
     const cell = data?.[row]?.[column];
-    if (cell && typeof cell === "object") delete cell.f;
+    if (cell && typeof cell === "object") {
+      delete cell.f;
+      dropRichText(cell);
+    }
     delFunctionGroup(ctx, row, column, sheet.id);
     setCellValueInternal(ctx, row, column, data, value);
+  } else if (value instanceof Object && !holdsContent(value)) {
+    const cell = data![row][column] ?? {};
+    _.forEach(value, (v, attr) => setAttribute(cell, attr, v));
+    data![row][column] = cell;
   } else if (value instanceof Object) {
     const curv: Cell = {};
     if (data?.[row]?.[column] == null) {
@@ -174,16 +228,7 @@ function setCellValueOnSheet(
     }
     _.forEach(value, (v, attr) => {
       if (attr in formatList) {
-        updateFormatCell(
-          ctx,
-          data!,
-          attr as keyof CellStyle,
-          v,
-          row,
-          row,
-          column,
-          column
-        ); // change range format
+        setAttribute(cell, attr, v);
       } else {
         // @ts-ignore
         cell[attr] = v;
@@ -222,6 +267,9 @@ export function clearCell(
   if (cell && _.isPlainObject(cell)) {
     delete cell.m;
     delete cell.v;
+    delete cell.img;
+    delete cell.qp;
+    dropRichText(cell);
 
     if (cell.f != null) {
       delete cell.f;
@@ -261,8 +309,6 @@ export function setCellFormat(
     throw new Error(
       "'fa' and 't' should be present in value when attr is 'ct'"
     );
-  } else if (attr === "ct" && !_.isNil(cellData.v)) {
-    cellData.m = SSF.format(value.fa, cellData.v); // auto generate mask
   }
 
   // @ts-ignore
@@ -287,7 +333,7 @@ export function setCellFormat(
 
     cfg.borderInfo.push(borderInfo);
   } else {
-    (cellData as any)[attr] = value;
+    setAttribute(cellData, attr, value);
   }
 
   targetSheetData[row][column] = cellData;
