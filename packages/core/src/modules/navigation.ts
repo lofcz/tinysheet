@@ -16,6 +16,9 @@ import { peek, peekCell } from "./dependencyGraph";
 import {
   checkProtectionAllSelected,
   checkProtectionSelectLockedOrUnLockedCells,
+  getSheetProtection,
+  isProtectionActionAllowed,
+  nextUnlockedCell,
 } from "./protection";
 import {
   dropLostWholeFlags,
@@ -997,6 +1000,25 @@ export function moveWithinSelection(
 }
 
 /**
+ * Tab on a protected sheet goes from one unlocked cell to the next. False when
+ * the sheet is not protected or has no such cell.
+ */
+function moveToUnlockedCell(ctx: Context, backwards: boolean) {
+  const active = getActiveCell(ctx);
+  const protection = getSheetProtection(ctx, ctx.currentSheetId);
+  if (
+    !active ||
+    !protection ||
+    !isProtectionActionAllowed(protection, "selectunLockedCells")
+  ) {
+    return false;
+  }
+  const next = nextUnlockedCell(ctx, active[0], active[1], backwards);
+  if (next) setActiveCell(ctx, next.r, next.c);
+  return !!next;
+}
+
+/**
  * Enter/Tab outside of edit mode (or after committing an edit). Inside a
  * multi-cell selection the active cell wraps within it. Otherwise, like
  * Excel, Enter after a run of Tabs goes to the next row of the column where
@@ -1014,7 +1036,9 @@ export function moveAfterEnter(ctx: Context, direction: NavDirection) {
   ctx.tabReturn = undefined;
   if (direction === "left" || direction === "right") {
     const startCol = inRun ? tr!.col : active?.[1];
-    moveActiveCell(ctx, direction);
+    if (!moveToUnlockedCell(ctx, direction === "left")) {
+      moveActiveCell(ctx, direction);
+    }
     const now = getActiveCell(ctx);
     if (now && startCol != null) ctx.tabReturn = { col: startCol, at: now };
     return;

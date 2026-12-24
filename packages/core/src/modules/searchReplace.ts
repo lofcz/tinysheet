@@ -13,7 +13,7 @@
  */
 import _ from "lodash";
 import { createWildcardMatcher } from "./wildcard";
-import { peekCell } from "./dependencyGraph";
+import { getSheetDataCached, peekCell } from "./dependencyGraph";
 import { getSourceMatrixExtent } from "./rowStore";
 
 import { Context, getFlowdata } from "../context";
@@ -24,7 +24,7 @@ import { dateEditText, updateCell } from "./cell";
 import { notePlainText } from "./comment";
 import { valueShowEs } from "./format";
 import { recalculate } from "./formulaHelper";
-import { selectRangesOnSheet } from "./goTo";
+import { openSheet, selectRangesOnSheet } from "./goTo";
 import { isPercentFormat, resolveTypedInput } from "./inputParse";
 import { SimpleRange } from "./navigation";
 import { canEditCells, checkProtection } from "./protection";
@@ -273,7 +273,7 @@ export function findAllMatches(
   if (!matcher) return [];
   const out: FindMatch[] = [];
   searchScopes(ctx, o).forEach(({ sheet, ranges }) => {
-    const { data } = sheet;
+    const data = getSheetDataCached(ctx, sheet.id);
     if (!data || data.length === 0) return;
     const extent = getSourceMatrixExtent(data);
     const rows = Math.min(data.length, extent?.rows ?? data.length);
@@ -345,8 +345,8 @@ export function selectMatch(
       return;
     }
   }
-  const data = getFlowdata(ctx, match.sheetId);
-  const mc = data?.[match.r]?.[match.c]?.mc;
+  const data = getSheetDataCached(ctx, match.sheetId);
+  const mc = peekCell(data, match.r, match.c)?.mc;
   const range: SimpleRange =
     mc?.rs != null && mc?.cs != null
       ? {
@@ -407,7 +407,7 @@ export function getNextMatch(
     ) {
       if (si !== current && (si - current) * step > 0 === wrapped) continue;
       const { sheet, ranges } = scopes[si];
-      const data = sheet.data;
+      const data = getSheetDataCached(ctx, sheet.id);
       if (!data?.length) continue;
       const extent = getSourceMatrixExtent(data);
       const rows = Math.min(data.length, extent?.rows ?? data.length);
@@ -602,6 +602,9 @@ export function replaceAllMatches(
   const matches = findAllMatches(ctx, searchText, o);
   let count = 0;
   let locked: FindMatch | undefined;
+  new Set(matches.map((m) => m.sheetId)).forEach((id) =>
+    openSheet(ctx, ctx.luckysheetfile[getSheetIndex(ctx, id)!])
+  );
   matches.forEach((m) => {
     if (!isCellEditable(ctx, m)) locked ??= m;
     else if (replaceInCell(ctx, m, matcher, replaceText ?? "")) count += 1;

@@ -130,11 +130,7 @@ export function removeHyperlink(ctx: Context, r: number, c: number) {
   const sheetIndex = getSheetIndex(ctx, ctx.currentSheetId);
   const flowdata = getFlowdata(ctx);
   if (flowdata != null && sheetIndex != null) {
-    const hyperlink = _.omit(
-      ctx.luckysheetfile[sheetIndex].hyperlink,
-      `${r}_${c}`
-    );
-    _.set(ctx.luckysheetfile[sheetIndex], "hyperlink", hyperlink);
+    delete ctx.luckysheetfile[sheetIndex].hyperlink?.[`${r}_${c}`];
     const cell = flowdata[r][c];
     const { rs = 1, cs = 1 } = cell?.mc ?? {};
     clearRangeFormats(ctx, { row: [r, r + rs - 1], column: [c, c + cs - 1] });

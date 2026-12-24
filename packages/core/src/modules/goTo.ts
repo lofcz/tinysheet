@@ -13,7 +13,8 @@ import _ from "lodash";
 import { Context, getFlowdata, updateContextWithSheetData } from "../context";
 import { Cell, CellMatrix, Selection, Sheet } from "../types";
 import { getSheetIndex } from "../utils";
-import { peek } from "./dependencyGraph";
+import { getSheetDataCached, peek } from "./dependencyGraph";
+import { expandCellData } from "./sheetLoad";
 import {
   extractStaticReferences,
   getSpillAnchor,
@@ -42,6 +43,15 @@ function sheetById(ctx: Context, id: string): Sheet | null {
   return i == null ? null : ctx.luckysheetfile[i];
 }
 
+/** Reads in the cells of a sheet that was not shown yet. */
+export function openSheet(ctx: Context, sheet: Sheet) {
+  if (sheet.data?.length || !sheet.celldata) return;
+  sheet.data = expandCellData(sheet, ctx.defaultrowNum, ctx.defaultcolumnNum, {
+    mutable: true,
+  });
+  delete sheet.celldata;
+}
+
 /**
  * Makes `sheetId` the current sheet the way a tab click does: the current
  * sheet's scroll/selection is remembered, and row/column geometry is rebuilt
@@ -51,7 +61,9 @@ function sheetById(ctx: Context, id: string): Sheet | null {
 export function switchToSheet(ctx: Context, sheetId: string): boolean {
   if (sheetId === ctx.currentSheetId) return true;
   const sheet = sheetById(ctx, sheetId);
-  if (!sheet?.data || sheet.hide === 1) return false;
+  if (!sheet || sheet.hide === 1) return false;
+  openSheet(ctx, sheet);
+  if (!sheet.data) return false;
   onSheetTabActivated(ctx, sheetId);
   if (ctx.sheetScrollRecord) {
     ctx.sheetScrollRecord[ctx.currentSheetId] = {
@@ -87,6 +99,13 @@ export function selectRangesOnSheet(
   focus?: [number, number]
 ): boolean {
   if (ranges.length === 0) return false;
+  const data = getSheetDataCached(ctx, sheetId);
+  const [rows, columns] = [data?.length ?? 0, data?.[0]?.length ?? 0];
+  const isInSheet = ({ row, column }: SimpleRange) =>
+    row[0] < rows && column[0] < columns;
+  if (rows > 0 && !ranges.every(isInSheet)) return false;
+  const target = sheetById(ctx, sheetId);
+  if (target && target.hide !== 1) openSheet(ctx, target);
   if (!ranges.every((range) => canSelectRange(ctx, range, sheetId))) {
     return false;
   }
@@ -179,7 +198,7 @@ export function parseGoToReference(
     let target: GoToTarget | null = null;
     const ref = parseReference(ctx, area, ctx.currentSheetId);
     if (ref) {
-      const data = getFlowdata(ctx, ref.sheetId);
+      const data = getSheetDataCached(ctx, ref.sheetId);
       const rows = data?.length ?? 0;
       const cols = data?.[0]?.length ?? 0;
       if (ref.r1 >= rows || ref.c1 >= cols) return null;
