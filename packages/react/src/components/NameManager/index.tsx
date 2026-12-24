@@ -23,6 +23,7 @@ import type { DefinedNameEntry } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
 import { useDialog } from "../../hooks/useDialog";
 import { Button, DialogShell } from "../ui";
+import { moveRowFocus } from "./listRows";
 import "./index.css";
 
 type Mode =
@@ -57,10 +58,14 @@ const TextButton: React.FC<{
   </Button>
 );
 
+const nameKey = (e: { name: string; scope: string | null }) =>
+  `${e.scope ?? ""}|${e.name}`;
+
 /** New / Edit Name form. */
 const NameEditor: React.FC<{
   entry: DefinedNameEntry | null;
-  onDone: () => void;
+  /** `saved`: the name as it is now; none when cancelled. */
+  onDone: (saved?: { name: string; scope: string | null }) => void;
 }> = ({ entry, onDone }) => {
   const { context, setContext } = useContext(WorkbookContext);
   const { definedNames: t, button } = locale(context);
@@ -89,6 +94,7 @@ const NameEditor: React.FC<{
   useEffect(() => nameRef.current?.focus(), []);
 
   const save = () => {
+    if (context.allowEdit === false) return;
     const sc = scope || null;
     const previous = entry
       ? { name: entry.name, scope: entry.scope }
@@ -113,18 +119,18 @@ const NameEditor: React.FC<{
         previous
       );
     });
-    onDone();
+    onDone({ name: name.trim(), scope: sc });
   };
 
   return (
     <DialogShell
       title={entry ? t.editNameTitle : t.newNameTitle}
       className="fortune-name-editor"
-      onClose={onDone}
+      onClose={() => onDone()}
       onConfirm={save}
       footer={
         <>
-          <TextButton onClick={onDone}>{button.cancel}</TextButton>
+          <TextButton onClick={() => onDone()}>{button.cancel}</TextButton>
           <TextButton primary onClick={save}>
             {button.confirm}
           </TextButton>
@@ -209,7 +215,7 @@ const CreateFromSelection: React.FC<{ onDone: () => void }> = ({ onDone }) => {
     ["right", t.rightColumn],
   ];
   const confirm = () => {
-    if (!range) return;
+    if (!range || context.allowEdit === false) return;
     setContext((ctx) => {
       createNamesFromSelection(ctx, range, opts);
     });
@@ -264,6 +270,22 @@ export const NameManager: React.FC<{
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
+  const editable = context.allowEdit !== false;
+  const rowRef = useRef<HTMLTableRowElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  /** The list takes the keyboard once it is rendered again. */
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (!refocus.current || mode.kind !== "list") return;
+    refocus.current = false;
+    (
+      rowRef.current ?? listRef.current?.querySelector<HTMLElement>("button")
+    )?.focus();
+  });
+  const showList = () => {
+    refocus.current = true;
+    setMode({ kind: "list" });
+  };
 
   const rows = useMemo(() => {
     const sheetName = (id: string | null) =>
@@ -272,7 +294,7 @@ export const NameManager: React.FC<{
       .filter((e) => !e.hidden)
       .map((e) => ({
         entry: e,
-        key: `${e.scope ?? ""}|${e.name}`,
+        key: nameKey(e),
         value: evaluateDefinedName(context, e),
         scopeName: sheetName(e.scope),
       }))
@@ -292,17 +314,31 @@ export const NameManager: React.FC<{
   });
   const current = rows.find((row) => row.key === selected) ?? null;
 
+  const edit = (entry: DefinedNameEntry | null) => {
+    if (editable) setMode({ kind: "edit", entry });
+  };
+  const remove = () => {
+    if (!current || !editable) return;
+    const { name, scope } = current.entry;
+    setContext((ctx) => {
+      deleteDefinedName(ctx, name, scope);
+    });
+    const at = visible.indexOf(current);
+    const next = visible[at + 1] ?? visible[at - 1];
+    setSelected(at >= 0 && next ? next.key : null);
+    refocus.current = true;
+  };
+
   if (mode.kind === "edit") {
     return (
       <NameEditor
         entry={mode.entry}
-        onDone={() => {
+        onDone={(saved) => {
+          if (saved) setSelected(nameKey(saved));
           if (initialMode === "newName") {
             hideDialog();
             refs.cellInput.current?.focus({ preventScroll: true });
-          } else {
-            setMode({ kind: "list" });
-          }
+          } else showList();
         }}
       />
     );
@@ -316,9 +352,7 @@ export const NameManager: React.FC<{
           if (initialMode === "fromSelection") {
             hideDialog();
             refs.cellInput.current?.focus({ preventScroll: true });
-          } else {
-            setMode({ kind: "list" });
-          }
+          } else showList();
         }}
       />
     );
@@ -330,35 +364,26 @@ export const NameManager: React.FC<{
       className="fortune-name-manager"
       onClose={hideDialog}
       footerStart={
-        <TextButton onClick={() => setMode({ kind: "fromSelection" })}>
+        <TextButton
+          disabled={!editable}
+          onClick={() => setMode({ kind: "fromSelection" })}
+        >
           {t.createFromSelection}
         </TextButton>
       }
       footer={<TextButton onClick={hideDialog}>{button.close}</TextButton>}
     >
-      <div className="fortune-name-manager-toolbar">
-        <TextButton onClick={() => setMode({ kind: "edit", entry: null })}>
+      <div ref={listRef} className="fortune-name-manager-toolbar">
+        <TextButton disabled={!editable} onClick={() => edit(null)}>
           {t.newName}
         </TextButton>
         <TextButton
-          disabled={!current}
-          onClick={() =>
-            current && setMode({ kind: "edit", entry: current.entry })
-          }
+          disabled={!current || !editable}
+          onClick={() => current && edit(current.entry)}
         >
           {t.editName}
         </TextButton>
-        <TextButton
-          disabled={!current}
-          onClick={() => {
-            if (!current) return;
-            const { name, scope } = current.entry;
-            setContext((ctx) => {
-              deleteDefinedName(ctx, name, scope);
-            });
-            setSelected(null);
-          }}
-        >
+        <TextButton disabled={!current || !editable} onClick={remove}>
           {t.deleteName}
         </TextButton>
         <div className="fortune-name-manager-spacer" />
@@ -392,21 +417,28 @@ export const NameManager: React.FC<{
             </tr>
           </thead>
           <tbody>
-            {visible.map((row) => (
+            {visible.map((row, i) => (
               <tr
                 key={row.key}
+                ref={row.key === selected ? rowRef : undefined}
                 aria-selected={row.key === selected}
-                tabIndex={0}
-                onClick={() => setSelected(row.key)}
-                onDoubleClick={() =>
-                  setMode({ kind: "edit", entry: row.entry })
+                tabIndex={
+                  row.key === selected ||
+                  (i === 0 && !visible.some((x) => x.key === selected))
+                    ? 0
+                    : -1
                 }
+                onClick={() => setSelected(row.key)}
+                onFocus={() => setSelected(row.key)}
+                onDoubleClick={() => edit(row.entry)}
                 onKeyDown={(e) => {
+                  if (moveRowFocus(e)) return;
                   if (e.key === "Enter") {
-                    setMode({ kind: "edit", entry: row.entry });
-                  } else if (e.key === " ") {
                     e.preventDefault();
-                    setSelected(row.key);
+                    edit(row.entry);
+                  } else if (e.key === "Delete") {
+                    e.preventDefault();
+                    remove();
                   }
                 }}
               >
