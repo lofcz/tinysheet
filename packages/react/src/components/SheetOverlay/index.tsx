@@ -72,6 +72,7 @@ import { TrackedScope } from "../../context/store";
 import { getSheetOverlays } from "../../extensions";
 import { activateOnKey } from "./activateOnKey";
 import { frozenOffset } from "./frozenOffset";
+import { drawnRanges } from "./spans";
 
 // Children as constant elements, each rendered in its own TrackedScope: they
 // re-render for the context fields they read, not with the overlay.
@@ -1007,7 +1008,11 @@ const SheetOverlay: React.FC = () => {
           />
           {(context.luckysheet_select_save?.length ?? 0) > 0 && (
             <div id="luckysheet-cell-selected-boxs" hidden={!showSelection}>
-              {context.luckysheet_select_save!.map((selection, index) => (
+              {drawnRanges(
+                context,
+                freezeCache,
+                context.luckysheet_select_save!
+              ).map(({ range: selection, index }) => (
                 <div
                   key={index}
                   id="luckysheet-cell-selected"

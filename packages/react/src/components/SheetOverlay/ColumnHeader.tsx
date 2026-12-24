@@ -1,8 +1,6 @@
 import {
   colLocation,
   colLocationByIndex,
-  selectTitlesMap,
-  selectTitlesRange,
   handleColSizeHandleMouseDown,
   handleColumnHeaderMouseDown,
   handleContextMenu,
@@ -29,6 +27,7 @@ import React, {
 } from "react";
 import WorkbookContext from "../../context";
 import SVGIcon from "../SVGIcon";
+import { drawnSpans, joinSpans } from "./spans";
 
 /** The resize handle: 8px, centred on the border (see borderIndexAt). */
 const HANDLE_SIZE = 8;
@@ -208,24 +207,15 @@ const ColumnHeader: React.FC = () => {
     const s = context.luckysheet_select_save;
     if (_.isNil(s)) return;
 
-    let columnTitleMap = {};
-    for (let i = 0; i < s.length; i += 1) {
-      const c1 = s[i].column[0];
-      const c2 = s[i].column[1];
-      columnTitleMap = selectTitlesMap(columnTitleMap, c1, c2);
-    }
-    const columnTitleRange = selectTitlesRange(columnTitleMap);
     const selects: { col: number; col_pre: number; c1: number; c2: number }[] =
       [];
-    for (let j = 0; j < columnTitleRange.length; j += 1) {
-      const c1 = columnTitleRange[j][0];
-      const c2 = columnTitleRange[j][columnTitleRange[j].length - 1];
+    joinSpans(s.map(({ column }) => column)).forEach(([c1, c2]) => {
       const col = colLocationByIndex(c2, context.visibledatacolumn)[1];
       const col_pre = colLocationByIndex(c1, context.visibledatacolumn)[0];
       if (_.isNumber(col) && _.isNumber(col_pre)) {
         selects.push({ col, col_pre, c1, c2 });
       }
-    }
+    });
     setSelectedLocation(selects);
   }, [context.luckysheet_select_save, context.visibledatacolumn]);
 
@@ -316,7 +306,13 @@ const ColumnHeader: React.FC = () => {
           )}
         </div>
       ) : null}
-      {selectedLocation.map(({ col, col_pre, c1, c2 }, i) => (
+      {drawnSpans(
+        context,
+        refs.globalCache.freezen?.[context.currentSheetId],
+        "column",
+        selectedLocation,
+        ({ c1, c2 }) => [c1, c2]
+      ).map(({ col, col_pre, c1, c2 }, i) => (
         <div
           className="fortune-col-header-selected"
           key={i}

@@ -1,8 +1,6 @@
 import {
   rowLocation,
   rowLocationByIndex,
-  selectTitlesMap,
-  selectTitlesRange,
   handleContextMenu,
   handleRowHeaderMouseDown,
   handleRowSizeHandleMouseDown,
@@ -27,6 +25,7 @@ import React, {
   useEffect,
 } from "react";
 import WorkbookContext from "../../context";
+import { drawnSpans, joinSpans } from "./spans";
 
 /** The resize handle: 8px, centred on the border (see borderIndexAt). */
 const HANDLE_SIZE = 8;
@@ -200,24 +199,15 @@ const RowHeader: React.FC = () => {
 
   useEffect(() => {
     const s = context.luckysheet_select_save || [];
-    let rowTitleMap: Record<number, number> = {};
-    for (let i = 0; i < s.length; i += 1) {
-      const r1 = s[i].row[0];
-      const r2 = s[i].row[1];
-      rowTitleMap = selectTitlesMap(rowTitleMap, r1, r2);
-    }
-    const rowTitleRange = selectTitlesRange(rowTitleMap);
     const selects: { row: number; row_pre: number; r1: number; r2: number }[] =
       [];
-    for (let i = 0; i < rowTitleRange.length; i += 1) {
-      const r1 = rowTitleRange[i][0];
-      const r2 = rowTitleRange[i][rowTitleRange[i].length - 1];
+    joinSpans(s.map(({ row }) => row)).forEach(([r1, r2]) => {
       const row = rowLocationByIndex(r2, context.visibledatarow)[1];
       const row_pre = rowLocationByIndex(r1, context.visibledatarow)[0];
       if (_.isNumber(row_pre) && _.isNumber(row)) {
         selects.push({ row, row_pre, r1, r2 });
       }
-    }
+    });
     setSelectedLocation(selects);
   }, [context.luckysheet_select_save, context.visibledatarow]);
 
@@ -287,7 +277,13 @@ const RowHeader: React.FC = () => {
           )}
         />
       ) : null}
-      {selectedLocation.map(({ row, row_pre, r1, r2 }, i) => (
+      {drawnSpans(
+        context,
+        refs.globalCache.freezen?.[context.currentSheetId],
+        "row",
+        selectedLocation,
+        ({ r1, r2 }) => [r1, r2]
+      ).map(({ row, row_pre, r1, r2 }, i) => (
         <div
           className="fortune-row-header-selected"
           key={i}
