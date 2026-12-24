@@ -99,7 +99,7 @@ const XML_ESCAPES: Record<string, string> = {
 
 /** Escape text for an XML attribute (also valid as element text). */
 export function escapeXmlAttr(s: string) {
-  return String(s).replace(/[&<>"\t\n\r]/g, (ch) => XML_ESCAPES[ch]);
+  return xmlText(String(s)).replace(/[&<>"\t\n\r]/g, (ch) => XML_ESCAPES[ch]);
 }
 
 function escapeRegExp(s: string) {

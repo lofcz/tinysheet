@@ -1,4 +1,4 @@
-import { readChartUserShapes } from "../chart/userShapes";
+﻿import { readChartUserShapes } from "../chart/userShapes";
 import {
   IfortuneImageBorder,
   IfortuneImageCrop,
@@ -532,7 +532,13 @@ export class FortuneSheet extends FortuneSheetBase {
       let rembed =
         getXmlAttibute(blips[0].attributeList, "r:embed", null) ||
         getXmlAttibute(blips[0].attributeList, "ns2:embed", null);
-      let imageObject = this.getBase64ByRid(rembed, drawingRelsFile);
+      // an SVG comes with a raster picture for versions that cannot show it
+      const svg = xmlTag(blips[0].value ?? "", "svgBlip");
+      const svgRid =
+        svg && Object.entries(svg).find(([name]) => /:embed$/.test(name))?.[1];
+      let imageObject =
+        (svgRid && this.getBase64ByRid(svgRid, drawingRelsFile)) ||
+        this.getBase64ByRid(rembed, drawingRelsFile);
       if (imageObject == null) {
         continue;
       }

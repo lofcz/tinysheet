@@ -111,6 +111,7 @@ const IMAGE_TYPES: Record<string, 1> = {
   bmp: 1,
   tif: 1,
   webp: 1,
+  svg: 1,
 };
 
 export class HandleZip {
@@ -149,7 +150,7 @@ export class HandleZip {
           return;
         }
         if (fileType == "base64") {
-          data = "data:image/" + suffix + ";base64," + data;
+          data = `data:image/${suffix === "svg" ? "svg+xml" : suffix};base64,${data}`;
         } else if (
           fileType == "string" &&
           (suffix == "xml" || suffix == "rels")

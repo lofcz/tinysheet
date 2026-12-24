@@ -24,7 +24,9 @@ import type { XlsxWorksheetPart } from "./postProcessors";
 import { runXlsxPostProcessors } from "./postProcessors";
 import { writeCells, writeNotes } from "./ExcelStyle";
 import { setBorder } from "./ExcelBorder";
+import { exportableSheet } from "./exportableSheet";
 import { withExcelSheetNames } from "./sheetNames";
+import { MAX_COL, MAX_ROW } from "../common/formulaText";
 import { setImages } from "./ExcelImage";
 import { writeCellImages } from "./ExcelCellImage";
 import { setDataValidations } from "./ExcelValidation";
@@ -138,7 +140,12 @@ export const sheetExportFeatures: SheetExportFeature[] = [
   {
     name: "images",
     write: (ctx) =>
-      setImages({ ...ctx.sheet, data: ctx.data }, ctx.worksheet, ctx.workbook),
+      setImages(
+        { ...ctx.sheet, data: ctx.data },
+        ctx.worksheet,
+        ctx.workbook,
+        ctx.post
+      ),
   },
   {
     name: "data-validation",
@@ -193,13 +200,21 @@ export function registerWorkbookExportFeature(feature: WorkbookExportFeature) {
   workbookExportFeatures.push(feature);
 }
 
+const isGridCell = (r: unknown, c: unknown) =>
+  Number.isInteger(r) &&
+  Number.isInteger(c) &&
+  Number(r) >= 0 &&
+  Number(r) < MAX_ROW &&
+  Number(c) >= 0 &&
+  Number(c) < MAX_COL;
+
 /** The sheet's cells as a matrix, whether it is loaded (data) or not (celldata). */
 export function sheetCellMatrix(sheet: any): ExportCellMatrix {
   if (Array.isArray(sheet?.data) && sheet.data.length > 0) return sheet.data;
   const matrix: ExportCellMatrix = [];
   const celldata: any[] = sheet?.celldata || [];
   celldata.forEach((cell) => {
-    if (cell?.v == null) return;
+    if (cell?.v == null || !isGridCell(cell.r, cell.c)) return;
     if (!matrix[cell.r]) matrix[cell.r] = [];
     matrix[cell.r][cell.c] = cell.v;
   });
@@ -276,7 +291,10 @@ export function buildExcelWorkbookWithInfo(
     features: {},
   };
   const parts: XlsxWorksheetPart[] = [];
-  let ordered = sortedSheets(sheets || []);
+  const tableNames = new Set<string>();
+  let ordered = sortedSheets(sheets || []).map((sheet) =>
+    exportableSheet(sheet, tableNames)
+  );
   const used = new Set<string>();
   used.add(
     prepareValidationLists(

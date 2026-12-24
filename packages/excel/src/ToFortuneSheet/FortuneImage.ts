@@ -16,7 +16,7 @@ export class ImageList {
         let suffix = fileNameArr[fileNameArr.length - 1]?.toLowerCase();
         if (
           suffix in
-          { png: 1, jpeg: 1, jpg: 1, gif: 1, bmp: 1, tif: 1, webp: 1, emf: 1 }
+          { png: 1, jpeg: 1, jpg: 1, gif: 1, bmp: 1, tif: 1, webp: 1, svg: 1, emf: 1 }
         ) {
           if (suffix == "emf") {
             var pNum = 0; // number of the page, that you want to render

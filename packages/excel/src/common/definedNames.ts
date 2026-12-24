@@ -100,7 +100,7 @@ export function readDefinedNamesXml(workbookXml: string): XlsxDefinedName[] {
 }
 
 /** Excel's rules for a name (see core's validateDefinedName). */
-function isWritableName(name: string) {
+export function isWritableName(name: string) {
   return (
     name.length <= 255 &&
     /^[A-Za-z_\\\u00C0-\uFFFF][A-Za-z0-9_.\\?\u00C0-\uFFFF]*$/.test(name) &&

@@ -60,10 +60,8 @@ export function writeColumnsAndRows(ctx: SheetExportContext) {
   eachIndex(config.columnlen, MAX_COLUMN, (index, value) => {
     const px = Number(value);
     if (!Number.isFinite(px)) return;
-    worksheet.getColumn(index).width = clamp(
-      pxToExcelWidth(px),
-      MAX_COLUMN_WIDTH
-    );
+    worksheet.getColumn(index).width =
+      px > 0 ? clamp(pxToExcelWidth(px), MAX_COLUMN_WIDTH) : 0;
   });
   eachIndex(config.rowlen, MAX_ROW, (index, value) => {
     const px = Number(value);

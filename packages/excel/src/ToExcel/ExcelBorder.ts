@@ -12,8 +12,7 @@ import { colorToArgb } from "../common/units";
 
 type BorderLine = { style?: string | number; color?: string } | null;
 
-const BORDER_STYLES: Record<number, Xlsx.BorderStyle | "none"> = {
-  0: "none",
+const BORDER_STYLES: Record<number, Xlsx.BorderStyle> = {
   1: "thin",
   2: "hair",
   3: "dotted",

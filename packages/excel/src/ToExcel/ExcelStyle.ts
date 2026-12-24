@@ -210,13 +210,23 @@ function takeLink(ctx: SheetExportContext) {
   return counts[id] <= MAX_LINKS;
 }
 
-function spillRef(cell: any, r: number, c: number) {
+/** The range a spilled formula fills; Excel has no other formula in it. */
+function spillRef(ctx: SheetExportContext, cell: any, r: number, c: number) {
   const { spill } = cell;
   if (!spill || spill.blocked) return null;
-  const rs = Math.max(1, Number(spill.rs) || 1);
-  const cs = Math.max(1, Number(spill.cs) || 1);
-  if (rs === 1 && cs === 1) return null;
-  return `${cellAddress(r, c)}:${cellAddress(r + rs - 1, c + cs - 1)}`;
+  const lastRow = Math.min(r + (Number(spill.rs) || 1), MAX_ROW) - 1;
+  const lastColumn = Math.min(c + (Number(spill.cs) || 1), MAX_COLUMN) - 1;
+  if (!(lastRow >= r && lastColumn >= c)) return null;
+  if (lastRow === r && lastColumn === c) return null;
+  for (let row = r; row <= Math.min(lastRow, ctx.data.length - 1); row += 1) {
+    const cells = ctx.data[row];
+    const end = Math.min(lastColumn, (cells?.length ?? 0) - 1);
+    for (let column = c; column <= end; column += 1) {
+      const other = cells[column];
+      if (other && other !== cell && hasFormula(other)) return null;
+    }
+  }
+  return `${cellAddress(r, c)}:${cellAddress(lastRow, lastColumn)}`;
 }
 
 function formulaValue(
@@ -232,7 +242,7 @@ function formulaValue(
     result = undefined;
   }
   const value: any = { formula, result: result ?? undefined };
-  const ref = spillRef(cell, r, c);
+  const ref = spillRef(ctx, cell, r, c);
   if (ref || dynamic || cell.spill) {
     value.shareType = "array";
     value.ref = ref ?? cellAddress(r, c);
