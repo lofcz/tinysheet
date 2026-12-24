@@ -26,6 +26,7 @@ import {
   SimpleRange,
 } from "./navigation";
 import { normalizeSelection, scrollToHighlightCell } from "./selection";
+import { onSheetTabActivated } from "./sheet";
 import { valueIsError } from "./validation";
 
 // ---------------------------------------------------------------------------
@@ -41,11 +42,13 @@ function sheetById(ctx: Context, id: string): Sheet | null {
  * Makes `sheetId` the current sheet the way a tab click does: the current
  * sheet's scroll/selection is remembered, and row/column geometry is rebuilt
  * for the new sheet so selections and scroll positions can be computed.
+ * A hidden sheet is not activated (returns false).
  */
 export function switchToSheet(ctx: Context, sheetId: string): boolean {
   if (sheetId === ctx.currentSheetId) return true;
   const sheet = sheetById(ctx, sheetId);
-  if (!sheet?.data) return false;
+  if (!sheet?.data || sheet.hide === 1) return false;
+  onSheetTabActivated(ctx, sheetId);
   if (ctx.sheetScrollRecord) {
     ctx.sheetScrollRecord[ctx.currentSheetId] = {
       scrollLeft: ctx.scrollLeft,
@@ -187,6 +190,12 @@ export function parseGoToReference(
     }
     if (!target) return null;
     if (sheetId != null && target.sheetId !== sheetId) return null;
+    if (
+      target.sheetId !== ctx.currentSheetId &&
+      sheetById(ctx, target.sheetId)?.hide === 1
+    ) {
+      return null;
+    }
     sheetId = target.sheetId;
     ranges.push(...target.ranges);
   }
@@ -553,13 +562,7 @@ export function getGoToSpecialRanges(
     case "rowDifferences":
     case "columnDifferences": {
       const byRow = type === "rowDifferences";
-      const scope = isSingleCellSelection(ctx, data)
-        ? specialScope(ctx, data)
-        : (ctx.luckysheet_select_save ?? []).map((s) => ({
-            row: [s.row[0], s.row[1]] as [number, number],
-            column: [s.column[0], s.column[1]] as [number, number],
-          }));
-      scope.forEach((rg) => {
+      specialScope(ctx, data).forEach((rg) => {
         // comparison cells: the active cell's column (row differences) or
         // row (column differences), when it is inside the range
         const refRow = ar >= rg.row[0] && ar <= rg.row[1] ? ar : rg.row[0];
@@ -580,13 +583,7 @@ export function getGoToSpecialRanges(
       const sources: [number, number][] = [];
       if (isSingleCellSelection(ctx, data)) sources.push([ar, ac]);
       else {
-        forEachCell(
-          (ctx.luckysheet_select_save ?? []).map((s) => ({
-            row: [s.row[0], s.row[1]] as [number, number],
-            column: [s.column[0], s.column[1]] as [number, number],
-          })),
-          (r, c) => sources.push([r, c])
-        );
+        forEachCell(specialScope(ctx, data), (r, c) => sources.push([r, c]));
       }
       const out: SimpleRange[] = [];
       sources.forEach(([r, c]) => {
