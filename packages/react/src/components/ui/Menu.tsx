@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { isComposingKey } from "@lofcz/tinysheet-core";
 import { ChevronRight, Check } from "lucide-react";
 import { Icon, ICON_STROKE, LucideIcon } from "./icons";
 import { Popover } from "./Popover";
@@ -145,8 +146,11 @@ export const MenuList: React.FC<MenuListProps> = ({
     []
   );
 
-  const openSubmenuLater = (id: string | null) => {
+  const stopTimer = () => {
     if (timer.current) clearTimeout(timer.current);
+  };
+  const openSubmenuLater = (id: string | null) => {
+    stopTimer();
     timer.current = setTimeout(() => {
       setSubmenuFocus(false);
       setSubmenu(id);
@@ -156,6 +160,7 @@ export const MenuList: React.FC<MenuListProps> = ({
   const select = (item: ItemEntry) => {
     if (item.disabled) return;
     if (item.children?.length) {
+      stopTimer();
       setSubmenuFocus(true);
       setSubmenu(item.id);
       return;
@@ -169,7 +174,10 @@ export const MenuList: React.FC<MenuListProps> = ({
       const target = e.target as HTMLElement;
       // keys of a nested submenu stay there
       if (target.closest('[role="menu"]') !== listRef.current) return;
-      if (target.closest("input, textarea, select")) return;
+      // a field in a submenu keeps its keys, but Escape still closes that
+      const inField = !!target.closest("input, textarea, select");
+      if (inField && (e.key !== "Escape" || isComposingKey(e.nativeEvent)))
+        return;
       const list = menuItemsOf(listRef.current);
       const index = list.indexOf(rowLeader(target, listRef.current!));
       const move = (next: number) => {
@@ -191,6 +199,7 @@ export const MenuList: React.FC<MenuListProps> = ({
         if (item?.children?.length && !item.disabled) {
           e.preventDefault();
           e.stopPropagation();
+          stopTimer();
           setSubmenuFocus(true);
           setSubmenu(item.id);
         }
@@ -201,7 +210,13 @@ export const MenuList: React.FC<MenuListProps> = ({
         e.preventDefault();
         e.stopPropagation();
         onCloseSubmenu();
-      } else if (e.key.length === 1 && /\S/.test(e.key) && !e.ctrlKey) {
+      } else if (
+        e.key.length === 1 &&
+        /\S/.test(e.key) &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+      ) {
         // type-ahead: the next item whose label starts with the letter
         const key = e.key.toLowerCase();
         const start = index + 1;

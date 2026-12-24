@@ -1,7 +1,7 @@
 import React, { useContext, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import WorkbookContext from "../../context";
-import { useToolbarPopup } from "../Toolbar/usePopup";
+import { focusableTrigger, useToolbarPopup } from "../Toolbar/usePopup";
 import {
   Placement,
   portalRootFor,
@@ -9,6 +9,9 @@ import {
   useFloatingPosition,
 } from "./floating";
 import "./ui.css";
+
+const PANEL_SELECTOR =
+  ".fortune-modal-container, .ts-dialog, .fortune-side-slot";
 
 export type PopoverProps = {
   open: boolean;
@@ -63,8 +66,15 @@ export const Popover: React.FC<PopoverProps> = ({
     triggerRef: anchorRef,
     exclusive,
     position: false,
-    restoreFocus: () =>
-      refs?.cellInput?.current?.focus({ preventScroll: true }),
+    restoreFocus: () => {
+      // a pick in a dialog or a side pane goes on there, one in the ribbon
+      // in the grid
+      const anchor = anchorRef.current;
+      const target = anchor?.closest(PANEL_SELECTOR)
+        ? focusableTrigger(anchor)
+        : refs?.cellInput?.current;
+      target?.focus({ preventScroll: true });
+    },
   });
   useFloatingPosition(open, anchorRef, popupRef, placement);
 

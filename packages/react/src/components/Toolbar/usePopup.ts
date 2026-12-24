@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { isComposingKey } from "@lofcz/tinysheet-core";
 
 // Space kept between a drop-down and the window edge.
 const EDGE = 4;
@@ -56,6 +57,16 @@ function isInside(
   return !!(
     containerRef.current?.contains(node) || popupRef.current?.contains(node)
   );
+}
+
+/**
+ * What takes the focus for a trigger: a wrapper anchor (split / large ribbon
+ * buttons) is not focusable, its drop-down button is.
+ */
+export function focusableTrigger(trigger: HTMLElement | null | undefined) {
+  return trigger && !trigger.matches("button, [tabindex], input")
+    ? (trigger.querySelector<HTMLElement>("[aria-haspopup]") ?? trigger)
+    : trigger;
 }
 
 /** Close the toolbar drop-down that is open, if any (e.g. on tab switch). */
@@ -144,7 +155,7 @@ export function useToolbarPopup(
       if (!isInside(e.target as Node, containerRef, popupRef)) close();
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || isComposingKey(e)) return;
       // an inner drop-down (open after this panel) closes first
       if (!exclusive && closeOpenPopup) return;
       const target = e.target as Element | null;
@@ -180,13 +191,7 @@ export function useToolbarPopup(
       if (closeOpenPopup === close) closeOpenPopup = null;
       const active = document.activeElement;
       if (closedByEscape.current) {
-        // a wrapper anchor (split / large ribbon buttons) is not focusable:
-        // its drop-down button is
-        const focusable =
-          trigger && !trigger.matches("button, [tabindex], input")
-            ? (trigger.querySelector<HTMLElement>("[aria-haspopup]") ?? trigger)
-            : trigger;
-        focusable?.focus({ preventScroll: true });
+        focusableTrigger(trigger)?.focus({ preventScroll: true });
       } else if (!active || active === document.body) {
         // the focused item was removed with the popup
         restoreFocusRef.current?.();

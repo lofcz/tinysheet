@@ -4,6 +4,8 @@ import { Tooltip } from "./Tooltip";
 import "./ui.css";
 import "./pickers.css";
 
+const FOOTER_ITEM = '[role^="menuitem"]:not([aria-disabled="true"])';
+
 export type GalleryItem = {
   id: string;
   /** Accessible name and screen tip ("Blue, Table Style Medium 2"). */
@@ -71,6 +73,21 @@ export const Gallery: React.FC<GalleryProps> = ({
   ...rest
 }) => {
   const rootRef = useRef<HTMLDivElement>(null);
+  // closed (Escape) under the pointer or with the focus inside: neither leaves
+  const previewRef = useRef(onPreview);
+  previewRef.current = onPreview;
+  const previewing = useRef(false);
+  const preview = (id: string | null) => {
+    previewing.current = id != null;
+    onPreview?.(id);
+  };
+  useEffect(
+    () => () => {
+      if (previewing.current) previewRef.current?.(null);
+      previewing.current = false;
+    },
+    []
+  );
   const groups = useMemo(() => {
     const out: { name: string | undefined; items: GalleryItem[] }[] = [];
     items.forEach((item) => {
@@ -134,7 +151,7 @@ export const Gallery: React.FC<GalleryProps> = ({
         // below the last row: the footer commands
         if (down && footer?.length) {
           const first = rootRef.current?.querySelector<HTMLElement>(
-            '.ts-gallery-footer [role^="menuitem"]:not([aria-disabled="true"])'
+            `.ts-gallery-footer ${FOOTER_ITEM}`
           );
           if (first) {
             e.preventDefault();
@@ -152,6 +169,19 @@ export const Gallery: React.FC<GalleryProps> = ({
     });
   };
 
+  /** ArrowUp on the first command: back to the last tile. */
+  const onFooterKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "ArrowUp") return;
+    const first = e.currentTarget.querySelector(FOOTER_ITEM);
+    const tiles = rootRef.current?.querySelectorAll<HTMLElement>(
+      ".ts-gallery-item:not([disabled])"
+    );
+    if (e.target !== first || !tiles?.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    tiles[tiles.length - 1].focus({ preventScroll: true });
+  };
+
   return (
     <div
       ref={rootRef}
@@ -165,10 +195,10 @@ export const Gallery: React.FC<GalleryProps> = ({
           "--ts-gallery-cols": columns,
         } as React.CSSProperties
       }
-      onMouseLeave={() => onPreview?.(null)}
+      onMouseLeave={() => preview(null)}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-          onPreview?.(null);
+          preview(null);
         }
       }}
     >
@@ -199,10 +229,10 @@ export const Gallery: React.FC<GalleryProps> = ({
                     disabled={item.disabled}
                     tabIndex={item.id === focusId ? 0 : -1}
                     onMouseDown={(e) => e.preventDefault()}
-                    onMouseEnter={() => onPreview?.(item.id)}
-                    onFocus={() => onPreview?.(item.id)}
+                    onMouseEnter={() => preview(item.id)}
+                    onFocus={() => preview(item.id)}
                     onClick={() => {
-                      onPreview?.(null);
+                      preview(null);
                       onPick(item.id);
                       onClose?.();
                     }}
@@ -216,7 +246,7 @@ export const Gallery: React.FC<GalleryProps> = ({
         ))}
       </div>
       {footer && footer.length > 0 && (
-        <div className="ts-gallery-footer">
+        <div className="ts-gallery-footer" onKeyDownCapture={onFooterKeyDown}>
           <div className="ts-menu-separator" role="separator" />
           <MenuList items={footer} onClose={() => onClose?.()} />
         </div>

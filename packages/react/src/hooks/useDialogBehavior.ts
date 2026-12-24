@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from "react";
+import { isComposingKey } from "@lofcz/tinysheet-core";
 import { trackPointerDrag } from "./pointerDrag";
 
 const FOCUSABLE = [
@@ -149,7 +150,7 @@ export function useDialogBehavior(
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
+      if (e.key !== "Escape" || e.defaultPrevented || isComposingKey(e)) return;
       const active = document.activeElement;
       const focusLost = !active || active === document.body;
       if (!(active && root.contains(active)) && !(modal && focusLost)) return;

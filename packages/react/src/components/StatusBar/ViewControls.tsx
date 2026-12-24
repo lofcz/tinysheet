@@ -73,6 +73,8 @@ const ViewControls: React.FC = () => {
               current === view ? " fortune-view-button-active" : ""
             }`}
             aria-pressed={current === view}
+            // the mouse leaves the keyboard with the grid
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => show(view)}
           />
         ))}

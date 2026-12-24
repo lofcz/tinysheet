@@ -11,8 +11,6 @@ import {
   MIN_ZOOM_RATIO,
   getSheetIndex,
   locale,
-  scrollSelectionIntoCorner,
-  zoomToSelection,
 } from "@lofcz/tinysheet-core";
 import { Minus, Plus, Scan } from "lucide-react";
 import WorkbookContext from "../../context";
@@ -25,6 +23,7 @@ import {
   stepZoom,
   zoomToPosition,
 } from "./slider";
+import { zoomToSelectionAndScroll } from "./ZoomDialog";
 import "./index.css";
 
 export {
@@ -34,6 +33,12 @@ export {
   ZOOM_MIN_PERCENT,
   ZOOM_MAX_PERCENT,
 };
+
+/** Half the thumb's width (index.css), px. */
+const THUMB_RADIUS = 6;
+
+/** The mouse leaves the keyboard with the grid. */
+const keepFocus = (e: React.MouseEvent) => e.preventDefault();
 
 const PRESETS = [400, 200, 150, 100, 75, 50, 25, 10];
 
@@ -48,6 +53,8 @@ const ZoomControl: React.FC = () => {
   const menu = useMenuTrigger();
   const trackRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
+  /** How far from its centre the thumb was taken (px). */
+  const grab = useRef(0);
   const pending = useRef<{ raf: number; value: number }>({
     raf: 0,
     value: 0,
@@ -109,9 +116,16 @@ const ZoomControl: React.FC = () => {
       if (e.button !== 0) return;
       e.preventDefault();
       const el = e.currentTarget;
-      el.focus({ preventScroll: true });
-      const value = zoomAt(e.clientX);
-      if (value != null) zoomSoon(value);
+      const rect = trackRef.current?.getBoundingClientRect();
+      const offset = rect
+        ? e.clientX - rect.left - zoomToPosition(percent) * rect.width
+        : 0;
+      if (Math.abs(offset) <= THUMB_RADIUS) grab.current = offset;
+      else {
+        grab.current = 0;
+        const value = zoomAt(e.clientX);
+        if (value != null) zoomSoon(value);
+      }
       try {
         el.setPointerCapture(e.pointerId);
       } catch (err) {
@@ -119,13 +133,13 @@ const ZoomControl: React.FC = () => {
       }
       setDragging(true);
     },
-    [zoomAt, zoomSoon]
+    [percent, zoomAt, zoomSoon]
   );
 
   const onPointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (!dragging) return;
-      const value = zoomAt(e.clientX);
+      const value = zoomAt(e.clientX - grab.current);
       if (value != null) zoomSoon(value);
     },
     [dragging, zoomAt, zoomSoon]
@@ -172,22 +186,7 @@ const ZoomControl: React.FC = () => {
       id: "zoom-selection",
       label: statusBar.zoomToSelection,
       icon: Scan,
-      onSelect: () => {
-        setContext((ctx: Context) => {
-          zoomToSelection(ctx);
-        });
-        // scroll again once the grid is laid out at the new zoom
-        window.setTimeout(
-          () =>
-            setContext(
-              (ctx: Context) => {
-                scrollSelectionIntoCorner(ctx);
-              },
-              { noHistory: true }
-            ),
-          80
-        );
-      },
+      onSelect: () => zoomToSelectionAndScroll(setContext),
     },
   ];
 
@@ -204,6 +203,7 @@ const ZoomControl: React.FC = () => {
         icon={Minus}
         label={info.zoomOut}
         className="fortune-zoom-button"
+        onMouseDown={keepFocus}
         onClick={(e) => {
           e.stopPropagation();
           zoomTo(stepZoom(percent, -1) / 100);
@@ -219,6 +219,7 @@ const ZoomControl: React.FC = () => {
         aria-valuenow={percent}
         aria-valuetext={`${percent}%`}
         aria-orientation="horizontal"
+        onMouseDown={keepFocus}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
@@ -240,6 +241,7 @@ const ZoomControl: React.FC = () => {
         icon={Plus}
         label={info.zoomIn}
         className="fortune-zoom-button"
+        onMouseDown={keepFocus}
         onClick={(e) => {
           e.stopPropagation();
           zoomTo(stepZoom(percent, 1) / 100);

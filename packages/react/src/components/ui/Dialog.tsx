@@ -1,7 +1,7 @@
 import React, { useContext, useId, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
-import { dialogsLocale } from "@lofcz/tinysheet-core";
+import { dialogsLocale, isComposingKey } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
 import { useDialogBehavior } from "../../hooks/useDialogBehavior";
 import { ICON_STROKE } from "./icons";
@@ -89,10 +89,13 @@ export const DialogShell: React.FC<DialogShellProps> = ({
       footerRef.current
         ?.querySelector<HTMLButtonElement>(".ts-btn--primary:not(:disabled)")
         ?.click());
+  // a field may have committed its value on this very key press
+  const confirmRef = useRef(confirm);
+  confirmRef.current = confirm;
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "Enter" || e.defaultPrevented) return;
     if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
-    if (e.nativeEvent.isComposing) return;
+    if (isComposingKey(e.nativeEvent)) return;
     const target = e.target as HTMLElement;
     if (
       target.closest(
@@ -105,7 +108,7 @@ export const DialogShell: React.FC<DialogShellProps> = ({
       return;
     e.preventDefault();
     e.stopPropagation();
-    confirm();
+    confirmRef.current();
   };
   return (
     <div
@@ -214,7 +217,7 @@ const DialogFrame: React.FC<
         if (
           e.key === "Escape" &&
           !e.defaultPrevented &&
-          !e.nativeEvent.isComposing &&
+          !isComposingKey(e.nativeEvent) &&
           shell.onClose
         ) {
           e.preventDefault();

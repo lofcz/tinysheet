@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { isComposingKey } from "@lofcz/tinysheet-core";
 import { MenuItem, MenuList } from "./Menu";
 import { portalRootFor, themeAt, VIEWPORT_EDGE } from "./floating";
 import "./ui.css";
@@ -117,7 +118,7 @@ export const ContextMenuPopup: React.FC<ContextMenuPopupProps> = ({
       if (!inside(e.target)) closeRef.current("outside");
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) {
+      if (e.key === "Escape" && !e.defaultPrevented && !isComposingKey(e)) {
         e.preventDefault();
         e.stopPropagation();
         closeRef.current("escape");
@@ -160,10 +161,16 @@ export const ContextMenuPopup: React.FC<ContextMenuPopupProps> = ({
       tabIndex={-1}
       style={{ left: x, top: y }}
       onKeyDown={(e) => {
-        if (e.key === "Escape") {
+        if (e.key === "Escape" && !isComposingKey(e.nativeEvent)) {
           e.preventDefault();
           e.stopPropagation();
           closeRef.current("escape");
+        } else if (
+          e.key === "Tab" &&
+          (e.target as HTMLElement).matches('[role^="menuitem"]')
+        ) {
+          // the keyboard must not leave a menu that stays open
+          e.preventDefault();
         }
       }}
       onMouseDown={(e) => e.stopPropagation()}

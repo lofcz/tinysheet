@@ -1,4 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { isComposingKey } from "@lofcz/tinysheet-core";
 import { Minus, Plus } from "lucide-react";
 import { ICON_STROKE } from "./icons";
 import "./ui.css";
@@ -61,9 +63,16 @@ export type NumberInputProps = {
 const clamp = (v: number, min?: number, max?: number) =>
   Math.min(max ?? Infinity, Math.max(min ?? -Infinity, v));
 
+/** The number of a typed text (decimal point or comma), null for none. */
+const parseNumber = (text: string) => {
+  const n = Number(text.trim().replace(",", "."));
+  return text.trim() !== "" && Number.isFinite(n) ? n : null;
+};
+
 /**
  * Number field with − / + steppers (Fika's NumberInput): ArrowUp / Down
- * step, Enter / blur commit the typed value (clamped), Escape reverts.
+ * step, Enter / leaving the field commit the typed value (clamped), Escape
+ * reverts.
  */
 export const NumberInput: React.FC<NumberInputProps> = ({
   value,
@@ -87,20 +96,34 @@ export const NumberInput: React.FC<NumberInputProps> = ({
     (String(step).includes(".") ? String(step).split(".")[1].length : 0);
   const round = (v: number) => Number(v.toFixed(decimals));
   const commit = (text: string) => {
-    const n = Number(text.trim().replace(",", "."));
-    if (text.trim() !== "" && Number.isFinite(n))
-      onChange(round(clamp(n, min, max)));
+    const n = parseNumber(text);
+    if (n != null) onChange(round(clamp(n, min, max)));
     setDraft(null);
   };
+  const rootRef = useRef<HTMLDivElement>(null);
+  const commitDraft = useRef(() => {});
+  commitDraft.current = () => {
+    if (draft != null) commit(draft);
+  };
+  // A press elsewhere leaves the field. It may also remove it (the pane of an
+  // object that gets deselected), and then no blur comes.
+  const typing = draft != null;
+  useEffect(() => {
+    if (!typing) return undefined;
+    const onDown = (e: PointerEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) commitDraft.current();
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    return () => window.removeEventListener("pointerdown", onDown, true);
+  }, [typing]);
   const stepBy = (dir: 1 | -1) => {
-    const base = draft != null ? Number(draft) : (value ?? 0);
-    onChange(
-      round(clamp((Number.isFinite(base) ? base : 0) + dir * step, min, max))
-    );
+    const base = (draft != null ? parseNumber(draft) : null) ?? value ?? 0;
+    onChange(round(clamp(base + dir * step, min, max)));
     setDraft(null);
   };
   return (
     <div
+      ref={rootRef}
       className={[
         "ts-input",
         "ts-number",
@@ -136,11 +159,13 @@ export const NumberInput: React.FC<NumberInputProps> = ({
         onChange={(e) => setDraft(e.target.value)}
         onBlur={(e) => draft != null && commit(e.target.value)}
         onKeyDown={(e) => {
+          if (isComposingKey(e.nativeEvent)) return;
           if (e.key === "ArrowUp" || e.key === "ArrowDown") {
             e.preventDefault();
             stepBy(e.key === "ArrowUp" ? 1 : -1);
           } else if (e.key === "Enter") {
-            if (draft != null) commit(draft);
+            // the dialog around it confirms on the same key press
+            if (draft != null) flushSync(() => commit(draft));
           } else if (e.key === "Escape" && draft != null) {
             e.preventDefault();
             e.stopPropagation();

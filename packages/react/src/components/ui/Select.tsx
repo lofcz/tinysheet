@@ -1,5 +1,5 @@
 import React, { useContext, useId, useRef, useState } from "react";
-import { dialogsLocale } from "@lofcz/tinysheet-core";
+import { dialogsLocale, isComposingKey } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
 import { ChevronDown } from "lucide-react";
 import { ICON_STROKE } from "./icons";
@@ -134,7 +134,7 @@ export type ComboProps = {
   value: string;
   /** Suggestions in the list. */
   options: SelectOption[];
-  /** A picked option or typed text (Enter / blur with a changed draft). */
+  /** A picked option or typed text (Enter). */
   onCommit: (value: string) => void;
   "aria-label": string;
   width?: number;
@@ -148,7 +148,8 @@ export type ComboProps = {
 
 /**
  * Editable combo box (Excel's font size / zoom box): type a value and press
- * Enter, or open the list with the arrow / Alt+ArrowDown. Escape reverts.
+ * Enter, or open the list with the arrow / Alt+ArrowDown. Escape and leaving
+ * the field revert.
  */
 export const Combo: React.FC<ComboProps> = ({
   value,
@@ -206,10 +207,12 @@ export const Combo: React.FC<ComboProps> = ({
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => setDraft(null)}
         onKeyDown={(e) => {
+          if (isComposingKey(e.nativeEvent)) return;
           if (e.key === "Enter") {
             e.preventDefault();
             e.stopPropagation();
-            if (draft != null && draft !== value) onCommit(draft);
+            // also the value shown: the rest of the selection may differ
+            if (draft != null) onCommit(draft);
             setDraft(null);
             onDone?.();
           } else if (e.key === "Escape") {

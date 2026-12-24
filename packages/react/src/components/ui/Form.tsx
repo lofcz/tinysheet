@@ -1,4 +1,5 @@
-import React, { useId } from "react";
+import React, { useEffect, useId, useRef } from "react";
+import { normalizeHex } from "./color";
 import "./ui.css";
 import "./form.css";
 
@@ -144,6 +145,7 @@ export type SwatchProps = {
   onClick?: () => void;
   label: string;
   size?: number;
+  disabled?: boolean;
 };
 
 /** Office theme colours: the default row of a SwatchRow. */
@@ -187,7 +189,20 @@ export const SwatchRow: React.FC<SwatchRowProps> = ({
   disabled,
   ...rest
 }) => {
+  const customRef = useRef<HTMLInputElement>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
   const current = value ? value.toUpperCase() : null;
+  const customValue = (normalizeHex(value) || "#000000").toLowerCase();
+  // React's onChange fires for every move in the browser's colour dialog; the
+  // native event once, with the colour chosen there
+  useEffect(() => {
+    const input = customRef.current;
+    if (!input) return undefined;
+    const onPicked = () => onChangeRef.current(input.value.toUpperCase());
+    input.addEventListener("change", onPicked);
+    return () => input.removeEventListener("change", onPicked);
+  }, [customValue]);
   const known = current == null || colors.includes(current);
   return (
     <div
@@ -200,6 +215,7 @@ export const SwatchRow: React.FC<SwatchRowProps> = ({
           color={null}
           label={noneLabel}
           selected={current == null}
+          disabled={disabled}
           onClick={() => onChange(null)}
         />
       )}
@@ -209,6 +225,7 @@ export const SwatchRow: React.FC<SwatchRowProps> = ({
           color={c}
           label={c}
           selected={current === c}
+          disabled={disabled}
           onClick={() => onChange(c)}
         />
       ))}
@@ -219,21 +236,31 @@ export const SwatchRow: React.FC<SwatchRowProps> = ({
         title={customLabel}
         style={
           !known && current
-            ? { width: 20, height: 20, background: current }
+            ? { width: 20, height: 20, ...fillOf(current) }
             : { width: 20, height: 20 }
         }
       >
         <input
+          key={customValue}
+          ref={customRef}
           type="color"
           aria-label={customLabel}
-          value={(current ?? "#000000").toLowerCase()}
+          defaultValue={customValue}
           disabled={disabled}
-          onChange={(e) => onChange(e.target.value.toUpperCase())}
         />
       </label>
     </div>
   );
 };
+
+/**
+ * A chip filled with a colour of the workbook. `background-color` takes
+ * nothing but a colour, `background` would also load an image.
+ */
+const fillOf = (color: string): React.CSSProperties => ({
+  backgroundColor: color,
+  backgroundImage: "none",
+});
 
 /** A colour chip (Fika's swatch): ink ring when selected. */
 export const Swatch: React.FC<SwatchProps> = ({
@@ -242,13 +269,15 @@ export const Swatch: React.FC<SwatchProps> = ({
   onClick,
   label,
   size = 20,
+  disabled,
 }) => (
   <button
     type="button"
     className={`ts-swatch${selected ? " ts-swatch--selected" : ""}${
       color ? "" : " ts-swatch--none"
     }`}
-    style={{ width: size, height: size, background: color || undefined }}
+    style={{ width: size, height: size, ...(color ? fillOf(color) : null) }}
+    disabled={disabled}
     aria-label={label}
     aria-pressed={selected}
     title={label}

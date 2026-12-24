@@ -43,10 +43,10 @@ const toolbarTooltipAliases: Record<string, string> = {
 export function useToolbarItemRenderer() {
   const { context, setContext, refs } = useContext(WorkbookContext);
   const { toolbar } = locale(context);
-  const firstSelection = context.luckysheet_select_save?.[0];
+  const active = context.luckysheet_select_save?.at(-1);
   const flowdata = getFlowdata(context);
-  const row = firstSelection?.row_focus;
-  const col = firstSelection?.column_focus;
+  const row = active?.row_focus;
+  const col = active?.column_focus;
   const cell =
     flowdata && row != null && col != null ? flowdata?.[row]?.[col] : undefined;
 
@@ -73,15 +73,16 @@ export function useToolbarItemRenderer() {
           tooltip={tooltip || name}
           key={name}
           selected={toolbarItemSelectedFunc(name)?.(cell)}
-          onClick={() =>
+          onClick={() => {
             setContext((draftCtx) => {
               toolbarItemClickHandler(name)?.(
                 draftCtx,
                 refs.cellInput.current!,
                 refs.globalCache
               );
-            })
-          }
+            });
+            refs.cellInput.current?.focus({ preventScroll: true });
+          }}
         />
       );
     },

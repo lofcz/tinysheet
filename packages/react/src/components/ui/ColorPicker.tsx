@@ -6,6 +6,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from "react";
+import { isComposingKey } from "@lofcz/tinysheet-core";
 import { Palette } from "lucide-react";
 import { Button } from "./Button";
 import { Input } from "./Input";
@@ -113,8 +114,11 @@ const Swatch: React.FC<{
   </Tooltip>
 );
 
-/** Arrow keys move between the swatches of a grid (10 per row). */
-function onGridKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+/**
+ * Arrow keys move over the swatches of every section (10 per row), up to
+ * Automatic and down to More Colors….
+ */
+function onPickerKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
   const moves: Record<string, number> = {
     ArrowRight: 1,
     ArrowLeft: -1,
@@ -123,23 +127,34 @@ function onGridKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
   };
   const delta = moves[e.key];
   if (delta == null && e.key !== "Home" && e.key !== "End") return;
+  const find = (selector: string) =>
+    e.currentTarget.querySelector<HTMLElement>(selector);
   const all = Array.from(
     e.currentTarget.querySelectorAll<HTMLElement>(".ts-swatch")
   );
-  const i = all.indexOf(document.activeElement as HTMLElement);
-  if (i < 0) return;
-  let next = i;
-  if (e.key === "Home") next = 0;
-  else if (e.key === "End") next = all.length - 1;
-  else next = i + delta;
-  if (next < 0 || next >= all.length) {
-    // vertical moves leave the grid (to Automatic / More Colors…)
-    if (delta === COLUMNS || delta === -COLUMNS) return;
-    next = Math.max(0, Math.min(all.length - 1, next));
+  const active = document.activeElement as HTMLElement;
+  const i = all.indexOf(active);
+  const vertical = delta === COLUMNS || delta === -COLUMNS;
+  let target: HTMLElement | null | undefined;
+  if (i < 0) {
+    if (delta === COLUMNS && active === find(".ts-color-auto")) [target] = all;
+    else if (delta === -COLUMNS && active === find(".ts-color-more"))
+      target = all[all.length - 1 - ((all.length - 1) % COLUMNS)];
+    if (!target) return;
+  } else if (e.key === "Home") [target] = all;
+  else if (e.key === "End") target = all[all.length - 1];
+  else {
+    const next = i + delta;
+    const lastRow = Math.floor((all.length - 1) / COLUMNS);
+    if (vertical && next < 0) target = find(".ts-color-auto");
+    else if (vertical && Math.floor(next / COLUMNS) > lastRow)
+      target = find(".ts-color-more");
+    else target = all[Math.max(0, Math.min(all.length - 1, next))];
+    if (!target) return;
   }
   e.preventDefault();
   e.stopPropagation();
-  all[next]?.focus({ preventScroll: true });
+  target.focus({ preventScroll: true });
 }
 
 /**
@@ -170,7 +185,14 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({
     getRecentColors
   );
   const current = normalizeHex(value);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const wasCustom = useRef(false);
+  // back from the custom colour, whose focused control is gone
+  useEffect(() => {
+    if (wasCustom.current && !custom)
+      moreRef.current?.focus({ preventScroll: true });
+    wasCustom.current = custom;
+  }, [custom]);
 
   const pick = useCallback(
     (color: string | null) => {
@@ -217,7 +239,7 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({
 
   return (
     <div
-      ref={rootRef}
+      onKeyDown={onPickerKeyDown}
       className={`ts-color-picker${className ? ` ${className}` : ""}`}
       role="group"
       aria-label={rest["aria-label"]}
@@ -241,10 +263,7 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({
         </button>
       )}
       <div className="ts-color-section-title">{labels.themeColors}</div>
-      <div
-        className="ts-color-grid ts-color-grid--theme"
-        onKeyDown={onGridKeyDown}
-      >
+      <div className="ts-color-grid ts-color-grid--theme">
         {grid.map((row, r) => (
           <div
             key={r}
@@ -265,7 +284,7 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({
         ))}
       </div>
       <div className="ts-color-section-title">{labels.standardColors}</div>
-      <div className="ts-color-grid" onKeyDown={onGridKeyDown}>
+      <div className="ts-color-grid">
         <div className="ts-color-row" role="presentation">
           {STANDARD_COLORS.map((c) => (
             <Swatch
@@ -282,7 +301,7 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({
       {recent.length > 0 && (
         <>
           <div className="ts-color-section-title">{labels.recentColors}</div>
-          <div className="ts-color-grid" onKeyDown={onGridKeyDown}>
+          <div className="ts-color-grid">
             <div className="ts-color-row" role="presentation">
               {recent.map((c) => (
                 <Swatch
@@ -302,6 +321,7 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({
         <>
           <div className="ts-color-separator" role="separator" />
           <button
+            ref={moreRef}
             type="button"
             className="ts-color-more"
             onMouseDown={(e) => e.preventDefault()}
@@ -403,6 +423,7 @@ export const CustomColorPanel: React.FC<{
     <div
       className="ts-custom-color"
       onKeyDown={(e) => {
+        if (isComposingKey(e.nativeEvent)) return;
         if (e.key === "Enter" && !(e.target as HTMLElement).closest("button")) {
           e.preventDefault();
           e.stopPropagation();
@@ -488,7 +509,7 @@ export const CustomColorPanel: React.FC<{
             onChange={(e) => setDraft(e.target.value)}
             onBlur={(e) => commitDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") {
+              if (e.key === "Enter" && !isComposingKey(e.nativeEvent)) {
                 e.preventDefault();
                 e.stopPropagation();
                 const typed = normalizeHex(e.currentTarget.value);

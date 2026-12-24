@@ -47,14 +47,19 @@ export function setZoom(setContext: SetContext, ratio: number) {
  * to the window's corner once the grid is laid out at the new zoom.
  */
 export function zoomToSelectionAndScroll(setContext: SetContext) {
-  setContext((ctx) => {
-    zoomToSelection(ctx);
-  });
+  let sheetId: string | undefined;
+  setContext(
+    (ctx) => {
+      sheetId = ctx.currentSheetId;
+      zoomToSelection(ctx);
+    },
+    { noHistory: true }
+  );
   setTimeout(
     () =>
       setContext(
         (ctx) => {
-          scrollSelectionIntoCorner(ctx);
+          if (ctx.currentSheetId === sheetId) scrollSelectionIntoCorner(ctx);
         },
         { noHistory: true }
       ),

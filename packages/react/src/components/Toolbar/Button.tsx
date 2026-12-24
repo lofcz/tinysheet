@@ -51,7 +51,7 @@ const Button: React.FC<Props> = ({
         if (disabled) return;
         onClick?.(e);
       }}
-      onDoubleClick={onDoubleClick}
+      onDoubleClick={disabled ? undefined : onDoubleClick}
       onKeyDown={activateOnKey}
       tabIndex={0}
       data-tips={tooltip}
