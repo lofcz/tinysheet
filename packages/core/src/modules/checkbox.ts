@@ -20,9 +20,10 @@
  */
 import type { Context } from "../context";
 import { getFlowdata } from "../context";
-import type { Cell, CellMatrix, Selection } from "../types";
+import type { Cell, CellMatrix, Selection, SheetConfig } from "../types";
 import { getCanvasTheme, resolveCellTextColor } from "../theme";
-import { getSheetIndex } from "../utils";
+import { getSheetIndex, isAllowEdit } from "../utils";
+import { checkProtection } from "./protection";
 import {
   registerCellDecorator,
   registerCellPointerHandler,
@@ -82,23 +83,50 @@ function forEachCell(ranges: RangeLike[], fn: (r: number, c: number) => void) {
   });
 }
 
-function isHidden(ctx: Context, r: number, c: number) {
+/** Cells the Checkbox command passes over: hidden, or covered by a merge. */
+function isSkipped(
+  config: SheetConfig | null | undefined,
+  cell: Cell | null | undefined,
+  r: number,
+  c: number
+) {
   return (
-    ctx.config?.rowhidden?.[r] != null || ctx.config?.colhidden?.[c] != null
+    config?.rowhidden?.[r] != null ||
+    config?.colhidden?.[c] != null ||
+    (!!cell?.mc && cell.mc.rs == null)
   );
 }
 
-/** Whether every cell of the ranges carries the checkbox format. */
+/**
+ * Whether every cell of the ranges that the Checkbox command would change
+ * (`config`: without the hidden ones) carries the checkbox format.
+ */
 export function selectionHasCheckboxes(
   data: CellMatrix | null | undefined,
-  ranges: RangeLike[] | undefined
+  ranges: RangeLike[] | undefined,
+  config?: SheetConfig | null
 ) {
   if (!data || !ranges?.length) return false;
-  let all = true;
-  forEachCell(ranges, (r, c) => {
-    if (!hasCheckboxFormat(data[r]?.[c])) all = false;
-  });
-  return all;
+  let any = false;
+  for (let i = 0; i < ranges.length; i += 1) {
+    const { row, column } = ranges[i];
+    for (let r = row[0]; r <= row[1]; r += 1) {
+      for (let c = column[0]; c <= column[1]; c += 1) {
+        const cell = data[r]?.[c];
+        if (!isSkipped(config, cell, r, c)) {
+          if (!hasCheckboxFormat(cell)) return false;
+          any = true;
+        }
+      }
+    }
+  }
+  return any;
+}
+
+/** Whether the ranges may be changed; tells the user when protection forbids. */
+function canChange(ctx: Context, ranges: RangeLike[]) {
+  const target = ranges as Selection[];
+  return checkProtection(ctx, "editCells", target) && isAllowEdit(ctx, target);
 }
 
 function refresh(ctx: Context, data: CellMatrix, ranges: RangeLike[]) {
@@ -110,15 +138,14 @@ function refresh(ctx: Context, data: CellMatrix, ranges: RangeLike[]) {
  * selection). Empty cells become FALSE; other values are kept.
  */
 export function insertCheckboxes(ctx: Context, ranges?: RangeLike[]) {
-  if (ctx.allowEdit === false) return 0;
   const data = getFlowdata(ctx);
   const target = ranges ?? ctx.luckysheet_select_save;
-  if (!data || !target?.length) return 0;
+  if (!data || !target?.length || !canChange(ctx, target)) return 0;
   let count = 0;
   forEachCell(target, (r, c) => {
-    if (!data[r] || isHidden(ctx, r, c)) return;
+    if (!data[r]) return;
     const cell = data[r][c];
-    if (cell?.mc && cell.mc.rs == null) return; // covered by a merge
+    if (isSkipped(ctx.config, cell, r, c)) return;
     const next: Cell = cell ? { ...cell } : {};
     if (isEmptyValue(next)) setBoolean(next, false);
     (next as any).cb = 1;
@@ -131,10 +158,9 @@ export function insertCheckboxes(ctx: Context, ranges?: RangeLike[]) {
 
 /** Remove the checkbox format from the ranges; TRUE/FALSE values stay. */
 export function removeCheckboxes(ctx: Context, ranges?: RangeLike[]) {
-  if (ctx.allowEdit === false) return 0;
   const data = getFlowdata(ctx);
   const target = ranges ?? ctx.luckysheet_select_save;
-  if (!data || !target?.length) return 0;
+  if (!data || !target?.length || !canChange(ctx, target)) return 0;
   let count = 0;
   forEachCell(target, (r, c) => {
     const cell = data[r]?.[c];
@@ -150,7 +176,7 @@ export function removeCheckboxes(ctx: Context, ranges?: RangeLike[]) {
 /** The toolbar button: remove when every cell has the format, else insert. */
 export function toggleCheckboxFormat(ctx: Context, ranges?: RangeLike[]) {
   const target = ranges ?? ctx.luckysheet_select_save;
-  if (selectionHasCheckboxes(getFlowdata(ctx), target)) {
+  if (selectionHasCheckboxes(getFlowdata(ctx), target, ctx.config)) {
     removeCheckboxes(ctx, target);
     return "removed" as const;
   }
@@ -183,7 +209,7 @@ export function toggleCheckboxes(ctx: Context, ranges?: RangeLike[]) {
   if (!data || !target?.length) return -1;
   const cells = toggleable(data, target);
   if (cells.length === 0) return -1;
-  if (ctx.allowEdit === false) return 0;
+  if (!canChange(ctx, target)) return 0;
   const next = !cells.every((x) => x.value);
   cells.forEach(({ r, c }) => {
     const cell = { ...data[r][c] } as Cell;

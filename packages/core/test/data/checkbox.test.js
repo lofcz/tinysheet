@@ -70,6 +70,33 @@ describe("checkbox format", () => {
     expect(value(ctx, "A2")).toBe(false);
   });
 
+  test("a protected sheet keeps its locked cells", () => {
+    const ctx = makeContext();
+    insertCheckboxes(ctx, range(0, 0));
+    ctx.config.authority = { sheet: 1 };
+    ctx.luckysheetfile[0].config = ctx.config;
+    select(ctx, 1, 0);
+    toggleCheckboxFormat(ctx);
+    expect(cell(ctx, "A2")?.cb).toBeUndefined();
+    expect(toggleCheckboxes(ctx, range(0, 0))).toBe(0);
+    expect(removeCheckboxes(ctx, range(0, 0))).toBe(0);
+    expect(value(ctx, "A1")).toBe(false);
+    expect(cell(ctx, "A1").cb).toBe(1);
+  });
+
+  test("the button removes checkboxes around merged and hidden cells", () => {
+    const ctx = makeContext();
+    const { data } = ctx.luckysheetfile[0];
+    data[0][0] = { mc: { r: 0, c: 0, rs: 1, cs: 2 } };
+    data[0][1] = { mc: { r: 0, c: 0 } };
+    ctx.config.rowhidden = { 1: 0 };
+    select(ctx, 0, 0, 2, 1);
+    expect(toggleCheckboxFormat(ctx)).toBe("inserted");
+    expect(cell(ctx, "A2")?.cb).toBeUndefined();
+    expect(toggleCheckboxFormat(ctx)).toBe("removed");
+    expect(cell(ctx, "A1").cb).toBeUndefined();
+  });
+
   test("the toolbar button inserts, then removes", () => {
     const ctx = makeContext();
     select(ctx, 0, 0, 1, 1);
