@@ -92,7 +92,7 @@ test("F9 writes the changed cells of a spill and leaves the others", () => {
     setCalcSettings(d, { mode: "manual" });
   });
   type(host, "D5", "=A1:C1");
-  type(host, "B1", "5");
+  type(host, "C1", "5");
   host.act((d) => calculateNow(d));
-  expect(["D5", "E5", "F5"].map((a) => val(host.ctx, a))).toEqual([0, 5, 0]);
+  expect(["D5", "E5", "F5"].map((a) => val(host.ctx, a))).toEqual([0, 0, 5]);
 });

@@ -60,3 +60,13 @@ test("pasted formats keep what the merged area covers", () => {
   const { data } = pasteSpecial(ctx, "A5", { paste: "formats" });
   expect(data[4][1]).toMatchObject({ v: 9, mc: { r: 4, c: 0 } });
 });
+
+test("a formula is shown in the formats pasted on it", () => {
+  const ctx = context({
+    "0_0": { v: 0.1, m: "10%", ct: { fa: "0%", t: "n" } },
+    "1_0": { ...number(0.5), f: "=1/2" },
+  });
+  copy(ctx, "A1", "A1");
+  const { data } = pasteSpecial(ctx, "A2", { paste: "formats" });
+  expect(data[1][0]).toMatchObject({ f: "=1/2", v: 0.5, m: "50%" });
+});

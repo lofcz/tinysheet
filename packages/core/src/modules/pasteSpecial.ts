@@ -616,7 +616,7 @@ export function pasteSpecial(
               }
             }
             if (hadFormula && !n.f) delFunctionGroup(ctx, R, C, dstId);
-          } else if (parts.styles && n.v != null && !n.f) {
+          } else if (parts.styles && n.v != null) {
             refreshDisplay(n);
           }
 
