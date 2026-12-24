@@ -38,19 +38,15 @@ export function mayWriteCells(ctx: Context, ranges: Range[]) {
 /** Tells which cells of a sheet its protection or read-only cells keep. */
 export function keptCells(ctx: Context, sheetId: string) {
   const index = getSheetIndex(ctx, sheetId);
-  const config = index == null ? undefined : ctx.luckysheetfile[index].config;
-  if (
-    !isSheetProtected(ctx, sheetId) &&
-    !config?.rowReadOnly &&
-    !config?.colReadOnly &&
-    !config?.cellReadOnly
-  ) {
-    return () => false;
-  }
-  return (r: number, c: number) => {
-    const cell = [{ row: [r, r], column: [c, c] }];
-    return (
-      !canEditCells(ctx, cell, sheetId) || holdReadOnlyCells(ctx, cell, sheetId)
-    );
-  };
+  const config =
+    sheetId === ctx.currentSheetId || index == null
+      ? ctx.config
+      : ctx.luckysheetfile[index].config;
+  const { rowReadOnly, colReadOnly, cellReadOnly } = config ?? {};
+  const locked = isSheetProtected(ctx, sheetId);
+  return (r: number, c: number) =>
+    !!rowReadOnly?.[r] ||
+    !!colReadOnly?.[c] ||
+    !!cellReadOnly?.[`${r}_${c}`] ||
+    (locked && !canEditCells(ctx, [{ row: [r, r], column: [c, c] }], sheetId));
 }

@@ -72,6 +72,69 @@ function inheritedBorders(
   return out;
 }
 
+/**
+ * The borders left when rows or columns are deleted. An edge goes with the
+ * cells it was drawn on: an outline without its last row has no bottom.
+ */
+function bordersAfterDeletion(
+  borderInfo: any[] | undefined,
+  axis: Axis,
+  start: number,
+  end: number
+) {
+  if (!borderInfo?.length) return borderInfo;
+  const count = end - start + 1;
+  const index = axis === "row" ? "row_index" : "col_index";
+  const out: any[] = [];
+  borderInfo.forEach((entry) => {
+    if (entry.rangeType === "cell") {
+      const at = entry.value[index];
+      if (at < start) out.push(entry);
+      else if (at > end) {
+        entry.value[index] = at - count;
+        out.push(entry);
+      }
+      return;
+    }
+    if (entry.rangeType !== "range") return;
+    const byType = new Map<string, any[]>();
+    entry.range.forEach((range: any) => {
+      const whole = { row: range.row, column: range.column };
+      const [from, to] = whole[axis];
+      const cutsStart = from >= start && from <= end;
+      const cutsEnd = to >= start && to <= end;
+      if (cutsStart && cutsEnd) return;
+      const kept = [cutsStart ? end + 1 : from, cutsEnd ? start - 1 : to];
+      const next = {
+        ...whole,
+        [axis]: kept.map((i) => (i > end ? i - count : i)),
+      };
+      const types =
+        cutsStart || cutsEnd
+          ? borderTypesOfPart(entry.borderType, whole, {
+              ...whole,
+              [axis]: kept,
+            })
+          : [entry.borderType];
+      types.forEach((type) => {
+        const ranges = byType.get(type);
+        if (ranges) ranges.push(next);
+        else byType.set(type, [next]);
+      });
+    });
+    byType.forEach((range, borderType) =>
+      out.push({
+        rangeType: "range",
+        borderType,
+        style: entry.style,
+        color: entry.color,
+        range,
+      })
+    );
+  });
+  return out;
+}
+
 /** An in-place advanced filter after a structural change; none without list. */
 function moveAdvancedFilter(
   file: Sheet,
@@ -776,8 +839,10 @@ export function insertRowCol(
     }
 
     const newRows: CellMatrix = _.times(count, () => _.cloneDeep(row));
-
-    d.splice(direction === "lefttop" ? index : index + 1, 0, ...newRows);
+    // an engine takes only so many arguments
+    _.chunk(newRows, 10000).forEach((rows, i) =>
+      d.splice(first + i * 10000, 0, ...rows)
+    );
   } else {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     type1 = "c";
@@ -1702,63 +1767,7 @@ export function deleteRowCol(
 
     cfg.rowhidden = rowhidden_new;
 
-    if (cfg.borderInfo && cfg.borderInfo.length > 0) {
-      const borderInfo = [];
-
-      for (let i = 0; i < cfg.borderInfo.length; i += 1) {
-        const { rangeType } = cfg.borderInfo[i];
-
-        if (rangeType === "range") {
-          const borderRange = cfg.borderInfo[i].range;
-
-          const emptyRange = [];
-
-          for (let j = 0; j < borderRange.length; j += 1) {
-            let bd_r1 = borderRange[j].row[0];
-            let bd_r2 = borderRange[j].row[1];
-
-            for (let r = start; r <= end; r += 1) {
-              if (r < borderRange[j].row[0]) {
-                bd_r1 -= 1;
-                bd_r2 -= 1;
-              } else if (r <= borderRange[j].row[1]) {
-                bd_r2 -= 1;
-              }
-            }
-
-            if (bd_r2 >= bd_r1) {
-              emptyRange.push({
-                row: [bd_r1, bd_r2],
-                column: borderRange[j].column,
-              });
-            }
-          }
-
-          if (emptyRange.length > 0) {
-            const bd_obj = {
-              rangeType: "range",
-              borderType: cfg.borderInfo[i].borderType,
-              style: cfg.borderInfo[i].style,
-              color: cfg.borderInfo[i].color,
-              range: emptyRange,
-            };
-
-            borderInfo.push(bd_obj);
-          }
-        } else if (rangeType === "cell") {
-          const { row_index } = cfg.borderInfo[i].value;
-
-          if (row_index < start) {
-            borderInfo.push(cfg.borderInfo[i]);
-          } else if (row_index > end) {
-            cfg.borderInfo[i].value.row_index = row_index - (end - start + 1);
-            borderInfo.push(cfg.borderInfo[i]);
-          }
-        }
-      }
-
-      cfg.borderInfo = borderInfo;
-    }
+    cfg.borderInfo = bordersAfterDeletion(cfg.borderInfo, "row", start, end);
 
     if (slen === d.length) {
       // a sheet always has rows: with all of them deleted it is empty
@@ -1830,63 +1839,7 @@ export function deleteRowCol(
 
     cfg.colhidden = colhidden_new;
 
-    if (cfg.borderInfo && cfg.borderInfo.length > 0) {
-      const borderInfo = [];
-
-      for (let i = 0; i < cfg.borderInfo.length; i += 1) {
-        const { rangeType } = cfg.borderInfo[i];
-
-        if (rangeType === "range") {
-          const borderRange = cfg.borderInfo[i].range;
-
-          const emptyRange = [];
-
-          for (let j = 0; j < borderRange.length; j += 1) {
-            let bd_c1 = borderRange[j].column[0];
-            let bd_c2 = borderRange[j].column[1];
-
-            for (let c = start; c <= end; c += 1) {
-              if (c < borderRange[j].column[0]) {
-                bd_c1 -= 1;
-                bd_c2 -= 1;
-              } else if (c <= borderRange[j].column[1]) {
-                bd_c2 -= 1;
-              }
-            }
-
-            if (bd_c2 >= bd_c1) {
-              emptyRange.push({
-                row: borderRange[j].row,
-                column: [bd_c1, bd_c2],
-              });
-            }
-          }
-
-          if (emptyRange.length > 0) {
-            const bd_obj = {
-              rangeType: "range",
-              borderType: cfg.borderInfo[i].borderType,
-              style: cfg.borderInfo[i].style,
-              color: cfg.borderInfo[i].color,
-              range: emptyRange,
-            };
-
-            borderInfo.push(bd_obj);
-          }
-        } else if (rangeType === "cell") {
-          const { col_index } = cfg.borderInfo[i].value;
-
-          if (col_index < start) {
-            borderInfo.push(cfg.borderInfo[i]);
-          } else if (col_index > end) {
-            cfg.borderInfo[i].value.col_index = col_index - (end - start + 1);
-            borderInfo.push(cfg.borderInfo[i]);
-          }
-        }
-      }
-
-      cfg.borderInfo = borderInfo;
-    }
+    cfg.borderInfo = bordersAfterDeletion(cfg.borderInfo, "column", start, end);
 
     const all = slen === d[0]?.length;
     for (let r = 0; r < d.length; r += 1) {

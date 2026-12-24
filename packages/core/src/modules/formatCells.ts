@@ -378,41 +378,57 @@ function pushBorder(
 function removeEdges(ctx: Context, range: Rect, changes: BorderChanges) {
   const [r1, r2] = range.row;
   const [c1, c2] = range.column;
-  const current = getBorderInfoComputeRange(ctx, r1, r2, c1, c2);
+  // with the cells around, whose lines on the shared edges stay as well
+  const current = getBorderInfoComputeRange(
+    ctx,
+    Math.max(r1 - 1, 0),
+    r2 + 1,
+    Math.max(c1 - 1, 0),
+    c2 + 1,
+    undefined,
+    true
+  );
+  const at = (r: number, c: number) => current[`${r}_${c}`] ?? {};
   pushBorder(ctx, "border-none", null, [range]);
   const cfg = ctx.config;
   for (let r = r1; r <= r2; r += 1) {
     for (let c = c1; c <= c2; c += 1) {
-      const b = current[`${r}_${c}`];
-      if (b) {
-        const keep = (edge: "t" | "b" | "l" | "r") => {
-          const outer =
-            (edge === "t" && r === r1) ||
-            (edge === "b" && r === r2) ||
-            (edge === "l" && c === c1) ||
-            (edge === "r" && c === c2);
-          let change: BorderLine | null | undefined;
-          if (edge === "t") change = outer ? changes.top : changes.insideH;
-          if (edge === "b") change = outer ? changes.bottom : changes.insideH;
-          if (edge === "l") change = outer ? changes.left : changes.insideV;
-          if (edge === "r") change = outer ? changes.right : changes.insideV;
-          return change === null ? null : b[edge] || null;
-        };
-        const value = {
-          t: keep("t"),
-          b: keep("b"),
-          l: keep("l"),
-          r: keep("r"),
-          // the dialog has no diagonals: those of the cell stay
-          ...(b.s && { s: _.pick(b.s, ["color", "style"]) }),
-          ...(b.u && { u: _.pick(b.u, ["color", "style"]) }),
-        };
-        if (Object.values(value).some(Boolean)) {
-          cfg.borderInfo!.push({
-            rangeType: "cell",
-            value: { row_index: r, col_index: c, ...value },
-          } as any);
-        }
+      const b = at(r, c);
+      const keep = (
+        line: BorderLine | null | undefined,
+        facing: BorderLine | null | undefined,
+        change: BorderLine | null | undefined
+      ) => (change === null ? null : (line ?? facing ?? null));
+      const value = {
+        t: keep(
+          b.t,
+          r === r1 ? at(r - 1, c).b : null,
+          r === r1 ? changes.top : changes.insideH
+        ),
+        b: keep(
+          b.b,
+          r === r2 ? at(r + 1, c).t : null,
+          r === r2 ? changes.bottom : changes.insideH
+        ),
+        l: keep(
+          b.l,
+          c === c1 ? at(r, c - 1).r : null,
+          c === c1 ? changes.left : changes.insideV
+        ),
+        r: keep(
+          b.r,
+          c === c2 ? at(r, c + 1).l : null,
+          c === c2 ? changes.right : changes.insideV
+        ),
+        // the dialog has no diagonals: those of the cell stay
+        ...(b.s && { s: _.pick(b.s, ["color", "style"]) }),
+        ...(b.u && { u: _.pick(b.u, ["color", "style"]) }),
+      };
+      if (Object.values(value).some(Boolean)) {
+        cfg.borderInfo!.push({
+          rangeType: "cell",
+          value: { row_index: r, col_index: c, ...value },
+        } as any);
       }
     }
   }
