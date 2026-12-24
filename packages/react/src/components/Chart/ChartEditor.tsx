@@ -32,6 +32,7 @@ import WorkbookContext from "../../context";
 import { Select } from "../ui";
 import { chartElementLabel, elementCaps, setElementFormat } from "./chartTools";
 import ColorField from "./ColorField";
+import { AxisPlacement, SeriesShape } from "./ChartAxisOptions";
 import ChartNumberFormat from "./ChartNumberFormat";
 import { openChartDialog } from "./dialogs/store";
 import SVGIcon from "../SVGIcon";
@@ -414,6 +415,13 @@ const ChartEditor: React.FC = () => {
                 />
               </div>
             )}
+            <AxisPlacement
+              tt={tt}
+              chart={chart}
+              axis={axisKey === "valueAxis" ? "value" : "category"}
+              disabled={readonly}
+              update={(recipe) => update((_ctx, c) => recipe(c))}
+            />
           </section>
         )}
         {axisKey && (axisKey === "valueAxis" || xyChart) && (
@@ -588,6 +596,13 @@ const ChartEditor: React.FC = () => {
             }
           />
         )}
+        <SeriesShape
+          tt={tt}
+          chart={chart}
+          series={s}
+          disabled={readonly}
+          update={(recipe) => update((_ctx, c) => recipe(c))}
+        />
         {chartSupportsTrendlines(chart.type) && (
           <SeriesAnalysis
             t={t}

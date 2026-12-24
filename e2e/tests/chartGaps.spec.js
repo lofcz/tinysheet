@@ -371,6 +371,90 @@ test.describe("sheet interplay", () => {
     expect(b).toBeTruthy();
   });
 
+  test("Format Axis: reverse order, crossing, minor unit; undo", async ({
+    page,
+  }) => {
+    await openChartBook(page);
+    await selectChart(page);
+    const label = (el) =>
+      chartBox(page).locator(`svg [data-chart-el="${el}"] text`).first();
+    const plot = chartBox(page).locator('svg [data-chart-el="plotArea"]');
+    const left = async (el) =>
+      (await label(el).boundingBox()).x - (await plot.boundingBox()).x;
+    const axis = await label("valueAxis").boundingBox();
+    await page.mouse.dblclick(axis.x + 4, axis.y + axis.height / 2);
+    const pane = page.locator(".fortune-chart-editor");
+    await pane.getByLabel("Minor unit").fill("5");
+    await pane.getByLabel("Minor unit").press("Enter");
+    await expect
+      .poll(async () => (await chartOf(page)).valueAxis)
+      .toEqual({ minorUnit: 5 });
+    await pane
+      .getByLabel("Horizontal axis crosses")
+      .selectOption({ label: "Maximum axis value" });
+    await pane.getByLabel("Values in reverse order").check();
+    await expect
+      .poll(async () => (await chartOf(page)).valueAxis)
+      .toEqual({ minorUnit: 5, crosses: "max", reversed: true });
+
+    // the category axis: the values move to the right
+    expect(await left("valueAxis")).toBeLessThan(0);
+    const cat = await label("categoryAxis").boundingBox();
+    await page.mouse.click(cat.x + 4, cat.y + cat.height / 2);
+    await pane.getByLabel("Categories in reverse order").check();
+    await expect
+      .poll(async () => (await chartOf(page)).categoryAxisOptions)
+      .toEqual({ reversed: true });
+    expect(await left("valueAxis")).toBeGreaterThan(100);
+    await pane.getByLabel("Categories in reverse order").uncheck();
+    await expect
+      .poll(async () => (await chartOf(page)).categoryAxisOptions)
+      .toBeUndefined();
+    await page.evaluate(() => window.__tinysheet.handleUndo());
+    await expect
+      .poll(async () => (await chartOf(page)).categoryAxisOptions)
+      .toEqual({ reversed: true });
+  });
+
+  test("Format Data Series: gap width, overlap, smoothed line", async ({
+    page,
+  }) => {
+    await openChartBook(page);
+    await selectChart(page);
+    const bar = chartBox(page).locator('svg [data-chart-el="series:0"] rect');
+    const width = async () => (await bar.first().boundingBox()).width;
+    const before = await width();
+    const b = await bar.first().boundingBox();
+    await page.mouse.dblclick(b.x + b.width / 2, b.y + b.height / 2);
+    const pane = page.locator(".fortune-chart-editor");
+    await pane.getByLabel("Gap width").fill("0");
+    await pane.getByLabel("Gap width").press("Enter");
+    await pane.getByLabel("Series overlap").fill("50");
+    await pane.getByLabel("Series overlap").press("Enter");
+    await expect
+      .poll(async () => {
+        const { gapWidth, overlap } = await chartOf(page);
+        return [gapWidth, overlap];
+      })
+      .toEqual([0, 50]);
+    expect(await width()).toBeGreaterThan(before);
+
+    await openChartBook(page, { type: "line" });
+    await selectChart(page);
+    const point = await chartBox(page)
+      .locator('svg [data-chart-el="series:0"] circle')
+      .first()
+      .boundingBox();
+    await page.mouse.dblclick(point.x + 3, point.y + 3);
+    await pane.getByLabel("Smoothed line").check();
+    await expect
+      .poll(async () => (await chartOf(page)).series[0].smooth)
+      .toBe(true);
+    await expect(
+      chartBox(page).locator('svg [data-chart-el="series:0"] path').first()
+    ).toHaveAttribute("d", /C/);
+  });
+
   test("data labels: linked to source; Format Data Labels › Number", async ({
     page,
   }) => {

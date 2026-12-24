@@ -2288,6 +2288,66 @@ export type NamespaceChartToolsTranslation = {
 		 */
 		majorUnit: string
 		/**
+		 * M​i​n​o​r​ ​u​n​i​t
+		 */
+		minorUnit: string
+		/**
+		 * V​a​l​u​e​s​ ​i​n​ ​r​e​v​e​r​s​e​ ​o​r​d​e​r
+		 */
+		valuesReversed: string
+		/**
+		 * C​a​t​e​g​o​r​i​e​s​ ​i​n​ ​r​e​v​e​r​s​e​ ​o​r​d​e​r
+		 */
+		categoriesReversed: string
+		/**
+		 * H​o​r​i​z​o​n​t​a​l​ ​a​x​i​s​ ​c​r​o​s​s​e​s
+		 */
+		horizontalAxisCrosses: string
+		/**
+		 * V​e​r​t​i​c​a​l​ ​a​x​i​s​ ​c​r​o​s​s​e​s
+		 */
+		verticalAxisCrosses: string
+		/**
+		 * A​x​i​s​ ​v​a​l​u​e
+		 */
+		axisValue: string
+		/**
+		 * M​a​x​i​m​u​m​ ​a​x​i​s​ ​v​a​l​u​e
+		 */
+		maximumAxisValue: string
+		/**
+		 * A​t​ ​c​a​t​e​g​o​r​y​ ​n​u​m​b​e​r
+		 */
+		atCategoryNumber: string
+		/**
+		 * A​t​ ​m​a​x​i​m​u​m​ ​c​a​t​e​g​o​r​y
+		 */
+		atMaximumCategory: string
+		/**
+		 * A​x​i​s​ ​p​o​s​i​t​i​o​n
+		 */
+		axisPosition: string
+		/**
+		 * O​n​ ​t​i​c​k​ ​m​a​r​k​s
+		 */
+		onTickMarks: string
+		/**
+		 * B​e​t​w​e​e​n​ ​t​i​c​k​ ​m​a​r​k​s
+		 */
+		betweenTickMarks: string
+		/**
+		 * S​e​r​i​e​s​ ​o​v​e​r​l​a​p
+		 */
+		seriesOverlap: string
+		/**
+		 * G​a​p​ ​w​i​d​t​h
+		 */
+		gapWidth: string
+		/**
+		 * S​m​o​o​t​h​e​d​ ​l​i​n​e
+		 */
+		smoothedLine: string
+		/**
 		 * A​u​t​o
 		 */
 		auto: string
@@ -20769,6 +20829,66 @@ export type TranslationFunctions = {
 			 * Major unit
 			 */
 			majorUnit: () => LocalizedString
+			/**
+			 * Minor unit
+			 */
+			minorUnit: () => LocalizedString
+			/**
+			 * Values in reverse order
+			 */
+			valuesReversed: () => LocalizedString
+			/**
+			 * Categories in reverse order
+			 */
+			categoriesReversed: () => LocalizedString
+			/**
+			 * Horizontal axis crosses
+			 */
+			horizontalAxisCrosses: () => LocalizedString
+			/**
+			 * Vertical axis crosses
+			 */
+			verticalAxisCrosses: () => LocalizedString
+			/**
+			 * Axis value
+			 */
+			axisValue: () => LocalizedString
+			/**
+			 * Maximum axis value
+			 */
+			maximumAxisValue: () => LocalizedString
+			/**
+			 * At category number
+			 */
+			atCategoryNumber: () => LocalizedString
+			/**
+			 * At maximum category
+			 */
+			atMaximumCategory: () => LocalizedString
+			/**
+			 * Axis position
+			 */
+			axisPosition: () => LocalizedString
+			/**
+			 * On tick marks
+			 */
+			onTickMarks: () => LocalizedString
+			/**
+			 * Between tick marks
+			 */
+			betweenTickMarks: () => LocalizedString
+			/**
+			 * Series overlap
+			 */
+			seriesOverlap: () => LocalizedString
+			/**
+			 * Gap width
+			 */
+			gapWidth: () => LocalizedString
+			/**
+			 * Smoothed line
+			 */
+			smoothedLine: () => LocalizedString
 			/**
 			 * Auto
 			 */
