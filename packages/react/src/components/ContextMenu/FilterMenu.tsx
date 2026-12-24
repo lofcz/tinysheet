@@ -33,7 +33,7 @@ import _ from "lodash";
 import { produce } from "immer";
 import WorkbookContext from "../../context";
 import Divider from "./Divider";
-import FilterValueList from "./FilterValueList";
+import FilterValueList, { findFilterValues } from "./FilterValueList";
 import Menu from "./Menu";
 import {
   ArrowDownAZ,
@@ -68,6 +68,40 @@ const FilterMenuChevron: React.FC = () => (
     aria-hidden
   />
 );
+
+const MENU_ITEMS =
+  ".luckysheet-cols-menuitem, .fortune-filter-period, .item input";
+
+/** Beside its menu item and inside the window; undefined until measured. */
+function useSubMenuPosition(
+  open: boolean,
+  item: React.RefObject<HTMLDivElement | null>,
+  menu: React.RefObject<HTMLDivElement | null>,
+  container: React.RefObject<HTMLDivElement | null>,
+  content: unknown
+) {
+  const [position, setPosition] = useState<{ left: number; top: number }>();
+  useLayoutEffect(() => {
+    const itemRect = item.current?.getBoundingClientRect();
+    const menuRect = menu.current?.getBoundingClientRect();
+    if (!open || !itemRect || !menuRect) return;
+    // the menus are placed in the workbook container, not in the window
+    const origin = container.current?.getBoundingClientRect();
+    let left = itemRect.right;
+    if (left + menuRect.width > window.innerWidth) {
+      left = Math.max(0, itemRect.left - menuRect.width);
+    }
+    const top = Math.max(
+      0,
+      Math.min(itemRect.top - 5, window.innerHeight - menuRect.height)
+    );
+    setPosition({
+      left: left - (origin?.left ?? 0),
+      top: top - (origin?.top ?? 0),
+    });
+  }, [open, item, menu, container, content]);
+  return position;
+}
 
 const FilterMenu: React.FC = () => {
   const { context, setContext, settings, refs } = useContext(WorkbookContext);
@@ -110,21 +144,22 @@ const FilterMenu: React.FC = () => {
   );
   const hiddenRows = useRef<Set<number>>(new Set());
   const [searchText, setSearchText] = useState("");
-  const [subMenuPos, setSubMenuPos] = useState<{
-    left?: number;
-    top: number;
-    right?: number;
-  }>();
   const [filterColors, setFilterColors] = useState<{
     bgColors: FilterColor[];
     fcColors: FilterColor[];
   }>({ bgColors: [], fcColors: [] });
   const [showSubMenu, setShowSubMenu] = useState(false);
   const [showCondMenu, setShowCondMenu] = useState(false);
-  const [condMenuPos, setCondMenuPos] = useState<{
-    left?: number;
-    top: number;
-  }>();
+  /** the selection the menu was opened with; an emptied search returns to it */
+  const opening = useRef({
+    dates: [] as string[],
+    values: [] as string[],
+    rows: [] as number[],
+  });
+  const found = useMemo(
+    () => findFilterValues(data.dates, data.values, searchText),
+    [data, searchText]
+  );
   const byCondMenuRef = useRef<HTMLDivElement>(null);
   const mouseHoverCondMenu = useRef<boolean>(false);
   const { showDialog } = useDialog();
@@ -138,6 +173,17 @@ const FilterMenu: React.FC = () => {
       ctx.filterContextMenu = undefined;
     });
   }, [setContext]);
+  /** Runs a command of the menu, closes it and goes back to the grid. */
+  const finish = useCallback(
+    (command?: (ctx: Context) => void) => {
+      setContext((ctx) => {
+        command?.(ctx);
+        ctx.filterContextMenu = undefined;
+      });
+      refs.cellInput.current?.focus({ preventScroll: true });
+    },
+    [refs.cellInput, setContext]
+  );
 
   // clicks in the menu or its submenus (rendered beside it) keep it open;
   // Escape and a resized window close it
@@ -150,8 +196,7 @@ const FilterMenu: React.FC = () => {
       if ((e.target as Element | null)?.closest?.('[role="dialog"]')) return;
       e.preventDefault();
       e.stopPropagation();
-      close();
-      refs.cellInput.current?.focus({ preventScroll: true });
+      finish();
     };
     document.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("resize", close);
@@ -159,7 +204,13 @@ const FilterMenu: React.FC = () => {
       document.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("resize", close);
     };
-  }, [filterMenuOpen, close, refs.cellInput]);
+  }, [filterMenuOpen, close, finish]);
+
+  useEffect(() => {
+    containerRef.current
+      ?.querySelector<HTMLElement>(".luckysheet-cols-menuitem")
+      ?.focus({ preventScroll: true });
+  }, []);
 
   useEffect(() => {
     if (!filterMenuOpen) return undefined;
@@ -178,11 +229,47 @@ const FilterMenu: React.FC = () => {
     return () => document.removeEventListener("mousedown", onMouseDown);
   }, [close, filterMenuOpen]);
 
-  const selectAll = useCallback(() => {
-    setDatesUncheck(new Set());
-    setValuesUncheck(new Set());
-    hiddenRows.current = new Set();
+  const setHidden = useCallback((rows: number[], hidden: boolean) => {
+    rows.forEach((row) => {
+      if (hidden) hiddenRows.current.add(row);
+      else hiddenRows.current.delete(row);
+    });
   }, []);
+
+  /** Ticks exactly the values found (null: all of them). */
+  const tickFound = useCallback(
+    (result: ReturnType<typeof findFilterValues>) => {
+      const dates = result
+        ? Object.keys(data.dateRowMap).filter((key) => !result.dates.has(key))
+        : [];
+      const values = result
+        ? Object.keys(data.valueRowMap).filter((key) => !result.values.has(key))
+        : [];
+      hiddenRows.current = new Set();
+      dates.forEach((key) => setHidden(data.dateRowMap[key], true));
+      values.forEach((key) => setHidden(data.valueRowMap[key], true));
+      setDatesUncheck(new Set(dates));
+      setValuesUncheck(new Set(values));
+    },
+    [data, setHidden]
+  );
+
+  const search = useCallback(
+    (text: string) => {
+      setSearchText(text);
+      const result = findFilterValues(data.dates, data.values, text);
+      if (result) {
+        tickFound(result);
+        return;
+      }
+      hiddenRows.current = new Set(opening.current.rows);
+      setDatesUncheck(new Set(opening.current.dates));
+      setValuesUncheck(new Set(opening.current.values));
+    },
+    [data, tickFound]
+  );
+
+  const selectAll = useCallback(() => tickFound(found), [found, tickFound]);
 
   const clearAll = useCallback(() => {
     setDatesUncheck(new Set(Object.keys(data.dateRowMap)));
@@ -191,30 +278,35 @@ const FilterMenu: React.FC = () => {
   }, [data]);
 
   const inverseSelect = useCallback(() => {
-    setDatesUncheck(
-      (prev) =>
-        new Set(Object.keys(data.dateRowMap).filter((key) => !prev.has(key)))
-    );
-    setValuesUncheck(
-      (prev) =>
-        new Set(Object.keys(data.valueRowMap).filter((key) => !prev.has(key)))
-    );
+    const invert = (
+      rowMap: Record<string, number[]>,
+      unticked: Set<string>,
+      shown?: Set<string>
+    ) => {
+      const next = new Set(unticked);
+      Object.keys(rowMap).forEach((key) => {
+        if (shown && !shown.has(key)) return;
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        setHidden(rowMap[key], next.has(key));
+      });
+      return next;
+    };
     // Rows hidden by this column but excluded by another column stay excluded.
-    const next = new Set(hiddenRows.current);
-    data.visibleRows.forEach((row) => {
-      if (next.has(row)) next.delete(row);
-      else next.add(row);
-    });
-    hiddenRows.current = next;
-  }, [data]);
+    setDatesUncheck(invert(data.dateRowMap, datesUncheck, found?.dates));
+    setValuesUncheck(invert(data.valueRowMap, valuesUncheck, found?.values));
+  }, [data, datesUncheck, found, setHidden, valuesUncheck]);
 
   const onValueChange = useCallback(
     (item: FilterDate | FilterValue, checked: boolean, date: boolean) => {
-      item.rows.forEach((row) => {
-        if (checked) hiddenRows.current.delete(row);
-        else hiddenRows.current.add(row);
-      });
-      const keys = date ? (item as FilterDate).dateValues : [item.key];
+      // a year or month stands for its days in the list
+      const keys = date
+        ? (item as FilterDate).dateValues.filter(
+            (key) => !found || found.dates.has(key)
+          )
+        : [item.key];
+      const rowMap = date ? data.dateRowMap : data.valueRowMap;
+      keys.forEach((key) => setHidden(rowMap[key], !checked));
       const setUnchecked = date ? setDatesUncheck : setValuesUncheck;
       setUnchecked((prev) => {
         const next = new Set(prev);
@@ -225,8 +317,41 @@ const FilterMenu: React.FC = () => {
         return next;
       });
     },
-    []
+    [data, found, setHidden]
   );
+
+  // as in Excel, a filter that would hide everything can not be confirmed
+  const nothingTicked =
+    data.visibleRows.length > 0 &&
+    datesUncheck.size === Object.keys(data.dateRowMap).length &&
+    valuesUncheck.size === Object.keys(data.valueRowMap).length;
+
+  const saveHiddenRows = useCallback(
+    (rows: number[]) => {
+      if (col == null) return;
+      const rowHidden: Record<string, number> = {};
+      rows.forEach((row) => {
+        rowHidden[row] = 0;
+      });
+      finish((ctx) =>
+        saveFilter(
+          ctx,
+          rows.length > 0,
+          rowHidden,
+          { type: "values" },
+          startRow,
+          endRow,
+          col,
+          startCol,
+          endCol
+        )
+      );
+    },
+    [col, endCol, endRow, finish, startCol, startRow]
+  );
+  const confirmValues = () => {
+    if (!nothingTicked) saveHiddenRows([...hiddenRows.current]);
+  };
 
   const onColorSelectChange = useCallback(
     (key: string, color: string, checked: boolean) => {
@@ -279,12 +404,9 @@ const FilterMenu: React.FC = () => {
   const applyCondition = useCallback(
     (condition: FilterCondition) => {
       if (col == null) return;
-      setContext((draftCtx) => {
-        applyFilterCondition(draftCtx, col, condition);
-        draftCtx.filterContextMenu = undefined;
-      });
+      finish((ctx) => applyFilterCondition(ctx, col, condition));
     },
-    [col, setContext]
+    [col, finish]
   );
 
   const openCustomFilter = useCallback(
@@ -438,9 +560,9 @@ const FilterMenu: React.FC = () => {
   const sortData = useCallback(
     (asc: boolean) => {
       if (col == null) return;
-      setContext((draftCtx) => {
+      finish((ctx) => {
         const errMsg = orderbydatafiler(
-          draftCtx,
+          ctx,
           startRow,
           startCol,
           endRow,
@@ -451,7 +573,7 @@ const FilterMenu: React.FC = () => {
         if (errMsg != null) showAlert(errMsg);
       });
     },
-    [col, setContext, startRow, startCol, endRow, endCol, showAlert]
+    [col, finish, startRow, startCol, endRow, endCol, showAlert]
   );
 
   const renderColorList = useCallback(
@@ -466,23 +588,21 @@ const FilterMenu: React.FC = () => {
           <div className="title">{title}</div>
           <div className="color-list">
             {colors.map((v) => (
-              <div
-                key={v.color}
-                className="item"
-                onClick={() => onSelectChange(key, v.color, !v.checked)}
-                tabIndex={0}
-              >
-                <div
+              <label key={v.color} className="item">
+                <span
                   className="color-label"
                   style={{ backgroundColor: v.color }}
                 />
                 <input
                   className="luckysheet-mousedown-cancel"
                   type="checkbox"
+                  aria-label={v.color}
                   checked={v.checked}
-                  onChange={() => {}}
+                  onChange={(e) =>
+                    onSelectChange(key, v.color, e.target.checked)
+                  }
                 />
-              </div>
+              </label>
             ))}
           </div>
         </div>
@@ -539,20 +659,59 @@ const FilterMenu: React.FC = () => {
     });
   }, [filterContextMenu, refs.workbookContainer, setContext]);
 
-  useLayoutEffect(() => {
-    if (!subMenuPos) return;
-    // re-position the subMenu if it overflows the window
-    const rect = byColorMenuRef.current?.getBoundingClientRect();
-    const subMenuRect = subMenuRef.current?.getBoundingClientRect();
-    if (rect == null || subMenuRect == null) return;
+  const subMenuPos = useSubMenuPosition(
+    showSubMenu,
+    byColorMenuRef,
+    subMenuRef,
+    refs.workbookContainer,
+    filterColors
+  );
+  const condMenuPos = useSubMenuPosition(
+    showCondMenu,
+    byCondMenuRef,
+    condMenuRef,
+    refs.workbookContainer,
+    columnKind
+  );
 
-    const winW = window.innerWidth;
-    const pos = _.cloneDeep(subMenuPos);
-    if (subMenuRect.left + subMenuRect.width > winW) {
-      pos.left! -= subMenuRect.width;
-      setSubMenuPos(pos);
-    }
-  }, [subMenuPos]);
+  /** From the keyboard the submenu takes the focus. */
+  const openSubMenu = (kind: "color" | "condition", focus: boolean) => {
+    const color = kind === "color";
+    setShowSubMenu(color);
+    setShowCondMenu(!color);
+    if (!focus) return;
+    window.setTimeout(() => {
+      const menu = (color ? subMenuRef : condMenuRef).current;
+      menu?.querySelector<HTMLElement>(MENU_ITEMS)?.focus();
+    });
+  };
+  const closeSubMenu = () => {
+    const parent = showSubMenu ? byColorMenuRef : byCondMenuRef;
+    setShowSubMenu(false);
+    setShowCondMenu(false);
+    parent.current
+      ?.querySelector<HTMLElement>(".luckysheet-cols-menuitem")
+      ?.focus();
+  };
+  /** The items lie in groups; the arrow keys go through the whole menu. */
+  const onMenuArrows = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    const target = e.target as HTMLElement;
+    if (!step || !target.matches(MENU_ITEMS)) return;
+    const items = [
+      ...e.currentTarget.querySelectorAll<HTMLElement>(MENU_ITEMS),
+    ].filter((item) => !item.closest(".fortune-filter-menu-disabled"));
+    const index = items.indexOf(target);
+    e.preventDefault();
+    e.stopPropagation();
+    items[(index + step + items.length) % items.length]?.focus();
+  };
+  const onSubMenuKeys = (e: React.KeyboardEvent) => {
+    if (e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeSubMenu();
+  };
 
   useEffect(() => {
     if (col == null) return;
@@ -566,6 +725,11 @@ const FilterMenu: React.FC = () => {
       endRow,
       startCol
     );
+    opening.current = {
+      dates: res.datesUncheck,
+      values: res.valuesUncheck,
+      rows: [...hiddenRows.current],
+    };
     setData(_.omit(res, ["datesUncheck", "valuesUncheck"]));
     setDatesUncheck(new Set(res.datesUncheck));
     setValuesUncheck(new Set(res.valuesUncheck));
@@ -595,6 +759,7 @@ const FilterMenu: React.FC = () => {
         id="luckysheet-\${menuid}-menu"
         ref={containerRef}
         style={{ left: filterContextMenu.x, top: filterContextMenu.y }}
+        onKeyDownCapture={onMenuArrows}
       >
         {settings.filterContextMenu?.map((name, i) => {
           if (name === "|") {
@@ -621,19 +786,15 @@ const FilterMenu: React.FC = () => {
               <div
                 key={name}
                 ref={byColorMenuRef}
-                onMouseEnter={() => {
-                  if (!containerRef.current || !filterContextMenu) {
-                    return;
-                  }
-                  setShowCondMenu(false);
-                  setShowSubMenu(true);
-                  const rect = byColorMenuRef.current?.getBoundingClientRect();
-                  if (rect == null) return;
-                  setSubMenuPos({ top: rect.top - 5, left: rect.right });
-                }}
+                onMouseEnter={() => openSubMenu("color", false)}
                 onMouseLeave={delayHideSubMenu}
+                onKeyDown={(e) => {
+                  if (e.key !== "ArrowRight") return;
+                  e.preventDefault();
+                  openSubMenu("color", true);
+                }}
               >
-                <Menu onClick={() => {}}>
+                <Menu onClick={(e) => openSubMenu("color", e.detail === 0)}>
                   <div className="filter-bycolor-container">
                     <span>
                       <FilterMenuIcon icon={PaintBucket} />
@@ -655,10 +816,7 @@ const FilterMenu: React.FC = () => {
                 <Menu
                   onClick={() => {
                     if (!enabled || col == null) return;
-                    setContext((draftCtx) => {
-                      clearColumnFilter(draftCtx, col);
-                      draftCtx.filterContextMenu = undefined;
-                    });
+                    finish((ctx) => clearColumnFilter(ctx, col));
                   }}
                 >
                   <FilterMenuIcon icon={FunnelX} />
@@ -677,23 +835,15 @@ const FilterMenu: React.FC = () => {
               <div
                 key={name}
                 ref={byCondMenuRef}
-                onMouseEnter={() => {
-                  setShowSubMenu(false);
-                  setShowCondMenu(true);
-                  const rect = byCondMenuRef.current?.getBoundingClientRect();
-                  if (rect == null) return;
-                  setCondMenuPos({ top: rect.top - 5, left: rect.right });
-                }}
+                onMouseEnter={() => openSubMenu("condition", false)}
                 onMouseLeave={delayHideCondMenu}
+                onKeyDown={(e) => {
+                  if (e.key !== "ArrowRight") return;
+                  e.preventDefault();
+                  openSubMenu("condition", true);
+                }}
               >
-                <Menu
-                  onClick={() => {
-                    setShowCondMenu(true);
-                    const rect = byCondMenuRef.current?.getBoundingClientRect();
-                    if (rect == null) return;
-                    setCondMenuPos({ top: rect.top - 5, left: rect.right });
-                  }}
-                >
+                <Menu onClick={(e) => openSubMenu("condition", e.detail === 0)}>
                   <div className="filter-bycolor-container">
                     <span>
                       <FilterMenuIcon icon={ListFilter} />
@@ -718,29 +868,29 @@ const FilterMenu: React.FC = () => {
                 <div className="luckysheet-filter-byvalue">
                   <div className="fortune-menuitem-row byvalue-btn-row">
                     <div>
-                      <span
+                      <button
+                        type="button"
                         className="fortune-byvalue-btn"
                         onClick={selectAll}
-                        tabIndex={0}
                       >
                         {filter.filterValueByAllBtn}
-                      </span>
+                      </button>
                       {" - "}
-                      <span
+                      <button
+                        type="button"
                         className="fortune-byvalue-btn"
                         onClick={clearAll}
-                        tabIndex={0}
                       >
                         {filter.filterValueByClearBtn}
-                      </span>
+                      </button>
                       {" - "}
-                      <span
+                      <button
+                        type="button"
                         className="fortune-byvalue-btn"
                         onClick={inverseSelect}
-                        tabIndex={0}
                       >
                         {filter.filterValueByInverseBtn}
-                      </span>
+                      </button>
                     </div>
                   </div>
                   <div className="filtermenu-input-container">
@@ -753,14 +903,18 @@ const FilterMenu: React.FC = () => {
                     <input
                       aria-label={filter.filterValueByTip}
                       type="text"
-                      onKeyDown={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          confirmValues();
+                        }
+                      }}
                       placeholder={filter.filterValueByTip}
                       className="luckysheet-mousedown-cancel"
                       id="luckysheet-\${menuid}-byvalue-input"
                       value={searchText}
-                      onChange={(e) => {
-                        setSearchText(e.target.value);
-                      }}
+                      onChange={(e) => search(e.target.value)}
                     />
                   </div>
                   <FilterValueList
@@ -780,63 +934,28 @@ const FilterMenu: React.FC = () => {
         })}
         <Divider />
         <div className="fortune-menuitem-row">
-          <div
+          <button
+            type="button"
             className="button-basic button-primary ts-btn ts-btn--primary ts-btn--sm"
-            role="button"
-            onClick={() => {
-              if (col == null) return;
-              setContext((draftCtx) => {
-                const rowHidden = _.reduce(
-                  Array.from(hiddenRows.current),
-                  (pre, curr) => {
-                    pre[curr] = 0;
-                    return pre;
-                  },
-                  {} as Record<string, number>
-                );
-                saveFilter(
-                  draftCtx,
-                  hiddenRows.current.size > 0,
-                  rowHidden,
-                  { type: "values" },
-                  startRow,
-                  endRow,
-                  col,
-                  startCol,
-                  endCol
-                );
-                hiddenRows.current = new Set();
-                draftCtx.filterContextMenu = undefined;
-              });
-            }}
-            tabIndex={0}
+            disabled={nothingTicked}
+            onClick={confirmValues}
           >
             {filter.filterConform}
-          </div>
-          <div
+          </button>
+          <button
+            type="button"
             className="button-basic button-default ts-btn ts-btn--secondary ts-btn--sm"
-            role="button"
-            onClick={() => {
-              setContext((draftCtx) => {
-                draftCtx.filterContextMenu = undefined;
-              });
-            }}
-            tabIndex={0}
+            onClick={() => finish()}
           >
             {filter.filterCancel}
-          </div>
-          <div
+          </button>
+          <button
+            type="button"
             className="button-basic button-danger ts-btn ts-btn--ghost ts-btn--sm"
-            role="button"
-            onClick={() => {
-              setContext((draftCtx) => {
-                clearFilter(draftCtx);
-              });
-            }}
-            tabIndex={0}
+            onClick={() => finish(clearFilter)}
           >
             {filter.clearFilter}
-          </div>
+          </button>
         </div>
       </div>
       {showCondMenu && filterContextMenu != null && (
@@ -845,6 +964,8 @@ const FilterMenu: React.FC = () => {
           className="luckysheet-filter-bycolor-submenu fortune-filter-condition-submenu"
           role="menu"
           style={condMenuPos}
+          onKeyDownCapture={onMenuArrows}
+          onKeyDown={onSubMenuKeys}
           onMouseEnter={() => {
             mouseHoverCondMenu.current = true;
           }}
@@ -903,6 +1024,8 @@ const FilterMenu: React.FC = () => {
           ref={subMenuRef}
           className="luckysheet-filter-bycolor-submenu"
           style={subMenuPos}
+          onKeyDownCapture={onMenuArrows}
+          onKeyDown={onSubMenuKeys}
           onMouseEnter={() => {
             mouseHoverSubMenu.current = true;
           }}
@@ -932,44 +1055,20 @@ const FilterMenu: React.FC = () => {
               ].map((v) =>
                 renderColorList(v.key, v.title, v.colors, onColorSelectChange)
               )}
-              <div
+              <button
+                type="button"
                 className="button-basic button-primary ts-btn ts-btn--primary ts-btn--sm"
-                role="button"
-                onClick={() => {
-                  if (col == null) return;
-                  setContext((draftCtx) => {
-                    const rowHidden = _.reduce(
-                      _(filterColors)
-                        .values()
-                        .flatten()
-                        .map((v) => (v.checked ? [] : v.rows))
-                        .flatten()
-                        .valueOf(),
-                      (pre, curr) => {
-                        pre[curr] = 0;
-                        return pre;
-                      },
-                      {} as Record<string, number>
-                    );
-                    saveFilter(
-                      draftCtx,
-                      !_.isEmpty(rowHidden),
-                      rowHidden,
-                      { type: "values" },
-                      startRow,
-                      endRow,
-                      col,
-                      startCol,
-                      endCol
-                    );
-                    hiddenRows.current = new Set();
-                    draftCtx.filterContextMenu = undefined;
-                  });
-                }}
-                tabIndex={0}
+                onClick={() =>
+                  saveHiddenRows(
+                    [
+                      ...filterColors.bgColors,
+                      ...filterColors.fcColors,
+                    ].flatMap((v) => (v.checked ? [] : v.rows))
+                  )
+                }
               >
                 {filter.filterConform}
-              </div>
+              </button>
             </>
           )}
         </div>

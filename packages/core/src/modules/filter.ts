@@ -10,7 +10,7 @@ import { genarate, update } from "./format";
 import { normalizeSelection } from "./selection";
 import { isRealNull } from "./validation";
 import { peek, peekCell } from "./dependencyGraph";
-import { getCellDisplayColors, sortDataRange } from "./sort";
+import { getCellDisplayColors, isBlankCell, sortDataRange } from "./sort";
 import { execFunctionGroup, groupValuesRefresh } from "./formula";
 import { dateToSerial, serialToDateParts } from "./autofill";
 import { checkCF, getComputeMap } from "./ConditionFormat";
@@ -390,16 +390,52 @@ function scopedFilters(ctx: Context): Context["filter"] {
   return scope ? tableFilterEntries(scope.table) : ctx.filter;
 }
 
+/** The rows the filter of a column hides, and those the other filters hide. */
+function filterHiddenRowsOf(ctx: Context, col: number) {
+  const others: Record<string, number> = {};
+  let own: Record<string, number> = {};
+  _.forEach(scopedFilters(ctx), (filter) => {
+    if (filter?.cindex === col) own = filter.rowhidden || {};
+    else _.assign(others, filter?.rowhidden);
+  });
+  return { others, own };
+}
+
 function getFilterHiddenRows(ctx: Context, col: number, startCol: number) {
-  const filters = scopedFilters(ctx);
-  const otherHiddenRows = _.reduce(
-    filters,
-    (pre, curr) =>
-      _.assign(pre, (curr?.cindex !== col && curr?.rowhidden) || {}),
-    {}
-  );
-  const hiddenRows = filters?.[col - startCol]?.rowhidden || {};
-  return { otherHiddenRows, hiddenRows };
+  const hiddenRows = scopedFilters(ctx)?.[col - startCol]?.rowhidden || {};
+  return { otherHiddenRows: filterHiddenRowsOf(ctx, col).others, hiddenRows };
+}
+
+/** Newest year first, its months and days in order, as in Excel. */
+function sortFilterDates(dates: FilterDate[]) {
+  const byKey = (a: FilterDate, b: FilterDate) => (a.key < b.key ? -1 : 1);
+  dates.sort((a, b) => Number(b.key) - Number(a.key));
+  dates.forEach((year) => {
+    year.dateValues.sort();
+    year.children.sort(byKey);
+    year.children.forEach((month) => {
+      month.dateValues.sort();
+      month.children.sort(byKey);
+    });
+  });
+}
+
+/** Numbers, texts, logical values, errors, blanks. */
+function filterValueRank({ value, text }: FilterValue) {
+  if (value == null) return 4;
+  if (typeof value === "number") return 0;
+  if (typeof value === "boolean") return 2;
+  return text.startsWith("#") && ERROR_TEXT.test(text) ? 3 : 1;
+}
+
+const ERROR_TEXT = /^#(?:N\/A|[A-Z_]+[!?]|DIV\/0!)$/;
+
+function compareFilterValues(a: FilterValue, b: FilterValue) {
+  const rank = filterValueRank(a);
+  const order = rank - filterValueRank(b);
+  if (order !== 0) return order;
+  if (rank === 0) return a.value - b.value;
+  return textCollator.compare(a.text, b.text);
 }
 
 export function getFilterColumnValues(
@@ -423,7 +459,7 @@ export function getFilterColumnValues(
   const dateNodes = new Map<string, FilterDate>();
   const dateStrings = new Map<unknown, string>();
 
-  const valuesMap = new Map<string, FilterValue | Map<unknown, FilterValue>>();
+  const valuesMap = new Map<string | null, FilterValue>();
   const valuesUncheck = new Set<string>();
   const valueRowMap: Record<string, number[]> = {};
 
@@ -450,7 +486,8 @@ export function getFilterColumnValues(
     visibleRows.push(r);
 
     const cell = peekCell(flowdata, r, col);
-    const hasValue = cell != null && !isRealNull(cell.v);
+    const richText = cell?.ct?.t === "inlineStr" ? displayText(cell) : "";
+    const hasValue = cell != null && (!!richText || !isRealNull(cell.v));
 
     if (hasValue && cell.ct != null && cell.ct.t === "d") {
       const dateStr: string =
@@ -504,7 +541,6 @@ export function getFilterColumnValues(
         };
         monthValue.children.push(dayValue);
         dateNodes.set(dateStr, dayValue);
-        flattenValues.push(dateStr);
         yearValue.dateValues.push(dateStr);
         monthValue.dateValues.push(dateStr);
         dayValue.dateValues.push(dateStr);
@@ -519,30 +555,17 @@ export function getFilterColumnValues(
         datesUncheck.add(dateStr);
       }
     } else {
-      let v;
-      let m: string | number | null | undefined;
-      if (!hasValue) {
-        v = null;
-        m = null;
-      } else {
-        v = cell.v;
-        m = cell.m;
-      }
-
-      let data = valuesMap.get(`${v}`);
-      if (data && !(data instanceof Map) && data.mask !== m) {
-        data = new Map([[data.mask, data]]);
-        valuesMap.set(`${v}`, data);
-      }
-      let maskValue = data instanceof Map ? data.get(m) : data;
+      const v = hasValue ? richText || cell.v : null;
+      const m = hasValue ? richText || cell.m : null;
+      const shown = m ?? v;
+      // one entry for what the cells show, whatever the case (as in Excel)
+      const group = shown == null ? null : `${shown}`.toLowerCase();
+      let maskValue = valuesMap.get(group);
       if (maskValue == null) {
-        const text =
-          m == null ? (v == null ? filter.valueBlank : `${v}`) : `${m}`;
+        const text = shown == null ? filter.valueBlank : `${shown}`;
         const key = `${v}#$$$#${m}`;
         maskValue = { key, value: v, text, mask: m, rows: [] };
-        if (data instanceof Map) data.set(m, maskValue);
-        else valuesMap.set(`${v}`, maskValue);
-        flattenValues.push(text);
+        valuesMap.set(group, maskValue);
         valueRowMap[key] = maskValue.rows;
       }
       maskValue.rows.push(r);
@@ -552,11 +575,10 @@ export function getFilterColumnValues(
       }
     }
   }
-  const values: FilterValue[] = [];
-  valuesMap.forEach((masks) => {
-    if (masks instanceof Map) masks.forEach((value) => values.push(value));
-    else values.push(masks);
-  });
+  sortFilterDates(dates);
+  dates.forEach((year) => flattenValues.push(...year.dateValues));
+  const values = [...valuesMap.values()].sort(compareFilterValues);
+  values.forEach((value) => flattenValues.push(value.text));
   return {
     dates,
     datesUncheck: [...datesUncheck],
@@ -589,7 +611,9 @@ export function getFilterColumnColors(
   const cf = sheet?.luckysheet_conditionformat_save?.length
     ? getComputeMap(ctx)
     : null;
-  const hidden = ctx.config?.rowhidden || {};
+  // a colour is left out when this column's filter hides all its cells; rows
+  // another filter hides are not part of the list
+  const { others, own } = filterHiddenRowsOf(ctx, col);
   // A banded table repeats a handful of colours across tens of thousands of
   // cells. Normalize each distinct colour once, without repeated row lookups.
   const colors = new Map<string, string>();
@@ -608,17 +632,18 @@ export function getFilterColumnColors(
     const color = normalize(raw);
     let group = map.get(color);
     if (!group) {
-      group = { color, checked: true, rows: [] };
+      group = { color, checked: false, rows: [] };
       map.set(color, group);
     }
     group.rows.push(row);
-    if (row in hidden) group.checked = false;
+    if (!(row in own)) group.checked = true;
   };
   for (let r = startRow + 1; r <= endRow; r += 1) {
+    if (r in others) continue;
     const cell = peekCell(flowdata, r, col);
     const style = cf ? checkCF(r, col, cf) : null;
     add(bgMap, style?.cellColor ?? cell?.bg ?? "#ffffff", r);
-    if (cell && !isRealNull(cell.v)) {
+    if (cell && displayText(cell) !== "") {
       add(fcMap, style?.textColor ?? (cell.fc || "#000000"), r);
     }
   }
@@ -881,7 +906,7 @@ export function matchFilterOperator(
   op: FilterOperator,
   criterion: string
 ): boolean {
-  const blank = cell == null || isRealNull(cell.v) || cell.v === "";
+  const blank = isBlankCell(cell);
   const crit = parseCriterion(criterion);
   const text = blank ? "" : displayText(cell);
   const isNum = !blank && typeof cell!.v === "number";
@@ -1220,7 +1245,7 @@ export function getFilterColumnKind(
   let texts = 0;
   for (let r = startRow + 1; r <= endRow; r += 1) {
     const cell = peekCell(data, r, col);
-    if (cell == null || isRealNull(cell.v)) continue;
+    if (cell == null || isBlankCell(cell)) continue;
     if (isDateCell(cell)) dates += 1;
     else if (typeof cell.v === "number") nums += 1;
     else texts += 1;

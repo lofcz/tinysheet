@@ -1,5 +1,6 @@
 import {
   applyFilterCondition,
+  cellText,
   dataToolsLocale,
   FilterCondition,
   FilterOperator,
@@ -100,8 +101,8 @@ export const CustomFilterDialog: React.FC<Props> = ({
     const out: string[] = [];
     for (let r = startRow + 1; r <= endRow; r += 1) {
       const cell = data?.[r]?.[col];
-      const text = cell?.m ?? cell?.v;
-      if (text != null && text !== "") out.push(`${text}`);
+      const text = cellText(cell);
+      if (text !== "") out.push(text);
     }
     return _.uniq(out).slice(0, 200);
     // eslint-disable-next-line react-hooks/exhaustive-deps

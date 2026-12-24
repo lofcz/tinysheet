@@ -147,6 +147,10 @@
 }
 
 .fortune-byvalue-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
   color: var(--ts-accent);
   cursor: pointer;
   border-radius: 4px;
@@ -345,6 +349,7 @@
 }
 
 .luckysheet-filter-bycolor-submenu .item {
+  display: block;
   position: relative;
   padding: 5px 40px 5px 8px;
   border-radius: var(--ts-radius);

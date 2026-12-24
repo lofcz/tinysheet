@@ -5,6 +5,32 @@ const ROW_HEIGHT = 24;
 const OVERSCAN = 5;
 type Row = { item: FilterDate | FilterValue; depth: number; date: boolean };
 
+/** The days and values that contain a text; null without a text. */
+export function findFilterValues(
+  dates: FilterDate[],
+  values: FilterValue[],
+  search: string
+) {
+  const query = search.trim().toLowerCase();
+  if (!query) return null;
+  const found = { dates: new Set<string>(), values: new Set<string>() };
+  const visit = (item: FilterDate, all: boolean) => {
+    const every =
+      all || (item.type === "month" && item.text.toLowerCase().includes(query));
+    if (item.children.length > 0)
+      item.children.forEach((child) => visit(child, every));
+    else
+      item.dateValues.forEach((day) => {
+        if (every || day.includes(query)) found.dates.add(day);
+      });
+  };
+  dates.forEach((item) => visit(item, false));
+  values.forEach((item) => {
+    if (item.text.toLowerCase().includes(query)) found.values.add(item.key);
+  });
+  return found;
+}
+
 /** Window both values and the expanded date tree; never mount the whole column. */
 const FilterValueList: React.FC<{
   dates: FilterDate[];
@@ -30,32 +56,35 @@ const FilterValueList: React.FC<{
   const ref = useRef<HTMLDivElement>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [scrollTop, setScrollTop] = useState(0);
+  const found = useMemo(
+    () => findFilterValues(dates, values, search),
+    [dates, values, search]
+  );
   const uncheckedDates = useMemo(() => {
     const keys = new Set<string>();
     datesUncheck.forEach((key) => {
+      if (found && !found.dates.has(key)) return;
       keys.add(key);
       keys.add(key.slice(0, 4));
       keys.add(key.slice(0, 7));
     });
     return keys;
-  }, [datesUncheck]);
+  }, [datesUncheck, found]);
   const rows = useMemo(() => {
-    const query = search.toLowerCase();
     const list: Row[] = [];
     const visit = (item: FilterDate, depth: number) => {
-      if (query && !item.dateValues.some((value) => value.includes(query)))
-        return;
+      if (found && !item.dateValues.some((day) => found.dates.has(day))) return;
       list.push({ item, depth, date: true });
       if (!collapsed.has(item.key))
         item.children.forEach((child) => visit(child, depth + 1));
     };
     dates.forEach((item) => visit(item, 0));
     values.forEach((item) => {
-      if (!query || item.text.toLowerCase().includes(query))
+      if (!found || found.values.has(item.key))
         list.push({ item, depth: 0, date: false });
     });
     return list;
-  }, [dates, values, search, collapsed]);
+  }, [dates, values, found, collapsed]);
   useEffect(() => {
     setCollapsed(new Set());
   }, [dates, values]);
