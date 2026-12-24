@@ -1413,7 +1413,10 @@ export function execFunctionGroup(
   }
 
   if (!_.isNil(value)) {
-    const cellCache: Cell[][] = [[{ v: undefined }]];
+    // the format decides what an entry is: 16 is 16% in a percentage cell
+    const fa = peekCell(getSheetDataCached(ctx, id!), origin_r, origin_c)?.ct
+      ?.fa;
+    const cellCache: Cell[][] = [[{ v: undefined, ...(fa && { ct: { fa } }) }]];
     setCellValue(ctx, 0, 0, cellCache, value);
     fc.setGlobalCell(origin_r, origin_c, id, cellCache[0][0]);
   }
