@@ -365,3 +365,84 @@ describe("Auto Outline and settings", () => {
     expect(getCollapsedIndices(ctx.config, "row")).toEqual(new Set([3, 4, 5]));
   });
 });
+
+describe("collapsed groups follow inserted and deleted rows", () => {
+  const collapsed = () => {
+    const ctx = makeContext({ rows: 20, cols: 6 });
+    groupOutline(ctx, "row", 2, 5);
+    setOutlineGroupCollapsed(ctx, "row", { level: 1, start: 2 }, true);
+    return ctx;
+  };
+  const insert = (ctx, index) =>
+    insertRowCol(ctx, {
+      type: "row",
+      index,
+      count: 1,
+      direction: "lefttop",
+      id: "id_1",
+    });
+  const remove = (ctx, start, end) =>
+    deleteRowCol(ctx, { type: "row", start, end, id: "id_1" });
+
+  test("a row between a group and its summary", () => {
+    const ctx = collapsed();
+    insert(ctx, 6);
+    expect(groups(ctx)).toEqual([
+      { level: 1, start: 2, end: 5, summary: 6, collapsed: true },
+    ]);
+    setOutlineGroupCollapsed(ctx, "row", { level: 1, start: 2 }, false);
+    expect(hidden(ctx)).toEqual([]);
+  });
+  test("the summary row deleted, and rows above it", () => {
+    const ctx = collapsed();
+    remove(ctx, 6, 6);
+    expect(groups(ctx)[0].collapsed).toBe(true);
+    remove(ctx, 0, 0);
+    expect(groups(ctx)).toEqual([
+      { level: 1, start: 1, end: 4, summary: 5, collapsed: true },
+    ]);
+    expect(hidden(ctx)).toEqual([1, 2, 3, 4]);
+  });
+  test("a collapsed group that joins an expanded one is shown", () => {
+    const ctx = collapsed();
+    groupOutline(ctx, "row", 7, 9);
+    remove(ctx, 6, 6);
+    expect(groups(ctx)).toEqual([
+      { level: 1, start: 2, end: 8, summary: 9, collapsed: false },
+    ]);
+    expect(hidden(ctx)).toEqual([]);
+  });
+});
+
+test("a protected sheet keeps its outline", () => {
+  const ctx = makeContext({ rows: 20, cols: 6 });
+  input(ctx, "A5", "=SUM(A2:A4)");
+  groupOutline(ctx, "row", 1, 3);
+  ctx.config.authority = { sheet: 1 };
+  ctx.luckysheetfile[0].config = ctx.config;
+  const before = JSON.stringify(ctx.config);
+  select(ctx, [2, 2], [0, 5], { row_select: true });
+  const refused = (change) => {
+    ctx.protectionAlert = undefined;
+    change();
+    expect(ctx.protectionAlert.message).toMatch(/protected/);
+    expect(ctx.warnDialog).toBeUndefined();
+    expect(JSON.stringify(ctx.config)).toBe(before);
+  };
+  refused(() => expect(groupSelection(ctx)).toBe(false));
+  refused(() => expect(groupSelection(ctx, true)).toBe(false));
+  refused(() => clearOutline(ctx));
+  refused(() => expect(autoOutline(ctx)).toBe(false));
+  refused(() => showOutlineLevel(ctx, "row", 1));
+  refused(() => showHideDetail(ctx, false));
+  refused(() => setOutlineSettings(ctx, { summaryBelow: false }));
+});
+
+test("Auto Outline replaces the outline of both axes", () => {
+  const ctx = makeContext({ rows: 20, cols: 6 });
+  groupOutline(ctx, "column", 1, 2);
+  input(ctx, "A5", "=SUM(A2:A4)");
+  autoOutline(ctx);
+  expect(groups(ctx).map((g) => [g.start, g.end])).toEqual([[1, 3]]);
+  expect(groups(ctx, "column")).toEqual([]);
+});

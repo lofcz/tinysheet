@@ -25,6 +25,7 @@ import { outlineLocale } from "../locale/outline";
 import { registerShortcut } from "./extensions";
 import { getFormulaReferences, registerReferenceAdjuster } from "./refAdjust";
 import { refreshFilterFormulas } from "./filter";
+import { checkProtection } from "./protection";
 
 export { outlineLocale } from "../locale/outline";
 export type { OutlineLocale } from "../locale/outline";
@@ -309,6 +310,11 @@ function changeLevels(
 
 export type OutlineResult = { ok: true } | { ok: false; error: string };
 
+/** A protected sheet keeps its outline, and its groups as they are (Excel). */
+function canChange(ctx: Context, sheetId: string) {
+  return checkProtection(ctx, "protected", null, sheetId);
+}
+
 /** Group rows / columns `start..end` one level deeper (Data › Group). */
 export function groupOutline(
   ctx: Context,
@@ -317,6 +323,7 @@ export function groupOutline(
   end: number,
   sheetId: string = ctx.currentSheetId
 ): OutlineResult {
+  if (!canChange(ctx, sheetId)) return { ok: false, error: "protected" };
   const cfg = getOutlineConfig(ctx, sheetId);
   const levels = cfg?.[LEVEL_KEY[axis]] || {};
   for (let i = start; i <= end; i += 1) {
@@ -338,6 +345,7 @@ export function ungroupOutline(
   end: number,
   sheetId: string = ctx.currentSheetId
 ): OutlineResult {
+  if (!canChange(ctx, sheetId)) return { ok: false, error: "protected" };
   const cfg = getOutlineConfig(ctx, sheetId);
   const levels = cfg?.[LEVEL_KEY[axis]] || {};
   let any = false;
@@ -360,6 +368,7 @@ export function clearOutline(
   range?: { row?: number[]; column?: number[] },
   sheetId: string = ctx.currentSheetId
 ) {
+  if (!canChange(ctx, sheetId)) return;
   (["row", "column"] as const).forEach((axis) => {
     const span = range?.[axis];
     changeLevels(ctx, sheetId, axis, (levels) => {
@@ -390,6 +399,7 @@ export function setOutlineGroupCollapsed(
   collapsed: boolean,
   sheetId: string = ctx.currentSheetId
 ) {
+  if (!canChange(ctx, sheetId)) return false;
   const done = editConfig(ctx, sheetId, (cfg) => {
     const g = findGroup(cfg, axis, group.level, group.start);
     if (!g || g.collapsed === collapsed) return false;
@@ -420,6 +430,7 @@ export function showOutlineLevel(
   n: number,
   sheetId: string = ctx.currentSheetId
 ) {
+  if (!canChange(ctx, sheetId)) return;
   editConfig(ctx, sheetId, (cfg) => {
     const flags: Record<string, number> = {};
     getOutlineGroups(cfg, axis).forEach((g) => {
@@ -495,7 +506,8 @@ export function groupSelection(
   const res = ungroup
     ? ungroupOutline(ctx, axis, a, b)
     : groupOutline(ctx, axis, a, b);
-  if ("error" in res) reportError(ctx, res.error);
+  // the refusal of a protected sheet was told already
+  if ("error" in res && res.error !== "protected") reportError(ctx, res.error);
   return res.ok;
 }
 
@@ -589,6 +601,7 @@ export function autoOutline(
   ctx: Context,
   sheetId: string = ctx.currentSheetId
 ) {
+  if (!canChange(ctx, sheetId)) return false;
   const i = getSheetIndex(ctx, sheetId);
   const data = i == null ? null : ctx.luckysheetfile[i]?.data;
   if (!data) return false;
@@ -629,7 +642,12 @@ export function autoOutline(
   }
   (["row", "column"] as const).forEach((axis) => {
     const list = [...found[axis].values()];
-    if (list.length === 0) return;
+    if (list.length === 0) {
+      changeLevels(ctx, sheetId, axis, (next) => {
+        Object.keys(next).forEach((k) => delete next[k]);
+      });
+      return;
+    }
     // summaries go one way per axis: the majority wins (ties: after)
     const afterCount = list.filter((c) => c.after).length;
     const after = afterCount * 2 >= list.length;
@@ -662,6 +680,7 @@ export function setOutlineSettings(
   settings: { summaryBelow?: boolean; summaryRight?: boolean },
   sheetId: string = ctx.currentSheetId
 ) {
+  if (!canChange(ctx, sheetId)) return;
   editConfig(ctx, sheetId, (cfg) => {
     (["row", "column"] as const).forEach((axis) => {
       const want =
@@ -724,8 +743,49 @@ registerReferenceAdjuster("outline", (ctx, change) => {
       : { type: "delete" as const, start: change.start, end: change.end };
   const levelKey = LEVEL_KEY[axis];
   const flagKey = COLLAPSED_KEY[axis];
-  if (cfg[levelKey]) cfg[levelKey] = shiftMap(cfg[levelKey], op, true);
-  if (cfg[flagKey]) cfg[flagKey] = shiftMap(cfg[flagKey], op, false);
+  if (cfg[levelKey]) {
+    const collapsed = getCollapsedIndices(cfg, axis);
+    const flagged = getOutlineGroups(cfg, axis).filter((g) => g.collapsed);
+    cfg[levelKey] = shiftMap(cfg[levelKey], op, true);
+    // the summary line may be gone, or have a new line before it: a group
+    // stays collapsed when all that is left of it was collapsed at its level
+    const flags: Record<string, number> = {};
+    const before = (i: number) => {
+      if (op.type === "delete") {
+        return i < op.start ? i : i + op.end - op.start + 1;
+      }
+      if (i < op.index) return i;
+      return i < op.index + op.count ? null : i - op.count;
+    };
+    const still = new Set<number>();
+    getOutlineGroups(cfg, axis).forEach((g) => {
+      for (let i = g.start; i <= g.end; i += 1) {
+        const old = before(i);
+        if (
+          old != null &&
+          !flagged.some(
+            (f) => f.level === g.level && f.start <= old && old <= f.end
+          )
+        ) {
+          return;
+        }
+      }
+      flags[g.summary] = (flags[g.summary] ?? 0) | bit(g.level);
+      for (let i = g.start; i <= g.end; i += 1) {
+        const old = before(i);
+        if (old != null) still.add(old);
+      }
+    });
+    setMap(cfg, flagKey, {});
+    unhide(
+      ctx,
+      change.sheetId,
+      cfg,
+      axis,
+      [...collapsed].filter((i) => !still.has(i))
+    );
+    setMap(cfg, flagKey, flags);
+  } else if (cfg[flagKey]) cfg[flagKey] = shiftMap(cfg[flagKey], op, false);
   if (axis === "row" && cfg.rowPageBreaks?.length) {
     const map: Record<string, number> = {};
     cfg.rowPageBreaks.forEach((r) => {
