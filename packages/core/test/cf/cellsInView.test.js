@@ -81,10 +81,14 @@ test("rules follow the names they use", () => {
   const marked = () => Object.keys(getCFComputeMap(host.ctx));
   expect(marked()).toEqual(["8_0", "9_0"]);
   host.act((d) => {
-    saveDefinedName(d, { name: "Limit", refersTo: "=60" }, {
-      name: "Limit",
-      scope: null,
-    });
+    saveDefinedName(
+      d,
+      { name: "Limit", refersTo: "=60" },
+      {
+        name: "Limit",
+        scope: null,
+      }
+    );
   });
   expect(marked()).toEqual(["9_0"]);
 });
