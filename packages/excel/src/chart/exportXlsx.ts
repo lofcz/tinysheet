@@ -53,12 +53,16 @@ const NS_MC = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 
 type CellOffset = { index: number; offsetPx: number };
 
+/** Rows and columns of a sheet. */
+const MAX_ROWS = 1048576;
+const MAX_COLUMNS = 16384;
+
 /** Sheet pixel offset (zoom 1, grid lines included) → cell + offset. */
 export function pixelToCell(
   px: number,
   sizes: (i: number) => number,
   hidden: (i: number) => boolean,
-  max = 20000
+  max = MAX_ROWS - 1
 ): CellOffset {
   let pos = 0;
   for (let i = 0; i < max; i += 1) {
@@ -116,11 +120,11 @@ export function anchorFor(sheet: Sheet, chart: Chart): CellAnchor {
   const g = sheetGeometry(sheet);
   const fromPixels = (left: number, top: number, w: number, h: number) => ({
     from: {
-      col: pixelToCell(left, g.colW, g.colHidden),
+      col: pixelToCell(left, g.colW, g.colHidden, MAX_COLUMNS - 1),
       row: pixelToCell(top, g.rowH, g.rowHidden),
     },
     to: {
-      col: pixelToCell(left + w, g.colW, g.colHidden),
+      col: pixelToCell(left + w, g.colW, g.colHidden, MAX_COLUMNS - 1),
       row: pixelToCell(top + h, g.rowH, g.rowHidden),
     },
   });
@@ -128,21 +132,24 @@ export function anchorFor(sheet: Sheet, chart: Chart): CellAnchor {
   const a = chart.anchor;
   if (!a || placement === "absolute")
     return fromPixels(chart.left, chart.top, chart.width, chart.height);
+  const at = (
+    index: number,
+    offset: number,
+    count: number,
+    size: (i: number) => number
+  ) => {
+    const i = Math.min(count - 1, Math.max(0, index));
+    return { index: i, offsetPx: Math.max(0, Math.min(size(i), offset)) };
+  };
   const point = (p: ChartAnchorPoint) => ({
-    col: {
-      index: p.col,
-      offsetPx: Math.max(0, Math.min(g.colW(p.col), p.colOff)),
-    },
-    row: {
-      index: p.row,
-      offsetPx: Math.max(0, Math.min(g.rowH(p.row), p.rowOff)),
-    },
+    col: at(p.col, p.colOff, MAX_COLUMNS, g.colW),
+    row: at(p.row, p.rowOff, MAX_ROWS, g.rowH),
   });
   const from = point(a.from);
   if (placement === "twoCell") return { from, to: point(a.to) };
   // move but don't size: the end follows the stored size
-  const left = g.colLeft(a.from.col) + from.col.offsetPx;
-  const top = g.rowTop(a.from.row) + from.row.offsetPx;
+  const left = g.colLeft(from.col.index) + from.col.offsetPx;
+  const top = g.rowTop(from.row.index) + from.row.offsetPx;
   const box = fromPixels(left, top, chart.width, chart.height);
   return { from, to: box.to };
 }

@@ -1,0 +1,111 @@
+// What a chart part written by exportToXlsx keeps.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { chartToXml, importChartXml } from "../dist/index.js";
+import { roundTrip, zipText } from "./helpers.mjs";
+
+const cell = (v, m, fa, t = "n") => ({ v, m, ct: { fa, t } });
+const DAY = 45292;
+const data = [0, 1, 2].map((i) => [
+  cell(DAY + i, `${i + 1}/1/2024`, "d/m/yyyy", "d"),
+  cell(i + 1, String(i + 1), "General"),
+]);
+const sheet = { name: "S", id: "1", data, config: {} };
+const range = (c) => ({ sheetId: "1", row: [0, 2], column: [c, c] });
+const chart = (extra) => ({
+  id: "c",
+  type: "line",
+  series: [{ name: "s", categories: range(0), values: range(1) }],
+  left: 0,
+  top: 0,
+  width: 400,
+  height: 300,
+  ...extra,
+});
+const xmlOf = (extra) => chartToXml({ luckysheetfile: [sheet] }, chart(extra));
+const read = (xml) => importChartXml(xml, { resolveRange: () => null });
+
+test("scales of value and X axes are written and read", () => {
+  const scale = { min: 1, max: 1000, logBase: 10 };
+  const x = { min: 2, max: 8, majorUnit: 2 };
+  const xml = xmlOf({
+    type: "scatter",
+    valueAxis: scale,
+    categoryAxisScale: x,
+  });
+  assert.match(
+    xml,
+    /<c:scaling><c:logBase val="10"\/><c:orientation val="minMax"\/><c:max val="1000"\/><c:min val="1"\/><\/c:scaling>/
+  );
+  const back = read(xml);
+  assert.deepEqual(back.valueAxis, scale);
+  assert.deepEqual(back.categoryAxisScale, x);
+  assert.equal(
+    read(xml.replace('logBase val="10"', 'logBase val="1"')).valueAxis.logBase,
+    undefined
+  );
+});
+
+test("date categories keep their values in the cache", () => {
+  const xml = xmlOf();
+  const cat = /<c:cat>.*?<\/c:cat>/.exec(xml)[0];
+  assert.match(cat, /<c:formatCode>d\/m\/yyyy<\/c:formatCode>/);
+  assert.deepEqual(
+    Array.from(cat.matchAll(/<c:v>([^<]*)/g)).map((m) => Number(m[1])),
+    [DAY, DAY + 1, DAY + 2]
+  );
+});
+
+test("labels on the last point keep their format and separator", () => {
+  const xml = xmlOf({
+    dataLabels: true,
+    dataLabelOptions: {
+      lastPointOnly: true,
+      showSeriesName: true,
+      numberFormat: "0.00",
+      separator: "; ",
+      position: "above",
+    },
+  });
+  const label = /<c:dLbl>.*?<\/c:dLbl>/.exec(xml)[0];
+  assert.deepEqual(
+    Array.from(label.matchAll(/<c:(\w+)/g)).map((m) => m[1]),
+    [
+      "dLbl",
+      "idx",
+      "numFmt",
+      "dLblPos",
+      "showLegendKey",
+      "showVal",
+      "showCatName",
+      "showSerName",
+      "showPercent",
+      "showBubbleSize",
+      "separator",
+    ]
+  );
+  const back = read(xml);
+  assert.equal(back.dataLabelOptions.numberFormat, "0.00");
+  assert.equal(back.dataLabelOptions.separator, "; ");
+});
+
+test("a chart far down a sheet is anchored at its row", async () => {
+  const { bytes } = await roundTrip([
+    {
+      name: "S",
+      id: "1",
+      celldata: [],
+      charts: [
+        chart({
+          type: "column",
+          placement: "absolute",
+          top: 600000,
+          series: [],
+        }),
+      ],
+    },
+  ]);
+  const xml = await zipText(bytes, "xl/drawings/drawing1.xml");
+  // rows of 19 px and their grid line
+  assert.equal(/<xdr:row>(\d+)</.exec(xml)[1], "30000");
+});

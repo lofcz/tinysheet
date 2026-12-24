@@ -452,16 +452,21 @@ function axisBounds(axis: XmlNode | undefined) {
   const min = numberVal(axis, "scaling", "min");
   const max = numberVal(axis, "scaling", "max");
   const majorUnit = numberVal(axis, "majorUnit");
-  const format = axisNumberFormat(axis);
-  if (min == null && max == null && majorUnit == null && !format) {
-    return undefined;
-  }
-  return {
+  const logBase = numberVal(axis, "scaling", "logBase");
+  const scale = {
     ...(min != null ? { min } : {}),
     ...(max != null ? { max } : {}),
     ...(majorUnit != null ? { majorUnit } : {}),
-    ...format,
+    ...(logBase != null && logBase >= 2 && logBase <= 1000 ? { logBase } : {}),
   };
+  return Object.keys(scale).length ? scale : undefined;
+}
+
+/** Scale and number format of a value axis. */
+function valueAxisOptions(axis: XmlNode | undefined) {
+  const scale = axisBounds(axis);
+  const format = axisNumberFormat(axis);
+  return scale || format ? { ...scale, ...format } : undefined;
 }
 
 const POSITIONS: Record<string, ChartDataLabelOptions["position"]> = {
@@ -707,9 +712,13 @@ export function importChartXml(
   if (valTitle) out.valueAxisTitle = valTitle;
   const catFormat = axisNumberFormat(categoryAxis);
   if (catFormat) out.categoryAxisFormat = catFormat;
+  if (type === "scatter" || type === "bubble") {
+    const scale = axisBounds(categoryAxis);
+    if (scale) out.categoryAxisScale = scale;
+  }
   if (type !== "pie" && type !== "doughnut") {
     out.gridlines = !!child(valueAxis, "majorGridlines");
-    const bounds = axisBounds(valueAxis);
+    const bounds = valueAxisOptions(valueAxis);
     if (bounds) out.valueAxis = bounds;
   } else {
     out.gridlines = false;
@@ -720,7 +729,7 @@ export function importChartXml(
     );
     const secTitle = axisTitle(secondaryAxis);
     if (secTitle) out.secondaryValueAxisTitle = secTitle;
-    const bounds = axisBounds(secondaryAxis);
+    const bounds = valueAxisOptions(secondaryAxis);
     if (bounds) out.secondaryValueAxis = bounds;
   }
   out.legend = legendPosition(chart);

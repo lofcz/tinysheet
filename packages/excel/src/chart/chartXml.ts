@@ -386,11 +386,16 @@ function lastPointLabelsXml(
     pos && allowedPositions(kind, false).includes(pos)
       ? `<c:dLblPos val="${pos}"/>`
       : "";
-  return `<c:dLbls><c:dLbl><c:idx val="${last}"/>${posXml}${labelFlags(
+  const format = o.numberFormat
+    ? `<c:numFmt formatCode="${esc(o.numberFormat)}" sourceLinked="0"/>`
+    : "";
+  const separator =
+    o.separator != null ? `<c:separator>${esc(o.separator)}</c:separator>` : "";
+  return `<c:dLbls><c:dLbl><c:idx val="${last}"/>${format}${posXml}${labelFlags(
     o,
     kind,
     true
-  )}</c:dLbl>${labelFlags(o, kind, false)}</c:dLbls>`;
+  )}${separator}</c:dLbl>${labelFlags(o, kind, false)}</c:dLbls>`;
 }
 
 function dLblsXml(chart: Chart, kind: GroupKind, stacked: boolean) {
@@ -521,7 +526,9 @@ function seriesXml(
     });
     x += errBarsXml(ctx, s, m, kind === "scatter" || kind === "bubble");
   }
-  const { categories } = model;
+  // the axis shows formatted numbers and dates; their cache holds the values
+  const cells = s.categories ? readChartRange(ctx, s.categories) : undefined;
+  const categories = cells ? cells.map((c) => c.display) : model.categories;
   const hidden = o.hidden;
   if (kind === "scatter" || kind === "bubble") {
     const xs = m.xValues ?? m.values.map((_, p) => p + 1);
@@ -546,7 +553,9 @@ function seriesXml(
           ? numSource(
               ctx,
               s.categories,
-              categories.map((c) => (c === "" ? null : Number(c))),
+              cells
+                ? cells.map((c) => c.numeric)
+                : categories.map((c) => (c === "" ? null : Number(c))),
               hidden
             )
           : strSource(ctx, s.categories, categories, hidden)
@@ -766,7 +775,9 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
   ) =>
     t && t.trim() ? richTitle(t.trim(), 1000, { format: formats[key] }) : "";
   const scaling = (bounds?: Chart["valueAxis"]) => {
-    let out = '<c:scaling><c:orientation val="minMax"/>';
+    let out = "<c:scaling>";
+    if (bounds?.logBase != null) out += `<c:logBase val="${bounds.logBase}"/>`;
+    out += '<c:orientation val="minMax"/>';
     if (bounds?.max != null) out += `<c:max val="${bounds.max}"/>`;
     if (bounds?.min != null) out += `<c:min val="${bounds.min}"/>`;
     return `${out}</c:scaling>`;
@@ -814,7 +825,9 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
   let axes = "";
   if (xy) {
     axes =
-      `<c:valAx><c:axId val="${AX.cat}"/>${scaling()}<c:delete val="${deleted(
+      `<c:valAx><c:axId val="${AX.cat}"/>${scaling(
+        chart.categoryAxisScale
+      )}<c:delete val="${deleted(
         "category"
       )}"/><c:axPos val="b"/>${categoryGrid}${axisTitle(
         chart.categoryAxisTitle,
@@ -823,7 +836,9 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
         "categoryAxis"
       )}<c:crossAx val="${
         AX.val
-      }"/><c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx>` +
+      }"/><c:crosses val="autoZero"/><c:crossBetween val="midCat"/>${majorUnit(
+        chart.categoryAxisScale
+      )}</c:valAx>` +
       `<c:valAx><c:axId val="${AX.val}"/>${scaling(
         chart.valueAxis
       )}<c:delete val="${deleted(
