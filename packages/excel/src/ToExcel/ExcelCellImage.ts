@@ -1,11 +1,13 @@
 import type { SheetExportContext } from "./buildWorkbook";
-import { cellAddress, toExcelFormula } from "../common/formulaText";
+import {
+  cellAddress,
+  textLiteral,
+  toExcelFormula,
+} from "../common/formulaText";
 import { decodeImageDataUrl } from "./ExcelImage";
+import { drawCellSvgs } from "./svgPictures";
+import { isWritableFormula } from "./writableFormula";
 import { xmlText } from "./xlsxParts";
-
-function quote(s: string) {
-  return `"${s.replace(/"/g, '""')}"`;
-}
 
 export function writeCellImages(ctx: SheetExportContext) {
   const { data, worksheet } = ctx;
@@ -28,20 +30,23 @@ export function writeCellImages(ctx: SheetExportContext) {
       if (/^data:/i.test(img.src)) {
         const image = decodeImageDataUrl(img.src);
         if (!image) continue;
+        if (image.extension === "svg") drawCellSvgs(ctx.post);
         worksheet.addCellImage(
           ctx.workbook.addImage(image),
           cellAddress(r, c),
           alt
         );
       } else {
-        const args = [quote(xmlText(img.src))];
-        if (alt || (img.sizing && img.sizing !== 0)) args.push(quote(alt));
+        const args = [textLiteral(xmlText(img.src))];
+        if (alt || (img.sizing && img.sizing !== 0))
+          args.push(textLiteral(alt));
         if (img.sizing) {
           args.push(String(img.sizing));
           if (img.sizing === 3)
             args.push(String(img.h ?? ""), String(img.w ?? ""));
         }
         const { formula } = toExcelFormula(`=IMAGE(${args.join(",")})`);
+        if (!isWritableFormula(formula)) continue;
         target.value = { formula, result: alt } as any;
         ctx.workbook.fullCalcOnLoad = true;
       }

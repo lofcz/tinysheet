@@ -49,8 +49,11 @@ export function registerSvgPicture(
   return token;
 }
 
-/** The SVG as a PNG twice the size, null without a canvas. */
-async function rasterize({ svg, width, height }: SvgPicture) {
+/** The SVG as a PNG twice the size, its own by default; null without a canvas. */
+async function rasterize(
+  svg: Uint8Array,
+  size?: { width: number; height: number }
+) {
   if (typeof document === "undefined" || typeof Image === "undefined")
     return null;
   const url = URL.createObjectURL(
@@ -63,6 +66,7 @@ async function rasterize({ svg, width, height }: SvgPicture) {
       image.onerror = reject;
       image.src = url;
     });
+    const { width, height } = size ?? image;
     const canvas = document.createElement("canvas");
     canvas.width = Math.min(4096, Math.max(1, Math.round(width * 2)));
     canvas.height = Math.min(4096, Math.max(1, Math.round(height * 2)));
@@ -111,7 +115,7 @@ async function addSvgs(zip: JSZip, pictures: SvgPicture[]) {
         rels = addRel(rels, id, REL_IMAGE, `../media/${name}`);
         return id;
       };
-      const png = await rasterize(picture);
+      const png = await rasterize(picture.svg, picture);
       if (png) embed = add(`${token}.png`, png);
       const svg = add(`${token}.svg`, picture.svg);
       const start = at + blip.index;
@@ -133,4 +137,41 @@ async function addSvgs(zip: JSZip, pictures: SvgPicture[]) {
       addContentTypeDefault(types, "svg", "image/svg+xml")
     );
   /* eslint-enable no-await-in-loop */
+}
+
+const CELL_PICTURE_RELS = "xl/richData/_rels/richValueRel.xml.rels";
+
+/**
+ * A picture placed in a cell has no such extension: an SVG there becomes the
+ * PNG drawn from it. Without a canvas the file keeps the SVG.
+ */
+export function drawCellSvgs(post: XlsxPostProcessInfo) {
+  const features = (post.features ||= {});
+  if (features["cell-svgs"]) return;
+  features["cell-svgs"] = true;
+  (post.fixups ||= []).push(async (zip) => {
+    let rels = await readZipText(zip, CELL_PICTURE_RELS);
+    if (!rels) return;
+    const names = new Set(rels.match(/(?<=\/media\/)[^"/]+(?=\.svg")/g));
+    /* eslint-disable no-await-in-loop */
+    for (const name of names) {
+      const part = zip.file(`xl/media/${name}.svg`);
+      const png = part && (await rasterize(await part.async("uint8array")));
+      if (!png) continue;
+      zip.file(`xl/media/${name}-cell.png`, png, {
+        base64: true,
+        date: part.date,
+      });
+      rels = rels.replaceAll(`/media/${name}.svg"`, `/media/${name}-cell.png"`);
+      zip.remove(part.name);
+    }
+    /* eslint-enable no-await-in-loop */
+    zip.file(CELL_PICTURE_RELS, rels);
+    const types = await readZipText(zip, "[Content_Types].xml");
+    if (types)
+      zip.file(
+        "[Content_Types].xml",
+        addContentTypeDefault(types, "png", "image/png")
+      );
+  });
 }

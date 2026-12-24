@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import JSZip from "jszip";
 import { exportToXlsx } from "../dist/index.js";
 import { importXlsx, zipText } from "./helpers.mjs";
 
@@ -118,6 +119,94 @@ test("a chart shows cells of a saved sheet, whatever is in them", async () => {
   assert.doesNotMatch(xml, /\u0001/);
   assert.match(xml, /<c:v>ab<\/c:v>/);
   assert.match(xml, /<c:v>1<\/c:v>.*<c:v>2<\/c:v>/s);
+});
+
+test("sparklines of a sheet the file does not have show #REF!", async () => {
+  const xml = await zipText(
+    await exportToXlsx(
+      workbook({
+        sparklineGroups: [
+          {
+            id: "g",
+            type: "line",
+            dateAxis: "Gone!A2:A4",
+            sparklines: [
+              { r: 0, c: 3, f: "Gone!B2:B4" },
+              { r: 1, c: 3, f: "A!B2:B4" },
+            ],
+          },
+        ],
+      })
+    ),
+    "xl/worksheets/sheet1.xml"
+  );
+  assert.doesNotMatch(xml, /Gone/);
+  assert.deepEqual(
+    [...xml.matchAll(/<xm:f>([^<]*)/g)].map((m) => m[1]),
+    ["#REF!", "A!B2:B4"]
+  );
+});
+
+test("a long address of a picture in a cell is written in parts", async () => {
+  const src = `https://example.com/${"a".repeat(300)}.png`;
+  const xml = await zipText(
+    await exportToXlsx([
+      { name: "A", celldata: [{ r: 0, c: 0, v: { img: { src } } }] },
+    ]),
+    "xl/worksheets/sheet1.xml"
+  );
+  const formula = /IMAGE\(([^<]*)\)<\/f>/.exec(xml)[1];
+  const parts = formula.replaceAll("&quot;", '"').split("&amp;");
+  assert.ok(parts.length > 1 && parts.every((part) => part.length <= 257));
+  assert.equal(parts.map((part) => part.slice(1, -1)).join(""), src);
+});
+
+test("an SVG placed in a cell is drawn as a PNG where there is a canvas", async () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="4"/>';
+  const src = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  const parts = async () => {
+    const zip = await JSZip.loadAsync(
+      await exportToXlsx([
+        { name: "A", celldata: [{ r: 0, c: 0, v: { img: { src } } }] },
+      ])
+    );
+    const rels = await zip
+      .file("xl/richData/_rels/richValueRel.xml.rels")
+      .async("string");
+    const target = /Target="\.\.\/([^"]*)"/.exec(rels)[1];
+    return [target, await zip.file(`xl/${target}`).async("string")];
+  };
+  const [name, content] = await parts();
+  assert.match(name, /\.svg$/);
+  assert.equal(content, svg);
+
+  const { document, Image } = globalThis;
+  let canvas;
+  globalThis.document = {
+    createElement: () => {
+      canvas = {
+        getContext: () => ({ drawImage() {} }),
+        toDataURL: () => `data:image/png;base64,${btoa("drawn")}`,
+      };
+      return canvas;
+    },
+  };
+  globalThis.Image = class {
+    width = 8;
+    height = 4;
+    set src(_url) {
+      queueMicrotask(() => this.onload());
+    }
+  };
+  try {
+    const [drawnName, drawn] = await parts();
+    assert.match(drawnName, /\.png$/);
+    assert.equal(drawn, "drawn");
+    assert.deepEqual([canvas.width, canvas.height], [16, 8]);
+  } finally {
+    globalThis.document = document;
+    globalThis.Image = Image;
+  }
 });
 
 test("a setting DrawingML does not have leaves the chart its default", async () => {
