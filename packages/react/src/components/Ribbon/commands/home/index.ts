@@ -57,22 +57,25 @@ export function registerHomeCommands() {
   registerIcon("home-cells", Grid2x2Plus);
   // Clipboard (Paste / Cut / Copy register in ../index.ts)
   registerRibbonCommand("format-painter", FormatPainterCommand);
-  // Font
-  registerRibbonCommand("font", FontFamilyCommand);
-  registerRibbonCommand("font-size", FontSizeCommand);
+  // Font: while a cell is edited, the selected characters of its text
+  const inText = { whileEditing: true };
+  registerRibbonCommand("font", FontFamilyCommand, inText);
+  registerRibbonCommand("font-size", FontSizeCommand, inText);
   registerRibbonCommand("font-grow", GrowFontCommand, {
+    ...inText,
     aliases: ["font-size"],
   });
   registerRibbonCommand("font-shrink", ShrinkFontCommand, {
+    ...inText,
     aliases: ["font-size"],
   });
-  registerRibbonCommand("bold", BoldCommand);
-  registerRibbonCommand("italic", ItalicCommand);
-  registerRibbonCommand("underline", UnderlineCommand);
-  registerRibbonCommand("strike-through", StrikethroughCommand);
+  registerRibbonCommand("bold", BoldCommand, inText);
+  registerRibbonCommand("italic", ItalicCommand, inText);
+  registerRibbonCommand("underline", UnderlineCommand, inText);
+  registerRibbonCommand("strike-through", StrikethroughCommand, inText);
   registerRibbonCommand("border", BordersCommand);
   registerRibbonCommand("background", FillColorCommand);
-  registerRibbonCommand("font-color", FontColorCommand);
+  registerRibbonCommand("font-color", FontColorCommand, inText);
   // Alignment
   registerRibbonCommand("vertical-align", VerticalAlignCommand);
   registerRibbonCommand("horizontal-align", HorizontalAlignCommand);
@@ -104,6 +107,7 @@ export function registerHomeCommands() {
   registerRibbonCommand("cells-format", FormatCommand);
   // Editing
   registerRibbonCommand("autosum", AutoSumCommand, {
+    whileEditing: true,
     aliases: ["quick-formula"],
   });
   registerRibbonCommand("fill", FillCommand);

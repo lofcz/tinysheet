@@ -4,11 +4,6 @@
  * dialog and the File menu. Only `--ts-*` tokens.
  */
 
-/* a wrapper that must not change the ribbon item's layout */
-.fortune-ribbon-contents {
-  display: contents;
-}
-
 /* ---------- small labelled buttons ---------- */
 
 .fortune-ribbon-row:has(.fortune-ribbon-labeled) > .fortune-ribbon-item {

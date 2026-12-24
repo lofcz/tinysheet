@@ -17,11 +17,14 @@ import React, {
 } from "react";
 import {
   activeCell,
+  checkProtection,
   FunctionListEntry,
   functionHTMLGenerate,
   getCaretOffset,
   getFunctionListMap,
   insertFunctionName,
+  isAllowEdit,
+  isComposingKey,
   locale,
   rankFunctions,
   ribbonFormulasDataReviewLocale,
@@ -183,6 +186,17 @@ export function rememberEditorCaret(input: HTMLElement | null | undefined) {
   if (caret != null) editorCaret = caret;
 }
 
+/** Remember the caret of the editor in use: the formula bar or the cell. */
+export function rememberActiveCaret({
+  cellInput,
+  fxInput,
+}: Pick<RibbonCommandHelpers["refs"], "cellInput" | "fxInput">) {
+  const fx = fxInput.current;
+  rememberEditorCaret(
+    fx?.contains(document.activeElement) ? fx : cellInput.current
+  );
+}
+
 /**
  * Start `=NAME(` in the active cell, or insert `NAME(` (a function) /
  * `NAME` (a defined name, `suffix` "") at the caret of the formula being
@@ -200,7 +214,11 @@ export function insertIntoFormula(
   let next: { text: string; caret: number };
   let cell: [number, number] | null = null;
   if (editing && text.startsWith("=")) {
-    const caret = Math.min(editorCaret ?? text.length, text.length);
+    // never before the "="
+    const caret = Math.max(
+      1,
+      Math.min(editorCaret ?? text.length, text.length)
+    );
     next = insertFunctionName(text, caret, name, suffix);
     cell = [
       h.context.luckysheetCellUpdate[0],
@@ -222,8 +240,12 @@ export function insertIntoFormula(
   editorCaret = null;
   if (!cell) return;
   const [r, c] = cell;
-  if (suffix === "(") noteFunctionUsed(name);
+  let refused = false;
   h.setContext((ctx) => {
+    const range = [{ row: [r, r], column: [c, c] }];
+    refused =
+      !checkProtection(ctx, "editCells", range) || !isAllowEdit(ctx, range);
+    if (refused) return;
     ctx.luckysheetCellUpdate = [r, c];
     if (h.refs.globalCache) h.refs.globalCache.doNotUpdateCell = true;
     input.innerHTML = functionHTMLGenerate(next.text);
@@ -241,7 +263,8 @@ export function insertIntoFormula(
   // once the dialog / menu that asked for it has closed (and given the
   // focus back), the caret goes after the insertion
   setTimeout(() => {
-    if (!input.isConnected) return;
+    if (refused || !input.isConnected) return;
+    if (suffix === "(") noteFunctionUsed(name);
     if (document.activeElement !== input) input.focus({ preventScroll: true });
     setCaretOffset(input, next.caret);
   });
@@ -475,6 +498,7 @@ export const InsertFunctionDialog: React.FC<InsertFunctionDialogProps> = ({
     });
   };
   const listKeys = (e: React.KeyboardEvent) => {
+    if (isComposingKey(e.nativeEvent)) return;
     if (e.key === "ArrowDown") move(e, 1);
     else if (e.key === "ArrowUp") move(e, -1);
     else if (e.key === "PageDown") move(e, 8);
@@ -623,7 +647,7 @@ export function useInsertFunctionDialog(
 ) {
   const { showModal, hideModal } = useContext(ModalContext);
   return (initialCategory?: DialogCategory) => {
-    rememberEditorCaret(h.refs.cellInput.current);
+    rememberActiveCaret(h.refs);
     showModal(
       <InsertFunctionDialog
         t={t}

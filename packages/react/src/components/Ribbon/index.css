@@ -197,10 +197,6 @@
    captions line up whether or not the button has a drop-down */
 .fortune-ribbon-column--large
   .fortune-ribbon-item
-  > .ts-tooltip-anchor:has(> .ts-large),
-.fortune-ribbon-column--large
-  .fortune-ribbon-item
-  > .fortune-ribbon-contents
   > .ts-tooltip-anchor:has(> .ts-large) {
   align-self: stretch;
 }

@@ -35,6 +35,11 @@ export type RibbonCommandOptions = {
    * `settings.toolbarItems` list that names one of them shows the command.
    */
   aliases?: string[];
+  /**
+   * The command acts on the text of a cell being edited (Bold, the function
+   * lists). A click on any other command enters that text first.
+   */
+  whileEditing?: boolean;
 };
 
 type CommandEntry = {

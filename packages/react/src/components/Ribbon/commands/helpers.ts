@@ -1,7 +1,19 @@
 import type React from "react";
-import { useContext, useMemo } from "react";
-import { ribbonLocale } from "@lofcz/tinysheet-core";
+import { useCallback, useContext, useMemo } from "react";
+import { flushSync } from "react-dom";
+import {
+  cancelNormalSelected,
+  clearEditMode,
+  Context,
+  finishFormulaEdit,
+  isAllowEdit,
+  returnToEditSheet,
+  ribbonLocale,
+  sortSelection,
+  updateCell,
+} from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../../context";
+import type { SetContextOptions } from "../../../context";
 import { ModalContext } from "../../../context/modal";
 import { useDialog } from "../../../hooks/useDialog";
 import type { ContextMenuActionHelpers } from "../../ContextMenu/actions";
@@ -32,6 +44,58 @@ export function useRibbonCommandHelpers(): RibbonCommandHelpers {
     }),
     [workbook, showDialog, hideDialog, showModal]
   );
+}
+
+/**
+ * Applies `recipe` at once: what it found out, and `h.context`, can be read
+ * right after it.
+ */
+export function applyNow(
+  h: Pick<RibbonCommandHelpers, "setContext">,
+  recipe: (ctx: Context) => void,
+  options?: SetContextOptions
+) {
+  flushSync(() => h.setContext(recipe, options));
+}
+
+/**
+ * Enters the text of the cell being edited, for commands that act on the
+ * sheet and not on the text. False when its validation refused the text and
+ * asks the user.
+ */
+export function useCommitCellEdit() {
+  const { context, refs, setContext } = useContext(WorkbookContext);
+  return useCallback(() => {
+    if (context.luckysheetCellUpdate.length < 2) return true;
+    const editor = refs.cellInput.current;
+    if (!editor) return true;
+    const canvas = refs.canvas.current?.getContext("2d") ?? undefined;
+    applyNow({ setContext }, (ctx) => {
+      if (ctx.luckysheetCellUpdate.length < 2) return;
+      returnToEditSheet(ctx, editor);
+      const [r, c] = ctx.luckysheetCellUpdate as [number, number];
+      if (isAllowEdit(ctx, [{ row: [r, r], column: [c, c] }])) {
+        finishFormulaEdit(ctx, editor);
+        updateCell(ctx, r, c, editor, undefined, canvas);
+      } else cancelNormalSelected(ctx);
+      clearEditMode(ctx);
+    });
+    return !context.dataVerificationAlert;
+  }, [context, refs.canvas, refs.cellInput, setContext]);
+}
+
+/** Sort A to Z / Z to A, with the reason when Excel's rules refuse it. */
+export function sortAndReport(
+  h: RibbonCommandHelpers,
+  ascending: boolean,
+  report: (message: string) => void
+) {
+  let error: string | null = null;
+  applyNow(h, (ctx) => {
+    error = sortSelection(ctx, ascending);
+  });
+  h.focusSheet();
+  if (error) report(error);
 }
 
 /** The ribbon strings (tabs, groups, File menu, commands) for the workbook. */

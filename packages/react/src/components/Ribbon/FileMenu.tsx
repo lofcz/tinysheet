@@ -16,6 +16,7 @@ import {
 } from "./registry";
 import {
   shortcutText,
+  useCommitCellEdit,
   useRibbonCommandHelpers,
   useRibbonText,
 } from "./commands/helpers";
@@ -58,6 +59,7 @@ const FileMenu: React.FC = () => {
   const { settings, context } = h;
   const d = ribbonFormulasDataReviewLocale(context).file;
   const canOpen = !!settings.onOpenFile;
+  const commitCellEdit = useCommitCellEdit();
 
   // Alt+F: the File menu; Ctrl+O: Open… (anywhere in the workbook)
   useEffect(() => {
@@ -69,6 +71,8 @@ const FileMenu: React.FC = () => {
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && key === "f") {
         e.preventDefault();
         e.stopPropagation();
+        // what is saved or printed has the text being typed
+        if (!commitCellEdit()) return;
         anchorRef.current?.focus();
         setByKeyboard(true);
         setOpen(true);
@@ -81,12 +85,12 @@ const FileMenu: React.FC = () => {
       ) {
         e.preventDefault();
         e.stopPropagation();
-        inputRef.current?.click();
+        if (commitCellEdit()) inputRef.current?.click();
       }
     };
     container.addEventListener("keydown", onKeyDown);
     return () => container.removeEventListener("keydown", onKeyDown);
-  }, [refs.workbookContainer, canOpen]);
+  }, [refs.workbookContainer, canOpen, commitCellEdit]);
 
   const descriptions: Record<string, string> = {
     new: d.newDescription,

@@ -77,7 +77,9 @@ export function useRibbonScaling(
     if (level !== 0) setLevel(0);
   }
 
-  // container resized: re-evaluate
+  // container resized: re-evaluate (a collapsed ribbon has no command row,
+  // opened again it has a new one)
+  const shown = tabId != null;
   useEffect(() => {
     const row = rowRef.current;
     if (!row || typeof ResizeObserver === "undefined") return undefined;
@@ -90,7 +92,7 @@ export function useRibbonScaling(
     });
     observer.observe(row);
     return () => observer.disconnect();
-  }, [rowRef]);
+  }, [rowRef, shown]);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {

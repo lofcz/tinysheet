@@ -8,6 +8,7 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import { ChevronDown, ChevronUp, Pin } from "lucide-react";
+import { flushSync } from "react-dom";
 import { defaultSettings, ribbonLocale } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
 import {
@@ -38,7 +39,8 @@ import {
   takePendingRibbonTab,
 } from "./contextual";
 import { GroupState, useRibbonScaling } from "./useRibbonScaling";
-import { shortcutText } from "./commands/helpers";
+import { shortcutText, useCommitCellEdit } from "./commands/helpers";
+import { rememberActiveCaret } from "./commands/functions";
 import "./index.css";
 
 type RenderLegacy = (name: string, key: string | number) => React.ReactNode;
@@ -282,6 +284,17 @@ function onCommandsKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
   buttons[next].focus();
 }
 
+/** The button or check box of a click on the ribbon or a group's popup. */
+function clickedControl(e: React.MouseEvent<HTMLElement>) {
+  const target = e.target as HTMLElement;
+  const control = target.closest<HTMLElement>("button, input");
+  if (!control) return null;
+  const inRibbon =
+    e.currentTarget.contains(control) ||
+    !!control.closest("[data-ribbon-popup]");
+  return inRibbon ? control : null;
+}
+
 /**
  * The ribbon (Excel's structure, Fika's look): File menu, segmented tabs
  * and quick access (Undo / Redo) on the tab row; the active tab's groups
@@ -407,7 +420,12 @@ const Ribbon: React.FC = () => {
     const container = refs.workbookContainer.current;
     if (!container) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "F1" && (e.ctrlKey || e.metaKey)) {
+      if (
+        e.key === "F1" &&
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey
+      ) {
         e.preventDefault();
         toggleCollapsed();
       }
@@ -415,6 +433,54 @@ const Ribbon: React.FC = () => {
     container.addEventListener("keydown", onKeyDown);
     return () => container.removeEventListener("keydown", onKeyDown);
   }, [refs.workbookContainer, toggleCollapsed]);
+
+  const commitCellEdit = useCommitCellEdit();
+  // whether the last press on the ribbon came out of the formula bar
+  const inFormulaBar = useRef(false);
+  /** A command that acts on the sheet: the cell being edited is entered. */
+  const enterCellEdit = (e: React.MouseEvent<HTMLElement>) => {
+    const control = clickedControl(e);
+    if (
+      !control ||
+      control.matches(
+        "[role=tab], [data-group-button], .fortune-ribbon-toggle, :disabled"
+      )
+    ) {
+      return;
+    }
+    const id = control.closest<HTMLElement>("[data-item]")?.dataset.item;
+    if (id && getRibbonCommand(id)?.options.whileEditing) return;
+    if (commitCellEdit()) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  /** Excel: a click on the ribbon leaves the keyboard with the sheet. */
+  const focusSheet = (e: React.MouseEvent<HTMLElement>) => {
+    const control = clickedControl(e);
+    if (!control || control.hasAttribute("aria-haspopup")) return;
+    if (control.matches("input:not([type=checkbox])")) return;
+    // a tab reached with the keyboard keeps it, to go on with the arrows
+    const isTab = control.matches("[role=tab], .fortune-ribbon-toggle");
+    if (isTab && e.detail === 0) return;
+    // what the command opens (a dialog, a selected chart) comes first
+    flushSync(() => {});
+    const active = document.activeElement;
+    if (active && active !== control && active !== document.body) return;
+    if (
+      context.activeChart ||
+      context.selectedCharts?.length ||
+      context.activeShapes?.length ||
+      context.activeImg ||
+      context.activeSlicer
+    ) {
+      return;
+    }
+    const editing = context.luckysheetCellUpdate.length > 0;
+    const sheet =
+      editing && inFormulaBar.current ? refs.fxInput : refs.cellInput;
+    sheet.current?.focus({ preventScroll: true });
+  };
 
   // a peeking command row closes on a click outside the ribbon and its
   // drop-downs, or Escape
@@ -459,6 +525,14 @@ const Ribbon: React.FC = () => {
         .filter(Boolean)
         .join(" ")}
       data-active-tab={active?.id}
+      onPointerDownCapture={() => {
+        rememberActiveCaret(refs);
+        inFormulaBar.current = !!refs.fxInput.current?.contains(
+          document.activeElement
+        );
+      }}
+      onClickCapture={enterCellEdit}
+      onClick={focusSheet}
     >
       <div className="fortune-ribbon-tabrow">
         <FileMenu />

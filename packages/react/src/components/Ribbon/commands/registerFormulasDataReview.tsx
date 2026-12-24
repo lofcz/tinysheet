@@ -38,7 +38,7 @@ import {
 import {
   InsertFunctionDialog,
   insertIntoFormula,
-  rememberEditorCaret,
+  rememberActiveCaret,
 } from "./functions";
 import {
   AutoSumCommand,
@@ -106,11 +106,7 @@ const RibbonShortcutHost: React.FC = () => {
     if (!container?.contains(document.activeElement)) return;
     if (request === "insertFunction") {
       if (h.context.allowEdit === false) return;
-      // the caret of the editor in use: the formula bar or the cell
-      const fx = refs.fxInput.current;
-      rememberEditorCaret(
-        fx && fx.contains(document.activeElement) ? fx : refs.cellInput.current
-      );
+      rememberActiveCaret(refs);
       showModal(
         <InsertFunctionDialog
           t={t}
@@ -156,7 +152,7 @@ export function registerFormulasDataReviewCommands() {
   registerIcon("what-if", FlaskConical);
 
   // Formulas
-  const fn = { aliases: ["quick-formula"] };
+  const fn = { aliases: ["quick-formula"], whileEditing: true };
   registerRibbonCommand("insert-function", InsertFunctionCommand, fn);
   registerRibbonCommand("formulas-autosum", AutoSumCommand, fn);
   registerRibbonCommand("functions-recent", RecentlyUsedCommand, fn);
@@ -194,7 +190,10 @@ export function registerFormulasDataReviewCommands() {
   const names = { aliases: ["nameManager"] };
   registerRibbonCommand("nameManager", NameManagerCommand);
   registerRibbonCommand("define-name", DefineNameCommand, names);
-  registerRibbonCommand("use-in-formula", UseInFormulaCommand, names);
+  registerRibbonCommand("use-in-formula", UseInFormulaCommand, {
+    ...names,
+    whileEditing: true,
+  });
   registerRibbonCommand(
     "create-from-selection",
     CreateFromSelectionCommand,
@@ -300,6 +299,7 @@ export function registerFormulasDataReviewCommands() {
     mod: true,
     shift: true,
     handler: (ctx) => {
+      if (ctx.allowEdit === false) return;
       createFilter(ctx);
     },
   });
@@ -308,6 +308,7 @@ export function registerFormulasDataReviewCommands() {
     mod: true,
     alt: true,
     handler: (ctx) => {
+      if (ctx.allowEdit === false) return;
       reapplyFilter(ctx);
     },
   });

@@ -64,7 +64,6 @@ import {
   FunctionMenu,
   functionsOf,
   insertIntoFormula,
-  rememberEditorCaret,
   useInsertFunctionDialog,
   useRecentFunctions,
 } from "./functions";
@@ -80,20 +79,6 @@ import {
 import type { AuditHelpers } from "../../FormulaAuditing/actions";
 import { ErrorCheckingOptionsDialog } from "../../FormulaAuditing/Dialogs";
 import { NameManager } from "../../NameManager";
-
-/** Keeps the cell editor's caret when a Function Library button is pressed. */
-const KeepCaret: React.FC<{
-  h: RibbonCommandHelpers;
-  children: React.ReactNode;
-}> = ({ h, children }) => (
-  // eslint-disable-next-line jsx-a11y/no-static-element-interactions
-  <div
-    className="fortune-ribbon-contents"
-    onPointerDownCapture={() => rememberEditorCaret(h.refs.cellInput.current)}
-  >
-    {children}
-  </div>
-);
 
 function useAudit(h: RibbonCommandHelpers): AuditHelpers {
   const notify = useNotify();
@@ -119,17 +104,15 @@ export const InsertFunctionCommand: React.FC<RibbonCommandProps> = ({
   const t = useFdrText();
   const open = useInsertFunctionDialog(h, t);
   return (
-    <KeepCaret h={h}>
-      <RibbonButton
-        size={size}
-        icon={SquareFunction}
-        label={t.formulas.insertFunction}
-        shortcut={shortcutText(t.formulas.insertFunctionShortcut)}
-        description={t.formulas.insertFunctionTip}
-        disabled={h.context.allowEdit === false}
-        onClick={() => open()}
-      />
-    </KeepCaret>
+    <RibbonButton
+      size={size}
+      icon={SquareFunction}
+      label={t.formulas.insertFunction}
+      shortcut={shortcutText(t.formulas.insertFunctionShortcut)}
+      description={t.formulas.insertFunctionTip}
+      disabled={h.context.allowEdit === false}
+      onClick={() => open()}
+    />
   );
 };
 
@@ -232,35 +215,33 @@ const FunctionCategoryButton: React.FC<{
   const t = useFdrText();
   const open = useInsertFunctionDialog(h, t);
   return (
-    <KeepCaret h={h}>
-      <RibbonButton
-        size={size}
-        small={small}
-        icon={icon}
-        label={label}
-        description={description}
-        disabled={h.context.allowEdit === false}
-        popover={(close) => (
-          <FunctionMenu
-            functions={functions}
-            submenus={submenus}
-            label={t.formulas.functionsLabel.replace("{category}", label)}
-            hint={t.formulas.functionHint}
-            moreLabel={t.formulas.insertFunctionMenu}
-            close={close}
-            autoFocus
-            onPick={(name) => {
-              close();
-              insertIntoFormula(h, name);
-            }}
-            onMore={() => {
-              close();
-              open(dialogCategory);
-            }}
-          />
-        )}
-      />
-    </KeepCaret>
+    <RibbonButton
+      size={size}
+      small={small}
+      icon={icon}
+      label={label}
+      description={description}
+      disabled={h.context.allowEdit === false}
+      popover={(close) => (
+        <FunctionMenu
+          functions={functions}
+          submenus={submenus}
+          label={t.formulas.functionsLabel.replace("{category}", label)}
+          hint={t.formulas.functionHint}
+          moreLabel={t.formulas.insertFunctionMenu}
+          close={close}
+          autoFocus
+          onPick={(name) => {
+            close();
+            insertIntoFormula(h, name);
+          }}
+          onMore={() => {
+            close();
+            open(dialogCategory);
+          }}
+        />
+      )}
+    />
   );
 };
 
@@ -409,17 +390,15 @@ export const UseInFormulaCommand: React.FC<RibbonCommandProps> = ({ size }) => {
       }))
     : [{ id: "none", label: t.formulas.noNames, disabled: true }];
   return (
-    <KeepCaret h={h}>
-      <RibbonButton
-        size={size}
-        small="labeled"
-        icon={Variable}
-        label={t.formulas.useInFormula}
-        description={t.formulas.useInFormulaTip}
-        disabled={h.context.allowEdit === false}
-        menu={menu}
-      />
-    </KeepCaret>
+    <RibbonButton
+      size={size}
+      small="labeled"
+      icon={Variable}
+      label={t.formulas.useInFormula}
+      description={t.formulas.useInFormulaTip}
+      disabled={h.context.allowEdit === false}
+      menu={menu}
+    />
   );
 };
 
