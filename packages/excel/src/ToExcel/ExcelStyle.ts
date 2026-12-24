@@ -6,9 +6,9 @@ import { genarate, notePlainText } from "@lofcz/tinysheet-core";
 import type * as Xlsx from "@lofcz/ts-xlsx/core";
 import {
   alignmentConvert,
+  cellNumberFormat,
   fillConvert,
   fontConvert,
-  numberFormatConvert,
   protectionConvert,
 } from "./ExcelConvert";
 import { cellAddress, toExcelFormula } from "../common/formulaText";
@@ -282,7 +282,7 @@ function writeCell(ctx: SheetExportContext, cell: any, r: number, c: number) {
   const alignment = alignmentConvert(cell);
   if (alignment) target.alignment = alignment as Xlsx.Alignment;
   const fa = cell.ct?.fa;
-  const format = isGeneral(fa) ? null : numberFormatConvert(String(fa));
+  const format = isGeneral(fa) ? null : cellNumberFormat(String(fa));
   if (format) target.numFmt = format;
   const protection = protectionConvert(cell);
   if (protection) target.protection = protection;

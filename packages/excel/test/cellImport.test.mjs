@@ -1364,6 +1364,99 @@ test("a preserved workbook keeps its default sizes", async () => {
   assert.deepEqual(await saved(), [120, 26]);
 });
 
+test("short dates follow the regional settings after a round trip", async () => {
+  const formats = [
+    ["m/d/yyyy", 14, "m/d/yyyy"],
+    ["m/d/yyyy h:mm", 22, "m/d/yyyy h:mm"],
+    // of a fixed form
+    ["mm-dd-yy", null, "mm\\-dd\\-yy"],
+    ["m/d/yy h:mm", null, "m/d/yy\\ h:mm"],
+    ["yyyy-mm-dd", null, "yyyy-mm-dd"],
+  ];
+  const bytes = await exportToXlsx([
+    {
+      name: "S",
+      celldata: formats.map(([fa], r) => ({
+        r,
+        c: 0,
+        v: { v: 36585, m: "36585", ct: { fa, t: "d" } },
+      })),
+      luckysheet_conditionformat_save: [
+        {
+          type: "default",
+          cellrange: [{ row: [0, 0], column: [0, 0] }],
+          format: { numberFormat: "m/d/yyyy" },
+          conditionName: "greaterThan",
+          conditionRange: [],
+          conditionValue: ["1"],
+        },
+      ],
+    },
+  ]);
+  const styles = await zipText(bytes, "xl/styles.xml");
+  const sheet = await zipText(bytes, "xl/worksheets/sheet1.xml");
+  const ids = Array.from(
+    /<cellXfs[^]*?<\/cellXfs>/.exec(styles)[0].matchAll(/<xf numFmtId="(\d+)"/g),
+    ([, id]) => Number(id)
+  );
+  const cells = cellMap((await importXlsx(bytes)).sheets[0]);
+  formats.forEach(([, builtIn, read], r) => {
+    const id = ids[new RegExp(`<c r="A${r + 1}" s="(\\d+)"`).exec(sheet)[1]];
+    if (builtIn) assert.equal(id, builtIn);
+    else assert.ok(id >= 164);
+    assert.equal(cells.get(`${r}_0`).ct.fa, read);
+  });
+  // the format of a condition states its code
+  assert.match(styles, /<dxf>[^]*formatCode="m\/d\/yyyy"/);
+});
+
+test("a preserved workbook keeps its dialog sheets", async () => {
+  const cell = [
+    { r: 0, c: 0, v: { v: 1, m: "1", ct: { fa: "General", t: "n" } } },
+  ];
+  const zip = await JSZip.loadAsync(
+    await exportToXlsx(
+      ["First", "Dialog", "Last"].map((name) => ({ name, celldata: cell }))
+    )
+  );
+  const dialog = `<dialogsheet ${NS}><sheetViews><sheetView showRowColHeaders="0" workbookViewId="0"/></sheetViews><sheetProtection sheet="1"/></dialogsheet>`;
+  const edit = async (path, from, to) => {
+    const xml = await zip.file(path).async("string");
+    assert.ok(xml.includes(from), path);
+    zip.file(path, xml.replace(from, to));
+  };
+  await edit(
+    "xl/_rels/workbook.xml.rels",
+    'relationships/worksheet" Target="worksheets/sheet2.xml"',
+    'relationships/dialogsheet" Target="dialogsheets/sheet1.xml"'
+  );
+  await edit(
+    "[Content_Types].xml",
+    `PartName="/xl/worksheets/sheet2.xml" ContentType="${TYPE}.worksheet+xml"`,
+    `PartName="/xl/dialogsheets/sheet1.xml" ContentType="${TYPE}.dialogsheet+xml"`
+  );
+  zip.remove("xl/worksheets/sheet2.xml");
+  zip.file("xl/dialogsheets/sheet1.xml", dialog);
+  const { sheets, preservation } = await importXlsx(
+    await zip.generateAsync({ type: "nodebuffer" })
+  );
+  assert.deepEqual(
+    sheets.map(({ name }) => name),
+    ["First", "Last"]
+  );
+  cellMap(sheets[1]).get("0_0").v = 2;
+  const bytes = await exportToXlsx(sheets, { preservation });
+  assert.equal(await zipText(bytes, "xl/dialogsheets/sheet1.xml"), dialog);
+  assert.deepEqual(
+    Array.from(
+      (await zipText(bytes, "xl/workbook.xml")).matchAll(/<sheet name="(\w+)"/g),
+      ([, name]) => name
+    ),
+    ["First", "Dialog", "Last"]
+  );
+  assert.equal(cellMap((await importXlsx(bytes)).sheets[1]).get("0_0").v, 2);
+});
+
 test("a validation is read from the top left cell of all its ranges", async () => {
   const sheet = await importSheet({
     sheet:

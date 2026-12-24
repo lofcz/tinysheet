@@ -82,6 +82,24 @@ export function numberFormatConvert(code: string): string | null {
   return format;
 }
 
+/**
+ * Short dates of the regional settings. The import reads the built-in formats
+ * 14 and 22 as Excel en-US shows them; the library writes the codes of the
+ * standard (ECMA-376 18.8.30) with these ids. The same codes in a cell are
+ * dates of a fixed form, spelled as Excel spells those.
+ */
+const CELL_FORMATS = new Map([
+  ["m/d/yyyy", "mm-dd-yy"],
+  ["m/d/yyyy h:mm", "m/d/yy h:mm"],
+  ["mm-dd-yy", "mm\\-dd\\-yy"],
+  ["m/d/yy h:mm", "m/d/yy\\ h:mm"],
+]);
+
+/** The number format of a cell. Differential formats have no built-in ids. */
+export function cellNumberFormat(code: string): string | null {
+  return CELL_FORMATS.get(code) ?? numberFormatConvert(code);
+}
+
 export function fillConvert(bg: string | undefined): Xlsx.Fill | undefined {
   const argb = colorToArgb(bg);
   if (!argb) return undefined;
