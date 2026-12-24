@@ -19,6 +19,7 @@ import {
   handleOverlayMouseUp,
   selectAll,
   israngeseleciton,
+  boxInFrozenPanes,
   commitOpenEdit,
   handleOverlayTouchEnd,
   handleOverlayTouchMove,
@@ -70,6 +71,7 @@ import SpillRange from "./SpillRange";
 import { TrackedScope } from "../../context/store";
 import { getSheetOverlays } from "../../extensions";
 import { activateOnKey } from "./activateOnKey";
+import { frozenOffset } from "./frozenOffset";
 
 // Children as constant elements, each rendered in its own TrackedScope: they
 // re-render for the context fields they read, not with the overlay.
@@ -720,6 +722,18 @@ const SheetOverlay: React.FC = () => {
         )
       )
     : {};
+  // core places the arrow and the message of a list cell in the sheet; in the
+  // frozen panes they stay with the cell
+  const activeCellOffset = frozenOffset(
+    context,
+    freezeCache,
+    lastSel?.row_focus ?? 0,
+    lastSel?.column_focus ?? 0
+  );
+  const listCellOffset = {
+    marginTop: activeCellOffset.top,
+    marginLeft: activeCellOffset.left,
+  };
   const selectionBoxStyle = (selection: (typeof selections)[number]) =>
     _.assign(
       {
@@ -849,7 +863,11 @@ const SheetOverlay: React.FC = () => {
           {context.formulaRangeSelect && (
             <div
               className="fortune-selection-copy fortune-formula-functionrange-select"
-              style={context.formulaRangeSelect}
+              style={boxInFrozenPanes(
+                context,
+                freezeCache,
+                context.formulaRangeSelect
+              )}
             >
               <div className="fortune-selection-copy-top fortune-copy" />
               <div className="fortune-selection-copy-right fortune-copy" />
@@ -865,7 +883,7 @@ const SheetOverlay: React.FC = () => {
                 key={rangeIndex}
                 id="fortune-formula-functionrange-highlight"
                 className="fortune-selection-highlight fortune-formula-functionrange-highlight"
-                style={_.omit(v, "backgroundColor")}
+                style={boxInFrozenPanes(context, freezeCache, v)}
               >
                 {["top", "right", "bottom", "left"].map((d) => (
                   <div
@@ -1152,7 +1170,7 @@ const SheetOverlay: React.FC = () => {
               });
             }}
             tabIndex={0}
-            style={{ display: "none" }}
+            style={{ display: "none", ...listCellOffset }}
           >
             <SVGIcon name="combo-arrow" width={16} />
           </div>
@@ -1165,6 +1183,7 @@ const SheetOverlay: React.FC = () => {
             id="luckysheet-dataVerification-showHintBox"
             className="luckysheet-mousedown-cancel"
             ref={dataVerificationHintBoxRef}
+            style={listCellOffset}
           />
           <div className="luckysheet-cell-copy" />
           <div className="luckysheet-grdblkflowpush" />

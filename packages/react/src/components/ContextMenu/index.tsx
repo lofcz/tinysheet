@@ -48,7 +48,7 @@ import React, {
   useState,
 } from "react";
 import regeneratorRuntime from "regenerator-runtime";
-import WorkbookContext, { SetContextOptions } from "../../context";
+import WorkbookContext, { RefValues, SetContextOptions } from "../../context";
 import { ModalContext } from "../../context/modal";
 import { useAlert } from "../../hooks/useAlert";
 import { useDialog } from "../../hooks/useDialog";
@@ -81,6 +81,7 @@ import {
   useInsertDeleteRunner,
 } from "./dialogs";
 import PickList, { PickListState } from "./PickList";
+import { frozenOffset } from "../SheetOverlay/frozenOffset";
 import { installThreadedCommentsUI } from "../ThreadedComments";
 
 registerDefaultContextMenuActions();
@@ -153,18 +154,33 @@ function spannedIndexes(sel: Range[] | undefined, type: "row" | "column") {
 }
 
 /** Position (relative to the workbook) under the active cell. */
-function activeCellAnchor(
-  ctx: Context,
-  cellArea: HTMLElement | null,
-  workbook: HTMLElement | null
-) {
+function activeCellAnchor(ctx: Context, refs: RefValues) {
+  const cellArea = refs.cellArea.current;
+  const workbook = refs.workbookContainer.current;
   const sel =
     ctx.luckysheet_select_save?.[ctx.luckysheet_select_save.length - 1];
   if (!sel || !cellArea || !workbook) return null;
   const r = sel.row_focus ?? sel.row[0];
   const c = sel.column_focus ?? sel.column[0];
-  const [x0, x1] = colLocationByIndex(c, ctx.visibledatacolumn);
-  const [, y1] = rowLocationByIndex(r, ctx.visibledatarow);
+  const merge = ctx.config.merge?.[`${r}_${c}`];
+  const [colStart] = colLocationByIndex(c, ctx.visibledatacolumn);
+  const [, colEnd] = colLocationByIndex(
+    c + (merge?.cs ?? 1) - 1,
+    ctx.visibledatacolumn
+  );
+  const [, rowEnd] = rowLocationByIndex(
+    r + (merge?.rs ?? 1) - 1,
+    ctx.visibledatarow
+  );
+  const offset = frozenOffset(
+    ctx,
+    refs.globalCache.freezen?.[ctx.currentSheetId],
+    r,
+    c
+  );
+  const x0 = colStart + offset.left;
+  const x1 = colEnd + offset.left;
+  const y1 = rowEnd + offset.top;
   const area = cellArea.getBoundingClientRect();
   const wb = workbook.getBoundingClientRect();
   const clamp = (v: number, lo: number, hi: number) =>
@@ -717,11 +733,7 @@ const ContextMenu: React.FC = () => {
           shortcut: isMac ? "⌥↓" : "Alt+↓",
           disabled: multi || !editable || values.length === 0,
           onSelect: () => {
-            const anchor = activeCellAnchor(
-              context,
-              refs.cellArea.current,
-              refs.workbookContainer.current
-            );
+            const anchor = activeCellAnchor(context, refs);
             close();
             if (!anchor) return;
             setPickList({
@@ -1025,11 +1037,7 @@ const ContextMenu: React.FC = () => {
       ) {
         return;
       }
-      const anchor = activeCellAnchor(
-        ctx,
-        refs.cellArea.current,
-        refs.workbookContainer.current
-      );
+      const anchor = activeCellAnchor(ctx, refs);
       if (!anchor) return;
       if (isPickKey) {
         e.preventDefault();
@@ -1089,14 +1097,7 @@ const ContextMenu: React.FC = () => {
     };
     wb.addEventListener("keydown", onKeyDown, true);
     return () => wb.removeEventListener("keydown", onKeyDown, true);
-  }, [
-    refs.cellArea,
-    refs.cellInput,
-    refs.fxInput,
-    refs.workbookContainer,
-    setContext,
-    showModal,
-  ]);
+  }, [refs, setContext, showModal]);
 
   const wbRect = open
     ? refs.workbookContainer.current?.getBoundingClientRect()

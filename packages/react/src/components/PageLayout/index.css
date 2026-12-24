@@ -398,6 +398,16 @@
   z-index: 17;
 }
 
+/* with frozen panes: what each pane shows, cut at its edges */
+.fortune-page-breaks-pane {
+  position: absolute;
+  overflow: hidden;
+}
+
+.fortune-page-breaks-pane > div {
+  position: absolute;
+}
+
 /* Page Layout view: each printed page framed like a sheet of paper */
 .fortune-page-layout-page {
   position: absolute;

@@ -20,6 +20,7 @@ import WorkbookContext from "../../context";
 import CommentCard from "./CommentCard";
 import CommentsPane from "./CommentsPane";
 import { SidePane } from "../SidePane";
+import { frozenOffset } from "../SheetOverlay/frozenOffset";
 
 const CARD_WIDTH = 300;
 const GAP = 10;
@@ -28,7 +29,13 @@ const HOVER_DELAY = 250;
 type Cell = { r: number; c: number };
 
 /** Where a card for cell (r, c) goes, in cell-area (sheet) pixels. */
-function cardPosition(ctx: Context, r: number, c: number, height: number) {
+function cardPosition(
+  ctx: Context,
+  offset: { top: number; left: number },
+  r: number,
+  c: number,
+  height: number
+) {
   const flowdata = getFlowdata(ctx);
   let right = ctx.visibledatacolumn[c] ?? 0;
   let top = r === 0 ? 0 : (ctx.visibledatarow[r - 1] ?? 0);
@@ -37,20 +44,26 @@ function cardPosition(ctx: Context, r: number, c: number, height: number) {
     right = pos.toX;
     top = pos.toY;
   }
-  const colStart = c === 0 ? 0 : (ctx.visibledatacolumn[c - 1] ?? 0);
+  // cells of the frozen panes stay put while the sheet scrolls
+  right += offset.left;
+  top += offset.top;
+  const colStart =
+    offset.left + (c === 0 ? 0 : (ctx.visibledatacolumn[c - 1] ?? 0));
   const viewLeft = ctx.scrollLeft;
   const viewRight = ctx.scrollLeft + ctx.cellmainWidth;
   const viewBottom = ctx.scrollTop + ctx.cellmainHeight;
   let left = right + GAP;
   if (left + CARD_WIDTH > viewRight - 4) {
-    left = Math.max(viewLeft + 4, colStart - GAP - CARD_WIDTH);
+    left = colStart - GAP - CARD_WIDTH;
   }
+  left = Math.max(viewLeft + 4, left);
   if (top + height > viewBottom - 4) top = viewBottom - 4 - height;
   top = Math.max(ctx.scrollTop + 4, top);
   return { left, top, width: CARD_WIDTH };
 }
 
-function useCardStyle(ctx: Context, cell: Cell | null) {
+function useCardStyle(cell: Cell | null) {
+  const { context: ctx, refs } = useContext(WorkbookContext);
   const ref = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
   // measured after every render (the content changes the height)
@@ -59,7 +72,16 @@ function useCardStyle(ctx: Context, cell: Cell | null) {
     const h = ref.current?.offsetHeight ?? 0;
     if (h !== height) setHeight(h);
   });
-  const style = cell ? cardPosition(ctx, cell.r, cell.c, height) : undefined;
+  const freeze = refs.globalCache.freezen?.[ctx.currentSheetId];
+  const style = cell
+    ? cardPosition(
+        ctx,
+        frozenOffset(ctx, freeze, cell.r, cell.c),
+        cell.r,
+        cell.c,
+        height
+      )
+    : undefined;
   return { ref, style };
 }
 
@@ -83,8 +105,8 @@ const ThreadedCommentsLayer: React.FC = () => {
       ? getThreadedCommentAt(context, hover.r, hover.c)
       : undefined;
 
-  const cardPos = useCardStyle(context, openCell);
-  const previewPos = useCardStyle(context, hoverThread ? hover : null);
+  const cardPos = useCardStyle(openCell);
+  const previewPos = useCardStyle(hoverThread ? hover : null);
 
   const close = useCallback(() => {
     setContext(
@@ -144,7 +166,7 @@ const ThreadedCommentsLayer: React.FC = () => {
   }, [openCell, cardRef, setContext]);
 
   // moving the active cell away (keyboard) closes the card
-  const sel = context.luckysheet_select_save?.[0];
+  const sel = context.luckysheet_select_save?.at(-1);
   const activeR = sel ? (sel.row_focus ?? sel.row[0]) : -1;
   const activeC = sel ? (sel.column_focus ?? sel.column[0]) : -1;
   const cardKey = openCell ? `${openCell.r}_${openCell.c}` : "";

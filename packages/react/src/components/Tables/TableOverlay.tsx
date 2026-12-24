@@ -312,6 +312,7 @@ const TableResizeHandle: React.FC<{ table: SheetTable }> = ({ table }) => {
   const { showDialog } = useDialog();
   const tt = tableToolsLocale(context);
   const shift = useFrozenShift(table.range.row[1], table.range.column[1]);
+  const cornerShift = useFrozenShift(table.range.row[0], table.range.column[0]);
   const drag = useRef<ResizeDrag | null>(null);
   const [preview, setPreview] = useState<{ r2: number; c2: number } | null>(
     null
@@ -383,6 +384,8 @@ const TableResizeHandle: React.FC<{ table: SheetTable }> = ({ table }) => {
 
   const right = context.visibledatacolumn[table.range.column[1]] ?? 0;
   const bottom = context.visibledatarow[table.range.row[1]] ?? 0;
+  const left = colLeft(context, c1) + (cornerShift?.x ?? 0);
+  const top = rowTop(context, r1) + (cornerShift?.y ?? 0);
   return (
     <>
       <div
@@ -427,16 +430,10 @@ const TableResizeHandle: React.FC<{ table: SheetTable }> = ({ table }) => {
         <div
           className="fortune-table-resize-preview"
           style={{
-            left: colLeft(context, c1),
-            top: rowTop(context, r1),
-            width:
-              (context.visibledatacolumn[preview.c2] ?? 0) -
-              colLeft(context, c1) -
-              1,
-            height:
-              (context.visibledatarow[preview.r2] ?? 0) -
-              rowTop(context, r1) -
-              1,
+            left,
+            top,
+            width: (context.visibledatacolumn[preview.c2] ?? 0) - left - 1,
+            height: (context.visibledatarow[preview.r2] ?? 0) - top - 1,
           }}
         />
       )}

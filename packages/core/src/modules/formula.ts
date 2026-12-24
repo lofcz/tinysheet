@@ -28,6 +28,7 @@ import {
   refreshFormulaEditorState,
   setCaretOffset,
 } from "./formulaEditor";
+import { boxInFrozenPanes } from "./frozenBox";
 import { colLocation, mousePosition, rowLocation } from "./location";
 import { cancelFunctionrangeSelected, seletedHighlistByindex } from ".";
 import {
@@ -2061,6 +2062,7 @@ export function onFormulaRangeDragEnd(ctx: Context) {
 }
 
 function setRangeSelect(
+  ctx: Context,
   container: HTMLDivElement,
   left: number,
   top: number,
@@ -2071,10 +2073,16 @@ function setRangeSelect(
     ".fortune-formula-functionrange-select"
   ) as HTMLDivElement;
   if (rangeElement == null) return;
-  rangeElement.style.left = `${left}px`;
-  rangeElement.style.top = `${top}px`;
-  rangeElement.style.height = `${height}px`;
-  rangeElement.style.width = `${width}px`;
+  const box = boxInFrozenPanes(
+    ctx,
+    ctx.getRefs().globalCache.freezen?.[ctx.currentSheetId],
+    { left, top, width, height }
+  );
+  rangeElement.style.left = `${box.left}px`;
+  rangeElement.style.top = `${box.top}px`;
+  rangeElement.style.height = `${box.height}px`;
+  rangeElement.style.width = `${box.width}px`;
+  rangeElement.style.display = box.display ?? "";
 }
 
 const dragAnchors = new WeakMap<object, Pick<Selection, "row" | "column">>();
@@ -2208,7 +2216,7 @@ export function rangeDrag(
     fxInput
   );
 
-  setRangeSelect(container, left, top, height, width);
+  setRangeSelect(ctx, container, left, top, height, width);
   // }
 
   // luckysheetFreezen.scrollFreezen(rowseleted, columnseleted);
@@ -2316,7 +2324,7 @@ export function rangeDragColumn(
     fxInput
   );
 
-  setRangeSelect(container, left, row_pre, row - row_pre - 1, width);
+  setRangeSelect(ctx, container, left, row_pre, row - row_pre - 1, width);
 
   // luckysheetFreezen.scrollFreezen([0, row_index], columnseleted);
 }
@@ -2407,7 +2415,7 @@ export function rangeDragRow(
     },
     fxInput
   );
-  setRangeSelect(container, col_pre, top, height, col - col_pre - 1);
+  setRangeSelect(ctx, container, col_pre, top, height, col - col_pre - 1);
 
   // luckysheetFreezen.scrollFreezen(rowseleted, [0, col_index]);
 }

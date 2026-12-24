@@ -1,8 +1,10 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   Context,
+  Freezen,
   PrintRange,
   computeSheetPageLayout,
+  getGridPoint,
   getPageSetup,
   isPageBreakPreview,
   isPageLayoutView,
@@ -30,6 +32,42 @@ type Drag = {
   /** Boundary index under the pointer. */
   to: number;
 };
+
+/** A part of the sheet, in sheet pixels. */
+type Part = { x: number; y: number; width: number; height: number };
+
+/** The parts the frozen panes show and where they are (see placeInPanes). */
+function partsInPanes(
+  view: { left: number; top: number; width: number; height: number },
+  freeze: Freezen
+) {
+  const split = (data: any[] | undefined, scroll: number, size: number) => {
+    const frozen = data ? Math.min(data[0] - data[2], size) : 0;
+    return [
+      {
+        pane: "scrolled",
+        from: scroll + frozen,
+        at: scroll + frozen,
+        size: size - frozen,
+      },
+      { pane: "frozen", from: data?.[2] ?? 0, at: scroll, size: frozen },
+    ].filter((span) => span.size > 0);
+  };
+  const { horizontal, vertical } = freeze;
+  const rows = split(horizontal?.freezenhorizontaldata, view.top, view.height);
+  const cols = split(vertical?.freezenverticaldata, view.left, view.width);
+  return rows.flatMap((row) =>
+    cols.map((col) => ({
+      key: `${row.pane}-${col.pane}`,
+      left: col.at,
+      top: row.at,
+      x: col.from,
+      y: row.from,
+      width: col.size,
+      height: row.size,
+    }))
+  );
+}
 
 /** Pixel edge before row/column `i` in the zoomed grid. */
 function edge(ends: readonly number[], i: number) {
@@ -96,15 +134,16 @@ const PageBreaks: React.FC<{ preview: boolean; pageView?: boolean }> = ({
     e.preventDefault();
     e.stopPropagation();
     const pointerIndex = (ev: MouseEvent) => {
-      const area = refs.cellArea.current;
-      const box = area?.getBoundingClientRect();
       const ctx = raw();
-      if (d.axis === "column") {
-        const x = ev.clientX - (box?.left ?? 0) + (ctx.scrollLeft || 0);
-        return nearestBoundary(ctx.visibledatacolumn, x);
-      }
-      const y = ev.clientY - (box?.top ?? 0) + (ctx.scrollTop || 0);
-      return nearestBoundary(ctx.visibledatarow, y);
+      const { x, y } = getGridPoint(
+        ctx,
+        refs.globalCache.freezen?.[ctx.currentSheetId],
+        ev,
+        refs.cellArea.current!
+      );
+      return d.axis === "column"
+        ? nearestBoundary(ctx.visibledatacolumn, x)
+        : nearestBoundary(ctx.visibledatarow, y);
     };
     setDrag(d);
     const move = (ev: MouseEvent) => {
@@ -154,185 +193,209 @@ const PageBreaks: React.FC<{ preview: boolean; pageView?: boolean }> = ({
     });
   };
 
-  // what is visible (the mask and watermarks only cover the viewport)
-  const vx = view.left || 0;
-  const vy = view.top || 0;
-  const vw = view.width || 0;
-  const vh = view.height || 0;
   const areaRects = layout.areas.map((a) => rectOf(a.range));
   const firstNumber = layout.setup.firstPageNumber ?? 1;
-  const lines: React.ReactNode[] = [];
 
-  /** In view, or not known to be out of it (nothing is measured yet). */
-  const inView = (x: number, y: number, w: number, h: number) =>
-    vw <= 0 ||
-    vh <= 0 ||
-    (x < vx + vw && x + w > vx && y < vy + vh && y + h > vy);
+  /** What a part of the sheet shows (the mask covers that part only). */
+  const contentOf = ({ x: vx, y: vy, width: vw, height: vh }: Part) => {
+    const lines: React.ReactNode[] = [];
 
-  layout.areas.forEach((area, ai) => {
-    const r = areaRects[ai];
-    const breakLine = (
-      axis: Axis,
-      line: { index: number; manual: boolean }
-    ) => {
-      const pos = axis === "column" ? X(line.index) : Y(line.index);
-      const seen =
-        axis === "column"
-          ? inView(pos - 3, r.y, 6, r.h)
-          : inView(r.x, pos - 3, r.w, 6);
-      // (a line being dragged holds the pointer)
-      if (!seen && drag?.from !== line.index) return;
-      const style: React.CSSProperties =
-        axis === "column"
-          ? { left: pos - 1, top: r.y, height: r.h }
-          : { top: pos - 1, left: r.x, width: r.w };
-      lines.push(
-        <div
-          key={`${ai}-${axis}-${line.index}`}
-          className={`fortune-page-break fortune-page-break-${axis}${
-            line.manual ? " manual" : ""
-          }${preview ? " preview" : ""}`}
-          style={draggable ? style : { ...style, cursor: "default" }}
-          data-index={line.index}
-          onMouseDown={
-            draggable
-              ? (e) =>
-                  startDrag(e, {
-                    axis,
-                    kind: "break",
-                    area: ai,
-                    from: line.index,
-                    to: line.index,
-                  })
-              : undefined
-          }
-        />
-      );
-    };
-    area.colBreaks.forEach((b) => breakLine("column", b));
-    area.rowBreaks.forEach((b) => breakLine("row", b));
-    if (draggable) {
-      const edges: [Axis, 0 | 1, React.CSSProperties][] = [
-        ["row", 0, { left: r.x, top: r.y - 2, width: r.w }],
-        ["row", 1, { left: r.x, top: r.y + r.h - 2, width: r.w }],
-        ["column", 0, { left: r.x - 2, top: r.y, height: r.h }],
-        ["column", 1, { left: r.x + r.w - 2, top: r.y, height: r.h }],
-      ];
-      edges.forEach(([axis, side, style]) =>
+    /** In view, or not known to be out of it (nothing is measured yet). */
+    const inView = (x: number, y: number, w: number, h: number) =>
+      vw <= 0 ||
+      vh <= 0 ||
+      (x < vx + vw && x + w > vx && y < vy + vh && y + h > vy);
+
+    layout.areas.forEach((area, ai) => {
+      const r = areaRects[ai];
+      const breakLine = (
+        axis: Axis,
+        line: { index: number; manual: boolean }
+      ) => {
+        const pos = axis === "column" ? X(line.index) : Y(line.index);
+        const seen =
+          axis === "column"
+            ? inView(pos - 3, r.y, 6, r.h)
+            : inView(r.x, pos - 3, r.w, 6);
+        // (a line being dragged holds the pointer)
+        if (!seen && drag?.from !== line.index) return;
+        const style: React.CSSProperties =
+          axis === "column"
+            ? { left: pos - 1, top: r.y, height: r.h }
+            : { top: pos - 1, left: r.x, width: r.w };
         lines.push(
           <div
-            key={`${ai}-edge-${axis}-${side}`}
-            className={`fortune-page-area-edge fortune-page-break-${axis}`}
-            style={style}
-            onMouseDown={(e) =>
-              startDrag(e, {
-                axis,
-                kind: "edge",
-                area: ai,
-                side,
-                from: side,
-                to: edgeIndex(ai, axis, side),
-              })
+            key={`${ai}-${axis}-${line.index}`}
+            className={`fortune-page-break fortune-page-break-${axis}${
+              line.manual ? " manual" : ""
+            }${preview ? " preview" : ""}`}
+            style={draggable ? style : { ...style, cursor: "default" }}
+            data-index={line.index}
+            onMouseDown={
+              draggable
+                ? (e) =>
+                    startDrag(e, {
+                      axis,
+                      kind: "break",
+                      area: ai,
+                      from: line.index,
+                      to: line.index,
+                    })
+                : undefined
             }
           />
-        )
+        );
+      };
+      area.colBreaks.forEach((b) => breakLine("column", b));
+      area.rowBreaks.forEach((b) => breakLine("row", b));
+      if (draggable) {
+        const edges: [Axis, 0 | 1, React.CSSProperties][] = [
+          ["row", 0, { left: r.x, top: r.y - 2, width: r.w }],
+          ["row", 1, { left: r.x, top: r.y + r.h - 2, width: r.w }],
+          ["column", 0, { left: r.x - 2, top: r.y, height: r.h }],
+          ["column", 1, { left: r.x + r.w - 2, top: r.y, height: r.h }],
+        ];
+        edges.forEach(([axis, side, style]) =>
+          lines.push(
+            <div
+              key={`${ai}-edge-${axis}-${side}`}
+              className={`fortune-page-area-edge fortune-page-break-${axis}`}
+              style={style}
+              onMouseDown={(e) =>
+                startDrag(e, {
+                  axis,
+                  kind: "edge",
+                  area: ai,
+                  side,
+                  from: side,
+                  to: edgeIndex(ai, axis, side),
+                })
+              }
+            />
+          )
+        );
+      }
+    });
+
+    let ghost: React.ReactNode = null;
+    if (drag) {
+      const r = areaRects[drag.area];
+      ghost =
+        drag.axis === "column" ? (
+          <div
+            className="fortune-page-break-ghost fortune-page-break-column"
+            style={{
+              left: X(drag.to) - 1,
+              top: r?.y ?? vy,
+              height: r?.h ?? vh,
+            }}
+          />
+        ) : (
+          <div
+            className="fortune-page-break-ghost fortune-page-break-row"
+            style={{ top: Y(drag.to) - 1, left: r?.x ?? vx, width: r?.w ?? vw }}
+          />
+        );
+    }
+
+    // Page Layout view: every page outlined at its paper's printable size
+    // (the last page of a row / column of pages shows the unused room), with
+    // its number
+    let pageFrames: React.ReactNode = null;
+    if (pageView && !preview && vw > 0 && vh > 0) {
+      const scale = layout.scale || 1;
+      const pageW = (layout.printable.width / scale) * zoom;
+      const pageH = (layout.printable.height / scale) * zoom;
+      pageFrames = layout.pages.map((p, i) => {
+        const rr = rectOf({ row: p.rows, column: p.cols });
+        const { range } = layout.areas[p.area];
+        const hasRight = p.cols[1] < range.column[1];
+        const hasBelow = p.rows[1] < range.row[1];
+        const w = hasRight
+          ? rr.w
+          : Math.max(rr.w, pageW - p.headingWidth * zoom);
+        const h = hasBelow
+          ? rr.h
+          : Math.max(rr.h, pageH - p.headingHeight * zoom);
+        if (!inView(rr.x, rr.y, w, h)) return null;
+        return (
+          <div
+            // eslint-disable-next-line react/no-array-index-key
+            key={`page-${i}`}
+            className="fortune-page-layout-page"
+            style={{ left: rr.x, top: rr.y, width: w, height: h }}
+          >
+            <span className="fortune-page-layout-label">
+              {formatText(t.pageWatermark, { n: firstNumber + i })}
+            </span>
+          </div>
+        );
+      });
+    }
+
+    let mask: React.ReactNode = null;
+    if (preview && vw > 0 && vh > 0) {
+      const holes = areaRects
+        .map((r) => `M${r.x - vx},${r.y - vy}h${r.w}v${r.h}h${-r.w}z`)
+        .join("");
+      const marks = layout.pages
+        .map((p, i) => {
+          const rr = rectOf({ row: p.rows, column: p.cols });
+          if (!inView(rr.x, rr.y, rr.w, rr.h)) return null;
+          const size = _.clamp(Math.min(rr.w, rr.h) / 4, 16, 96);
+          return (
+            <text
+              key={i}
+              x={rr.x - vx + rr.w / 2}
+              y={rr.y - vy + rr.h / 2}
+              fontSize={size}
+              textAnchor="middle"
+              dominantBaseline="middle"
+              className="fortune-page-watermark"
+            >
+              {formatText(t.pageWatermark, { n: firstNumber + i })}
+            </text>
+          );
+        })
+        .filter(Boolean);
+      mask = (
+        <svg
+          className="fortune-page-break-preview"
+          style={{ left: vx, top: vy, width: vw, height: vh }}
+          width={vw}
+          height={vh}
+          aria-hidden="true"
+        >
+          <path
+            className="fortune-page-break-mask"
+            fillRule="evenodd"
+            d={`M0,0h${vw}v${vh}h${-vw}z${holes}`}
+          />
+          {marks}
+        </svg>
       );
     }
-  });
 
-  let ghost: React.ReactNode = null;
-  if (drag) {
-    const r = areaRects[drag.area];
-    ghost =
-      drag.axis === "column" ? (
-        <div
-          className="fortune-page-break-ghost fortune-page-break-column"
-          style={{ left: X(drag.to) - 1, top: r?.y ?? vy, height: r?.h ?? vh }}
-        />
-      ) : (
-        <div
-          className="fortune-page-break-ghost fortune-page-break-row"
-          style={{ top: Y(drag.to) - 1, left: r?.x ?? vx, width: r?.w ?? vw }}
-        />
-      );
-  }
-
-  // Page Layout view: every page outlined at its paper's printable size
-  // (the last page of a row / column of pages shows the unused room), with
-  // its number
-  let pageFrames: React.ReactNode = null;
-  if (pageView && !preview && vw > 0 && vh > 0) {
-    const scale = layout.scale || 1;
-    const pageW = (layout.printable.width / scale) * zoom;
-    const pageH = (layout.printable.height / scale) * zoom;
-    pageFrames = layout.pages.map((p, i) => {
-      const rr = rectOf({ row: p.rows, column: p.cols });
-      const { range } = layout.areas[p.area];
-      const hasRight = p.cols[1] < range.column[1];
-      const hasBelow = p.rows[1] < range.row[1];
-      const w = hasRight ? rr.w : Math.max(rr.w, pageW - p.headingWidth * zoom);
-      const h = hasBelow
-        ? rr.h
-        : Math.max(rr.h, pageH - p.headingHeight * zoom);
-      if (!inView(rr.x, rr.y, w, h)) return null;
-      return (
-        <div
-          // eslint-disable-next-line react/no-array-index-key
-          key={`page-${i}`}
-          className="fortune-page-layout-page"
-          style={{ left: rr.x, top: rr.y, width: w, height: h }}
-        >
-          <span className="fortune-page-layout-label">
-            {formatText(t.pageWatermark, { n: firstNumber + i })}
-          </span>
-        </div>
-      );
-    });
-  }
-
-  let mask: React.ReactNode = null;
-  if (preview && vw > 0 && vh > 0) {
-    const holes = areaRects
-      .map((r) => `M${r.x - vx},${r.y - vy}h${r.w}v${r.h}h${-r.w}z`)
-      .join("");
-    const marks = layout.pages
-      .map((p, i) => {
-        const rr = rectOf({ row: p.rows, column: p.cols });
-        if (!inView(rr.x, rr.y, rr.w, rr.h)) return null;
-        const size = _.clamp(Math.min(rr.w, rr.h) / 4, 16, 96);
-        return (
-          <text
-            key={i}
-            x={rr.x - vx + rr.w / 2}
-            y={rr.y - vy + rr.h / 2}
-            fontSize={size}
-            textAnchor="middle"
-            dominantBaseline="middle"
-            className="fortune-page-watermark"
-          >
-            {formatText(t.pageWatermark, { n: firstNumber + i })}
-          </text>
-        );
-      })
-      .filter(Boolean);
-    mask = (
-      <svg
-        className="fortune-page-break-preview"
-        style={{ left: vx, top: vy, width: vw, height: vh }}
-        width={vw}
-        height={vh}
-        aria-hidden="true"
-      >
-        <path
-          className="fortune-page-break-mask"
-          fillRule="evenodd"
-          d={`M0,0h${vw}v${vh}h${-vw}z${holes}`}
-        />
-        {marks}
-      </svg>
+    return (
+      <>
+        {mask}
+        {pageFrames}
+        {preview &&
+          areaRects.map((r, i) => (
+            <div
+              // eslint-disable-next-line react/no-array-index-key
+              key={i}
+              className="fortune-page-area"
+              style={{ left: r.x, top: r.y, width: r.w, height: r.h }}
+            />
+          ))}
+        {lines}
+        {ghost}
+      </>
     );
-  }
+  };
 
+  const freeze = refs.globalCache.freezen?.[raw().currentSheetId];
   return (
     <div
       className={`fortune-page-breaks${preview ? " preview" : ""}${
@@ -340,19 +403,24 @@ const PageBreaks: React.FC<{ preview: boolean; pageView?: boolean }> = ({
       }`}
       data-testid="page-breaks"
     >
-      {mask}
-      {pageFrames}
-      {preview &&
-        areaRects.map((r, i) => (
-          <div
-            // eslint-disable-next-line react/no-array-index-key
-            key={i}
-            className="fortune-page-area"
-            style={{ left: r.x, top: r.y, width: r.w, height: r.h }}
-          />
-        ))}
-      {lines}
-      {ghost}
+      {freeze?.horizontal || freeze?.vertical
+        ? partsInPanes(view, freeze).map(({ key, left, top, ...part }) => (
+            <div
+              key={key}
+              className="fortune-page-breaks-pane"
+              style={{ left, top, width: part.width, height: part.height }}
+            >
+              <div style={{ left: -part.x, top: -part.y }}>
+                {contentOf(part)}
+              </div>
+            </div>
+          ))
+        : contentOf({
+            x: view.left || 0,
+            y: view.top || 0,
+            width: view.width || 0,
+            height: view.height || 0,
+          })}
     </div>
   );
 };

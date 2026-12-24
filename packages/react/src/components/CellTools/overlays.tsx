@@ -14,6 +14,7 @@ import { flushSync } from "react-dom";
 import WorkbookContext from "../../context";
 import { useRawContext } from "../PageLayout/shared";
 import { activateOnKey } from "../Toolbar/Button";
+import { frozenOffset } from "../SheetOverlay/frozenOffset";
 
 /**
  * The result of Flash Fill / Advanced Filter next to the cells: how many
@@ -46,9 +47,16 @@ export const CellToolsNotice: React.FC = () => {
   const sel = context.luckysheet_select_save?.[0];
   const range = notice.range ?? (sel && { row: sel.row, column: sel.column });
   if (!range) return null;
+  const offset = frozenOffset(
+    context,
+    refs.globalCache?.freezen?.[context.currentSheetId],
+    range.row[0],
+    range.column[1]
+  );
   const top =
-    range.row[0] === 0 ? 0 : (context.visibledatarow[range.row[0] - 1] ?? 0);
-  const left = context.visibledatacolumn[range.column[1]] ?? 0;
+    offset.top +
+    (range.row[0] === 0 ? 0 : (context.visibledatarow[range.row[0] - 1] ?? 0));
+  const left = offset.left + (context.visibledatacolumn[range.column[1]] ?? 0);
 
   let text: string;
   let undo = false;

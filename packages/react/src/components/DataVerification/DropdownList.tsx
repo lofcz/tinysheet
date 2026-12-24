@@ -15,6 +15,7 @@ import React, {
 } from "react";
 import WorkbookContext from "../../context";
 import SVGIcon from "../SVGIcon";
+import { frozenOffset } from "../SheetOverlay/frozenOffset";
 
 import "./index.css";
 
@@ -23,7 +24,7 @@ const DropDownList: React.FC = () => {
   const [activeIndex, setActiveIndex] = useState<number>(-1);
   // State for live filter text
   const [filterText, setFilterText] = useState("");
-  const { context, setContext } = useContext(WorkbookContext);
+  const { context, setContext, refs } = useContext(WorkbookContext);
   const containerRef = useRef<HTMLDivElement>(null);
   const [list, setList] = useState<any[]>([]);
   const [isMul, setIsMul] = useState<boolean>(false);
@@ -304,10 +305,22 @@ const DropDownList: React.FC = () => {
 
   if (list.length === 0) return null;
 
+  const active = context.luckysheet_select_save?.at(-1);
+  const offset = frozenOffset(
+    context,
+    refs.globalCache.freezen?.[context.currentSheetId],
+    active?.row_focus ?? 0,
+    active?.column_focus ?? 0
+  );
   return (
     <div
       id="luckysheet-dataVerification-dropdown-List"
-      style={position}
+      style={
+        position && {
+          left: position.left + offset.left,
+          top: position.top + offset.top,
+        }
+      }
       ref={containerRef}
       onClick={(e) => e.stopPropagation()}
       onChange={(e) => e.stopPropagation()}
