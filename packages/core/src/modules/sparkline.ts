@@ -21,6 +21,7 @@ import { indexToColumnChar } from "../utils";
 import { peek } from "./dependencyGraph";
 import { quoteSheetName } from "./formulaFunctions";
 import { parseRangeText } from "./names";
+import { checkProtection } from "./protection";
 import type { ReferenceAdjusterApi, ReferenceChange } from "./refAdjust";
 
 export { sparklineLocale } from "../locale/sparkline";
@@ -414,6 +415,13 @@ export function planSparklines(
 /*                                 Operations                                 */
 /* -------------------------------------------------------------------------- */
 
+/** Excel changes no sparklines on a protected sheet, whatever it allows. */
+function canEdit(ctx: Context, sheetId: string) {
+  return (
+    ctx.allowEdit !== false && checkProtection(ctx, "protected", null, sheetId)
+  );
+}
+
 /** Remove the sparklines located at `cells` ("r_c") from every group. */
 function removeAtCells(sheet: Sheet, cells: Set<string>, keepGroup?: string) {
   const groups = sheet.sparklineGroups;
@@ -459,7 +467,7 @@ export function insertSparklines(
   const plan = planSparklines(ctx, opts.data, opts.location, sheetId);
   if ("error" in plan) return plan;
   const sheet = sheetOf(ctx, sheetId);
-  if (!sheet) return { error: "location" };
+  if (!sheet || !canEdit(ctx, sheetId)) return { error: "location" };
   removeAtCells(sheet, new Set(plan.sparklines.map((s) => `${s.r}_${s.c}`)));
   const group: SparklineGroup = {
     ...defaultSparklineOptions(opts.type),
@@ -490,6 +498,7 @@ export function editSparklineGroup(
   if (!found) return { error: "location" };
   const plan = planSparklines(ctx, dataText, locationText, sheetId);
   if ("error" in plan) return plan;
+  if (!canEdit(ctx, sheetId)) return { error: "location" };
   removeAtCells(
     found.sheet,
     new Set(plan.sparklines.map((s) => `${s.r}_${s.c}`)),
@@ -517,7 +526,7 @@ export function editSparklineData(
     g.sparklines.some((s) => s.r === r && s.c === c)
   );
   const sparkline = group?.sparklines.find((s) => s.r === r && s.c === c);
-  if (!sparkline) return { error: "location" };
+  if (!sparkline || !canEdit(ctx, sheetId)) return { error: "location" };
   sparkline.f = qualifiedSparklineRange(ctx, range);
   return null;
 }
@@ -533,7 +542,7 @@ export function setSparklineGroupOptions(
   patch: Partial<SparklineGroupOptions>
 ) {
   const sheet = sheetOf(ctx, sheetId);
-  if (!sheet?.sparklineGroups) return;
+  if (!sheet?.sparklineGroups || !canEdit(ctx, sheetId)) return;
   const ids = new Set(groupIds);
   sheet.sparklineGroups.forEach((group) => {
     if (!ids.has(group.id)) return;
@@ -576,7 +585,7 @@ export function groupSparklines(
 ): SparklineGroup | null {
   const hits = sparklinesInRanges(ctx, sheetId, ranges);
   const sheet = sheetOf(ctx, sheetId);
-  if (hits.length === 0 || !sheet) return null;
+  if (hits.length === 0 || !sheet || !canEdit(ctx, sheetId)) return null;
   const base =
     (active &&
       hits.find(
@@ -605,6 +614,7 @@ export function ungroupSparklines(
   const ids = new Set(sparklineGroupIdsInRanges(ctx, sheetId, ranges));
   const sheet = sheetOf(ctx, sheetId);
   if (ids.size === 0 || !sheet?.sparklineGroups) return 0;
+  if (!canEdit(ctx, sheetId)) return 0;
   const next: SparklineGroup[] = [];
   let count = 0;
   sheet.sparklineGroups.forEach((group) => {
@@ -634,7 +644,7 @@ export function clearSparklines(
 ) {
   const hits = sparklinesInRanges(ctx, sheetId, ranges);
   const sheet = sheetOf(ctx, sheetId);
-  if (hits.length === 0 || !sheet) return 0;
+  if (hits.length === 0 || !sheet || !canEdit(ctx, sheetId)) return 0;
   removeAtCells(
     sheet,
     new Set(hits.map((h) => `${h.sparkline.r}_${h.sparkline.c}`))
@@ -651,6 +661,7 @@ export function clearSparklineGroups(
   const ids = new Set(sparklineGroupIdsInRanges(ctx, sheetId, ranges));
   const sheet = sheetOf(ctx, sheetId);
   if (ids.size === 0 || !sheet?.sparklineGroups) return 0;
+  if (!canEdit(ctx, sheetId)) return 0;
   sheet.sparklineGroups = sheet.sparklineGroups.filter((g) => !ids.has(g.id));
   if (sheet.sparklineGroups.length === 0) delete sheet.sparklineGroups;
   return ids.size;
