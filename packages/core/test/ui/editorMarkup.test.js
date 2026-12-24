@@ -1,5 +1,5 @@
 import { makeContext } from "../formula/helpers";
-import { handleFormulaInput } from "../../src/modules/formula";
+import { handleFormulaInput, rangeSetValue } from "../../src/modules/formula";
 import { updateInlineStringFormat } from "../../src/modules/inline-string";
 
 const IMG = '<img src="x" onerror="window.ran=1">';
@@ -36,6 +36,28 @@ describe("typed text in the other editor", () => {
     expect(mirror.textContent).toBe(text);
     expect(editor.textContent).toBe(text);
     expect(document.querySelector("img, script")).toBeNull();
+  });
+});
+
+describe("a reference picked on a sheet with markup in its name", () => {
+  const SHEET = '<img src="x" onerror="window.ran=1">';
+
+  test.each([
+    ["added to the formula", {}],
+    ["replacing the picked one", { rangestart: true, rangechangeindex: 0 }],
+  ])("%s stays text", (_label, cache) => {
+    const { editor, mirror } = editors("");
+    editor.innerHTML =
+      '<span dir="auto">=</span><span class="fortune-formula-functionrange-cell" rangeindex="0">A1</span>';
+    const ctx = makeContext();
+    const sheet = ctx.luckysheetfile.find((s) => s.id === ctx.currentSheetId);
+    sheet.name = SHEET;
+    Object.assign(ctx.formulaCache, { rangetosheet: "other" }, cache);
+    window.getSelection().collapse(editor.firstChild.firstChild, 1);
+    rangeSetValue(ctx, editor, { row: [1, 1], column: [1, 1] }, mirror);
+    expect(editor.textContent).toContain(`'${SHEET}'!B2`);
+    expect(mirror.textContent).toBe(editor.textContent);
+    expect(document.querySelector("img")).toBeNull();
   });
 });
 

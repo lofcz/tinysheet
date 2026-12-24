@@ -2373,14 +2373,14 @@ export function rangeSetValue(
       `span[rangeindex='${ctx.formulaCache.rangechangeindex}']`
     ) as HTMLSpanElement;
     if (span) {
-      span.innerHTML = range;
+      span.textContent = range;
       setCaretPosition(ctx, span, 0, range.length);
     }
     //   }
   } else {
     const function_str = `<span class="fortune-formula-functionrange-cell" rangeindex="${functionHTMLIndex}" dir="auto" style="color:${referenceColor(
       functionHTMLIndex
-    )};">${range}</span>`;
+    )};">${escapeHtml(range)}</span>`;
     const newEle = parseElement(function_str);
     const refEle = ctx.formulaCache.rangeSetValueTo;
     if (refEle && refEle.parentNode) {
