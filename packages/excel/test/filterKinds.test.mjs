@@ -112,6 +112,15 @@ test("several icons are written as the values they leave", async () => {
   );
 });
 
+test("an icon there is not leaves the values it left", async () => {
+  for (const wrong of [
+    icon("9Lives", 0),
+    icon("3Arrows", 7),
+    icon("toString", 0),
+  ])
+    assert.match((await written(sheets(wrong))).xml, /<filters>/);
+});
+
 test("columns without a filter button are written and come back", async () => {
   const more = {
     select: { hiddenButtons: [0, 1] },
@@ -138,6 +147,20 @@ test("columns without a filter button are written and come back", async () => {
   const plain = await written(sheets(undefined, more));
   assert.doesNotMatch(await zipText(plain.bytes, SHEET1), /filterMode/);
   assert.equal(plain.result.sheets[0].filter, undefined);
+});
+
+test("offsets that are no columns are not written", async () => {
+  const [sheet] = sheets(undefined, {
+    select: { hiddenButtons: [1, 1, -1, 0.5, null, 9] },
+  });
+  const bytes = await exportToXlsx([sheet]);
+  assert.equal(
+    columnsOf(await zipText(bytes, SHEET1)),
+    '<filterColumn colId="1" hiddenButton="1"/>'
+  );
+  const broken = { ...sheet, filter_select: { row: [0.5, 4], column: [0, 1] } };
+  const xml = await zipText(await exportToXlsx([broken]), SHEET1);
+  assert.doesNotMatch(xml, /autoFilter/);
 });
 
 test("odd filter columns are read as far as they mean something", async () => {

@@ -42,6 +42,7 @@ export function writeSheetFilter(ctx: SheetExportContext) {
   const r2 = Math.min(Number(range.row[1]), MAX_ROW - 1);
   const c1 = Math.max(0, Number(range.column[0]));
   const c2 = Math.min(Number(range.column[1]), MAX_COLUMN - 1);
+  if (![r1, r2, c1, c2].every(Number.isInteger)) return;
   if (!(r1 <= r2 && c1 <= c2)) return;
   // Excel refuses an AutoFilter that shares cells with a table
   const inTable = (sheet.tables ?? []).some(
@@ -80,7 +81,9 @@ export function writeSheetFilter(ctx: SheetExportContext) {
     });
   const elements = filterColumnsXml(
     columns,
-    (range.hiddenButtons ?? []).filter((offset: number) => c1 + offset <= c2)
+    [...new Set<number>(range.hiddenButtons ?? [])].filter(
+      (offset) => Number.isInteger(offset) && offset >= 0 && c1 + offset <= c2
+    )
   );
   if (elements.length === 0) return;
   const fixups = (ctx.post.sheetXmlFixups ||= {});

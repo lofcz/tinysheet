@@ -18,6 +18,7 @@
  * the same selection. Not written: "hide items with no data" (TinySheet
  * only) and slicers whose tables were not exported.
  */
+import { CF_ICON_SETS, type CFIconSetName } from "@lofcz/tinysheet-core";
 import type JSZip from "jszip";
 import { qualifyStructuredReferences } from "../common/structuredRefs";
 import { toExcelFormula } from "../common/formulaText";
@@ -147,6 +148,18 @@ function dateGroupXml(date: number[]) {
   return `<dateGroupItem${parts} dateTimeGrouping="${DATE_PARTS[date.length - 1]}"/>`;
 }
 
+/** The filter is by one icon that there is, or by "no icon" (null). */
+function oneIcon({ icons }: any) {
+  if (!Array.isArray(icons) || icons.length !== 1) return false;
+  const [icon] = icons;
+  return (
+    icon === null ||
+    (Object.hasOwn(CF_ICON_SETS, icon?.set) &&
+      Number.isInteger(icon.index) &&
+      icon.index in CF_ICON_SETS[icon.set as CFIconSetName])
+  );
+}
+
 /**
  * Whether a filter is written as the list of the values it leaves: value
  * lists, colours, of which Excel takes one only and as a format record, and
@@ -155,7 +168,7 @@ function dateGroupXml(date: number[]) {
 export const isWrittenAsValues = (condition: any) =>
   !condition?.type ||
   ["values", "cellColor", "fontColor"].includes(condition.type) ||
-  (condition.type === "icon" && condition.icons?.length !== 1);
+  (condition.type === "icon" && !oneIcon(condition));
 
 /** Icon sets that came with Excel 2010, unknown to the first schema. */
 const ICON_SETS_2010 = new Set(["3Stars", "3Triangles", "5Boxes"]);
@@ -248,7 +261,7 @@ export function filterColumnXml(
       }"/>`;
       break;
     case "icon":
-      if (condition.icons?.length !== 1) return null;
+      if (!oneIcon(condition)) return null;
       body = iconFilterXml(condition.icons[0]);
       break;
     case "datePeriod":
