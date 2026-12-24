@@ -685,9 +685,16 @@ export function getCellEditText(r: number, c: number, data: CellMatrix) {
   return cell.qp === 1 ? `'${text}` : `${text}`;
 }
 
+/** Whether what is typed into the cell is text, a formula too (Excel). */
+export function isTextCell(cell: Cell | null | undefined) {
+  // a text that only its apostrophe makes one is replaced by any entry
+  return cell?.ct?.fa === "@" && cell.qp !== 1;
+}
+
 /**
  * Enters the text of `$input` (or `value`) into a cell. Returns false when
- * the entry is refused.
+ * the entry is refused. A `typed` entry is read as the format of the cell
+ * tells: it is no formula in a cell formatted as text.
  */
 export function updateCell(
   ctx: Context,
@@ -695,7 +702,8 @@ export function updateCell(
   c: number,
   $input?: HTMLDivElement | null,
   value?: any,
-  canvas?: CanvasRenderingContext2D
+  canvas?: CanvasRenderingContext2D,
+  typed = !value
 ): boolean {
   let inputText = $input?.innerText;
   const inputHtml = $input?.innerHTML;
@@ -831,6 +839,18 @@ export function updateCell(
   }
 
   value = entered;
+  const isText = typed && isTextCell(curv);
+  // an entry without an apostrophe takes the old one away
+  if (
+    curv?.qp === 1 &&
+    !isCurInline &&
+    !_.isObject(value) &&
+    !isRealNull(value) &&
+    `${value}`[0] !== "'"
+  ) {
+    delete curv.qp;
+    if (curv.ct?.fa === "@") curv.ct = { fa: "General", t: "g" };
+  }
 
   if (!isCurInline) {
     if (_.isString(value) && value.slice(0, 1) === "=" && value.length > 1) {
@@ -861,7 +881,7 @@ export function updateCell(
 
   if (_.isPlainObject(curv)) {
     if (!isCurInline) {
-      if (isFormula(value)) {
+      if (!isText && isFormula(value)) {
         const v = execfunction(ctx, value, r, c, undefined, undefined, true);
         isRunExecFunction = false;
         curv = _.cloneDeep(d?.[r]?.[c] || {});
@@ -910,15 +930,6 @@ export function updateCell(
         curv.v = value;
 
         delete curv.f;
-
-        if (curv.qp === 1 && `${value}`.substring(0, 1) !== "'") {
-          // if quotePrefix is 1, cell is force string, cell clear quotePrefix when it is updated
-          curv.qp = 0;
-          if (curv.ct) {
-            curv.ct.fa = "General";
-            curv.ct.t = "n";
-          }
-        }
       }
     }
     value = curv;

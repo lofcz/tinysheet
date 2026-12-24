@@ -1,5 +1,9 @@
 import _ from "lodash";
-import { removeActiveImage } from "..";
+import {
+  cancelActiveImgItem,
+  removeActiveImage,
+  removeEditingComment,
+} from "..";
 import { Context, getFlowdata } from "../context";
 import { updateCell, cancelNormalSelected } from "../modules/cell";
 import {
@@ -51,7 +55,7 @@ import {
   setEditMode,
   toggleEditMode,
 } from "../modules/editMode";
-import { finishFormulaEdit } from "../modules/formulaEditor";
+import { finishEntry } from "../modules/openEdit";
 import { clearGroupedSheetsContents } from "../modules/sheet";
 import { checkProtection } from "../modules/protection";
 
@@ -254,7 +258,7 @@ function commitToSelection(
               dc > 0 ? "right" : "left",
               Math.abs(dc)
             )}`;
-          updateCell(ctx, r, c, null, f, canvas);
+          updateCell(ctx, r, c, null, f, canvas, true);
         } else {
           updateCell(ctx, r, c, cellInput, undefined, canvas);
         }
@@ -292,7 +296,7 @@ export function commitEditAndMove(
   if (ctx.luckysheetCellUpdate.length < 2) return;
   const cell = _.clone(ctx.luckysheetCellUpdate) as [number, number];
   const prevSelection = _.cloneDeep(ctx.luckysheet_select_save);
-  finishFormulaEdit(ctx, editor);
+  finishEntry(ctx, editor);
   updateCell(ctx, cell[0], cell[1], editor, undefined, canvas);
   clearEditMode(ctx);
   if (
@@ -351,7 +355,7 @@ export function handleGlobalEnter(
         number,
       ];
       const prevSelection = _.cloneDeep(ctx.luckysheet_select_save);
-      finishFormulaEdit(ctx, cellInput);
+      finishEntry(ctx, cellInput);
       commitToSelection(ctx, cellInput, lastCellUpdate, prevSelection, canvas);
       clearEditMode(ctx);
       return;
@@ -508,6 +512,8 @@ export function handleWithCtrlOrMetaKey(
   } else if (e.key === "End") {
     nav.moveToLastUsedCell(ctx, false);
   } else if (e.key === "PageDown" || e.key === "PageUp") {
+    removeEditingComment(ctx, cache);
+    cancelActiveImgItem(ctx, cache);
     nav.switchSheet(ctx, e.key === "PageDown" ? 1 : -1);
   } else if (e.code === "Space") {
     nav.selectEntireColumns(ctx);
@@ -699,13 +705,9 @@ function insertDeleteShortcut(
   if (isKeyFromForeignControl(e, cellInput, fxInput)) return null;
   if (ctx.luckysheetCellUpdate.length > 0 || !ctx.sheetFocused) return null;
   if (!_.isEmpty(ctx.contextMenu) || ctx.filterContextMenu) return null;
-  const isMinus =
-    (!e.shiftKey && (e.key === "-" || e.code === "Minus")) ||
-    e.code === "NumpadSubtract";
+  const isMinus = (!e.shiftKey && e.key === "-") || e.code === "NumpadSubtract";
   const isPlus =
-    e.key === "+" ||
-    (e.shiftKey && e.code === "Equal") ||
-    e.code === "NumpadAdd";
+    e.key === "+" || (e.shiftKey && e.key === "=") || e.code === "NumpadAdd";
   if (!isMinus && !isPlus) return null;
   const sels = ctx.luckysheet_select_save;
   if (!sels || sels.length !== 1) return null;
@@ -861,7 +863,7 @@ function eventMemo(e: Event) {
 
 /**
  * The editor as it was when `e` was first handled (a formula finished like
- * Excel commits it, see finishFormulaEdit), in the shape `updateCell` reads.
+ * Excel commits it, see finishEntry), in the shape `updateCell` reads.
  */
 function editorSnapshot(
   ctx: Context,
@@ -870,7 +872,7 @@ function editorSnapshot(
 ): HTMLDivElement {
   const memo = eventMemo(e);
   if (!memo.editor) {
-    finishFormulaEdit(ctx, editor);
+    finishEntry(ctx, editor);
     const clone = editor.cloneNode(true) as HTMLDivElement;
     memo.editor = {
       innerText: editor.innerText,
@@ -1146,12 +1148,11 @@ export function handleGlobalKeyDown(
       // selectHightlightShow();
     } else if (kstr === "Delete") {
       // Delete: clear the contents of the selection (formats are kept)
-      if (!isAllowEdit(ctx)) {
-        checkProtection(ctx, "editCells");
-        return;
-      }
       if (ctx.activeImg != null) {
         removeActiveImage(ctx);
+      } else if (!isAllowEdit(ctx)) {
+        checkProtection(ctx, "editCells");
+        return;
       } else if (deleteSelectedCellText(ctx) === "success") {
         // grouped sheets: clear the same cells on each of them
         clearGroupedSheetsContents(ctx);
@@ -1166,11 +1167,11 @@ export function handleGlobalKeyDown(
       e.preventDefault();
     } else if (kstr === "Backspace") {
       // Backspace: clear the active cell and start editing it (Esc restores)
-      if (!checkActiveCellEdit(ctx)) return;
       if (ctx.activeImg != null) {
         removeActiveImage(ctx);
         jfrefreshgrid(ctx, null, undefined);
       } else {
+        if (!checkActiveCellEdit(ctx)) return;
         const active = nav.getActiveCell(ctx);
         if (active) {
           ctx.luckysheetCellUpdate = [active[0], active[1]];

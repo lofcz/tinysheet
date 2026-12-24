@@ -18,7 +18,8 @@
  * button, the data validation dropdown...) reads as Edit mode.
  */
 import type { Context } from "../context";
-import { getRangetxt } from "./cell";
+import { getFlowdata } from "../context";
+import { getRangetxt, isTextCell } from "./cell";
 import { createRangeHightlight, handleFormulaInput } from "./formula";
 import { worksheetsInTabOrder } from "./dependencyGraph";
 import { sheetSpanPrefix } from "./refAdjust";
@@ -157,6 +158,17 @@ export function isReferenceInsertPosition(text: string, caret: number) {
 
 function editorText(editor: HTMLElement) {
   return editor.textContent ?? "";
+}
+
+/** Whether the edited cell is formatted as text, which takes no formulas. */
+export function isEditingTextCell(ctx: Context) {
+  const [r, c] = ctx.luckysheetCellUpdate ?? [];
+  if (r == null || c == null) return false;
+  return isTextCell(getFlowdata(ctx, getEditingSheetId(ctx))?.[r]?.[c]);
+}
+
+function isFormulaEntry(ctx: Context, text: string) {
+  return text.startsWith("=") && !isEditingTextCell(ctx);
 }
 
 /**
@@ -298,7 +310,7 @@ function activeCellOf(ctx: Context): [number, number] {
  */
 export function canPointAt(ctx: Context, editor: HTMLElement) {
   const text = editorText(editor);
-  if (!text.startsWith("=")) return false;
+  if (!isFormulaEntry(ctx, text)) return false;
   const caret = getCaretOffset(editor) ?? text.length;
   return (
     !!livePoint(ctx, text, caret) ||
@@ -322,7 +334,7 @@ export function movePointReference(
   jump = false
 ): boolean {
   const text = editorText(editor);
-  if (!text.startsWith("=")) return false;
+  if (!isFormulaEntry(ctx, text)) return false;
   const caret = getCaretOffset(editor) ?? text.length;
   let point =
     livePoint(ctx, text, caret) ?? pickedReferencePoint(ctx, text, caret);
@@ -499,7 +511,7 @@ export function pointCellWithMouse(
   }: { add?: boolean; extend?: boolean; kind?: PointKind } = {}
 ): boolean {
   const text = editorText(editor);
-  if (!text.startsWith("=")) return false;
+  if (!isFormulaEntry(ctx, text)) return false;
   const caret = getCaretOffset(editor) ?? text.length;
   const info = getSheetNavInfo(ctx);
   if (!info) return false;
@@ -837,7 +849,7 @@ export function isEditingFormula(
   return (
     (ctx.luckysheetCellUpdate?.length ?? 0) > 0 &&
     !!editor &&
-    editorText(editor).startsWith("=")
+    isFormulaEntry(ctx, editorText(editor))
   );
 }
 

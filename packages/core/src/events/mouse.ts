@@ -32,8 +32,7 @@ import {
   ReferenceDragHandle,
   startReferenceDrag,
 } from "../modules";
-import { finishFormulaEdit } from "../modules/formulaEditor";
-import { commitOpenEdit } from "../modules/openEdit";
+import { commitOpenEdit, finishEntry } from "../modules/openEdit";
 import {
   frozenScrollMin,
   getFrozenHandleLeft,
@@ -570,7 +569,7 @@ export function handleCellAreaMouseDown(
       return;
     }
     // like Excel: missing closing parentheses added, names in upper case
-    finishFormulaEdit(ctx, cellInput);
+    finishEntry(ctx, cellInput);
     updateCell(
       ctx,
       ctx.luckysheetCellUpdate[0],
@@ -2985,7 +2984,7 @@ export function handleRowHeaderMouseDown(
       e.preventDefault();
       return;
     }
-    finishFormulaEdit(ctx, cellInput);
+    finishEntry(ctx, cellInput);
     updateCell(
       ctx,
       ctx.luckysheetCellUpdate[0],
@@ -3149,7 +3148,7 @@ export function handleColumnHeaderMouseDown(
       e.preventDefault();
       return;
     }
-    finishFormulaEdit(ctx, cellInput);
+    finishEntry(ctx, cellInput);
     updateCell(
       ctx,
       ctx.luckysheetCellUpdate[0],

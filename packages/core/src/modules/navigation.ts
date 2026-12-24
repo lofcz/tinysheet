@@ -22,6 +22,7 @@ import {
   scrollToHighlightCell,
 } from "./selection";
 import { getViewportFrozenCells } from "./freeze";
+import { onSheetTabActivated } from "./sheet";
 
 export type NavDirection = "up" | "down" | "left" | "right";
 
@@ -1167,6 +1168,7 @@ export function switchSheet(ctx: Context, dir: 1 | -1): boolean {
   if (i < 0) return false;
   const next = sheets[i + dir];
   if (!next?.id) return false;
+  onSheetTabActivated(ctx, next.id);
   if (ctx.sheetScrollRecord) {
     ctx.sheetScrollRecord[ctx.currentSheetId] = {
       scrollLeft: ctx.scrollLeft,

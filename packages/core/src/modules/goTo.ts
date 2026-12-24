@@ -29,6 +29,8 @@ import { normalizeSelection, scrollToHighlightCell } from "./selection";
 import { onSheetTabActivated } from "./sheet";
 import { canSelectRange } from "./navigation";
 import { valueIsError } from "./validation";
+// eslint-disable-next-line import/no-cycle
+import { shortcutLetter } from "../events/keyboard";
 
 // ---------------------------------------------------------------------------
 // Sheet activation and selection
@@ -352,6 +354,28 @@ export function cellsToRanges(cells: [number, number][]): SimpleRange[] {
   return out;
 }
 
+/** `ranges` without repeats, those that touch side by side as one. */
+function joinRanges(ranges: SimpleRange[]) {
+  const joinAlong = (list: SimpleRange[], along: "row" | "column") => {
+    const across = along === "row" ? "column" : "row";
+    const out: SimpleRange[] = [];
+    const lines = _.groupBy(list, (range) => range[across].join());
+    Object.values(lines).forEach((line) => {
+      let last: SimpleRange | undefined;
+      _.sortBy(line, (range) => range[along][0]).forEach((range) => {
+        if (last && range[along][0] <= last[along][1] + 1) {
+          last[along][1] = Math.max(last[along][1], range[along][1]);
+        } else {
+          last = { row: [...range.row], column: [...range.column] };
+          out.push(last);
+        }
+      });
+    });
+    return out;
+  };
+  return joinAlong(joinAlong(ranges, "row"), "column");
+}
+
 function currentSheet(ctx: Context) {
   return sheetById(ctx, ctx.currentSheetId);
 }
@@ -603,7 +627,7 @@ export function getGoToSpecialRanges(
           }
         });
       });
-      return _.uniqWith(out, _.isEqual);
+      return joinRanges(out);
     }
     case "dependents": {
       const targets = (ctx.luckysheet_select_save ?? []).map((s) => ({
@@ -736,17 +760,18 @@ export function applyGoToSpecial(
 export function handleNavigationShortcut(ctx: Context, e: KeyboardEvent) {
   const mod = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey;
   const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
-  if (mod && e.code === "KeyF") {
+  const letter = mod ? shortcutLetter(e) : "";
+  if (letter === "f") {
     ctx.showSearch = true;
     ctx.showReplace = false;
     return true;
   }
-  if (mod && e.code === "KeyH") {
+  if (letter === "h") {
     ctx.showSearch = true;
     ctx.showReplace = true;
     return true;
   }
-  if ((mod && e.code === "KeyG") || (plain && e.key === "F5")) {
+  if (letter === "g" || (plain && e.key === "F5")) {
     ctx.showGoTo = true;
     return true;
   }

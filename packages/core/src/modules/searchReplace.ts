@@ -543,7 +543,7 @@ function replaceInCell(
     }
   }
   withSheet(ctx, match.sheetId, () => {
-    updateCell(ctx, match.r, match.c, null, entry);
+    updateCell(ctx, match.r, match.c, null, entry, undefined, true);
   });
   return getCellSearchText(data![match.r][match.c], "formulas") !== text;
 }

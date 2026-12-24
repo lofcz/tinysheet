@@ -1,7 +1,19 @@
 import type { Context } from "../context";
 import { updateCell } from "./cell";
-import { clearEditMode, returnToEditSheet } from "./editMode";
+import {
+  clearEditMode,
+  isEditingTextCell,
+  returnToEditSheet,
+} from "./editMode";
 import { finishFormulaEdit } from "./formulaEditor";
+
+/** Completes the formula in `editor` before it is entered (Excel). */
+export function finishEntry(
+  ctx: Context,
+  editor: HTMLElement | null | undefined
+) {
+  if (!isEditingTextCell(ctx)) finishFormulaEdit(ctx, editor);
+}
 
 /**
  * Enters the cell edit in progress, like a click on another cell does.
@@ -13,7 +25,7 @@ export function commitOpenEdit(ctx: Context) {
   // Point mode may show another sheet than the edited cell's
   returnToEditSheet(ctx, editor);
   if (editor) {
-    finishFormulaEdit(ctx, editor);
+    finishEntry(ctx, editor);
     const [r, c] = ctx.luckysheetCellUpdate;
     updateCell(ctx, r, c, editor);
   }
