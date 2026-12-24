@@ -27,6 +27,7 @@ import { setBorder } from "./ExcelBorder";
 import { setImages } from "./ExcelImage";
 import { writeCellImages } from "./ExcelCellImage";
 import { setDataValidations } from "./ExcelValidation";
+import { writeDataTables } from "../common/dataTables";
 import { writeTables } from "./ExcelTable";
 import { writeThreadedComments } from "./ExcelThreadedComments";
 import {
@@ -148,6 +149,7 @@ export const sheetExportFeatures: SheetExportFeature[] = [
   { name: "cell-images", write: writeCellImages },
   { name: "outline", write: writeOutline },
   { name: "tables", write: writeTables },
+  { name: "data-tables", write: writeDataTables },
   { name: "notes", write: writeNotes },
   // after notes: a thread's legacy note replaces a note on the same cell
   { name: "threaded-comments", write: writeThreadedComments },

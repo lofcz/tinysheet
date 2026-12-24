@@ -11,6 +11,7 @@
  * readers run once after every sheet was parsed.
  */
 import { applyTableFormatting } from "@lofcz/tinysheet-core";
+import { readDataTables } from "../common/dataTables";
 import { ReadXml, Element, IStyleCollections } from "./ReadXml";
 import { IuploadfileList } from "../common/ICommon";
 import { getcellrange } from "../common/method";
@@ -446,6 +447,7 @@ export const sheetImportFeatures: SheetImportFeature[] = [
   { name: "threadedComments", read: readThreadedComments },
   { name: "tables", read: readTables },
   { name: "page-setup", read: readPageSetup },
+  { name: "data-tables", read: (ctx) => readDataTables(ctx) },
   // pictures in cells (rich values, see FortuneCellImage.ts)
   { name: "cell-images", read: (ctx) => readCellImages(ctx) },
   { name: "sparklines", read: (ctx) => readSparklines(ctx) },

@@ -246,8 +246,13 @@ const hf = (text?: { left?: string; center?: string; right?: string }) =>
 /** Sheet export feature: sheet.pageSetup -> the worksheet's page layout. */
 export function writePageSetup(ctx: SheetExportContext) {
   const setup: PageSetup | undefined = ctx.sheet?.pageSetup;
-  if (!setup) return;
   const ws = ctx.worksheet;
+  // Data > Subtotal keeps the breaks between its groups in the config
+  const groupBreaks: number[] = ctx.sheet?.config?.rowPageBreaks ?? [];
+  new Set([...(setup?.rowBreaks ?? []), ...groupBreaks]).forEach((id) => {
+    if (id > 0) ws.rowBreaks.push({ id, max: 16383, man: true });
+  });
+  if (!setup) return;
   const m = setup.margins ?? {};
   Object.assign(ws.pageMargins, {
     left: m.left ?? 0.7,
@@ -281,9 +286,6 @@ export function writePageSetup(ctx: SheetExportContext) {
     evenFooter: hf(setup.evenFooter),
     firstHeader: hf(setup.firstHeader),
     firstFooter: hf(setup.firstFooter),
-  });
-  (setup.rowBreaks ?? []).forEach((id) => {
-    if (id > 0) ws.rowBreaks.push({ id, max: 16383, man: true });
   });
 
   (setup.colBreaks ?? []).forEach((id) => {
