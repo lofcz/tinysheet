@@ -333,10 +333,21 @@ export function splitFormatSections(fa: string): string[] {
   }
 }
 
-/** Change the decimal places of one section; null if it has no number. */
-function adjustSectionDecimals(section: string, delta: number): string | null {
+const isDash = ({ text }: FmtToken) => /^(?:"-"|\\-|-)$/.test(text);
+
+/**
+ * Change the decimal places of one section; null if it has no number.
+ * `ofZero` tells the section of zeros.
+ */
+function adjustSectionDecimals(
+  section: string,
+  delta: number,
+  ofZero: boolean
+): string | null {
   const tokens = lexSection(section);
   if (tokens.some((t) => t.kind === "at" || t.kind === "date")) return null;
+  // [h], [mm], [ss].00
+  if (tokens.some((t) => /^\[(?:h+|m+|s+)\]$/i.test(t.text))) return null;
   if (tokens.some((t) => t.kind === "slash")) return null; // fractions
   const expIdx = tokens.findIndex((t) => t.kind === "exp");
   const mantissaEnd = expIdx === -1 ? tokens.length : expIdx;
@@ -368,7 +379,7 @@ function adjustSectionDecimals(section: string, delta: number): string | null {
     (t, i) => i < mantissaEnd && t.kind === "dot"
   );
 
-  if (dotIdx === -1 && onlyQuestion) {
+  if (dotIdx === -1 && onlyQuestion && ofZero && tokens.some(isDash)) {
     // `"-"??` in an accounting zero section: the ?s align decimals.
     if (delta > 0) {
       const last = phIdx[phIdx.length - 1];
@@ -411,7 +422,11 @@ function adjustSectionDecimals(section: string, delta: number): string | null {
   } else {
     const remove = Math.min(-delta, decimals);
     tokens.splice(end - remove, remove);
-    if (remove === decimals) tokens.splice(dotIdx, 1);
+    if (remove === decimals) {
+      // ".0" without its decimals is a whole number
+      const whole = tokens.slice(0, dotIdx).some((t) => t.kind === "ph");
+      tokens.splice(dotIdx, 1, ...(whole ? [] : [mk("ph", "0")]));
+    }
   }
   return tokens.map((t) => t.text).join("");
 }
@@ -453,13 +468,17 @@ export function adjustDecimals(
   const code = fa as string;
   if (code === "@") return null;
   let changed = false;
-  const sections = splitFormatSections(code).map((s) => {
-    const next = adjustSectionDecimals(s, delta);
+  const sections = splitFormatSections(code).map((s, i) => {
+    const next = adjustSectionDecimals(s, delta, i === 2);
     if (next === null || next === s) return s;
     changed = true;
     return next;
   });
-  return changed ? sections.join(";") : null;
+  const next = sections.join(";");
+  // (a point can be what makes the rest a number)
+  return changed && (isValidFormatCode(next) || !isValidFormatCode(code))
+    ? next
+    : null;
 }
 
 /* ------------------------------------------------------------------ */
