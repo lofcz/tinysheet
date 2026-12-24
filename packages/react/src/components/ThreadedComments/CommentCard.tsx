@@ -64,12 +64,14 @@ const Post: React.FC<PostProps> = ({
   const { context, refs } = useContext(WorkbookContext);
   const t = threadedCommentsLocale(context);
   const { user, edit, remove } = useThreadedCommentActions();
-  const [editing, setEditing] = useState(false);
+  const draft = useCommentDraft(`edit:${post.id}`);
+  const [editing, setEditing] = useState(!readOnly && draft.text != null);
   const editor = useRef<MentionInputHandle>(null);
   const own =
     !readOnly && context.allowEdit !== false && isOwnCommentPost(post, user);
 
   const stopEditing = () => {
+    draft.keep("");
     setEditing(false);
     onLeave();
   };
@@ -110,7 +112,8 @@ const Post: React.FC<PostProps> = ({
         <div className="fortune-thread-edit">
           <MentionInput
             ref={editor}
-            initialText={post.text}
+            initialText={draft.text ?? post.text}
+            onTextChange={(text) => draft.keep(text === post.text ? "" : text)}
             placeholder={t.placeholderReply}
             ariaLabel={t.edit}
             autoFocus

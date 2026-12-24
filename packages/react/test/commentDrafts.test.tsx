@@ -69,3 +69,40 @@ it("a comment that was not posted yet is still there when its card opens again",
     (view.one(".fortune-mention-textarea") as HTMLTextAreaElement).value
   ).toBe("a long draft");
 });
+
+it("a comment being edited keeps its new text until it is saved or cancelled", () => {
+  const user = { id: "u", name: "U" };
+  const thread = {
+    id: "t",
+    r: 3,
+    c: 3,
+    text: "hello",
+    author: user,
+    created: "2026-01-01T00:00:00Z",
+    replies: [],
+  };
+  const view = mount([{ threadedComments: [thread] }], { currentUser: user });
+  view.select([3, 3]);
+  const open = () =>
+    act(() =>
+      view.api().setContext((ctx) => {
+        ctx.threadedCommentCard = { sheetId: "s1", r: 3, c: 3, mode: "view" };
+      })
+    );
+  const field = () =>
+    view.one(".fortune-thread-edit textarea") as HTMLTextAreaElement;
+  open();
+  fireEvent.click(view.one(".fortune-thread-link"));
+  fireEvent.mouseDown(view.one(BAR));
+  open();
+  expect(field()).toBeNull();
+  fireEvent.click(view.one(".fortune-thread-link"));
+  fireEvent.change(field(), { target: { value: "hello there" } });
+  fireEvent.mouseDown(view.one(BAR));
+  open();
+  expect(field().value).toBe("hello there");
+  fireEvent.click(view.one(".fortune-thread-edit .fortune-thread-button"));
+  fireEvent.mouseDown(view.one(BAR));
+  open();
+  expect(field()).toBeNull();
+});
