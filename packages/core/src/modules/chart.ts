@@ -114,6 +114,12 @@ export function chartRangeSize(range: ChartRange | null | undefined) {
   );
 }
 
+export type ChartSeriesErrorBars = ChartErrorBars & {
+  /** Custom error amounts. */
+  plus?: ChartRange | null;
+  minus?: ChartRange | null;
+};
+
 export type ChartSeries = ChartSeriesLine & {
   /** Literal series name; wins over `nameRef`. */
   name?: string;
@@ -159,11 +165,9 @@ export type ChartSeries = ChartSeriesLine & {
   /** Bubble charts: bubble sizes. */
   sizes?: ChartRange | null;
   trendlines?: ChartTrendline[];
-  errorBars?: ChartErrorBars & {
-    /** Custom error amounts. */
-    plus?: ChartRange | null;
-    minus?: ChartRange | null;
-  };
+  errorBars?: ChartSeriesErrorBars;
+  /** Horizontal error bars of scatter and bubble series. */
+  xErrorBars?: ChartSeriesErrorBars;
   /**
    * Values cached from an imported file, used when a reference cannot be
    * resolved (external workbooks, unsupported reference syntax).
@@ -1281,6 +1285,7 @@ export function keepSeriesFormat(series: ChartSeries, old: ChartSeries) {
   keep("lineDash");
   keep("trendlines");
   keep("errorBars");
+  keep("xErrorBars");
   keep("legendHidden");
 }
 
@@ -1388,6 +1393,7 @@ export function setChartType(
     chart.series.forEach((s) => {
       delete s.scatter;
       delete s.type;
+      if (!isXYType(type)) delete s.xErrorBars;
     });
   }
   if (!chartSupportsSecondaryAxis(type)) {
@@ -1712,15 +1718,18 @@ export function resolveChartModel(
       else if (s.cache?.sizes) sizes = s.cache.sizes.slice();
       else sizes = values.map(() => 1);
     }
-    let errorBars: ChartRenderSeries["errorBars"];
-    if (s.errorBars) {
-      const { plus, minus, ...rest } = s.errorBars;
-      errorBars = {
+    const amounts = (bars: ChartSeriesErrorBars | undefined) => {
+      if (!bars) return undefined;
+      const { plus, minus, ...rest } = bars;
+      return {
         ...rest,
         ...(plus ? { plusValues: readNumbers(ctx, plus) } : {}),
         ...(minus ? { minusValues: readNumbers(ctx, minus) } : {}),
       };
-    }
+    };
+    const errorBars = amounts(s.errorBars);
+    const xErrorBars =
+      isXYType(chart.type) || !listed(s) ? amounts(s.xErrorBars) : undefined;
     const cellsHidden = hiddenCells[i];
     const allHidden =
       !!cellsHidden && cellsHidden.length > 0 && cellsHidden.every(Boolean);
@@ -1759,6 +1768,7 @@ export function resolveChartModel(
       ...(errorBars && chartSupportsTrendlines(chart.type)
         ? { errorBars }
         : {}),
+      ...(xErrorBars ? { xErrorBars } : {}),
     };
   });
   // points in hidden rows / columns (in every plotted series), and the
@@ -1993,8 +2003,10 @@ export function getChartRanges(chart: Chart): ChartRange[] {
     add(s.nameRef);
     add(s.categories);
     add(s.sizes);
-    add(s.errorBars?.plus);
-    add(s.errorBars?.minus);
+    [s.errorBars, s.xErrorBars].forEach((bars) => {
+      add(bars?.plus);
+      add(bars?.minus);
+    });
   });
   return out;
 }
@@ -2054,8 +2066,10 @@ function forEachChartRange(
         if (s.nameRef) s.nameRef = fn(s.nameRef);
         if (s.categories) s.categories = fn(s.categories);
         if (s.sizes) s.sizes = fn(s.sizes);
-        if (s.errorBars?.plus) s.errorBars.plus = fn(s.errorBars.plus);
-        if (s.errorBars?.minus) s.errorBars.minus = fn(s.errorBars.minus);
+        [s.errorBars, s.xErrorBars].forEach((bars) => {
+          if (bars?.plus) bars.plus = fn(bars.plus);
+          if (bars?.minus) bars.minus = fn(bars.minus);
+        });
       });
     });
   });
@@ -2174,6 +2188,11 @@ export function remapDuplicatedCharts(
           a.sheetId === fromSheetId ? { ...a, sheetId: toSheetId } : a
         ) as T)
       : range;
+  const remapErrors = (bars: ChartSeriesErrorBars) => ({
+    ...bars,
+    plus: remap(bars.plus),
+    minus: remap(bars.minus),
+  });
   return charts.map((chart) => ({
     ...chart,
     id: generateChartId(),
@@ -2184,15 +2203,8 @@ export function remapDuplicatedCharts(
       nameRef: remap(s.nameRef),
       categories: remap(s.categories),
       ...(s.sizes ? { sizes: remap(s.sizes) } : {}),
-      ...(s.errorBars
-        ? {
-            errorBars: {
-              ...s.errorBars,
-              plus: remap(s.errorBars.plus),
-              minus: remap(s.errorBars.minus),
-            },
-          }
-        : {}),
+      ...(s.errorBars ? { errorBars: remapErrors(s.errorBars) } : {}),
+      ...(s.xErrorBars ? { xErrorBars: remapErrors(s.xErrorBars) } : {}),
     })),
   }));
 }

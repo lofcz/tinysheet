@@ -885,3 +885,39 @@ test("bars, columns or lines may be the ones on the secondary axes", () => {
     );
   });
 });
+
+test("points keep their error bars across and up", () => {
+  const errorBars = { type: "fixed", value: 2 };
+  const xErrorBars = { type: "percentage", value: 10, include: "plus" };
+  ["scatter", "bubble"].forEach((type) => {
+    const xml = xmlOf({
+      type,
+      series: [{ name: "p", values: range(1), errorBars, xErrorBars }],
+    });
+    // the X direction comes first (Excel)
+    assert.ok(xml.indexOf('errDir val="x"') < xml.indexOf('errDir val="y"'));
+    const back = read(xml).series[0];
+    assert.deepEqual(back.errorBars, errorBars, type);
+    assert.deepEqual(back.xErrorBars, xErrorBars, type);
+  });
+});
+
+test("labels of a secondary category axis do not lie on the primary ones", () => {
+  const series = [
+    { name: "a", type: "column", values: range(1) },
+    { name: "b", type: "line", values: range(1), secondary: true },
+  ];
+  const chartOf = (extra) =>
+    xmlOf({
+      type: "combo",
+      series,
+      secondaryCategoryAxis: { visible: true, ...extra },
+    });
+  const second = (xml) => xml.match(/<c:catAx>.*?<\/c:catAx>/g)[1];
+  assert.match(second(chartOf()), /<c:tickLblPos val="high"\/>/);
+  assert.deepEqual(read(chartOf()).secondaryCategoryAxis, { visible: true });
+  assert.equal(read(chartOf()).secondaryValueAxis, undefined);
+  // those that were placed stay so
+  const high = { visible: true, labelPosition: "high" };
+  assert.deepEqual(read(chartOf(high)).secondaryCategoryAxis, high);
+});

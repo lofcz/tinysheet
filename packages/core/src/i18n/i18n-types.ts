@@ -681,6 +681,14 @@ export type NamespaceChartTranslation = {
 	 */
 	errorBars: string
 	/**
+	 * V​e​r​t​i​c​a​l​ ​e​r​r​o​r​ ​b​a​r​s
+	 */
+	verticalErrorBars: string
+	/**
+	 * H​o​r​i​z​o​n​t​a​l​ ​e​r​r​o​r​ ​b​a​r​s
+	 */
+	horizontalErrorBars: string
+	/**
 	 * F​i​x​e​d​ ​v​a​l​u​e
 	 */
 	errorFixed: string
@@ -19469,6 +19477,14 @@ export type TranslationFunctions = {
 		 * Error bars
 		 */
 		errorBars: () => LocalizedString
+		/**
+		 * Vertical error bars
+		 */
+		verticalErrorBars: () => LocalizedString
+		/**
+		 * Horizontal error bars
+		 */
+		horizontalErrorBars: () => LocalizedString
 		/**
 		 * Fixed value
 		 */

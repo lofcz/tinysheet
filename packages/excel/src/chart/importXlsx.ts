@@ -29,7 +29,12 @@ import type {
   ChartTitleKey,
   ChartValueAxisOptions,
 } from "@lofcz/tinysheet-core";
-import { chartGroupKey, defaultTickLabelPosition } from "@lofcz/tinysheet-core";
+import {
+  chartGroupKey,
+  chartSecondaryCrossings,
+  defaultTickLabelPosition,
+  LABELS_AT,
+} from "@lofcz/tinysheet-core";
 import { readLegendEntries } from "./legendEntries";
 import { child, children, find, findAll, parseXml, val, XmlNode } from "./xml";
 import { readEffects } from "./effectsXml";
@@ -224,10 +229,10 @@ const ERR_TYPES: Record<string, ChartErrorBars["type"]> = {
 
 function readErrorBars(
   nodes: XmlNode[],
+  direction: "x" | "y",
   opts: ReadOptions
 ): ChartSeries["errorBars"] | undefined {
-  // TinySheet draws Y error bars; scatter X bars are skipped.
-  const node = nodes.find((n) => (val(n, "errDir") ?? "y") === "y");
+  const node = nodes.find((n) => (val(n, "errDir") ?? "y") === direction);
   if (!node) return undefined;
   const type = ERR_TYPES[val(node, "errValType") ?? "fixedVal"];
   if (!type) return undefined;
@@ -480,8 +485,14 @@ function readSeries(
     .map((t) => readTrendline(t, opts.theme))
     .filter((t): t is ChartTrendline => !!t);
   if (trendlines.length) series.trendlines = trendlines;
-  const errorBars = readErrorBars(children(ser, "errBars"), opts);
+  const bars = children(ser, "errBars");
+  const errorBars = readErrorBars(bars, "y", opts);
   if (errorBars) series.errorBars = errorBars;
+  const xErrorBars = readErrorBars(bars, "x", opts);
+  // (horizontal bars have no other error bars than theirs)
+  if (xErrorBars && ser.children.some((c) => c.name === "yVal"))
+    series.xErrorBars = xErrorBars;
+  else if (xErrorBars && !errorBars) series.errorBars = xErrorBars;
 
   const cat = dataSource(child(ser, "cat") ?? child(ser, "xVal"), opts.blanks);
   const values = dataSource(
@@ -658,6 +669,7 @@ function secondaryCategory(
   axis: XmlNode | undefined,
   valueAxis: XmlNode | undefined,
   primary: ChartCategoryAxisOptions,
+  usualFor: (reversed?: boolean) => ReturnType<typeof chartSecondaryCrossings>,
   between: string,
   title: string
 ): ChartSecondaryCategoryAxis | undefined {
@@ -669,7 +681,12 @@ function secondaryCategory(
     crossesAt,
   } = axisCrossing(axis, valueAxis);
   const { date, text, labelInterval } = axisType(axis);
-  const usual = primary.crosses === "max" ? "min" : "max";
+  const usual = usualFor();
+  // the place where the other axis stands follows the direction of this one
+  const onCategories =
+    reversed === usual.reversed
+      ? usual.onCategories
+      : usualFor(reversed).onCategories;
   // zero is no category: the axis crosses at the first
   const at = crossesAt == null ? (crosses ?? "min") : undefined;
   const crossBetween = val(valueAxis, "crossBetween");
@@ -678,8 +695,8 @@ function secondaryCategory(
     ...(title ? { title } : {}),
     ...(child(axis, "majorGridlines") ? { gridlines: true } : {}),
     ...(child(axis, "minorGridlines") ? { minorGridlines: true } : {}),
-    ...(reversed !== !!primary.reversed ? { reversed } : {}),
-    ...(at && at !== usual ? { crosses: at } : {}),
+    ...(reversed !== usual.reversed ? { reversed } : {}),
+    ...(at && at !== onCategories ? { crosses: at } : {}),
     ...(crossesAt != null ? { crossesAt } : {}),
     ...((crossBetween === "between" || crossBetween === "midCat") &&
     crossBetween !== between
@@ -1042,12 +1059,14 @@ export function importChartXml(
     out.gridlines = false;
   }
   if (all.some((s) => s.secondary)) {
-    // (a scatter group has one more, its hidden X axis)
+    // (a scatter group has one more, its X axis)
+    const crossesValues = (a: XmlNode) =>
+      valAxes.some((b) => val(b, "axId") === val(a, "crossAx"));
     const secondaryAxis = valAxes.find(
       (a) =>
         a !== valueAxis &&
         !primaryAxisIds.includes(val(a, "axId")) &&
-        !(groups.some(xyOver) && /^[bt]$/.test(val(a, "axPos") ?? ""))
+        !(/^[bt]$/.test(val(a, "axPos") ?? "") && crossesValues(a))
     );
     const secTitle = readLinked(
       "secondaryValueAxisTitle",
@@ -1064,19 +1083,29 @@ export function importChartXml(
       (a) =>
         a !== categoryAxis &&
         a !== valueAxis &&
-        val(a, "axId") === val(secondaryAxis, "crossAx") &&
-        !(points && flag(a, "delete", false))
+        val(a, "axId") === val(secondaryAxis, "crossAx")
     );
-    const bounds = {
+    const bounds: ChartValueAxisOptions = {
       ...valueAxisOptions(secondaryAxis, across),
       ...labelPosition(secondaryAxis, "nextTo"),
     };
+    const drafted = { ...out, type, series: all } as Chart;
+    const usual = (reversed?: boolean) =>
+      chartSecondaryCrossings({
+        ...drafted,
+        ...(reversed === undefined
+          ? {}
+          : { secondaryCategoryAxis: { reversed } }),
+      });
+    if (Object.keys(bounds).length) drafted.secondaryValueAxis = bounds;
+    if (points && bounds.crosses === usual().onValues) delete bounds.crosses;
     if (Object.keys(bounds).length) out.secondaryValueAxis = bounds;
     const primary = out.categoryAxisOptions ?? {};
     const second = secondaryCategory(
       across,
       secondaryAxis,
       primary,
+      usual,
       // (points stand on the ticks of their axis)
       (points && val(secondaryAxis, "crossBetween")) ||
         (primary.crossBetween ?? (type === "area" ? "midCat" : "between")),
@@ -1084,12 +1113,22 @@ export function importChartXml(
     );
     if (second && points) {
       // the axes cross at zero, which is no first category
-      if (second.crosses === "min") {
+      if (val(secondaryAxis, "crosses") === "autoZero") {
         delete second.crosses;
-        if (val(secondaryAxis, "crosses") !== "min") second.crossesAt = 0;
+        second.crossesAt = 0;
       }
-      const scale = axisBounds(across);
+      const scale = second.visible && axisBounds(across);
       if (scale) out.secondaryCategoryAxisScale = scale;
+    }
+    // labels that were not placed (see secondLabels in chartXml.ts)
+    if (
+      second?.labelPosition === LABELS_AT[usual().onValues] &&
+      !points &&
+      bounds.crossesAt === 0
+    ) {
+      delete second.labelPosition;
+      delete out.secondaryValueAxis?.crossesAt;
+      if (!Object.keys(bounds).length) delete out.secondaryValueAxis;
     }
     if (second) out.secondaryCategoryAxis = second;
     secondAxes = [across, secondaryAxis];

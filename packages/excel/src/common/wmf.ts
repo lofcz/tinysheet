@@ -201,20 +201,21 @@ export function wmfToEmf(buffer: ArrayBuffer | Uint8Array): Uint8Array {
   /** A record of 32-bit values and bytes that follow them. */
   const emit = (name: string, values: number[], ...tail: Uint8Array[]) => {
     const head = 8 + values.length * 4;
-    const bytes = tail.reduce((sum, t) => sum + t.length, 0);
-    const size = (head + bytes + 3) & ~3;
+    let size = head;
+    for (const t of tail) size += t.length;
+    size = (size + 3) & ~3;
     if (size > room) return;
     room -= size;
-    const out = new Uint8Array(size);
-    const view = new DataView(out.buffer);
-    view.setUint32(0, type[`EMR_${name}`], true);
-    view.setUint32(4, size, true);
-    values.forEach((v, i) => view.setInt32(8 + i * 4, v, true));
+    const words = new Int32Array(size / 4);
+    words[0] = type[`EMR_${name}`];
+    words[1] = size;
+    words.set(values, 2);
+    const out = new Uint8Array(words.buffer);
     let at = head;
-    tail.forEach((t) => {
+    for (const t of tail) {
       out.set(t, at);
       at += t.length;
-    });
+    }
     parts.push(out);
     length += size;
   };

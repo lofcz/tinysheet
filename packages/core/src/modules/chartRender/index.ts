@@ -20,6 +20,7 @@ export {
 } from "./render";
 export { histogramBars } from "./special";
 export { chartGroupKey } from "./groups";
+export { LABELS_AT, secondaryCrossings } from "./combine";
 export { formatWithCode } from "./svg";
 export {
   fitTrendline,

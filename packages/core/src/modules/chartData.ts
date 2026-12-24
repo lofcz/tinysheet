@@ -34,7 +34,11 @@ import {
   splitChartArgs,
   stripChartParens,
 } from "./chart";
-import { chartGroupKey, trendlineName } from "./chartRender";
+import {
+  chartGroupKey,
+  secondaryCrossings,
+  trendlineName,
+} from "./chartRender";
 import type {
   ChartGrouping,
   ChartDataLabelPosition,
@@ -1003,6 +1007,17 @@ export function chartAxisFor(
   return horizontalValue ? "category" : "value";
 }
 
+/** Where the secondary axes stand when their options do not say. */
+export function chartSecondaryCrossings(chart: Chart) {
+  return secondaryCrossings(
+    {
+      lying: chartAxisFor(chart, "horizontal") === "value",
+      across: chartAxisFor(chart, "horizontal", true) === "value",
+    },
+    chart
+  );
+}
+
 /** Whether a combination has horizontal bars. */
 export function chartCombinesBars(chart: Chart) {
   return chart.type === "combo" && chart.series.some((s) => s.type === "bar");
@@ -1247,7 +1262,7 @@ export function chartElementShown(chart: Chart, el: ChartElementName) {
     case "dataTable":
       return !!chart.dataTable;
     case "errorBars":
-      return chart.series.some((s) => !!s.errorBars);
+      return chart.series.some((s) => !!s.errorBars || !!s.xErrorBars);
     case "gridlines":
       return (
         chart.gridlines !== false ||
@@ -1293,7 +1308,8 @@ export function chartElementOption(
     case "upDownBars":
       return chart.upDownBars ? "on" : "none";
     case "errorBars": {
-      const e = chart.series.find((s) => s.errorBars)?.errorBars;
+      const own = chart.series.find((s) => s.errorBars ?? s.xErrorBars);
+      const e = own?.errorBars ?? own?.xErrorBars;
       if (!e) return "none";
       return e.type;
     }
@@ -1464,15 +1480,19 @@ export function applyChartElement(
       targets.forEach((i) => {
         const s = chart.series[i];
         if (!s) return;
-        if (option === "none") delete s.errorBars;
-        else {
-          const type = ERROR_TYPES[option] ?? "stdErr";
-          s.errorBars = {
-            type,
-            ...(type === "percentage" ? { value: 5 } : {}),
-            ...(type === "stdDev" ? { value: 1 } : {}),
-          };
-        }
+        delete s.errorBars;
+        delete s.xErrorBars;
+        if (option === "none") return;
+        const type = ERROR_TYPES[option] ?? "stdErr";
+        const bars = {
+          type,
+          ...(type === "percentage" ? { value: 5 } : {}),
+          ...(type === "stdDev" ? { value: 1 } : {}),
+        };
+        s.errorBars = bars;
+        // points of scatter and bubble charts get both
+        if (chart.type === "scatter" || chart.type === "bubble" || s.scatter)
+          s.xErrorBars = { ...bars };
       });
       return;
     case "legend":

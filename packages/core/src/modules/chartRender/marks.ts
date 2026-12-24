@@ -125,9 +125,9 @@ export function drawErrorBars(
   at: (i: number) => number | null,
   vPos: (v: number) => number,
   horizontal: boolean,
-  theme: ChartTheme
+  theme: ChartTheme,
+  bars: ChartRenderSeries["errorBars"] | null = series.errorBars
 ) {
-  const bars = series.errorBars;
   if (!bars) return;
   const amounts = computeErrorAmounts(bars, values);
   const color = bars.color || theme.text;

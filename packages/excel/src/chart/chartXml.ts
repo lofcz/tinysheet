@@ -29,7 +29,9 @@ import {
   chartAxisFormats,
   chartAxisFor,
   chartGroupKey,
+  chartSecondaryCrossings,
   chartSecondaryXHasValues,
+  LABELS_AT,
   defaultTickLabelPosition,
   ChartElementFormat,
   legacyShadowEffects,
@@ -313,18 +315,19 @@ function errBarsXml(
   ctx: SheetsCtx,
   s: ChartSeries,
   m: ChartRenderModel["series"][number],
-  withDir: boolean
+  direction?: "x" | "y"
 ) {
-  const e = s.errorBars;
+  const key = direction === "x" ? "xErrorBars" : "errorBars";
+  const e = s[key];
   if (!e) return "";
   let x = "<c:errBars>";
-  if (withDir) x += '<c:errDir val="y"/>';
+  if (direction) x += `<c:errDir val="${direction}"/>`;
   x += `<c:errBarType val="${e.include ?? "both"}"/>`;
   x += `<c:errValType val="${ERR_XML[e.type]}"/>`;
   x += `<c:noEndCap val="${e.endCap === false ? 1 : 0}"/>`;
   if (e.type === "custom") {
-    const plus = m.errorBars?.plusValues ?? [];
-    const minus = m.errorBars?.minusValues ?? [];
+    const plus = m[key]?.plusValues ?? [];
+    const minus = m[key]?.minusValues ?? [];
     x += `<c:plus>${numSource(ctx, e.plus, plus)}</c:plus>`;
     x += `<c:minus>${numSource(ctx, e.minus, minus)}</c:minus>`;
   } else if (e.type !== "stdErr") {
@@ -627,7 +630,9 @@ function seriesXml(
     s.trendlines?.forEach((t) => {
       x += trendlineXml(t, color);
     });
-    x += errBarsXml(ctx, s, m, kind === "scatter" || kind === "bubble");
+    if (kind === "scatter" || kind === "bubble")
+      x += errBarsXml(ctx, s, m, "x") + errBarsXml(ctx, s, m, "y");
+    else x += errBarsXml(ctx, s, m);
   }
   // the axis shows formatted numbers and dates; their cache holds the values
   const cells = s.categories ? readChartRange(ctx, s.categories) : undefined;
@@ -1021,8 +1026,10 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
     percent && options?.sourceLinked !== false
       ? '<c:numFmt formatCode="0%" sourceLinked="1"/>'
       : numFmt(options, source);
-  const farther = category?.crosses === "max" ? 0 : 1;
-  const valPos2 = (lying(true) ? ["b", "t"] : ["l", "r"])[farther];
+  // where the secondary axes stand, unless their options say
+  const usual = chartSecondaryCrossings(chart);
+  const place = (o: Crossing | undefined, otherwise: "min" | "max") =>
+    o?.crosses || o?.crossesAt != null ? o : { ...o, crosses: otherwise };
   const deleted = (axis: "category" | "value") =>
     chart.axes?.[axis] === false ? 1 : 0;
   const second = chart.secondaryCategoryAxis;
@@ -1043,12 +1050,34 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
             Object.entries(second ?? {}).filter(([, v]) => v !== undefined)
           )
         : {}),
+  const [near, far] = lying(true) ? ["b", "t"] : ["l", "r"];
+  const valPos2 = side(
+    place({ ...second, reversed: usual.reversed }, usual.onCategories),
+    near,
+    far
+  );
+  /**
+   * Labels of a secondary category axis stand across from the primary ones,
+   * wherever zero is. Where nobody placed them the axis crosses at 0, not
+   * automatically: that is the same place, and tells the two apart.
+   */
+  const secondLabels = () => {
+    const { crosses: own, crossesAt } = chart.secondaryValueAxis ?? {};
+    const same = lying(false) === lying(true);
+    const below = model.series.some((s) =>
+      s.values.some((v) => v != null && v < 0)
+    );
+    if (!second?.visible || own || crossesAt != null || (same && below))
+      return undefined;
+    return LABELS_AT[usual.onValues];
+  };
     };
     const name = own.date ? "dateAx" : "catAx";
     const auto = own.date ? own.date.auto !== false : !own.text;
     return `<c:${name}><c:axId val="${id}"/>${scaling(
       own.date && { min: own.date.min, max: own.date.max },
       own.reversed
+            reversed: usual.reversed,
     )}<c:delete val="${
       secondary ? Number(!second?.visible) : deleted("category")
     }"/><c:axPos val="${catPos(value, secondary)}"/>${
@@ -1060,8 +1089,12 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
       undefined
     )}${common(
       secondary ? "secondaryCategoryAxis" : "categoryAxis",
-      secondary ? own.labelPosition : categoryLabels
-    )}<c:crossAx val="${cross}"/>${crosses(value)}<c:auto val="${Number(auto)}"/>${
+      secondary ? (own.labelPosition ?? secondLabels()) : categoryLabels
+    )}<c:crossAx val="${cross}"/>${crosses(
+      secondary && !own.labelPosition && secondLabels()
+        ? { crossesAt: 0 }
+        : value
+    )}<c:auto val="${Number(auto)}"/>${
       own.date
         ? `<c:lblOffset val="100"/>${dateUnits(own.date)}`
         : `<c:lblAlgn val="ctr"/><c:lblOffset val="100"/>${
@@ -1078,7 +1111,7 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
       chart.secondaryCategoryAxisScale,
       second?.reversed
     )}<c:delete val="${Number(!second?.visible)}"/><c:axPos val="${side(
-      chart.secondaryValueAxis ?? { crosses: "max" },
+      place(chart.secondaryValueAxis, usual.onValues),
       "b",
       "t"
     )}"/>${gridlines(
@@ -1088,10 +1121,7 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
       "secondaryCategoryAxis",
       second?.labelPosition
     )}<c:crossAx val="${AX.val2}"/>${crosses(
-      chart.secondaryValueAxis?.crosses ||
-        chart.secondaryValueAxis?.crossesAt != null
-        ? chart.secondaryValueAxis
-        : { crosses: "max" }
+      place(chart.secondaryValueAxis, usual.onValues)
     )}<c:crossBetween val="midCat"/>${units(
       chart.secondaryCategoryAxisScale
     )}</c:valAx>`;
@@ -1175,9 +1205,7 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
           "secondaryValueAxis",
           chart.secondaryValueAxis?.labelPosition
         )}<c:crossAx val="${AX.cat2}"/>${crosses(
-          second?.crosses || second?.crossesAt != null
-            ? second
-            : { crosses: category?.crosses === "max" ? "min" : "max" }
+          place(second, usual.onCategories)
         )}<c:crossBetween val="${
           points ? "midCat" : (second?.crossBetween ?? between)
         }"/>${units(chart.secondaryValueAxis)}</c:valAx>`;

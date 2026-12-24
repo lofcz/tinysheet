@@ -96,6 +96,8 @@ const pl = {
   displayEquation: "Wyświetl równanie na wykresie",
   displayRSquared: "Wyświetl wartość R² na wykresie",
   errorBars: "Słupki błędów",
+  verticalErrorBars: "Pionowe słupki błędów",
+  horizontalErrorBars: "Poziome słupki błędów",
   errorFixed: "Wartość stała",
   errorPercentage: "Procentowe",
   errorStdDev: "Odchylenie standardowe",

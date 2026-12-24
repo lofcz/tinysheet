@@ -1102,6 +1102,17 @@ function renderCategory(
       }
       if (!stacked) {
         drawErrorBars(overlays, s, s.values, xAt, vPos, false, theme);
+        if (g.scattered)
+          drawErrorBars(
+            overlays,
+            s,
+            s.xValues!,
+            (i) => (finite(s.values[i]) ? vPos(s.values[i]) : null),
+            (x) => cats.slotCoord(x - 1),
+            true,
+            theme,
+            s.xErrorBars ?? null
+          );
         drawTrendlines(
           overlays,
           s,
@@ -1236,6 +1247,12 @@ function renderCombination(
       if (over.sharedY === "value") values.push(y);
     })
   );
+  if (over.xy)
+    over.model.series.forEach((s) => {
+      const [across, up] = errorsOf(s, s.xValues ?? []);
+      if (over.sharedX) pushAll(values, across);
+      if (over.sharedY === "value") pushAll(values, up);
+    });
   const named = (secondary: boolean, parts: string[]) =>
     secondary
       ? parts.map((p) =>
@@ -1390,6 +1407,20 @@ function renderDataTable(
 // XY charts: scatter and bubble
 // ---------------------------------------------------------------------------
 
+/** How far the error bars of a scatter series reach, across and up. */
+function errorsOf(s: ChartRenderSeries, xs: (number | null)[]) {
+  const reach = (
+    bars: ChartRenderSeries["errorBars"],
+    values: (number | null)[]
+  ) =>
+    bars
+      ? computeErrorAmounts(bars, values).flatMap((a) =>
+          a ? [a.center - a.minus, a.center + a.plus] : []
+        )
+      : [];
+  return [reach(s.xErrorBars, xs), reach(s.errorBars, s.values)];
+}
+
 /** Where a scatter chart over another one takes its places from. */
 type XYPlace = OverPlot & {
   x?: ValueAxis;
@@ -1432,13 +1463,15 @@ function renderXY(
       xmin = Math.min(xmin, first - Math.max(0, t.backward ?? 0));
       xmax = Math.max(xmax, last + Math.max(0, t.forward ?? 0));
     });
-    if (s.errorBars) {
-      computeErrorAmounts(s.errorBars, s.values).forEach((a) => {
-        if (!a) return;
-        ymin = Math.min(ymin, a.center - a.minus);
-        ymax = Math.max(ymax, a.center + a.plus);
-      });
-    }
+    const [errorsX, errorsY] = errorsOf(s, xs);
+    errorsX.forEach((x) => {
+      xmin = Math.min(xmin, x);
+      xmax = Math.max(xmax, x);
+    });
+    errorsY.forEach((y) => {
+      ymin = Math.min(ymin, y);
+      ymax = Math.max(ymax, y);
+    });
   });
   if (!Number.isFinite(xmin)) {
     xmin = 0;
@@ -1602,6 +1635,16 @@ function renderXY(
       yPos,
       false,
       theme
+    );
+    drawErrorBars(
+      overlays,
+      s,
+      xs,
+      (i) => (finite(s.values[i]) ? yPos(s.values[i]) : null),
+      xPos,
+      true,
+      theme,
+      s.xErrorBars ?? null
     );
     drawTrendlines(overlays, s, xs, s.values, (x, y) => [xPos(x), yPos(y)], tc);
   });
@@ -1775,6 +1818,12 @@ function pickPoints(
   order.forEach((from, to) => {
     newIndex[from] = to;
   });
+  const pickErrors = (bars: ChartRenderSeries["errorBars"]) =>
+    bars && {
+      ...bars,
+      plusValues: pick(bars.plusValues),
+      minusValues: pick(bars.minusValues),
+    };
   const pickOwn = <T>(own: Record<number, T> | undefined) =>
     own &&
     (Object.fromEntries(
@@ -1816,13 +1865,8 @@ function pickPoints(
             pointMarkers: pickOwn(s.pointMarkers),
             sizes: pick(s.sizes),
             connect: pick(s.connect),
-            errorBars: s.errorBars
-              ? {
-                  ...s.errorBars,
-                  plusValues: pick(s.errorBars.plusValues),
-                  minusValues: pick(s.errorBars.minusValues),
-                }
-              : undefined,
+            errorBars: pickErrors(s.errorBars),
+            xErrorBars: pickErrors(s.xErrorBars),
           }
     ),
   };

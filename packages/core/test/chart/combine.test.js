@@ -317,3 +317,36 @@ test("points and series of a radar can have markers of their own", () => {
   expect(all(radar, "circle", "#000003")).toHaveLength(5);
   expect(all(radar, "path", "#000003")).toHaveLength(0);
 });
+
+test("scatter series have error bars across and up", () => {
+  const svg = draw({
+    type: "scatter",
+    series: [
+      points({
+        type: undefined,
+        values: [5],
+        xValues: [10],
+        errorBars: { type: "fixed", value: 1, color: "#00ff00", endCap: false },
+        xErrorBars: {
+          type: "fixed",
+          value: 4,
+          color: "#0000ff",
+          endCap: false,
+        },
+      }),
+    ],
+  });
+  const [dot] = all(svg, "circle", "#000003");
+  const [up] = all(svg, "line", "#00ff00");
+  const [across] = all(svg, "line", "#0000ff");
+  expect([up.x1, up.x2]).toEqual([dot.cx, dot.cx]);
+  expect([across.y1, across.y2]).toEqual([dot.cy, dot.cy]);
+  expect((across.x1 + across.x2) / 2).toBeCloseTo(dot.cx, 0);
+  // the axis reaches as far as they do
+  expect(across.x2).toBeLessThanOrEqual(plotOf(svg).x + plotOf(svg).width);
+  const c = { type: "scatter", series: [{ values: null }] };
+  applyChartElement(c, "errorBars", "stdErr");
+  expect(c.series[0].xErrorBars).toEqual({ type: "stdErr" });
+  applyChartElement(c, "errorBars", "none");
+  expect(c.series[0]).toEqual({ values: null });
+});

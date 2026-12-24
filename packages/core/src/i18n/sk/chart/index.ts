@@ -96,6 +96,8 @@ const sk = {
   displayEquation: "Zobraziť rovnicu na grafe",
   displayRSquared: "Zobraziť v grafe hodnotu spoľahlivosti R²",
   errorBars: "Chybové úsečky",
+  verticalErrorBars: "Zvislé chybové úsečky",
+  horizontalErrorBars: "Vodorovné chybové úsečky",
   errorFixed: "Pevná hodnota",
   errorPercentage: "Percentá",
   errorStdDev: "Smerodajná odchýlka",

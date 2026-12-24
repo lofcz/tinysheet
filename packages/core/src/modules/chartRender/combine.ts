@@ -19,6 +19,9 @@ type Part = {
   secondary: boolean;
 };
 
+/** Labels at an end of the other axis, whatever values there are. */
+export const LABELS_AT = { min: "low", max: "high" } as const;
+
 export type Combination = {
   base: Part;
   over?: Part & {
@@ -34,7 +37,10 @@ export type Combination = {
 };
 
 /** Whether the primary axes stand at the right and at the top of the plot. */
-function primarySides(model: ChartRenderModel, lying: boolean) {
+function primarySides(
+  model: Pick<ChartRenderModel, "categoryAxisOptions" | "valueAxis">,
+  lying: boolean
+) {
   const end = (o: ChartValueAxisOptions | undefined) =>
     (o?.crosses === "max") !== !!o?.reversed;
   // an axis stands where it crosses the other one
@@ -43,6 +49,42 @@ function primarySides(model: ChartRenderModel, lying: boolean) {
   return lying
     ? { right: byValues, top: byCategories }
     : { right: byCategories, top: byValues };
+}
+
+/**
+ * Where the secondary axes stand when their options do not say: across from
+ * the primary ones. `lying`: the primary axes are those of horizontal bars;
+ * `across`: the secondary ones are.
+ */
+export function secondaryCrossings(
+  o: { lying: boolean; across: boolean },
+  model: Pick<
+    ChartRenderModel,
+    | "categoryAxisOptions"
+    | "valueAxis"
+    | "secondaryCategoryAxis"
+    | "secondaryValueAxis"
+  >
+) {
+  const primary = model.categoryAxisOptions;
+  // axes that run the other way have a direction of their own
+  const alike = o.lying === o.across;
+  const reversed =
+    model.secondaryCategoryAxis?.reversed ?? (alike && !!primary?.reversed);
+  const taken = primarySides(model, o.lying);
+  const [byCategory, byValue] = o.across
+    ? [!taken.top, !taken.right]
+    : [!taken.right, !taken.top];
+  const at = (end: boolean) => (end ? ("max" as const) : ("min" as const));
+  return {
+    reversed,
+    /** Where the value axis stands on the category axis. */
+    onCategories: alike
+      ? at(primary?.crosses !== "max")
+      : at(byCategory !== reversed),
+    /** Where the category axis, or its labels, stand on the value axis. */
+    onValues: at(byValue !== !!model.secondaryValueAxis?.reversed),
+  };
 }
 
 /** Series with the axes of one group, as a chart of its own. */
@@ -76,16 +118,12 @@ function axisGroup(
   const shown = model.secondaryCategoryAxis?.visible;
   const across = model.secondaryCategoryAxis ?? {};
   const primary = model.categoryAxisOptions;
-  // the axes stand across from the primary ones unless the file says else
   const lying = type === "bar";
-  const taken = primarySides(model, lying === alike);
-  const reversed = across.reversed ?? (alike && !!primary?.reversed);
-  const [byCategory, byValue] = lying
-    ? [!taken.top, !taken.right]
-    : [!taken.right, !taken.top];
-  const atEnd = byCategory !== reversed;
+  const usual = secondaryCrossings(
+    { lying: lying === alike, across: lying },
+    model
+  );
   const values = model.secondaryValueAxis ?? {};
-  const pastEnd = byValue !== !!values.reversed;
   const placed = values.crosses != null || values.crossesAt != null;
   const formats: ChartFormats = {
     ...model.formats,
@@ -110,21 +148,21 @@ function axisGroup(
     categoryDates: shown ? model.secondaryCategoryDates : model.categoryDates,
     valueAxis: {
       ...values,
-      ...(xy && !placed ? { crosses: pastEnd ? "max" : "min" } : {}),
+      ...(xy && !placed ? { crosses: usual.onValues } : {}),
     },
     categoryAxisScale: model.secondaryCategoryAxisScale,
     categoryAxisOptions: {
       ...(shown ? {} : { date: primary?.date }),
       ...across,
-      reversed,
+      reversed: usual.reversed,
       crossBetween:
         across.crossBetween ?? (alike ? primary?.crossBetween : undefined),
       crosses:
         across.crosses ??
-        (across.crossesAt == null ? (atEnd ? "max" : "min") : undefined),
+        (across.crossesAt == null ? usual.onCategories : undefined),
       labelPosition:
         across.labelPosition ??
-        (xy || placed ? undefined : pastEnd ? "high" : "low"),
+        (xy || placed ? undefined : LABELS_AT[usual.onValues]),
     },
     axisFormats: {
       value: model.axisFormats?.secondary,

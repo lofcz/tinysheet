@@ -96,6 +96,8 @@ const en = {
   displayEquation: "Display equation on chart",
   displayRSquared: "Display R-squared value on chart",
   errorBars: "Error bars",
+  verticalErrorBars: "Vertical error bars",
+  horizontalErrorBars: "Horizontal error bars",
   errorFixed: "Fixed value",
   errorPercentage: "Percentage",
   errorStdDev: "Standard deviation",

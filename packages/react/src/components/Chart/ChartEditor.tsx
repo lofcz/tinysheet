@@ -627,6 +627,7 @@ const ChartEditor: React.FC = () => {
         />
         {chartSupportsTrendlines(chart.type) && (
           <SeriesAnalysis
+            points={["scatter", "bubble"].includes(chart.type) || !!s.scatter}
             t={t}
             ctx={context}
             series={s}

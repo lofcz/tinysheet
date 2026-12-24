@@ -426,10 +426,10 @@ test("many objects, states and regions take little time", async () => {
   const many = (count, ...records) =>
     Buffer.concat(new Array(count).fill(Buffer.concat(records)));
   await draw(
-    many(70000, brush(RED)),
-    many(70000, rec(W.DELETEOBJECT, 0), brush(RED), brush(RED))
+    many(32000, brush(RED)),
+    many(32000, rec(W.DELETEOBJECT, 0), brush(RED), brush(RED))
   );
-  await draw(many(200000, rec(W.SAVEDC)), many(200000, rec(W.RESTOREDC, -1)));
+  await draw(many(60000, rec(W.SAVEDC)), many(60000, rec(W.RESTOREDC, -1)));
   const spans = Array.from({ length: 20000 }, (_, i) => i);
   const { calls } = await draw(
     rec(

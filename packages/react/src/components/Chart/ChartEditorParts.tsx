@@ -237,17 +237,119 @@ const ERROR_TYPES: [ChartErrorBarType, keyof ChartLocale][] = [
 
 type SeriesUpdate = (recipe: (s: ChartSeries) => void) => void;
 
-/** Trendline and error-bar options of one series. */
-export const SeriesAnalysis: React.FC<{
+type AnalysisProps = {
   t: ChartLocale;
   ctx: Context;
   series: ChartSeries;
   readonly: boolean;
   update: SeriesUpdate;
   parseRange: (text: string) => ChartRange | null | "invalid";
-}> = ({ t, ctx, series, readonly, update, parseRange }) => {
+};
+
+const ErrorBarFields: React.FC<
+  AnalysisProps & { field: "errorBars" | "xErrorBars"; label: string }
+> = ({ t, ctx, series, readonly, update, parseRange, field, label }) => {
+  const bars = series[field];
+  return (
+    <>
+      <SelectField
+        label={label}
+        value={bars?.type ?? ""}
+        disabled={readonly}
+        options={[
+          { value: "", label: t.none },
+          ...ERROR_TYPES.map(([value, key]) => ({ value, label: t[key] })),
+        ]}
+        onChange={(v) =>
+          update((s) => {
+            if (!v) delete s[field];
+            else
+              s[field] = {
+                ...(s[field] ?? {}),
+                type: v as ChartErrorBarType,
+              };
+          })
+        }
+      />
+      {bars && (
+        <>
+          {bars.type !== "stdErr" && bars.type !== "custom" && (
+            <NumberField
+              label={
+                bars.type === "percentage"
+                  ? `${t.errorAmount} (%)`
+                  : t.errorAmount
+              }
+              value={bars.value ?? (bars.type === "percentage" ? 5 : 1)}
+              min={0}
+              disabled={readonly}
+              onCommit={(value) =>
+                update((s) => {
+                  if (s[field]) s[field].value = value;
+                })
+              }
+            />
+          )}
+          {bars.type === "custom" &&
+            (["plus", "minus"] as const).map((side) => (
+              <CommitField
+                key={side}
+                label={side === "plus" ? t.errorPlus : t.errorMinus}
+                value={
+                  bars[side] ? `=${chartRangeToText(ctx, bars[side])}` : ""
+                }
+                disabled={readonly}
+                onCommit={(text) => {
+                  const range = parseRange(text);
+                  if (range === "invalid") return t.invalidRange;
+                  update((s) => {
+                    if (!s[field]) return;
+                    if (range) s[field][side] = range;
+                    else delete s[field][side];
+                  });
+                  return undefined;
+                }}
+              />
+            ))}
+          <SelectField
+            label={t.errorDirection}
+            value={bars.include ?? "both"}
+            disabled={readonly}
+            options={[
+              { value: "both", label: t.errorBoth },
+              { value: "plus", label: t.errorPlusOnly },
+              { value: "minus", label: t.errorMinusOnly },
+            ]}
+            onChange={(v) =>
+              update((s) => {
+                if (s[field]) s[field].include = v as "both" | "plus" | "minus";
+              })
+            }
+          />
+          <CheckField
+            label={t.endCap}
+            checked={bars.endCap !== false}
+            disabled={readonly}
+            onChange={(on) =>
+              update((s) => {
+                if (s[field]) s[field].endCap = on;
+              })
+            }
+          />
+        </>
+      )}
+    </>
+  );
+};
+
+/** Trendline and error-bar options of one series. */
+export const SeriesAnalysis: React.FC<
+  AnalysisProps & {
+    /** It has points with X values, which have error bars too. */
+    points: boolean;
+  }
+> = ({ t, ctx, series, readonly, update, parseRange, points }) => {
   const trend: ChartTrendline | undefined = series.trendlines?.[0];
-  const bars = series.errorBars;
   const setTrend = (patch: Partial<ChartTrendline>) =>
     update((s) => {
       const cur = s.trendlines?.[0];
@@ -338,92 +440,17 @@ export const SeriesAnalysis: React.FC<{
           )}
         </>
       )}
-      <SelectField
-        label={t.errorBars}
-        value={bars?.type ?? ""}
-        disabled={readonly}
-        options={[
-          { value: "", label: t.none },
-          ...ERROR_TYPES.map(([value, key]) => ({ value, label: t[key] })),
-        ]}
-        onChange={(v) =>
-          update((s) => {
-            if (!v) delete s.errorBars;
-            else
-              s.errorBars = {
-                ...(s.errorBars ?? {}),
-                type: v as ChartErrorBarType,
-              };
-          })
-        }
+      <ErrorBarFields
+        {...{ t, ctx, series, readonly, update, parseRange }}
+        field="errorBars"
+        label={points ? t.verticalErrorBars : t.errorBars}
       />
-      {bars && (
-        <>
-          {bars.type !== "stdErr" && bars.type !== "custom" && (
-            <NumberField
-              label={
-                bars.type === "percentage"
-                  ? `${t.errorAmount} (%)`
-                  : t.errorAmount
-              }
-              value={bars.value ?? (bars.type === "percentage" ? 5 : 1)}
-              min={0}
-              disabled={readonly}
-              onCommit={(value) =>
-                update((s) => {
-                  if (s.errorBars) s.errorBars.value = value;
-                })
-              }
-            />
-          )}
-          {bars.type === "custom" &&
-            (["plus", "minus"] as const).map((side) => (
-              <CommitField
-                key={side}
-                label={side === "plus" ? t.errorPlus : t.errorMinus}
-                value={
-                  bars[side] ? `=${chartRangeToText(ctx, bars[side])}` : ""
-                }
-                disabled={readonly}
-                onCommit={(text) => {
-                  const range = parseRange(text);
-                  if (range === "invalid") return t.invalidRange;
-                  update((s) => {
-                    if (!s.errorBars) return;
-                    if (range) s.errorBars[side] = range;
-                    else delete s.errorBars[side];
-                  });
-                  return undefined;
-                }}
-              />
-            ))}
-          <SelectField
-            label={t.errorDirection}
-            value={bars.include ?? "both"}
-            disabled={readonly}
-            options={[
-              { value: "both", label: t.errorBoth },
-              { value: "plus", label: t.errorPlusOnly },
-              { value: "minus", label: t.errorMinusOnly },
-            ]}
-            onChange={(v) =>
-              update((s) => {
-                if (s.errorBars)
-                  s.errorBars.include = v as "both" | "plus" | "minus";
-              })
-            }
-          />
-          <CheckField
-            label={t.endCap}
-            checked={bars.endCap !== false}
-            disabled={readonly}
-            onChange={(on) =>
-              update((s) => {
-                if (s.errorBars) s.errorBars.endCap = on;
-              })
-            }
-          />
-        </>
+      {points && (
+        <ErrorBarFields
+          {...{ t, ctx, series, readonly, update, parseRange }}
+          field="xErrorBars"
+          label={t.horizontalErrorBars}
+        />
       )}
     </details>
   );

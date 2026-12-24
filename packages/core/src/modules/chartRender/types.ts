@@ -367,6 +367,12 @@ export type ChartMarker = {
 };
 
 /** One plottable series after its references have been resolved. */
+export type ChartRenderErrorBars = ChartErrorBars & {
+  /** Custom amounts, resolved from their ranges. */
+  plusValues?: (number | null)[];
+  minusValues?: (number | null)[];
+};
+
 export type ChartRenderSeries = {
   name: string;
   color: string;
@@ -415,11 +421,9 @@ export type ChartRenderSeries = {
   /** Bubble sizes. */
   sizes?: (number | null)[];
   trendlines?: ChartTrendline[];
-  errorBars?: ChartErrorBars & {
-    /** Custom amounts, resolved from their ranges. */
-    plusValues?: (number | null)[];
-    minusValues?: (number | null)[];
-  };
+  errorBars?: ChartRenderErrorBars;
+  /** Horizontal error bars of scatter and bubble series. */
+  xErrorBars?: ChartRenderErrorBars;
 };
 
 /** Localised legend texts of the renderer. */

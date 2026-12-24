@@ -96,6 +96,8 @@ const cs = {
   displayEquation: "Zobrazit rovnici na grafu",
   displayRSquared: "Zobrazit v grafu hodnotu spolehlivosti R²",
   errorBars: "Chybové úsečky",
+  verticalErrorBars: "Svislé chybové úsečky",
+  horizontalErrorBars: "Vodorovné chybové úsečky",
   errorFixed: "Pevná hodnota",
   errorPercentage: "Procenta",
   errorStdDev: "Směrodatná odchylka",
