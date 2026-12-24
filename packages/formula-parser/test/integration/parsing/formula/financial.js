@@ -46,57 +46,57 @@ describe(".parse() financial formulas", () => {
 
   it("CUMIPMT", () => {
     expect(parser.parse("CUMIPMT()")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("CUMIPMT(0.1/12)")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("CUMIPMT(0.1/12, 30*12)")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("CUMIPMT(0.1/12, 30*12, 100000)")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("CUMIPMT(0.1/12, 30*12, 100000, 13)")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(
       parser.parse("CUMIPMT(0.1/12, 30*12, 100000, 13, 24)")
-    ).toMatchObject({ error: "#NUM!", result: null });
+    ).toMatchObject({ error: "#VALUE!", result: null });
     expect(
       parser.parse("CUMIPMT(0.1/12, 30*12, 100000, 13, 24, 0)")
-    ).toMatchObject({ error: null, result: -9916.77251395708 });
+    ).toBeMatchCloseTo({ error: null, result: -9916.77251395708 });
   });
 
   it("CUMPRINC", () => {
     expect(parser.parse("CUMPRINC()")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("CUMPRINC(0.1/12)")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("CUMPRINC(0.1/12, 30*12)")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("CUMPRINC(0.1/12, 30*12, 100000)")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("CUMPRINC(0.1/12, 30*12, 100000, 13)")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(
       parser.parse("CUMPRINC(0.1/12, 30*12, 100000, 13, 24)")
-    ).toMatchObject({ error: "#NUM!", result: null });
+    ).toMatchObject({ error: "#VALUE!", result: null });
     expect(
       parser.parse("CUMPRINC(0.1/12, 30*12, 100000, 13, 24, 0)")
     ).toBeMatchCloseTo({ error: null, result: -614.0863271085149 });
@@ -126,18 +126,21 @@ describe(".parse() financial formulas", () => {
   });
 
   it("DDB", () => {
-    expect(parser.parse("DDB()")).toMatchObject({ error: null, result: 0 });
+    expect(parser.parse("DDB()")).toMatchObject({
+      error: "#VALUE!",
+      result: null,
+    });
     expect(parser.parse("DDB(10000)")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("DDB(10000, 1000)")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("DDB(10000, 1000, 6)")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("DDB(10000, 1000, 6, 1)")).toMatchObject({
       error: null,
@@ -147,11 +150,11 @@ describe(".parse() financial formulas", () => {
 
   it("DOLLARDE", () => {
     expect(parser.parse("DOLLARDE()")).toMatchObject({
-      error: "#DIV/0!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("DOLLARDE(1.1)")).toMatchObject({
-      error: "#DIV/0!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("DOLLARDE(1.1, 4)")).toMatchObject({
@@ -162,11 +165,11 @@ describe(".parse() financial formulas", () => {
 
   it("DOLLARFR", () => {
     expect(parser.parse("DOLLARFR()")).toMatchObject({
-      error: "#DIV/0!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("DOLLARFR(1.1)")).toMatchObject({
-      error: "#DIV/0!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("DOLLARFR(1.1, 4)")).toMatchObject({
@@ -261,20 +264,20 @@ describe(".parse() financial formulas", () => {
 
   it("ISPMT", () => {
     expect(parser.parse("ISPMT()")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("ISPMT(1.1, 2)")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("ISPMT(1.1, 2, 16)")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("ISPMT(1.1, 2, 16)")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("ISPMT(1.1, 2, 16, 1000)")).toMatchObject({
       error: null,
@@ -310,16 +313,16 @@ describe(".parse() financial formulas", () => {
 
   it("NPER", () => {
     expect(parser.parse("NPER()")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("NPER(1.1)")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("NPER(1.1, -2)")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("NPER(1.1, -2, -100)")).toBeMatchCloseTo({
       error: null,
@@ -423,7 +426,7 @@ describe(".parse() financial formulas", () => {
     });
     expect(parser.parse("PPMT(0.1, 200, 400, 5000)")).toBeMatchCloseTo({
       error: null,
-      result: 0.000012207031261368684,
+      result: -0.00000239353778377,
     });
   });
 
@@ -449,13 +452,16 @@ describe(".parse() financial formulas", () => {
   });
 
   it("RATE", () => {
-    expect(parser.parse("RATE()")).toMatchObject({ error: null, result: 0.1 });
+    expect(parser.parse("RATE()")).toMatchObject({
+      error: "#VALUE!",
+      result: null,
+    });
     expect(parser.parse("RATE(24)")).toMatchObject({
-      error: null,
-      result: 0.1,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("RATE(24, -1000)")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("RATE(24, -1000, -10000)")).toBeMatchCloseTo({
@@ -496,15 +502,15 @@ describe(".parse() financial formulas", () => {
 
   it("SLN", () => {
     expect(parser.parse("SLN()")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("SLN(200)")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("SLN(200, 750)")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("SLN(200, 750, 10)")).toMatchObject({

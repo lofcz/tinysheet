@@ -1,5 +1,5 @@
 import Parser from "../../../src/parser";
-import mathStats from "../../../src/functions/math-stats";
+import mathStats from "../../functions.mjs";
 
 /**
  * Parser wired to an in-memory sheet: `cells` maps "A1"-style labels to

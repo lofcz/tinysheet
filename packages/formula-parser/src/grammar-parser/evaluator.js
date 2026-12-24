@@ -119,6 +119,7 @@ export const ERROR_TOLERANT = new Set([
   "ISNONTEXT",
   "COUNT",
   "COUNTA",
+  "VALUETOTEXT",
 ]);
 
 // Calls that may evaluate to a reference (when not shadowed or overridden).

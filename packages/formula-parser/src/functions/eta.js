@@ -11,7 +11,6 @@
 // LAMBDAs for bare names (a bare `SUM` is looked up as a variable → #NAME?).
 
 import { createLambda } from "./lambda";
-import { toFormulajsError } from "../helper/value";
 
 // Functions whose eta form takes two arguments (subset, all).
 const TWO_ARGUMENT_ETA = new Set(["PERCENTOF"]);
@@ -35,18 +34,15 @@ export function etaLambda(name, call) {
   return fn;
 }
 
-let registry = null;
-let fallback = null;
+let resolve = null;
 
 /**
  * Wire the function registry (done by ./index.js; avoids an import cycle).
  *
- * @param {Object} functions Custom functions map.
- * @param {Function} resolve (name) => function|undefined for everything else.
+ * @param {Function} resolveFunction (name) => function|undefined.
  */
-export function setFunctionRegistry(functions, resolve) {
-  registry = functions;
-  fallback = resolve;
+export function setFunctionRegistry(resolveFunction) {
+  resolve = resolveFunction;
 }
 
 /**
@@ -57,27 +53,18 @@ export function setFunctionRegistry(functions, resolve) {
  */
 export function functionByName(name) {
   const upper = String(name).trim().toUpperCase();
+  const fn = upper && resolve ? resolve(upper) : void 0;
 
-  if (!upper || !registry) {
-    return void 0;
-  }
-  if (typeof registry[upper] === "function") {
-    return registry[upper];
-  }
-  const external = fallback ? fallback(upper) : void 0;
+  return (
+    fn &&
+    ((...params) => {
+      const result = fn(...params);
 
-  if (typeof external !== "function") {
-    return void 0;
-  }
+      if (result instanceof Error) {
+        throw result;
+      }
 
-  // formulajs recognises error arguments by identity and returns errors.
-  return (...params) => {
-    const result = external(...params.map(toFormulajsError));
-
-    if (result instanceof Error) {
-      throw result;
-    }
-
-    return result;
-  };
+      return result;
+    })
+  );
 }

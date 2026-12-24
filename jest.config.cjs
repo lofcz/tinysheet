@@ -54,7 +54,7 @@ module.exports = {
   },
   // chevrotain (and its lodash-es / @chevrotain deps) ship ESM only.
   transformIgnorePatterns: [
-    "/node_modules/(?!.*(chevrotain|lodash-es|@formulajs|regexp-to-ast|ts-xlsx))",
+    "/node_modules/(?!.*(chevrotain|lodash-es|formulajs|regexp-to-ast|ts-xlsx))",
   ],
   // Legacy preview test targets a removed dist/main.js bundle.
   testPathIgnorePatterns: [

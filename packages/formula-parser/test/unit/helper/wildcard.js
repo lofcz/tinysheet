@@ -1,34 +1,6 @@
-import { createWildcardMatcher } from "../../../src/helper/wildcard";
 import Parser from "../../../src/parser";
 
-describe("createWildcardMatcher", () => {
-  const test = (pattern, text) => createWildcardMatcher(pattern).test(text);
-  const search = (pattern, text, from) =>
-    createWildcardMatcher(pattern).search(text, from);
-
-  it("matches the whole text, ignoring case", () => {
-    expect(test("a*c", "ABBC")).toBe(true);
-    expect(test("a*c", "abcd")).toBe(false);
-    expect(test("a?c", "abc")).toBe(true);
-    expect(test("a?c", "ac")).toBe(false);
-    expect(test("ab*ba", "aba")).toBe(false);
-    expect(test("*", "")).toBe(true);
-    expect(test("ÉTÉ*", "été 2020\n")).toBe(true);
-  });
-
-  it("takes escaped wildcards literally", () => {
-    expect(test("~*~?~~", "*?~")).toBe(true);
-    expect(test("~*", "a")).toBe(false);
-    expect(test("a~b~", "ab~")).toBe(true);
-  });
-
-  it("finds the first match at or after an index", () => {
-    expect(search("n*e", "The one")).toBe(5);
-    expect(search("b", "abab", 2)).toBe(3);
-    expect(search("", "abc", 3)).toBe(3);
-    expect(search("a*z", "abc")).toBe(-1);
-  });
-
+describe("wildcards", () => {
   it("answers in linear time", () => {
     const parser = new Parser();
     const many = "*a".repeat(12);

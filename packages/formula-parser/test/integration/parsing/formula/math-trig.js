@@ -177,10 +177,13 @@ describe(".parse() math-trig formulas", () => {
   });
 
   it("ATAN2", () => {
-    expect(parser.parse("ATAN2()")).toMatchObject({ error: null, result: 0 });
+    expect(parser.parse("ATAN2()")).toMatchObject({
+      error: "#VALUE!",
+      result: null,
+    });
     expect(parser.parse("ATAN2(1)")).toMatchObject({
-      error: null,
-      result: 1.5707963267948966,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse('ATAN2("value")')).toMatchObject({
       error: "#VALUE!",
@@ -1089,7 +1092,7 @@ describe(".parse() math-trig formulas", () => {
 
   it("QUOTIENT", () => {
     expect(parser.parse("QUOTIENT()")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse('QUOTIENT("value")')).toMatchObject({
@@ -1097,7 +1100,7 @@ describe(".parse() math-trig formulas", () => {
       result: null,
     });
     expect(parser.parse("QUOTIENT(2)")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("QUOTIENT(2, 4)")).toMatchObject({

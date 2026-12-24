@@ -11,9 +11,11 @@
  */
 import formulajs from "../formulajs";
 import errorParser from "../error";
-import { dateToSerial, parseDateTimeText } from "../functions/math-stats";
 
-export { dateToSerial };
+const { convert, errors: formulajsErrors } = formulajs.utils;
+
+/** Serial number of a Date by its local calendar and clock. */
+export const dateToSerial = convert.serialFromLocalDate;
 
 const ERROR_CODES = [
   "#NULL!",
@@ -34,21 +36,9 @@ const ERROR_VALUES = new Map(
 );
 
 // "#DIV/0!" -> formulajs' own error singleton
-const FORMULAJS_ERRORS = new Map();
-
-(function registerFormulajsErrors() {
-  const fjErrors =
-    (formulajs && formulajs.utils && formulajs.utils.errors) || {};
-
-  Object.keys(fjErrors).forEach((key) => {
-    const value = fjErrors[key];
-    const code = value instanceof Error ? errorParser(value.message) : null;
-
-    if (code && !FORMULAJS_ERRORS.has(code)) {
-      FORMULAJS_ERRORS.set(code, value);
-    }
-  });
-})();
+const FORMULAJS_ERRORS = new Map(
+  Object.values(formulajsErrors).map((value) => [value.message, value])
+);
 
 /**
  * Canonical error code ("#DIV/0!", "#N/A", ...) of an error-ish thing
@@ -142,9 +132,6 @@ export function isBlank(value) {
 // typed, divided by or written as text.
 export const MIN_NORMAL = 2 ** -1022;
 
-const NUMBER_RE =
-  /^([+-])?(\$)?([+-])?(\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)([eE][+-]?\d+)?\s*(%)?$/;
-
 /**
  * Parse text the way Excel coerces it to a number in arithmetic:
  * "12", " 1,234.5 ", "1e3", "50%", "$10", "(5)", "2024-01-31", "1/31/2024",
@@ -154,47 +141,7 @@ const NUMBER_RE =
  * @returns {Number|null} Returns null when the text is not numeric.
  */
 export function parseNumericText(text) {
-  let str = text.trim();
-
-  if (str === "") {
-    return null;
-  }
-  let negate = false;
-
-  if (str.length > 2 && str[0] === "(" && str[str.length - 1] === ")") {
-    negate = true;
-    str = str.slice(1, -1).trim();
-  }
-  const match = NUMBER_RE.exec(str);
-
-  if (match) {
-    const [, before, currency, after, digits, exponent, percentSign] = match;
-    const sign = before || after;
-
-    // One sign, before or after the currency: -$5, $-5.
-    if ((before && after) || (after && !currency) || (negate && sign)) {
-      return null;
-    }
-    const size =
-      Number(digits.replace(/,/g, "") + (exponent || "")) /
-      (percentSign ? 100 : 1);
-
-    if (!isFinite(size)) {
-      return null;
-    }
-
-    return negate || sign === "-" ? -size : size;
-  }
-  if (negate) {
-    return null;
-  }
-  if (/\d[ap]m?$/i.test(str)) {
-    // Excel wants AM/PM apart from the digits: "6:00PM" is text.
-    return null;
-  }
-  const serial = parseDateTimeText(str);
-
-  return serial === void 0 ? null : serial;
+  return convert.parseValueText(text) ?? null;
 }
 
 /**
@@ -243,8 +190,6 @@ export function toNumber(value) {
   return fail("VALUE");
 }
 
-const MAX_PLAIN_LENGTH = 20;
-
 /**
  * The text Excel makes of a number in a formula (=A1&""): 15 significant
  * digits in plain decimal form, or in scientific form when the plain one,
@@ -258,38 +203,8 @@ export function formatGeneral(number) {
   if (!isFinite(number)) {
     fail("NUM");
   }
-  const size = Math.abs(number);
 
-  if (size < MIN_NORMAL) {
-    return "0";
-  }
-  const sign = number < 0 ? "-" : "";
-  let [mantissa, power] = size.toExponential(14).split("e");
-  const exponent = Number(power);
-  let digits = mantissa.replace(".", "").replace(/0+$/, "");
-  const plainLength =
-    exponent < 0 ? 1 - exponent + digits.length : exponent + 1;
-
-  if (plainLength > MAX_PLAIN_LENGTH) {
-    if (Math.abs(exponent) >= 99) {
-      // The exponent takes the place of a digit.
-      [mantissa] = size.toExponential(13).split("e");
-      digits = mantissa.replace(".", "").replace(/0+$/, "");
-    }
-    power = String(Math.abs(exponent)).padStart(2, "0");
-
-    return `${sign}${digits[0]}${digits.length > 1 ? "." : ""}${digits.slice(
-      1
-    )}E${exponent < 0 ? "-" : "+"}${power}`;
-  }
-  if (exponent < 0) {
-    return `${sign}0.${"0".repeat(-exponent - 1)}${digits}`;
-  }
-  const whole = exponent + 1;
-
-  return digits.length > whole
-    ? `${sign}${digits.slice(0, whole)}.${digits.slice(whole)}`
-    : sign + digits.padEnd(whole, "0");
+  return convert.numberToText(number);
 }
 
 function significantDigits(text) {

@@ -1,4 +1,4 @@
-import fns from "../../../src/functions/lookup-array";
+import fns from "../../functions.mjs";
 import {
   ERROR_CALC,
   ERROR_NOT_AVAILABLE,
@@ -389,7 +389,10 @@ describe("VLOOKUP / HLOOKUP", () => {
   it("VLOOKUP validates col_index_num", () => {
     expect(errorOf(() => VLOOKUP(2, table, 0, false))).toBe(ERROR_VALUE);
     expect(errorOf(() => VLOOKUP(2, table, 4, false))).toBe(ERROR_REF);
-    expect(errorOf(() => VLOOKUP(99, table, 4, false))).toBe(ERROR_REF);
+    // Excel looks the value up first: HLOOKUP(2,J10,2) of a blank J10 is #N/A.
+    expect(errorOf(() => VLOOKUP(99, table, 4, false))).toBe(
+      ERROR_NOT_AVAILABLE
+    );
   });
 
   it("VLOOKUP returns 0 for a blank result cell", () => {
@@ -545,8 +548,10 @@ describe("SORT", () => {
 
   it("orders numbers < text < logicals < errors with blanks last", () => {
     const mixed = col(3, "b", true, null, "#N/A", "A", 1, false);
-    expect(SORT(mixed)).toEqual(col(1, 3, "A", "b", false, true, "#N/A", null));
-    expect(SORT(mixed, 1, -1)).toEqual(
+    expect(codes(SORT(mixed))).toEqual(
+      col(1, 3, "A", "b", false, true, "#N/A", null)
+    );
+    expect(codes(SORT(mixed, 1, -1))).toEqual(
       col("#N/A", true, false, "b", "A", 3, 1, null)
     );
   });
@@ -835,12 +840,12 @@ describe("TOCOL / TOROW", () => {
   ];
 
   it("flattens by row or by column", () => {
-    expect(TOCOL(a)).toEqual(col(1, null, 3, "#N/A", 5, 6));
-    expect(TOROW(a, 0, true)).toEqual([[1, "#N/A", null, 5, 3, 6]]);
+    expect(codes(TOCOL(a))).toEqual(col(1, null, 3, "#N/A", 5, 6));
+    expect(codes(TOROW(a, 0, true))).toEqual([[1, "#N/A", null, 5, 3, 6]]);
   });
 
   it("ignores blanks and/or errors", () => {
-    expect(TOROW(a, 1)).toEqual([[1, 3, "#N/A", 5, 6]]);
+    expect(codes(TOROW(a, 1))).toEqual([[1, 3, "#N/A", 5, 6]]);
     expect(TOROW(a, 2)).toEqual([[1, null, 3, 5, 6]]);
     expect(TOCOL(a, 3)).toEqual(col(1, 3, 5, 6));
     expect(TOROW([[1, new Error(ERROR_NUM)]], 2)).toBe(1);

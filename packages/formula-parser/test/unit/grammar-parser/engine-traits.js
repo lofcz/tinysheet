@@ -50,7 +50,7 @@ describe("function traits", () => {
   it("never lifts aggregates and self-lifting functions", () => {
     expect(builtinArrayParams("SUM")).toBe(true);
     expect(builtinArrayParams("SUMPRODUCT")).toBe(true);
-    expect(builtinArrayParams("LEN")).toBe(true);
+    expect(builtinArrayParams("INDEX")).toBe(true);
     expect(builtinArrayParams("VAR_S")).toBe(true);
   });
 

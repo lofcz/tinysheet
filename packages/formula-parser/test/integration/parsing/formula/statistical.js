@@ -128,7 +128,7 @@ describe(".parse() statistical formulas", () => {
       error: "#NUM!",
       result: null,
     });
-    expect(parser.parse("BETADIST(2, 8, 10, TRUE, 1, 3)")).toBeMatchCloseTo({
+    expect(parser.parse("BETADIST(2, 8, 10, 1, 3)")).toBeMatchCloseTo({
       error: null,
       result: 0.6854705810117458,
     });
@@ -376,7 +376,7 @@ describe(".parse() statistical formulas", () => {
     parser.setVariable("bar", [9, 7, 12, 15, 17]);
 
     expect(parser.parse("CORREL()")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("CORREL(foo, bar)")).toBeMatchCloseTo({
@@ -846,7 +846,7 @@ describe(".parse() statistical formulas", () => {
       error: null,
       result: 0.3632610939112487,
     });
-    expect(parser.parse("HYPGEOMDIST(1, 4, 8, 20, TRUE)")).toBeMatchCloseTo({
+    expect(parser.parse("HYPGEOM.DIST(1, 4, 8, 20, TRUE)")).toBeMatchCloseTo({
       error: null,
       result: 0.46542827657378744,
     });
@@ -949,16 +949,16 @@ describe(".parse() statistical formulas", () => {
 
   it("LOGNORMINV", () => {
     expect(parser.parse("LOGNORMINV()")).toMatchObject({
-      error: null,
-      result: 1,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("LOGNORMINV(0.0390835557068005)")).toMatchObject({
-      error: null,
-      result: 1,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("LOGNORMINV(0.0390835557068005, 3.5)")).toMatchObject({
-      error: null,
-      result: 33.11545195869231,
+      error: "#VALUE!",
+      result: null,
     });
     expect(
       parser.parse("LOGNORMINV(0.0390835557068005, 3.5, 1.2)")
@@ -1031,18 +1031,18 @@ describe(".parse() statistical formulas", () => {
     parser.setVariable("foo", [1, 2, 3, 4, 3, 2, 1, 2, 3, 5, 6, 1]);
     parser.setVariable("bar", [1, 2, "dewdew", 4, 3, 2, 1, 2, 3, 5, 6, 1]);
 
-    expect(parser.parse("MODEMULT(foo)")).toMatchObject({
-      error: null,
-      result: [2, 3, 1],
-    });
     // Excel returns a vertical array, modes in order of first appearance.
     expect(parser.parse("MODE.MULT(foo)")).toMatchObject({
       error: null,
       result: [[1], [2], [3]],
     });
+    expect(parser.parse("MODEMULT(foo)")).toMatchObject({
+      error: null,
+      result: [[1], [2], [3]],
+    });
     expect(parser.parse("MODEMULT(bar)")).toMatchObject({
-      error: "#VALUE!",
-      result: null,
+      error: null,
+      result: [[1], [2]],
     });
   });
 
@@ -1059,8 +1059,8 @@ describe(".parse() statistical formulas", () => {
       result: 4,
     });
     expect(parser.parse("MODESNGL(bar)")).toMatchObject({
-      error: "#VALUE!",
-      result: null,
+      error: null,
+      result: 4,
     });
   });
 
@@ -1080,10 +1080,6 @@ describe(".parse() statistical formulas", () => {
     expect(parser.parse("NEGBINOMDIST(10, 5, 0.25)")).toBeMatchCloseTo({
       error: null,
       result: 0.05504866037517786,
-    });
-    expect(parser.parse("NEGBINOMDIST(10, 5, 0.25, TRUE)")).toBeMatchCloseTo({
-      error: null,
-      result: 0.3135140584781766,
     });
     expect(parser.parse("NEGBINOM.DIST(10, 5, 0.25, TRUE)")).toBeMatchCloseTo({
       error: null,
@@ -1203,8 +1199,8 @@ describe(".parse() statistical formulas", () => {
       result: 2.5,
     });
     expect(parser.parse("PERCENTILEEXC(bar, 0.5)")).toMatchObject({
-      error: "#VALUE!",
-      result: null,
+      error: null,
+      result: 3,
     });
   });
 
@@ -1221,8 +1217,8 @@ describe(".parse() statistical formulas", () => {
       result: 2.5,
     });
     expect(parser.parse("PERCENTILEINC(bar, 0.5)")).toMatchObject({
-      error: "#VALUE!",
-      result: null,
+      error: null,
+      result: 3,
     });
   });
 
@@ -1302,16 +1298,16 @@ describe(".parse() statistical formulas", () => {
 
   it("POISSONDIST", () => {
     expect(parser.parse("POISSONDIST()")).toMatchObject({
-      error: null,
-      result: 1,
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("POISSONDIST(1)")).toMatchObject({
-      error: null,
-      result: 0,
+      error: "#VALUE!",
+      result: null,
     });
-    expect(parser.parse("POISSONDIST(1, 3)")).toBeMatchCloseTo({
-      error: null,
-      result: 0.14936120510359183,
+    expect(parser.parse("POISSONDIST(1, 3)")).toMatchObject({
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("POISSONDIST(1, 3, TRUE)")).toBeMatchCloseTo({
       error: null,
@@ -1387,8 +1383,8 @@ describe(".parse() statistical formulas", () => {
       result: 7.5,
     });
     expect(parser.parse("QUARTILEINC(foo, 4)")).toMatchObject({
-      error: "#NUM!",
-      result: null,
+      error: null,
+      result: 12,
     });
     expect(parser.parse('QUARTILEINC(foo, "dwe")')).toMatchObject({
       error: "#VALUE!",
@@ -1834,9 +1830,12 @@ describe(".parse() statistical formulas", () => {
   });
 
   it("VARS", () => {
-    expect(parser.parse("VARS()")).toMatchObject({ error: null, result: 0 });
+    expect(parser.parse("VARS()")).toMatchObject({
+      error: "#VALUE!",
+      result: null,
+    });
     expect(parser.parse("VARS(1)")).toBeMatchCloseTo({
-      error: "#NUM!",
+      error: "#DIV/0!",
       result: null,
     });
     expect(parser.parse("VARS(1, 2)")).toBeMatchCloseTo({
@@ -1927,20 +1926,20 @@ describe(".parse() statistical formulas", () => {
 
   it("WEIBULLDIST", () => {
     expect(parser.parse("WEIBULLDIST()")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
     expect(parser.parse("WEIBULLDIST(1)")).toMatchObject({
-      error: null,
-      result: 0,
-    });
-    expect(parser.parse("WEIBULLDIST(1, 2)")).toMatchObject({
-      error: "#NUM!",
+      error: "#VALUE!",
       result: null,
     });
-    expect(parser.parse("WEIBULLDIST(1, 2, 3)")).toBeMatchCloseTo({
-      error: null,
-      result: 0.1988531815143044,
+    expect(parser.parse("WEIBULLDIST(1, 2)")).toMatchObject({
+      error: "#VALUE!",
+      result: null,
+    });
+    expect(parser.parse("WEIBULLDIST(1, 2, 3)")).toMatchObject({
+      error: "#VALUE!",
+      result: null,
     });
     expect(parser.parse("WEIBULLDIST(1, 2, 3, TRUE)")).toBeMatchCloseTo({
       error: null,

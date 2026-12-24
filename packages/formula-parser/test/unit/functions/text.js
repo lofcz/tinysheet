@@ -1,4 +1,4 @@
-import text from "../../../src/functions/text";
+import text from "../../functions.mjs";
 import Parser from "../../../src/parser";
 
 const F = text;
@@ -65,7 +65,7 @@ describe("text functions", () => {
 
     it("returns if_not_found when no match", () => {
       expect(run("TEXTBEFORE", "abc", "-", 1, 0, 0, "none")).toBe("none");
-      expect(run("TEXTBEFORE", "abc", "-", 1, 0, 0, 0)).toBe(0);
+      expect(run("TEXTBEFORE", "abc", "-", 1, 0, 0, 0)).toBe("0");
     });
 
     it("matches an empty delimiter immediately", () => {
@@ -622,7 +622,7 @@ describe("text functions", () => {
       expect(run("CONCAT", 1.5e-10)).toBe("0.00000000015");
       expect(run("CONCAT", 1.5e-20)).toBe("1.5E-20");
       expect(run("CONCAT", -42)).toBe("-42");
-      expect(run("CONCAT", NaN)).toBe(NUM);
+      expect(run("CONCAT", Infinity)).toBe(NUM);
     });
   });
 

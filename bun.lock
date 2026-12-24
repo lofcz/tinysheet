@@ -89,7 +89,7 @@
       "name": "@lofcz/tinysheet-formula-parser",
       "version": "3.2.0",
       "dependencies": {
-        "@formulajs/formulajs": "4.6.0",
+        "@lofcz/formulajs": "5.0.0",
         "chevrotain": "^11.0.3",
         "tiny-emitter": "^2.1.0",
       },
@@ -461,8 +461,6 @@
 
     "@esbuild/win32-x64": ["@esbuild/win32-x64@0.28.2", "", { "os": "win32", "cpu": "x64" }, "sha512-5ebpxr3nWMzrL/rnUI755Jkuee0bHL/Gq0WTF9lvcpv73wAp5eu8MfBUgWK9bhWvZjj7yX8etf/8tI8Ney695g=="],
 
-    "@formulajs/formulajs": ["@formulajs/formulajs@4.6.0", "", { "dependencies": { "bessel": "^1.0.2", "jstat": "^1.9.6" }, "bin": { "formulajs": "bin/cli.js" } }, "sha512-+SUiZL7cMQZNKhW4wX21QpDXUoCSD79EfT51JF/Ssg0n1HMs3cVwlwBN66wICPoHedyuXarCpS54LTaNcQUlYg=="],
-
     "@gar/promisify": ["@gar/promisify@1.1.3", "", {}, "sha512-k2Ty1JcVojjJFwrg/ThKi2ujJ7XNLYaFGNB/bWT9wGR+oSMJHMa5w+CUq6p/pVrKeNNgA7pCqEcjSnHVoqJQFw=="],
 
     "@hutson/parse-repository-url": ["@hutson/parse-repository-url@3.0.2", "", {}, "sha512-H9XAx3hc0BQHY6l+IFSWHDySypcXsvsuLhgYLUGywmJ5pswRVQJUHpOsobnLYp2ZUaUlKiKDrgWWhosOwAEM8Q=="],
@@ -656,6 +654,8 @@
     "@lerna/version": ["@lerna/version@4.0.0", "", { "dependencies": { "@lerna/check-working-tree": "4.0.0", "@lerna/child-process": "4.0.0", "@lerna/collect-updates": "4.0.0", "@lerna/command": "4.0.0", "@lerna/conventional-commits": "4.0.0", "@lerna/github-client": "4.0.0", "@lerna/gitlab-client": "4.0.0", "@lerna/output": "4.0.0", "@lerna/prerelease-id-from-version": "4.0.0", "@lerna/prompt": "4.0.0", "@lerna/run-lifecycle": "4.0.0", "@lerna/run-topologically": "4.0.0", "@lerna/validation-error": "4.0.0", "chalk": "^4.1.0", "dedent": "^0.7.0", "load-json-file": "^6.2.0", "minimatch": "^3.0.4", "npmlog": "^4.1.2", "p-map": "^4.0.0", "p-pipe": "^3.1.0", "p-reduce": "^2.1.0", "p-waterfall": "^2.1.1", "semver": "^7.3.4", "slash": "^3.0.0", "temp-write": "^4.0.0", "write-json-file": "^4.3.0" } }, "sha512-otUgiqs5W9zGWJZSCCMRV/2Zm2A9q9JwSDS7s/tlKq4mWCYriWo7+wsHEA/nPTMDyYyBO5oyZDj+3X50KDUzeA=="],
 
     "@lerna/write-log-file": ["@lerna/write-log-file@4.0.0", "", { "dependencies": { "npmlog": "^4.1.2", "write-file-atomic": "^3.0.3" } }, "sha512-XRG5BloiArpXRakcnPHmEHJp+4AtnhRtpDIHSghmXD5EichI1uD73J7FgPp30mm2pDRq3FdqB0NbwSEsJ9xFQg=="],
+
+    "@lofcz/formulajs": ["@lofcz/formulajs@5.0.0", "", { "dependencies": { "bessel": "^1.0.2", "jstat": "^1.9.6" }, "bin": { "formulajs": "bin/cli.js" } }, "sha512-H/THvtRl78Bcs8fVKDjQqcLAoqDgfSYll13BPiladzuSR6tm3g/002z/pVYxd6RqMA36QIN6UnUTKr9E0hkPHg=="],
 
     "@lofcz/tinysheet-core": ["@lofcz/tinysheet-core@workspace:packages/core"],
 
