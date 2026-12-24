@@ -1,9 +1,11 @@
 import _ from "lodash";
 import {
+  commitOpenEdit,
   ensureImageAnchors,
   getImageBox,
   isComposingKey,
   isImageAnchored,
+  israngeseleciton,
   nudgeActiveImage,
   onImageMoveStart,
   onImageResizeStart,
@@ -66,6 +68,33 @@ const ImgBoxs: React.FC = () => {
   const activeImg = useMemo(() => {
     return _.find(context.insertedImgs, { id: context.activeImg });
   }, [context.activeImg, context.insertedImgs]);
+  // a selected picture that is gone (undone, deleted by another editor, on
+  // another sheet) is selected no more
+  const selectionGone = context.activeImg != null && !activeImg;
+  useEffect(() => {
+    if (!selectionGone) return;
+    setContext(
+      (ctx) => {
+        if (!_.some(ctx.insertedImgs, { id: ctx.activeImg })) {
+          ctx.activeImg = undefined;
+        }
+      },
+      { noHistory: true }
+    );
+  }, [selectionGone, setContext]);
+
+  /**
+   * Runs `action` with the cell's edit entered, as when a cell is clicked;
+   * not while a formula waits for a reference.
+   */
+  const withoutEdit = (action: (ctx: Context) => void) => {
+    setContext((ctx) => {
+      if (ctx.luckysheetCellUpdate.length > 0 && israngeseleciton(ctx)) return;
+      commitOpenEdit(ctx);
+      action(ctx);
+    });
+    refs.cellInput.current?.focus({ preventScroll: true });
+  };
   // right-click: select the picture and open its menu (Place in Cell, ...)
   const openImageMenu = (e: React.MouseEvent, id: string) => {
     if (context.allowEdit === false) return;
@@ -73,7 +102,7 @@ const ImgBoxs: React.FC = () => {
     e.stopPropagation();
     const wb = refs.workbookContainer.current?.getBoundingClientRect();
     if (!wb) return;
-    setContext((ctx) => {
+    withoutEdit((ctx) => {
       ctx.activeImg = id;
       ctx.contextMenu = {
         x: e.clientX - wb.left,
@@ -102,7 +131,17 @@ const ImgBoxs: React.FC = () => {
       ) {
         return;
       }
-      if (isComposingKey(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isComposingKey(e) || e.metaKey) return;
+      // typing edits no cell while a picture is selected (AltGr is Ctrl+Alt)
+      if (
+        e.ctrlKey === e.altKey &&
+        (e.key.length === 1 || ["F2", "Enter", "Tab"].includes(e.key))
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (e.ctrlKey || e.altKey) return;
       const step = e.shiftKey ? 10 : 1;
       const arrows: Record<string, [number, number]> = {
         ArrowLeft: [-step, 0],
@@ -180,7 +219,7 @@ const ImgBoxs: React.FC = () => {
             // no text selection or native image drag while moving it
             e.preventDefault();
             const { nativeEvent } = e;
-            setContext((ctx) => {
+            withoutEdit((ctx) => {
               onImageMoveStart(ctx, refs.globalCache, nativeEvent);
             });
           }}
@@ -213,7 +252,7 @@ const ImgBoxs: React.FC = () => {
     const { id, src } = img;
     const box = boxOf(img);
     const select = () =>
-      setContext((ctx) => {
+      withoutEdit((ctx) => {
         ctx.activeImg = id;
       });
     return (
@@ -228,7 +267,7 @@ const ImgBoxs: React.FC = () => {
           // one gesture selects the picture and moves it (Excel)
           e.preventDefault();
           const { nativeEvent } = e;
-          setContext((ctx) => {
+          withoutEdit((ctx) => {
             onImageMoveStart(ctx, refs.globalCache, nativeEvent, id);
           });
         }}
@@ -237,10 +276,7 @@ const ImgBoxs: React.FC = () => {
           select();
           e.stopPropagation();
         }}
-        onKeyDown={activateOnKey(() => {
-          select();
-          refs.cellInput.current?.focus({ preventScroll: true });
-        })}
+        onKeyDown={activateOnKey(select)}
         tabIndex={own ? 0 : -1}
       >
         <div

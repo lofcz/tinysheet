@@ -1,5 +1,6 @@
 import React, { useContext, useMemo, useState } from "react";
 import {
+  commitOpenEdit,
   formatCommentDate,
   formatCommentTime,
   goToThreadedComment,
@@ -110,14 +111,17 @@ const CommentsPane: React.FC = () => {
               }${selected ? " fortune-comments-item-selected" : ""}`}
               data-thread-id={thread.id}
               aria-current={selected || undefined}
-              onClick={() =>
+              onClick={() => {
+                if (context.luckysheetCellUpdate.length > 0) {
+                  setContext(commitOpenEdit);
+                }
                 setContext(
                   (ctx) => {
                     goToThreadedComment(ctx, sheetId, r, c);
                   },
                   { noHistory: true }
-                )
-              }
+                );
+              }}
             >
               <span className="fortune-comments-item-top">
                 <span className="fortune-comments-item-cell">{where}</span>

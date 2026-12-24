@@ -7,6 +7,8 @@ import React, {
   useLayoutEffect,
 } from "react";
 import {
+  commitOpenEdit,
+  Context,
   dialogsLocale,
   locale,
   saveHyperlink,
@@ -94,6 +96,17 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
       draftCtx.linkCard = undefined;
     });
   }, [leaveCard, setContext]);
+
+  /**
+   * Runs `action` with the cell's edit entered first; nothing more when that
+   * went back to another sheet (a formula pointed at this one).
+   */
+  const withoutEdit = (action: (ctx: Context) => void) =>
+    setContext((draftCtx) => {
+      const sheetId = draftCtx.currentSheetId;
+      commitOpenEdit(draftCtx);
+      if (draftCtx.currentSheetId === sheetId) action(draftCtx);
+    });
 
   const saveLink = () => {
     if (!isLinkAddressValid.isValid) return;
@@ -188,7 +201,7 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
   if (!isEditing) {
     const openLink = () => {
       leaveCard();
-      setContext((draftCtx) =>
+      withoutEdit((draftCtx) =>
         goToLink(
           draftCtx,
           r,
@@ -229,7 +242,7 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
           })}
         {editable &&
           renderToolbarButton(Pencil, cardText.edit, () =>
-            setContext((draftCtx) => {
+            withoutEdit((draftCtx) => {
               if (draftCtx.linkCard != null && draftCtx.allowEdit) {
                 draftCtx.linkCard.isEditing = true;
               }
@@ -239,7 +252,7 @@ export const LinkEditCard: React.FC<LinkCardProps> = ({
         {editable &&
           renderToolbarButton(Unlink, cardText.remove, () => {
             leaveCard();
-            setContext((draftCtx) => {
+            withoutEdit((draftCtx) => {
               removeHyperlink(draftCtx, r, c);
             });
           })}

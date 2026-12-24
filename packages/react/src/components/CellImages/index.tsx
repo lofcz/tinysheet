@@ -80,16 +80,16 @@ export const PictureInCellIcon: React.FC<{ size?: number }> = ({
   </svg>
 );
 
-/** A single picture in pasted HTML with no text around it (a copied image). */
-function pastedPictureUrl(html: string) {
-  if (!html || !/<img/i.test(html) || typeof DOMParser === "undefined") {
-    return null;
-  }
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  const imgs = doc.body.querySelectorAll("img");
-  if (imgs.length !== 1 || (doc.body.textContent ?? "").trim() !== "") {
-    return null;
-  }
+/** The body of pasted HTML. */
+function pastedBody(html: string) {
+  if (!html || typeof DOMParser === "undefined") return null;
+  return new DOMParser().parseFromString(html, "text/html").body;
+}
+
+/** A single picture in pasted HTML (a copied image). */
+function pastedPictureUrl(body: HTMLElement | null) {
+  const imgs = body?.querySelectorAll("img");
+  if (imgs?.length !== 1) return null;
   const src = imgs[0].getAttribute("src") ?? "";
   return isAllowedImageSource(src)
     ? { src, alt: imgs[0].getAttribute("alt") ?? "" }
@@ -209,12 +209,15 @@ export const CellImageLayer: React.FC = () => {
       if (!data) return;
       const html = data.getData("text/html") || "";
       if (/<table/i.test(html)) return;
+      // text copied in Word can come with a picture of itself: it is text
+      const body = pastedBody(html);
+      if (body?.textContent?.trim()) return;
       const file =
         Array.from(data.files ?? []).find(isPictureFile) ??
         Array.from(data.items ?? [])
           .find((i) => i.kind === "file" && /^image\//i.test(i.type))
           ?.getAsFile();
-      const linked = file ? null : pastedPictureUrl(html);
+      const linked = file ? null : pastedPictureUrl(body);
       if (!file && !linked) return;
       const at = activePictureTarget(ctx);
       if (!at) return;

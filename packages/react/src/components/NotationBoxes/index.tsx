@@ -2,10 +2,13 @@ import React, { useContext, useEffect, useRef } from "react";
 import {
   canEditNotes,
   CellMatrix,
+  commitOpenEdit,
+  Context,
   forEachChangedRow,
   sourceCommentRows,
   getFlowdata,
   isComposingKey,
+  israngeseleciton,
   notePlainText,
   onCommentBoxMoveStart,
   onCommentBoxResizeStart,
@@ -91,6 +94,31 @@ const NotationBoxes: React.FC = () => {
       setContext((ctx) => showComments(ctx, psShownCells));
     }
   }, [flowdata, setContext]);
+
+  // shown notes stay with their cells when sizes or the zoom change
+  const { visibledatarow, visibledatacolumn } = context;
+  useEffect(() => {
+    if (!hasCommentBoxesRef.current) return;
+    setContext(
+      (ctx) =>
+        showComments(
+          ctx,
+          (ctx.commentBoxes ?? []).map(({ r, c }) => ({ r, c }))
+        ),
+      { noHistory: true }
+    );
+  }, [visibledatarow, visibledatacolumn, setContext]);
+
+  /** While a formula waits for a reference, notes cannot be picked. */
+  const picksReference = (ctx: Context) =>
+    ctx.luckysheetCellUpdate.length > 0 && israngeseleciton(ctx);
+  const editNote = (r: number, c: number) =>
+    setContext((draftContext) => {
+      commitOpenEdit(draftContext);
+      const data = getFlowdata(draftContext);
+      if (data) setEditingComment(draftContext, data, r, c);
+    });
+
   return (
     <div id="luckysheet-postil-showBoxs">
       {_.concat(
@@ -147,6 +175,11 @@ const NotationBoxes: React.FC = () => {
                   e.stopPropagation();
                   return;
                 }
+                if (picksReference(context)) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  return;
+                }
                 const { nativeEvent } = e;
                 // a move from the border: no text selection, no native
                 // drag of a selection (which would swallow the moves and
@@ -156,12 +189,7 @@ const NotationBoxes: React.FC = () => {
                 ) {
                   e.preventDefault();
                 }
-                // @ts-ignore
-                setContext((draftContext) => {
-                  if (flowdata) {
-                    setEditingComment(draftContext, flowdata, r, c);
-                  }
-                });
+                editNote(r, c);
                 onCommentBoxMoveStart(
                   context,
                   refs.globalCache,
@@ -231,11 +259,8 @@ const NotationBoxes: React.FC = () => {
                       e.target as HTMLDivElement;
                   }}
                   onMouseDown={(e) => {
-                    setContext((draftContext) => {
-                      if (flowdata) {
-                        setEditingComment(draftContext, flowdata, r, c);
-                      }
-                    });
+                    if (picksReference(context)) e.preventDefault();
+                    else editNote(r, c);
                     e.stopPropagation();
                   }}
                   onDoubleClick={(e) => {
