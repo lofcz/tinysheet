@@ -15,10 +15,9 @@ import { Context, getFlowdata } from "../context";
 import { cellImageValue } from "./cellImage";
 import {
   columnCharToIndex,
-  escapeScriptTag,
+  escapeHtml,
   getSheetIndex,
   indexToColumnChar,
-  escapeHTMLTag,
 } from "../utils";
 import { getRangetxt, mergeMoveMain, setCellValue } from "./cell";
 import { error } from "./validation";
@@ -1725,21 +1724,20 @@ export function handleFormulaInput(
     }
     rangeHightlightselected(ctx, $editor);
   } else if (_.startsWith(value1txt, "=") && !_.startsWith(value, "=")) {
-    value = escapeScriptTag(value);
-    if ($copyTo) $copyTo.innerHTML = value;
-    $editor.innerHTML = escapeHTMLTag(value);
+    const html = escapeHtml(value);
+    if ($copyTo) $copyTo.innerHTML = html;
+    $editor.innerHTML = html;
     clearFormulaEditorState(ctx);
     ctx.formulaRangeHighlight = [];
   } else if (!_.startsWith(value1txt, "=")) {
-    value = escapeScriptTag(value);
     clearFormulaEditorState(ctx);
     if (!$copyTo) return;
     if ($copyTo.id === "luckysheet-rich-text-editor") {
       if (!_.startsWith($copyTo.innerHTML, "<span")) {
-        $copyTo.innerHTML = escapeHTMLTag(value);
+        $copyTo.innerHTML = escapeHtml(value);
       }
     } else {
-      $copyTo.innerHTML = escapeHTMLTag(value);
+      $copyTo.innerHTML = escapeHtml(value);
     }
   }
 }

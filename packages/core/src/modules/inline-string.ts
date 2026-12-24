@@ -3,6 +3,7 @@ import { Context } from "../context";
 import { Cell, CellMatrix, CellStyle } from "../types";
 import { getCellValue, getFontStyleByCell } from "./cell";
 import { selectTextContent, selectTextContentCross } from "./cursor";
+import { escapeHtml } from "../utils";
 
 export const attrToCssName = {
   bl: "font-weight",
@@ -353,6 +354,20 @@ function extendCssText(origin: string, cover: string, isLimit = true) {
   return newCss;
 }
 
+function spanHtml(cssText: string, text: string) {
+  return `<span style="${escapeHtml(cssText)}">${escapeHtml(text)}</span>`;
+}
+
+/** The text of `root` before and after a point inside it. */
+function splitTextAt(root: Node, container: Node, offset: number) {
+  const range = document.createRange();
+  range.selectNodeContents(root);
+  range.setEnd(container, offset);
+  const at = range.toString().length;
+  const text = root.textContent ?? "";
+  return [text.slice(0, at), text.slice(at)];
+}
+
 export function updateInlineStringFormat(
   ctx: Context,
   cell: Cell,
@@ -384,24 +399,15 @@ export function updateInlineStringFormat(
       let spanIndex: number;
       let inherit = false;
 
-      const content = span?.innerHTML || "";
-
       const fullContent = $textEditor.innerHTML;
       if (fullContent.substring(0, 5) !== "<span") {
         inherit = true;
       }
 
       if (span) {
-        let left = "";
-        let mid = "";
-        let right = "";
-        const s1 = 0;
-        const s2 = startOffset;
-        const s3 = endOffset;
-        const s4 = content.length;
-        left = content.substring(s1, s2);
-        mid = content.substring(s2, s3);
-        right = content.substring(s3, s4);
+        const [left, rest] = splitTextAt(span, startContainer, startOffset);
+        const [, right] = splitTextAt(span, endContainer, endOffset);
+        const mid = rest.slice(0, rest.length - right.length);
 
         let cont = "";
         if (left !== "") {
@@ -414,7 +420,7 @@ export function updateInlineStringFormat(
               cssText = extendCssText(box.style.cssText, cssText);
             }
           }
-          cont += `<span style='${cssText}'>${left}</span>`;
+          cont += spanHtml(cssText, left);
         }
 
         if (mid !== "") {
@@ -429,7 +435,7 @@ export function updateInlineStringFormat(
             }
           }
 
-          cont += `<span style='${cssText}'>${mid}</span>`;
+          cont += spanHtml(cssText, mid);
         }
 
         if (right !== "") {
@@ -442,7 +448,7 @@ export function updateInlineStringFormat(
               cssText = extendCssText(box.style.cssText, cssText);
             }
           }
-          cont += `<span style='${cssText}'>${right}</span>`;
+          cont += spanHtml(cssText, right);
         }
 
         if (startContainer.parentElement?.tagName === "SPAN") {
@@ -454,7 +460,7 @@ export function updateInlineStringFormat(
         }
 
         let seletedNodeIndex = 0;
-        if (s1 === s2) {
+        if (left === "") {
           seletedNodeIndex = spanIndex;
         } else {
           seletedNodeIndex = spanIndex + 1;
@@ -476,60 +482,47 @@ export function updateInlineStringFormat(
         const startSpanIndex = _.indexOf(allSpans, startSpan);
         const endSpanIndex = _.indexOf(allSpans, endSpan);
 
-        const startContent = startSpan?.innerHTML || "";
-        const endContent = endSpan?.innerHTML || "";
-        let sleft = "";
-        let sright = "";
-        let eleft = "";
-        let eright = "";
-        const s1 = 0;
-        const s2 = startOffset;
-        const s3 = endOffset;
-        const s4 = endContent.length;
-
-        sleft = startContent.substring(s1, s2);
-        sright = startContent.substring(s2, startContent.length);
-
-        eleft = endContent.substring(0, s3);
-        eright = endContent.substring(s3, s4);
+        const [sleft, sright] = splitTextAt(
+          startSpan!,
+          startContainer,
+          startOffset
+        );
+        const [eleft, eright] = splitTextAt(endSpan!, endContainer, endOffset);
         let spans = $textEditor.querySelectorAll("span");
         // const replaceSpans = spans.slice(startSpanIndex, endSpanIndex + 1);
         let cont = "";
         for (let i = 0; i < startSpanIndex; i += 1) {
           const span = spans[i];
-          const content = span.innerHTML;
-          cont += `<span style='${span.style.cssText}'>${content}</span>`;
+          cont += spanHtml(span.style.cssText, span.textContent ?? "");
         }
         if (sleft !== "") {
-          cont += `<span style='${startSpan!.style.cssText}'>${sleft}</span>`;
+          cont += spanHtml(startSpan!.style.cssText, sleft);
         }
 
         if (sright !== "") {
           const cssText = getCssText(startSpan!.style.cssText, attr, value);
-          cont += `<span style='${cssText}'>${sright}</span>`;
+          cont += spanHtml(cssText, sright);
         }
 
         if (startSpanIndex < endSpanIndex) {
           for (let i = startSpanIndex + 1; i < endSpanIndex; i += 1) {
             const span = spans[i];
-            const content = span.innerHTML;
-            cont += `<span style='${span.style.cssText}'>${content}</span>`;
+            cont += spanHtml(span.style.cssText, span.textContent ?? "");
           }
         }
 
         if (eleft !== "") {
           const cssText = getCssText(endSpan!.style.cssText, attr, value);
-          cont += `<span style='${cssText}'>${eleft}</span>`;
+          cont += spanHtml(cssText, eleft);
         }
 
         if (eright !== "") {
-          cont += `<span style='${endSpan!.style.cssText}'>${eright}</span>`;
+          cont += spanHtml(endSpan!.style.cssText, eright);
         }
 
         for (let i = endSpanIndex + 1; i < spans.length; i += 1) {
           const span = spans[i];
-          const content = span.innerHTML;
-          cont += `<span style='${span.style.cssText}'>${content}</span>`;
+          cont += spanHtml(span.style.cssText, span.textContent ?? "");
         }
 
         $textEditor.innerHTML = cont;
@@ -539,7 +532,7 @@ export function updateInlineStringFormat(
 
         let startSeletedNodeIndex;
         let endSeletedNodeIndex;
-        if (s1 === s2) {
+        if (sleft === "") {
           startSeletedNodeIndex = startSpanIndex;
           endSeletedNodeIndex = endSpanIndex;
         } else {
