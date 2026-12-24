@@ -28,12 +28,16 @@ import {
   applyFormatCells,
   autofitColumns,
   autofitRows,
+  beginUndoGroup,
   Context,
   deleteSheet,
   getSheetIndex,
+  getSheetProtection,
   hideSelected,
   hideSheets,
+  isProtectionActionAllowed,
   isSheetProtected,
+  locale,
   moveSheet,
   openFormatCells,
   renameSheet,
@@ -68,28 +72,36 @@ import { Home, useHome } from "./shared";
 
 type Range = { row: number[]; column: number[] };
 
-function lastRange(ctx: Context) {
-  const sel = ctx.luckysheet_select_save;
-  return sel?.[sel.length - 1];
-}
-
 /** What a selection spans: whole rows, whole columns or cells. */
 function selectionKind(ctx: Context): "row" | "column" | "cells" {
-  const last = lastRange(ctx);
-  if (last?.row_select && !last.column_select) return "row";
-  if (last?.column_select && !last.row_select) return "column";
+  const sel = ctx.luckysheet_select_save ?? [];
+  if (sel.length === 0) return "cells";
+  if (sel.every((s) => s.row_select && !s.column_select)) return "row";
+  if (sel.every((s) => s.column_select && !s.row_select)) return "column";
   return "cells";
 }
 
-function rangeOf(ctx: Context): Range | null {
-  const last = lastRange(ctx);
-  return last ? { row: last.row, column: last.column } : null;
-}
+const rangesOf = (ctx: Context): Range[] =>
+  (ctx.luckysheet_select_save ?? []).map(({ row, column }) => ({
+    row,
+    column,
+  }));
 
-const indexes = (range: Range, type: "row" | "column") => {
-  const [a, b] = type === "row" ? range.row : range.column;
-  return _.range(Math.min(a, b), Math.max(a, b) + 1);
-};
+/** The rows (columns) the ranges touch, in order. */
+const indexes = (ranges: Range[], type: "row" | "column") =>
+  _.sortBy(_.uniq(ranges.flatMap((s) => _.range(s[type][0], s[type][1] + 1))));
+
+/** Those rows (columns) as blocks without a gap. */
+function blocks(ranges: Range[], type: "row" | "column") {
+  const out: [number, number][] = [];
+  _.sortBy(ranges, (s) => s[type][0]).forEach((s) => {
+    const [a, b] = s[type];
+    const last = out[out.length - 1];
+    if (last && a <= last[1] + 1) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  });
+  return out;
+}
 
 /** Insert Sheet: a new sheet before the active one, made active (Excel). */
 function insertSheet(home: Home) {
@@ -134,13 +146,29 @@ function useInsertDelete(mode: "insert" | "delete") {
       | "shiftUp"
       | "shiftLeft"
   ) => {
-    const range = rangeOf(home.context);
-    if (!range) return;
+    const ranges = rangesOf(home.context);
+    if (ranges.length === 0) return;
     home.h.focusSheet();
-    runner(mode, choice, range);
+    if (choice !== "entireRow" && choice !== "entireColumn") {
+      if (ranges.length === 1) runner(mode, choice, ranges[0]);
+      else home.alert(locale(home.context).drag.noMulti);
+      return;
+    }
+    const type = choice === "entireRow" ? "row" : "column";
+    const endGroup = beginUndoGroup(home.h.refs.globalCache);
+    try {
+      // from the end, so the blocks before keep their place
+      blocks(ranges, type)
+        .reverse()
+        .forEach((span) =>
+          runner(mode, choice, { ...ranges[0], [type]: span })
+        );
+    } finally {
+      endGroup();
+    }
   };
   const dialog = () => {
-    const range = rangeOf(home.context);
+    const [range] = rangesOf(home.context);
     if (!range) return;
     showModal(<InsertDeleteDialog mode={mode} range={range} />);
   };
@@ -171,14 +199,12 @@ export const InsertCommand: React.FC<RibbonCommandProps> = ({ size }) => {
       id: "insert-rows",
       label: t.insertRows,
       icon: BetweenHorizontalStart,
-      disabled: multi,
       onSelect: () => run("entireRow"),
     },
     {
       id: "insert-columns",
       label: t.insertColumns,
       icon: BetweenVerticalStart,
-      disabled: multi,
       onSelect: () => run("entireColumn"),
     },
     { type: "separator" },
@@ -221,14 +247,12 @@ export const DeleteCommand: React.FC<RibbonCommandProps> = ({ size }) => {
       id: "delete-rows",
       label: t.deleteRows,
       icon: Rows3,
-      disabled: multi,
       onSelect: () => run("entireRow"),
     },
     {
       id: "delete-columns",
       label: t.deleteColumns,
       icon: Columns3,
-      disabled: multi,
       onSelect: () => run("entireColumn"),
     },
     { type: "separator" },
@@ -321,12 +345,17 @@ export const FormatCommand: React.FC<RibbonCommandProps> = ({ size }) => {
   const protectedSheet = isSheetProtected(context);
   const visible = context.luckysheetfile.filter((s) => s.hide !== 1);
   const hiddenSheets = context.luckysheetfile.length - visible.length;
-  const range = rangeOf(context);
+  const ranges = rangesOf(context);
+  const protection = getSheetProtection(context);
+  const canSize = {
+    row: isProtectionActionAllowed(protection, "formatRows"),
+    column: isProtectionActionAllowed(protection, "formatColumns"),
+  };
   const locked = `${home.cell?.lo ?? 1}` !== "0";
 
   const size_ = (type: "row" | "column") => () => {
-    if (!range) return;
-    const targets = indexes(range, type);
+    const targets = indexes(ranges, type);
+    if (targets.length === 0) return;
     const cfg = sheet?.config || {};
     const sizes = _.uniq(
       targets.map((i) =>
@@ -344,22 +373,31 @@ export const FormatCommand: React.FC<RibbonCommandProps> = ({ size }) => {
     );
   };
   const autofit = (type: "row" | "column") => () => {
-    if (!range) return;
-    const targets = indexes(range, type);
+    const targets = indexes(ranges, type);
+    if (targets.length === 0) return;
     home.run((ctx) =>
       (type === "row" ? autofitRows : autofitColumns)(ctx, targets)
     );
   };
   const hide = (type: "row" | "column", on: boolean) => () =>
     home.run((ctx) => {
-      if (on) hideSelected(ctx, type);
-      else showSelected(ctx, type);
+      // the core commands take one range at a time
+      const all = ctx.luckysheet_select_save ?? [];
+      all.forEach((s) => {
+        ctx.luckysheet_select_save = [
+          { ...s, row: [...s.row], column: [...s.column] },
+        ];
+        (on ? hideSelected : showSelected)(ctx, type);
+      });
+      if (all.length > 1) ctx.luckysheet_select_save = all;
     });
   const rename = () => {
     if (!sheet?.id) return;
-    const tab = h.refs.workbookContainer.current?.querySelector<HTMLElement>(
-      `[data-sheet-id="${sheet.id}"]`
-    );
+    const tab = Array.from(
+      h.refs.workbookContainer.current?.querySelectorAll<HTMLElement>(
+        "[data-sheet-id]"
+      ) ?? []
+    ).find((el) => el.dataset.sheetId === sheet.id);
     if (tab) {
       // the tab's own in-place editor, like Excel
       tab.dispatchEvent(
@@ -376,26 +414,26 @@ export const FormatCommand: React.FC<RibbonCommandProps> = ({ size }) => {
       id: "format-row-height",
       label: t.rowHeight,
       icon: MoveVertical,
-      disabled: !range,
+      disabled: !ranges.length || !canSize.row,
       onSelect: size_("row"),
     },
     {
       id: "format-autofit-rows",
       label: t.autofitRowHeight,
-      disabled: !range,
+      disabled: !ranges.length || !canSize.row,
       onSelect: autofit("row"),
     },
     {
       id: "format-column-width",
       label: t.columnWidth,
       icon: MoveHorizontal,
-      disabled: !range,
+      disabled: !ranges.length || !canSize.column,
       onSelect: size_("column"),
     },
     {
       id: "format-autofit-columns",
       label: t.autofitColumnWidth,
-      disabled: !range,
+      disabled: !ranges.length || !canSize.column,
       onSelect: autofit("column"),
     },
     { type: "header", label: t.visibility },
@@ -404,10 +442,16 @@ export const FormatCommand: React.FC<RibbonCommandProps> = ({ size }) => {
       label: t.hideUnhide,
       icon: Eye,
       children: [
-        { id: "hide-rows", label: t.hideRows, onSelect: hide("row", true) },
+        {
+          id: "hide-rows",
+          label: t.hideRows,
+          disabled: !canSize.row,
+          onSelect: hide("row", true),
+        },
         {
           id: "hide-columns",
           label: t.hideColumns,
+          disabled: !canSize.column,
           onSelect: hide("column", true),
         },
         {
@@ -423,11 +467,13 @@ export const FormatCommand: React.FC<RibbonCommandProps> = ({ size }) => {
         {
           id: "unhide-rows",
           label: t.unhideRows,
+          disabled: !canSize.row,
           onSelect: hide("row", false),
         },
         {
           id: "unhide-columns",
           label: t.unhideColumns,
+          disabled: !canSize.column,
           onSelect: hide("column", false),
         },
         {
