@@ -25,7 +25,7 @@ import { notePlainText } from "./comment";
 import { editNumber } from "./format";
 import {
   applyQueuedResults,
-  recalculate,
+  recalculateFrom,
   recalculateOnce,
 } from "./formulaHelper";
 import { openSheet, selectRangesOnSheet } from "./goTo";
@@ -563,7 +563,7 @@ function replaceInCell(
     if (replaced.map((run) => run?.v ?? "").join("") === next) {
       applyQueuedResults(ctx);
       data![match.r][match.c]!.ct!.s = replaced;
-      recalculate(ctx, [{ r: match.r, c: match.c, id: match.sheetId }], null);
+      recalculateFrom(ctx, [{ r: match.r, c: match.c, id: match.sheetId }]);
       return true;
     }
     data![match.r][match.c]!.ct = { fa: "General", t: "g" };

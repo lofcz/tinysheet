@@ -15,7 +15,11 @@ import { locale } from "../locale";
 import { Settings } from "../settings";
 import { Cell, CellMatrix, Sheet } from "../types";
 import { generateRandomSheetName, getSheetIndex } from "../utils";
-import { recalculate, setFormulaCellInfo } from "./formulaHelper";
+import {
+  applyQueuedResults,
+  recalculateFrom,
+  setFormulaCellInfo,
+} from "./formulaHelper";
 import {
   adjustForTabOrder,
   adjustReferences,
@@ -860,6 +864,7 @@ export function clearGroupedSheetsContents(ctx: Context) {
   const selection = ctx.luckysheet_select_save;
   if (ids.length < 2 || !selection?.length) return;
   GROUP_EDIT_HANDLED.add(ctx);
+  applyQueuedResults(ctx);
   ids.forEach((id) => {
     if (id === ctx.currentSheetId) return;
     const j = getSheetIndex(ctx, id);
@@ -895,7 +900,7 @@ export function clearGroupedSheetsContents(ctx: Context) {
     const prev = ctx.currentSheetId;
     ctx.currentSheetId = id;
     try {
-      recalculate(ctx, changed, null);
+      recalculateFrom(ctx, changed);
     } finally {
       ctx.currentSheetId = prev;
     }
@@ -1105,6 +1110,7 @@ export function mirrorGroupedSheetEdits(base: Context, draft: Context) {
   const baseSheet = base.luckysheetfile[idx];
   const draftSheet = draft.luckysheetfile[idx];
   if (!baseSheet || baseSheet.id !== draftSheet.id) return;
+  applyQueuedResults(draft);
   // chunked matrices (rowStore.ts): the committed rows against the latest
   // ones, without drafting every row
   const before = committedMatrix(baseSheet.data);
@@ -1240,7 +1246,7 @@ export function mirrorGroupedSheetEdits(base: Context, draft: Context) {
     draft.currentSheetId = id;
     try {
       formulas.forEach(([r, c, f]) => updateCell(draft, r, c, null, f));
-      if (values.length > 0) recalculate(draft, values, null);
+      if (values.length > 0) recalculateFrom(draft, values);
     } finally {
       draft.currentSheetId = prev;
     }

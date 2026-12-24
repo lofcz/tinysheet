@@ -373,11 +373,30 @@ class SheetDependencies {
   }
 }
 
+function readsValue(
+  deps: FormulaDependency[],
+  id: string,
+  r: number,
+  c: number
+) {
+  return deps.some(
+    ({ sheetId, row, column, spillArea }) =>
+      !spillArea &&
+      sheetId === id &&
+      r >= row[0] &&
+      r <= row[1] &&
+      c >= column[0] &&
+      c <= column[1]
+  );
+}
+
 export type RecalcOrder = {
   /** formula keys in evaluation order (precedents first) */
   order: string[];
   /** formula keys found on a reference cycle */
   cyclic: Set<string>;
+  /** whether the edited cell reads one of the formulas */
+  reachesOrigin: boolean;
 };
 
 export class DependencyGraph {
@@ -485,12 +504,20 @@ export class DependencyGraph {
     this.sheets.get(sheetId)?.forEachDependent(r, c, fn);
   }
 
+  /**
+   * The formulas that read the value of a formula. An array that would spill
+   * over it is none of them: a formula blocks it whatever its value is.
+   */
   dependentsOfNode(key: string) {
     const info = this.nodes.get(key);
     const out: string[] = [];
     if (!info) return out;
-    this.forEachDependent(info.id, info.r, info.c, (k) => {
-      out.push(k);
+    const { id, r, c } = info;
+    this.forEachDependent(id, r, c, (k) => {
+      const deps = this.nodes.get(k)?.formulaDependency;
+      if (!deps?.some((dep) => dep.spillArea) || readsValue(deps, id, r, c)) {
+        out.push(k);
+      }
     });
     return out;
   }
@@ -515,6 +542,7 @@ export class DependencyGraph {
     const state = new Map<string, number>();
     const post: string[] = [];
     let hasCycle = false;
+    let reachesOrigin = false;
     const stackKeys: string[] = [];
     const stackChildren: string[][] = [];
     const stackPos: number[] = [];
@@ -544,6 +572,7 @@ export class DependencyGraph {
             const s = state.get(child);
             if (child === origin || s === ACTIVE) {
               hasCycle = true;
+              if (child === origin) reachesOrigin = true;
             } else if (s === undefined && this.nodes.has(child)) {
               push(child);
             }
@@ -560,6 +589,7 @@ export class DependencyGraph {
     post.reverse();
     return {
       order: post,
+      reachesOrigin,
       cyclic: hasCycle
         ? this.cyclicNodes(origin == null ? post : [origin, ...post])
         : new Set<string>(),

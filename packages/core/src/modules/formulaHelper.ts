@@ -407,6 +407,7 @@ function sameDependencies(a: FormulaDependency[], b: FormulaDependency[]) {
     const y = b[i];
     if (
       x.sheetId !== y.sheetId ||
+      x.spillArea !== y.spillArea ||
       x.row[0] !== y.row[0] ||
       x.row[1] !== y.row[1] ||
       x.column[0] !== y.column[0] ||
@@ -833,6 +834,7 @@ class EarlyFormulas {
  * (performance.now()) it stops once that has passed and returns how many
  * were evaluated (the caller queues the rest); otherwise all of them.
  * `order` grows by the formulas that are evaluated again (EarlyFormulas).
+ * `entered` is the formula being entered, which its cell does not have yet.
  */
 export function executeAffectedFormulas(
   ctx: Context,
@@ -840,7 +842,8 @@ export function executeAffectedFormulas(
   order: string[],
   data?: CellMatrix | null,
   deadline?: number | null,
-  from = 0
+  from = 0,
+  entered?: string
 ): number {
   const fc = ctx.formulaCache;
   const early = new EarlyFormulas(graph, order, indexOnVisit(ctx, graph, data));
@@ -865,7 +868,7 @@ export function executeAffectedFormulas(
       // self-healing: the cell may have been overwritten without the graph
       // being told (e.g. API writes); never resurrect a removed formula
       const f = currentFormula(ctx, info, data);
-      if (f !== info.calc_funcStr) {
+      if (f !== info.calc_funcStr && info.key !== entered) {
         if (isFormulaText(f)) {
           info = registerFormula(
             ctx,
@@ -1112,11 +1115,16 @@ export function recalculate(
     graph.volatile.forEach(push);
   }
 
-  const { order, cyclic } = graph.order(
-    roots,
-    indexOnVisit(ctx, graph, data),
-    originKey
-  );
+  const beforeVisit = indexOnVisit(ctx, graph, data);
+  let found = graph.order(roots, beforeVisit, originKey);
+  // The formula just entered may read an array that it blocks. That is no
+  // cycle: it is evaluated again after the array.
+  const entered =
+    found.reachesOrigin && !found.cyclic.has(originKey!)
+      ? originKey
+      : undefined;
+  if (entered) found = graph.order(roots, beforeVisit);
+  const { order, cyclic } = found;
   if (isForce || !hasPendingRecalc(ctx)) graph.reorderings = 0;
 
   for (let i = 0; i < order.length; i += 1) graph.circular.delete(order[i]);
@@ -1143,7 +1151,9 @@ export function recalculate(
       graph,
       order,
       data,
-      iterate ? null : deadline
+      iterate ? null : deadline,
+      0,
+      entered
     );
     if (iterate && calc) {
       const originCyclic: CyclicOrigin | null =
@@ -1217,6 +1227,13 @@ export function followSpills(ctx: Context) {
     });
   }
   settleSpillGrowth(ctx);
+}
+
+/** Recalculates what depends on `changed` and writes it into the cells. */
+export function recalculateFrom(ctx: Context, changed: ChangedCell[]) {
+  recalculate(ctx, changed, null);
+  followSpills(ctx);
+  applyQueuedResults(ctx);
 }
 
 const KEY_RE = /^r\d+c\d+i(.*)$/s;

@@ -10,12 +10,11 @@ import { setCellValue } from "./cell";
 import {
   delFunctionGroup,
   execfunction,
-  groupValuesRefresh,
   insertUpdateFunctionGroup,
 } from "./formula";
 import {
   applyQueuedResults,
-  recalculate,
+  recalculateFrom,
   setFormulaCellInfoList,
 } from "./formulaHelper";
 import { isInlineStringCT } from "./inline-string";
@@ -148,7 +147,7 @@ export function mergeCells(
     targets.every((target) => areas.some((area) => sameArea(area, target)));
 
   // results still to be written belong to the cells as they are now
-  groupValuesRefresh(ctx);
+  if (ctx.formulaCache) applyQueuedResults(ctx);
   if (cfg.merge == null) cfg.merge = {};
   const { merge } = cfg;
 
@@ -228,10 +227,9 @@ export function mergeCells(
         const [, v, f] = execfunction(ctx, d[r][c]!.f!, r, c, sheetId);
         setCellValue(ctx, r, c, d, { v, f });
       });
-      recalculate(ctx, changed, null);
+      recalculateFrom(ctx, changed);
     } finally {
       ctx.currentSheetId = shown;
-      applyQueuedResults(ctx);
     }
   }
   if (spills) {

@@ -892,8 +892,8 @@ function deleteLines(
   unmerged.forEach(({ r, c }) => {
     if (d[r]?.[c]?.mc) d[r][c] = _.omit(d[r][c], "mc") as Cell;
   });
-  recalcAfterStructuralChange(ctx);
   if (file.id === ctx.currentSheetId) ctx.config = cfg;
+  recalcAfterStructuralChange(ctx);
   onSpillStructureChange(
     ctx,
     id,

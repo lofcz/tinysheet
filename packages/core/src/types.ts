@@ -1018,6 +1018,8 @@ export type FormulaDependency = {
   row: [number, number];
   column: [number, number];
   sheetId: string | undefined;
+  /** Cells an array spills over: what is in them can only block it. */
+  spillArea?: true;
 };
 
 type AncestorFormulaCell = {

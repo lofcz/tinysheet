@@ -2,10 +2,14 @@
  * What a calculation leaves in the cells is what calculating everything again
  * gives, whatever order the formulas were found in.
  */
-import { makeHost, type, val } from "../editing/historyHarness";
+import { cellAt, makeHost, type, val } from "../editing/historyHarness";
 import { updateCell } from "../../src/modules/cell";
+import { applyFilterCondition, createFilter } from "../../src/modules/filter";
 import { fillSelectionFromEdge } from "../../src/modules/dropCell";
-import { runRecalcSlice } from "../../src/modules/formulaHelper";
+import {
+  getCircularReferences,
+  runRecalcSlice,
+} from "../../src/modules/formulaHelper";
 import { mergeCells } from "../../src/modules/merge";
 import { recalculateWorkbook } from "../../src/modules/names";
 import {
@@ -15,6 +19,12 @@ import {
   setRecalcScheduler,
 } from "../../src/modules/recalcScheduler";
 import { deleteRowCol, insertRowCol } from "../../src/modules/rowcol";
+import { replaceNextMatch } from "../../src/modules/searchReplace";
+import {
+  clearGroupedSheetsContents,
+  mirrorGroupedSheetEdits,
+  toggleSheetInGroup,
+} from "../../src/modules/sheet";
 import { deleteCells } from "../../src/modules/shiftCells";
 
 const id = "id_1";
@@ -158,6 +168,97 @@ describe("spilled values", () => {
     expect(val(host.ctx, "D3")).toBe("#SPILL!");
     expect(val(host.ctx, "G7")).toBe(1);
   });
+});
+
+test("merging reaches what reads an array over the merged cells", () => {
+  const host = makeHost();
+  type(host, "G5", "kept");
+  type(host, "A8", '=F3:G3&"!"');
+  type(host, "D8", "=B8");
+  host.act((d) =>
+    mergeCells(d, id, [{ row: [2, 4], column: [6, 6] }], "merge-all")
+  );
+  expect(val(host.ctx, "B8")).toBe("kept!");
+  expect(val(host.ctx, "D8")).toBe("kept!");
+});
+
+test.each([
+  ["clearing", (d) => clearGroupedSheetsContents(d), "!"],
+  ["entering", (d) => enter(d, 2, 6, "new"), "new!"],
+])("%s in grouped sheets reaches what reads an array", (_what, edit, shown) => {
+  const host = makeHost();
+  type(host, "G3", "old", "id_2");
+  type(host, "A8", '=F3:G3&"!"', "id_2");
+  type(host, "D8", "=B8", "id_2");
+  host.act(
+    (d) => {
+      d.luckysheet_select_save = [{ row: [2, 2], column: [6, 6] }];
+      toggleSheetInGroup(d, "id_2");
+    },
+    { noHistory: true }
+  );
+  const base = host.ctx;
+  host.act((d) => {
+    edit(d);
+    mirrorGroupedSheetEdits(base, d);
+  });
+  expect(val(host.ctx, "B8", "id_2")).toBe(shown);
+  expect(val(host.ctx, "D8", "id_2")).toBe(shown);
+});
+
+test("replacing in formatted text reaches what reads an array", () => {
+  const host = makeHost();
+  type(host, "A8", '=F3:G3&"!"');
+  type(host, "D8", "=B8");
+  host.act((d) => {
+    d.luckysheetfile[0].data[2][6] = {
+      ct: { fa: "General", t: "inlineStr", s: [{ v: "old", bl: 1 }] },
+    };
+    recalculateWorkbook(d);
+  });
+  expect(val(host.ctx, "D8")).toBe("old!");
+  host.act((d) => {
+    d.luckysheet_select_save = [
+      { row: [2, 2], column: [6, 6], row_focus: 2, column_focus: 6 },
+    ];
+    replaceNextMatch(d, "old", "new");
+  });
+  expect(val(host.ctx, "D8")).toBe("new!");
+});
+
+test("SUBTOTAL leaves out the rows that are hidden after rows are deleted", () => {
+  const host = makeHost();
+  ["n", "1", "2", "9", "3"].forEach((v, r) => type(host, `D${r + 1}`, v));
+  type(host, "A8", "5");
+  type(host, "C1", "=SUBTOTAL(109,A7:A8)");
+  host.act((d) => {
+    d.luckysheet_select_save = [{ row: [0, 4], column: [3, 3] }];
+    createFilter(d);
+    applyFilterCondition(d, 3, {
+      type: "custom",
+      op1: "greaterThan",
+      value1: "8",
+    });
+  });
+  host.act((d) => deleteRowCol(d, { type: "row", start: 4, end: 6, id }));
+  expect(cellAt(host.ctx, "C1").f).toBe("=SUBTOTAL(109,A5:A5)");
+  expect(val(host.ctx, "C1")).toBe(5);
+});
+
+test("a formula that blocks the array it reads shows #SPILL!, too", () => {
+  const host = makeHost();
+  type(host, "A6", "=SEQUENCE(2)");
+  type(host, "C7", "=A7");
+  type(host, "A7", '=IF(A6="",1,A6+1)');
+  expect(["A6", "A7", "C7"].map((a1) => val(host.ctx, a1))).toEqual([
+    "#SPILL!",
+    "#SPILL!",
+    "#SPILL!",
+  ]);
+  expect(getCircularReferences(host.ctx)).toEqual([]);
+  expectSettled(host);
+  type(host, "A7", "");
+  expect(["A6", "A7", "C7"].map((a1) => val(host.ctx, a1))).toEqual([1, 2, 2]);
 });
 
 test("a command reads the results of the one before in the same update", () => {

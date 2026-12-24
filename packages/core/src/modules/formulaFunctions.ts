@@ -1719,10 +1719,20 @@ function spillAreaDependencies(
   const lastCol = Math.min(c + sp.cs, cols) - 1;
   const deps: FormulaDependency[] = [];
   if (lastCol > c) {
-    deps.push({ row: [r, lastRow], column: [c + 1, lastCol], sheetId: id });
+    deps.push({
+      row: [r, lastRow],
+      column: [c + 1, lastCol],
+      sheetId: id,
+      spillArea: true,
+    });
   }
   if (lastRow > r) {
-    deps.push({ row: [r + 1, lastRow], column: [c, c], sheetId: id });
+    deps.push({
+      row: [r + 1, lastRow],
+      column: [c, c],
+      sheetId: id,
+      spillArea: true,
+    });
   }
   return deps.length ? deps : null;
 }
