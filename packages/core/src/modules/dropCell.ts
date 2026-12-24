@@ -270,6 +270,16 @@ function writeFilledFormula(
   setCellValue(ctx, r, c, d, { v, f: text });
 }
 
+/** Whether the formula that spills into (r, c) is in `range`. */
+function holdsAnchor(
+  range: SingleRange,
+  r: number,
+  c: number,
+  { dr, dc }: NonNullable<SpillCell["spillFrom"]>
+) {
+  return r - dr >= range.row[0] && c - dc >= range.column[0];
+}
+
 /** The cells `a` and `b` share. */
 function commonCells(a: SingleRange, b: SingleRange): SingleRange[] {
   const row = [Math.max(a.row[0], b.row[0]), Math.min(a.row[1], b.row[1])];
@@ -451,6 +461,9 @@ export function updateDropCell(ctx: Context): boolean {
       const c = vertical ? line : along;
       if (filterHidden(r)) continue;
 
+      const srcAlong = reverse
+        ? copyEnd - (i % csLen)
+        : copyStart + (i % csLen);
       let cell = applyData[i] as Cell | null | undefined;
       if (!d[r]) d[r] = [];
       // a note belongs to its cell: it is neither copied nor removed
@@ -458,8 +471,20 @@ export function updateDropCell(ctx: Context): boolean {
       if (cell) {
         delete cell.ps;
         delete cell.hl;
-        // a copy of a spilled value belongs to no formula
-        delete (cell as SpillCell).spillFrom;
+        // a copy of a spilled value belongs to a formula only when that is
+        // copied along
+        const { spillFrom } = cell as SpillCell;
+        if (
+          spillFrom &&
+          !holdsAnchor(
+            copyRange,
+            vertical ? srcAlong : line,
+            vertical ? line : srcAlong,
+            spillFrom
+          )
+        ) {
+          delete (cell as SpillCell).spillFrom;
+        }
       }
       if (note) cell = { ...cell, ps: note };
       if (cell?.f != null) {
@@ -477,9 +502,6 @@ export function updateDropCell(ctx: Context): boolean {
       }
 
       // borders and data validation follow the source cell
-      const srcAlong = reverse
-        ? copyEnd - (i % csLen)
-        : copyStart + (i % csLen);
       const bd_r = vertical ? srcAlong : line;
       const bd_c = vertical ? line : srcAlong;
       const srcBorder = borderInfoCompute[`${bd_r}_${bd_c}`];

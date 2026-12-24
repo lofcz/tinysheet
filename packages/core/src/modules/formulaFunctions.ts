@@ -2147,11 +2147,11 @@ function spillResult(
       if (cur && (isImageValue(v) ? sameImageValue(cur, v) : cur.v === v)) {
         continue;
       }
+      clearBlockedSpill(ctx, state, data, id, rr, cc);
       queueRefresh(ctx, {
         r: rr,
         c: cc,
         id,
-      clearBlockedSpill(ctx, state, data, id, rr, cc);
         v,
         spe: { type: "spillCell", r, c },
       });
