@@ -211,6 +211,33 @@ describe("sort dialog", () => {
   });
 });
 
+test("sorts by the weekdays and months of the workbook language", () => {
+  const initial = makeContext();
+  const data = initial.luckysheetfile[0].data!;
+  ["Den", "středa", "neděle", "pondělí"].forEach((v, r) => {
+    data[r][0] = text(v);
+  });
+  initial.lang = "cs";
+  const { container } = render(
+    <Harness initial={initial}>
+      <CustomSort />
+    </Harness>
+  );
+  const option = [...container.querySelectorAll("option")].find((o) =>
+    o.textContent!.startsWith("neděle, pondělí")
+  )!;
+  fireEvent.change(option.closest("select")!, {
+    target: { value: option.value },
+  });
+  const ok = [...container.querySelectorAll("button")].find((b) =>
+    b.className.includes("primary")
+  )!;
+  fireEvent.click(ok);
+  expect(
+    current.luckysheetfile[0].data!.slice(1, 4).map((r) => r[0]?.v)
+  ).toEqual(["neděle", "pondělí", "středa"]);
+});
+
 describe("remove duplicates dialog", () => {
   it("offers the columns and removes duplicate rows", () => {
     const { getByText } = render(

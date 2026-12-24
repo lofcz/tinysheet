@@ -187,6 +187,15 @@ function findList(
   return null;
 }
 
+/** The lists to sort by: weekdays and months of `lang`, English, registered. */
+export function customListsFor(lang?: string | null): string[][] {
+  return [
+    ...getLocaleLists(lang),
+    ...BUILTIN_LISTS.filter(({ id }) => id.startsWith("en-")),
+    ...customLists,
+  ].map(({ items }) => [...items]);
+}
+
 type CaseStyle = "upper" | "lower" | "asis";
 
 function caseStyleOf(text: string): CaseStyle {

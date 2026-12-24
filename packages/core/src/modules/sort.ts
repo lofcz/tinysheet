@@ -19,6 +19,8 @@ import { reconcileSpills } from "./spill";
  * references shift with them, like a copy).
  */
 
+export { customListsFor } from "./autofill";
+
 export type SortOn = "value" | "cellColor" | "fontColor";
 
 export type SortLevel = {

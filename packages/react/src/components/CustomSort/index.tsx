@@ -1,6 +1,6 @@
 import {
-  BUILTIN_CUSTOM_LISTS,
   cellText,
+  customListsFor,
   dataToolsLocale,
   detectHeaderRow,
   getCellDisplayColors,
@@ -57,6 +57,10 @@ const CustomSort: React.FC = () => {
   const t = dataToolsLocale(context).sort;
   const { sort: sortLocale } = locale(context);
   const data = getFlowdata(context);
+  const customLists = useMemo(
+    () => customListsFor(context.lang),
+    [context.lang]
+  );
 
   const range = useMemo(() => {
     const sel = context.luckysheet_select_save?.[0];
@@ -178,7 +182,7 @@ const CustomSort: React.FC = () => {
       const level: SortLevel = { index: l.index, sortOn: l.sortOn };
       if (l.sortOn === "value") {
         if (l.order.startsWith("list:")) {
-          level.customList = BUILTIN_CUSTOM_LISTS[Number(l.order.slice(5))];
+          level.customList = customLists[Number(l.order.slice(5))];
         } else if (l.order === "custom") {
           level.customList = l.customText
             .split(",")
@@ -223,7 +227,7 @@ const CustomSort: React.FC = () => {
     return [
       { value: "asc", label: asc },
       { value: "desc", label: desc },
-      ...BUILTIN_CUSTOM_LISTS.map((list, i) => ({
+      ...customLists.map((list, i) => ({
         value: `list:${i}`,
         label: `${list.slice(0, 3).join(", ")}, ...`,
       })),
