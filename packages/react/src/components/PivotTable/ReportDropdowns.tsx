@@ -38,6 +38,8 @@ function dropdownsOf(pivot: PivotTable): Dropdown[] {
       filterIndex: i,
     });
   });
+  // without the names of the fields there are no buttons on them
+  if (pivot.options.fieldHeaders === false) return out;
   const compact = pivot.options.layout === "compact";
   const { rowLevels, colLevels } = layout;
   if (rowLevels.length) {
@@ -328,6 +330,7 @@ const ReportDropdowns: React.FC<{
                 return !!(
                   s?.hiddenItems?.length ||
                   s?.labelFilter ||
+                  s?.dateFilter ||
                   s?.valueFilter
                 );
               });

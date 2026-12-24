@@ -555,9 +555,26 @@ export type PivotShowAs =
   | "percentOfColumnTotal"
   | "percentOfRowTotal"
   | "difference"
-  | "percentDifference";
+  | "percentDifference"
+  /** "% Of": the share of a base item */
+  | "percentOf"
+  | "runningTotal"
+  | "percentOfRunningTotal"
+  | "percentOfParentRow"
+  | "percentOfParentColumn"
+  | "percentOfParent"
+  | "rankAscending"
+  | "rankDescending"
+  | "index";
 
-export type PivotDateGroup = "years" | "quarters" | "months" | "days";
+export type PivotDateGroup =
+  | "years"
+  | "quarters"
+  | "months"
+  | "days"
+  | "hours"
+  | "minutes"
+  | "seconds";
 
 export type PivotValueField = {
   /** Source field (column header). */
@@ -566,7 +583,10 @@ export type PivotValueField = {
   /** Custom caption ("Sum of Sales" by default). */
   name?: string;
   showAs?: PivotShowAs;
-  /** difference / percentDifference: the field and item compared with. */
+  /**
+   * The field the calculation goes along (running totals, ranks, % of the
+   * parent) or whose item the values are compared with (difference, % of).
+   */
   baseField?: string;
   /** An item label, or "(previous)" / "(next)". */
   baseItem?: string;
@@ -579,12 +599,17 @@ export type PivotLabelFilter = {
     | "equals"
     | "notEquals"
     | "beginsWith"
+    | "notBeginsWith"
     | "endsWith"
+    | "notEndsWith"
     | "contains"
     | "notContains"
     | "greaterThan"
+    | "greaterOrEqual"
     | "lessThan"
-    | "between";
+    | "lessOrEqual"
+    | "between"
+    | "notBetween";
   value: string;
   value2?: string;
 };
@@ -598,13 +623,51 @@ export type PivotValueFilter = {
     | "equals"
     | "notEquals"
     | "between"
+    | "notBetween"
     | "top"
     | "bottom";
   /** Index into `values`. */
   valueIndex: number;
-  /** The threshold, or the item count for top / bottom. */
+  /** The threshold; for top / bottom the number of items (see `unit`). */
   value: number;
   value2?: number;
+  /**
+   * top / bottom: `value` counts items (default), or is the percentage or
+   * the sum of the values the items kept have to reach.
+   */
+  unit?: "items" | "percent" | "sum";
+};
+
+/** Keeps the records whose date passes (Excel's Date Filters). */
+export type PivotDateFilter = {
+  op:
+    | "equals"
+    | "notEquals"
+    | "before"
+    | "beforeOrEqual"
+    | "after"
+    | "afterOrEqual"
+    | "between"
+    | "notBetween"
+    /** a period relative to today, a quarter or a month ("Q1", "M12") */
+    | "period";
+  /** Date serial numbers. */
+  value?: number;
+  value2?: number;
+  period?: string;
+};
+
+/**
+ * Groups of numbers (`by` wide), or the bounds of the date groups and the
+ * number of days of a group. Without `start` / `end` the smallest and the
+ * largest value of the source count.
+ */
+export type PivotGroupRange = { start?: number; end?: number; by?: number };
+
+/** Items put into groups by hand: a level of its own, `Field|name`. */
+export type PivotItemGroups = {
+  name: string;
+  groups: { name: string; items: string[] }[];
 };
 
 /** Per-field settings (keyed by field name, or `Field|years` levels). */
@@ -615,12 +678,34 @@ export type PivotFieldSettings = {
   sort?: "asc" | "desc" | "none";
   /** Sort by a value field (index into `values`) instead of the labels. */
   sortByValue?: number;
+  /** Items (keys) in an order set by hand; it counts without `sort`. */
+  itemOrder?: string[];
   labelFilter?: PivotLabelFilter;
   valueFilter?: PivotValueFilter;
+  dateFilter?: PivotDateFilter;
   /** Date grouping of the source field (on the field name only). */
   dateGroups?: PivotDateGroup[];
+  /** Number groups, or the bounds of the date groups (field name only). */
+  groupRange?: PivotGroupRange;
+  /** Groups made by hand (on the field name only). */
+  itemGroups?: PivotItemGroups[];
   /** false: no subtotals for this field. */
   subtotal?: boolean;
+  /**
+   * Slicers and timelines of the workbook use the field: its hidden items and
+   * date filter count while it's outside the report too.
+   */
+  sliced?: boolean;
+  /** Label of the subtotals; the item takes the place of "?". */
+  subtotalCaption?: string;
+  /** The functions of the field's subtotals; the values' own by default. */
+  subtotalFunctions?: PivotAggregate[];
+  /** Name of the field in the report. */
+  caption?: string;
+  /** Items (keys) of an outer field shown without the fields under them. */
+  collapsedItems?: string[];
+  /** Item key -> the text shown instead of the item. */
+  itemCaptions?: Record<string, string>;
 };
 
 export type PivotFilterField = {
@@ -628,6 +713,19 @@ export type PivotFilterField = {
   /** Item keys shown; undefined = (All). */
   selected?: string[];
 };
+
+/** The PivotTable style of the report (Excel's names, "" for none). */
+export type PivotStyle = {
+  name: string;
+  rowHeaders?: boolean;
+  columnHeaders?: boolean;
+  rowStripes?: boolean;
+  columnStripes?: boolean;
+  lastColumn?: boolean;
+};
+
+/** A field computed from the sums of other fields ("Calculated Field"). */
+export type PivotCalculatedField = { name: string; formula: string };
 
 export type PivotOptions = {
   layout: "compact" | "outline" | "tabular";
@@ -638,8 +736,23 @@ export type PivotOptions = {
   grandTotalColumn: boolean;
   /** With several value fields: Σ Values on the rows instead of columns. */
   valuesOnRows?: boolean;
+  /** Fields of that axis before Σ Values; it comes last by default. */
+  valuesPosition?: number;
+  /** Name of Σ Values. */
+  valuesCaption?: string;
+  /** Σ Values alone on the columns: its name has a row above the values. */
+  valuesRow?: boolean;
+  /** Outline and tabular form: the header of the classic PivotTable layout. */
+  classic?: boolean;
   /** Shown in value cells without data. */
   emptyText?: string;
+  /** Shown in value cells with an error. */
+  errorText?: string;
+  /** Name of the grand totals. */
+  grandTotalCaption?: string;
+  /** false: no "Row Labels", "Column Labels" and field names. */
+  fieldHeaders?: boolean;
+  style?: PivotStyle;
   /** Keep formatting applied to the report's cells on refresh. */
   preserveFormatting: boolean;
   /** Refresh when the source data changes. */
@@ -656,6 +769,8 @@ export type PivotAxisItem = {
   p: string[];
   /** Value field index when Σ Values is on this axis. */
   v?: number;
+  /** The function of a subtotal, when it isn't the value field's. */
+  agg?: PivotAggregate;
 };
 
 /** Where the last refresh put things (for GETPIVOTDATA, drill-down). */
@@ -694,6 +809,7 @@ export type PivotTable = {
   values: PivotValueField[];
   filters: PivotFilterField[];
   fields?: Record<string, PivotFieldSettings>;
+  calculatedFields?: PivotCalculatedField[];
   options: PivotOptions;
   /** Captions (compact layout); default "Row Labels" / "Column Labels". */
   rowHeaderCaption?: string;
@@ -701,6 +817,14 @@ export type PivotTable = {
   /** Cells covered by the last refresh (filters included). */
   output?: { row: [number, number]; column: [number, number] };
   layout?: PivotLayout;
+  /**
+   * Settings of an imported xlsx PivotTable that TinySheet has no use for,
+   * as attributes; they are written back on export.
+   */
+  xlsx?: {
+    table?: Record<string, string>;
+    fields?: Record<string, Record<string, string>>;
+  };
 };
 
 export type CommentBox = {

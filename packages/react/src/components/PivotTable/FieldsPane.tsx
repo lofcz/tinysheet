@@ -223,9 +223,7 @@ const FieldsPane: React.FC<{ sheetId: string; pivot: PivotTable }> = ({
         });
       }
     };
-    const lastMovable =
-      field !== PIVOT_VALUES_FIELD &&
-      list.filter((x) => x !== PIVOT_VALUES_FIELD).length - 1 > from.index;
+    const lastMovable = list.length - 1 > from.index;
     if (from.index > 0)
       items.push({ key: "up", label: t.moveUp, run: reorder(-1) });
     if (lastMovable)

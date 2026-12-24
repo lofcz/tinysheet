@@ -72,7 +72,15 @@ describe("typesafe-i18n catalogs", () => {
         "Euro",
       ]);
       const shared = {
-        cs: new Set(["Text", "Minimum", "Maximum", "Symbol", "Data", "Web"]),
+        cs: new Set([
+          "Text",
+          "Minimum",
+          "Maximum",
+          "Symbol",
+          "Data",
+          "Web",
+          "Index",
+        ]),
         sk: new Set([
           "Text",
           "Minimum",
@@ -80,6 +88,7 @@ describe("typesafe-i18n catalogs", () => {
           "Symbol",
           "Filter",
           "Web",
+          "Index",
           "Filter: {column}",
         ]),
         pl: new Set([

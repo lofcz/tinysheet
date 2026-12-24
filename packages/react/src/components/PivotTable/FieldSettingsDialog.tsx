@@ -1,5 +1,7 @@
 import React, { useContext, useId, useMemo, useState } from "react";
 import {
+  DATE_PERIODS,
+  dataToolsLocale,
   findPivotTable,
   PIVOT_AGGREGATES,
   PIVOT_DATE_GROUPS,
@@ -11,8 +13,10 @@ import {
 } from "@lofcz/tinysheet-core";
 import type {
   PivotAggregate,
+  PivotDateFilter,
   PivotDateGroup,
   PivotFieldSettings,
+  PivotGroupRange,
   PivotLabelFilter,
   PivotPatch,
   PivotShowAs,
@@ -31,8 +35,34 @@ const SHOW_AS: PivotShowAs[] = [
   "percentOfGrandTotal",
   "percentOfColumnTotal",
   "percentOfRowTotal",
+  "percentOf",
+  "percentOfParentRow",
+  "percentOfParentColumn",
+  "percentOfParent",
   "difference",
   "percentDifference",
+  "runningTotal",
+  "percentOfRunningTotal",
+  "rankAscending",
+  "rankDescending",
+  "index",
+];
+
+/** Calculations compared with an item of a base field. */
+const WITH_BASE_ITEM: PivotShowAs[] = [
+  "percentOf",
+  "difference",
+  "percentDifference",
+];
+
+/** Calculations along the items of a base field. */
+const WITH_BASE_FIELD: PivotShowAs[] = [
+  ...WITH_BASE_ITEM,
+  "percentOfParent",
+  "runningTotal",
+  "percentOfRunningTotal",
+  "rankAscending",
+  "rankDescending",
 ];
 
 const NUMBER_FORMATS = [
@@ -77,22 +107,20 @@ export const ValueFieldSettingsDialog: React.FC<{
   );
   const set = (patch: Partial<PivotValueField>) =>
     setDraft((d) => ({ ...d!, ...patch }));
+  const needsBase = WITH_BASE_FIELD.includes(draft.showAs ?? "normal");
+  const needsItem = WITH_BASE_ITEM.includes(draft.showAs ?? "normal");
   const ok = () => {
     const values = [...pivot.values];
     const next: PivotValueField = { ...draft };
     if (!next.name || next.name === caption) delete next.name;
     if (next.showAs === "normal") delete next.showAs;
-    if (next.showAs?.includes("ifference")) next.baseField = baseField;
-    else {
-      delete next.baseField;
-      delete next.baseItem;
-    }
+    if (needsBase) next.baseField = baseField;
+    else delete next.baseField;
+    if (!needsItem) delete next.baseItem;
     if (next.numberFormat === "General") delete next.numberFormat;
     values[index] = next;
     if (apply(sheetId, pivotId, { values })) hideDialog();
   };
-  const needsBase =
-    draft.showAs === "difference" || draft.showAs === "percentDifference";
   return (
     <DialogShell
       title={t.valueFieldSettings.replace("…", "")}
@@ -177,22 +205,24 @@ export const ValueFieldSettingsDialog: React.FC<{
               ))}
             </select>
           </label>
-          <label className="fortune-pivot-dialog-field" htmlFor={`${uid}-bi`}>
-            <span>{t.baseItem}</span>
-            <select
-              id={`${uid}-bi`}
-              value={draft.baseItem ?? "(previous)"}
-              onChange={(e) => set({ baseItem: e.target.value })}
-            >
-              <option value="(previous)">{t.previousItem}</option>
-              <option value="(next)">{t.nextItem}</option>
-              {baseItems.map((it) => (
-                <option key={it.key} value={it.label}>
-                  {it.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          {needsItem && (
+            <label className="fortune-pivot-dialog-field" htmlFor={`${uid}-bi`}>
+              <span>{t.baseItem}</span>
+              <select
+                id={`${uid}-bi`}
+                value={draft.baseItem ?? "(previous)"}
+                onChange={(e) => set({ baseItem: e.target.value })}
+              >
+                <option value="(previous)">{t.previousItem}</option>
+                <option value="(next)">{t.nextItem}</option>
+                {baseItems.map((it) => (
+                  <option key={it.key} value={it.label}>
+                    {it.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
       )}
       <label className="fortune-pivot-dialog-field" htmlFor={`${uid}-fmt`}>
@@ -218,12 +248,17 @@ const LABEL_OPS: PivotLabelFilter["op"][] = [
   "equals",
   "notEquals",
   "beginsWith",
+  "notBeginsWith",
   "endsWith",
+  "notEndsWith",
   "contains",
   "notContains",
   "greaterThan",
+  "greaterOrEqual",
   "lessThan",
+  "lessOrEqual",
   "between",
+  "notBetween",
 ];
 
 const VALUE_OPS: PivotValueFilter["op"][] = [
@@ -234,9 +269,41 @@ const VALUE_OPS: PivotValueFilter["op"][] = [
   "lessThan",
   "lessOrEqual",
   "between",
+  "notBetween",
   "top",
   "bottom",
 ];
+
+const DATE_OPS = [
+  "equals",
+  "notEquals",
+  "before",
+  "beforeOrEqual",
+  "after",
+  "afterOrEqual",
+  "between",
+  "notBetween",
+] as const;
+
+const isRange = (op: string | undefined) =>
+  op === "between" || op === "notBetween";
+
+const DAY = 86400000;
+
+/** Q1 to Q4 and M1 to M12 are the periods of every year. */
+const PERIODS = [
+  ...DATE_PERIODS,
+  ...[1, 2, 3, 4].map((n) => `Q${n}`),
+  ...Array.from({ length: 12 }, (_x, i) => `M${i + 1}`),
+];
+
+/** Date serial number <-> the value of a date input. */
+const dateInput = (serial: number | undefined) =>
+  serial == null
+    ? ""
+    : new Date((Math.floor(serial) - 25569) * DAY).toISOString().slice(0, 10);
+const dateSerial = (text: string) =>
+  text ? Date.parse(`${text}T00:00:00Z`) / DAY + 25569 : undefined;
 
 /** The unchecked items of a field: only those it still has. */
 export function hiddenItemsOf(
@@ -256,11 +323,20 @@ export function hiddenItemsOf(
   );
 }
 
-type SortChoice = "asc" | "desc" | "none" | "value";
+const today = () => {
+  const now = new Date();
+  return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()))
+    .toISOString()
+    .slice(0, 10);
+};
+
+type SortChoice = "asc" | "desc" | "none" | "value" | "manual";
+
+const SORTS: SortChoice[] = ["asc", "desc", "none", "manual"];
 
 /**
  * Field Settings of a Rows / Columns / Filters field: sorting, subtotals,
- * the items shown, label and value filters and date grouping.
+ * the items shown, label, date and value filters and grouping.
  */
 export const FieldSettingsDialog: React.FC<{
   sheetId: string;
@@ -289,9 +365,10 @@ export const FieldSettingsDialog: React.FC<{
   const [hidden, setHidden] = useState(() =>
     hiddenItemsOf(pivot, field, items)
   );
-  const [sort, setSort] = useState<SortChoice>(
-    settings.sortByValue != null ? "value" : (settings.sort ?? "asc")
-  );
+  const [sort, setSort] = useState<SortChoice>(() => {
+    if (settings.sortByValue != null) return "value";
+    return settings.sort ?? (settings.itemOrder ? "manual" : "asc");
+  });
   const [sortDesc, setSortDesc] = useState(settings.sort === "desc");
   const [sortValue, setSortValue] = useState(settings.sortByValue ?? 0);
   const [subtotal, setSubtotal] = useState(settings.subtotal !== false);
@@ -301,12 +378,29 @@ export const FieldSettingsDialog: React.FC<{
   const [valueFilter, setValueFilter] = useState<PivotValueFilter | null>(
     settings.valueFilter ?? null
   );
+  const [dateFilter, setDateFilter] = useState<PivotDateFilter | null>(
+    settings.dateFilter ?? null
+  );
   const [groups, setGroups] = useState<PivotDateGroup[]>(
     settings.dateGroups ?? []
   );
+  const [range, setRange] = useState<PivotGroupRange | null>(
+    settings.groupRange ?? null
+  );
   if (!pivot) return null;
+  const { periods: names, quarter, months } = dataToolsLocale(context).filter;
+  const periodName = (period: string) => {
+    const n = Number(period.slice(1));
+    if (/^Q\d$/.test(period)) return quarter.replace("{n}", String(n));
+    if (/^M\d+$/.test(period)) return months[n - 1];
+    return names[period as keyof typeof names];
+  };
   const isFilterField = filterIndex >= 0;
-  const canGroup = !!info?.isDate && !field.includes("|");
+  const isSource = !field.includes("|");
+  const canGroup = !!info?.isDate && isSource;
+  const canGroupNumbers = !!info?.isNumeric && !canGroup && isSource;
+  // only groups of days can have more than one of them
+  const byDays = groups.length === 1 && groups[0] === "days";
 
   const nothingChecked = items.length > 0 && hidden.size === items.length;
 
@@ -321,21 +415,40 @@ export const FieldSettingsDialog: React.FC<{
       next.sort = sortDesc ? "desc" : "asc";
     } else {
       next.sortByValue = undefined;
-      next.sort = sort === "asc" ? undefined : sort;
+      next.sort = sort === "desc" || sort === "none" ? sort : undefined;
     }
+    if (sort !== "manual") next.itemOrder = undefined;
     next.subtotal = subtotal ? undefined : false;
     next.labelFilter = labelFilter ?? undefined;
     next.valueFilter = valueFilter ?? undefined;
+    next.dateFilter = dateFilter ?? undefined;
     (Object.keys(next) as (keyof PivotFieldSettings)[]).forEach((k) => {
       if (next[k] === undefined) delete next[k];
     });
     const fields = { ...(pivot.fields ?? {}), [field]: next };
+    const bounds = Object.fromEntries(
+      Object.entries(range ?? {}).filter(
+        ([key, v]) => v != null && (key !== "by" || !canGroup || byDays)
+      )
+    ) as PivotGroupRange;
+    const own = canGroupNumbers ? range : groups.length > 0;
+    const groupRange =
+      own && (canGroupNumbers || Object.keys(bounds).length)
+        ? bounds
+        : undefined;
     const regroup =
-      canGroup &&
-      JSON.stringify([...(settings.dateGroups ?? [])].sort()) !==
-        JSON.stringify([...groups].sort());
+      (canGroup || canGroupNumbers) &&
+      (JSON.stringify([...(settings.dateGroups ?? [])].sort()) !==
+        JSON.stringify([...groups].sort()) ||
+        JSON.stringify(settings.groupRange) !== JSON.stringify(groupRange));
     const patch: PivotPatch = regroup
-      ? pivotDateGroupPatch({ ...pivot, fields }, field, groups)
+      ? pivotDateGroupPatch(
+          { ...pivot, fields },
+          field,
+          groups,
+          // no bounds of its own any more: they follow the data
+          groupRange ?? (groups.length ? {} : undefined)
+        )
       : { fields };
     if (isFilterField) {
       patch.filters = (patch.filters ?? pivot.filters).map((f) =>
@@ -372,22 +485,25 @@ export const FieldSettingsDialog: React.FC<{
       <div className="fortune-pivot-dialog-cols">
         <div>
           <div className="fortune-pivot-dialog-subtitle">{t.sortBy}</div>
-          {(["asc", "desc", "none"] as SortChoice[]).map((s) => (
-            <PivotCheck
-              key={s}
-              type="radio"
-              name={`${uid}-sort`}
-              checked={sort === s}
-              onChange={() => setSort(s)}
-              label={
-                <>
-                  {s === "asc" && t.sortAsc}
-                  {s === "desc" && t.sortDesc}
-                  {s === "none" && t.sortNone}
-                </>
-              }
-            />
-          ))}
+          {SORTS.filter((s) => s !== "manual" || settings.itemOrder).map(
+            (s) => (
+              <PivotCheck
+                key={s}
+                type="radio"
+                name={`${uid}-sort`}
+                checked={sort === s}
+                onChange={() => setSort(s)}
+                label={
+                  <>
+                    {s === "asc" && t.sortAsc}
+                    {s === "desc" && t.sortDesc}
+                    {s === "none" && t.sortNone}
+                    {s === "manual" && t.sortManual}
+                  </>
+                }
+              />
+            )
+          )}
           {pivot.values.length > 0 && (
             <div className="fortune-pivot-dialog-inline">
               <PivotCheck
@@ -449,6 +565,82 @@ export const FieldSettingsDialog: React.FC<{
                   />
                 ))}
               </div>
+              {groups.length > 0 && (
+                <div className="fortune-pivot-dialog-inline">
+                  {(["start", "end"] as const).map((key) => (
+                    <label key={key} htmlFor={`${uid}-${key}`}>
+                      {key === "start" ? t.groupStart : t.groupEnd}{" "}
+                      <input
+                        id={`${uid}-${key}`}
+                        type="date"
+                        value={dateInput(range?.[key])}
+                        onChange={(e) =>
+                          setRange({
+                            ...range,
+                            [key]: dateSerial(e.target.value),
+                          })
+                        }
+                      />
+                    </label>
+                  ))}
+                  {byDays && (
+                    <label htmlFor={`${uid}-days`}>
+                      {t.groupDays}{" "}
+                      <input
+                        id={`${uid}-days`}
+                        type="number"
+                        min={1}
+                        value={range?.by ?? 1}
+                        onChange={(e) =>
+                          setRange({
+                            ...range,
+                            by: Math.max(1, Math.trunc(Number(e.target.value))),
+                          })
+                        }
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+          {canGroupNumbers && (
+            <>
+              <PivotCheck
+                type="checkbox"
+                checked={!!range}
+                onChange={(e) => setRange(e.target.checked ? { by: 10 } : null)}
+                label={t.groupTitle}
+              />
+              {range && (
+                <div className="fortune-pivot-dialog-inline">
+                  {(["start", "end", "by"] as const).map((key) => (
+                    <label key={key} htmlFor={`${uid}-${key}`}>
+                      {
+                        {
+                          start: t.groupStart,
+                          end: t.groupEnd,
+                          by: t.groupSize,
+                        }[key]
+                      }{" "}
+                      <input
+                        id={`${uid}-${key}`}
+                        type="number"
+                        value={range[key] ?? ""}
+                        onChange={(e) =>
+                          setRange({
+                            ...range,
+                            [key]:
+                              e.target.value === ""
+                                ? undefined
+                                : Number(e.target.value),
+                          })
+                        }
+                      />
+                    </label>
+                  ))}
+                </div>
+              )}
             </>
           )}
         </div>
@@ -487,7 +679,7 @@ export const FieldSettingsDialog: React.FC<{
                 }
               />
             )}
-            {labelFilter?.op === "between" && (
+            {isRange(labelFilter?.op) && labelFilter && (
               <input
                 type="text"
                 aria-label={t.and}
@@ -498,6 +690,76 @@ export const FieldSettingsDialog: React.FC<{
               />
             )}
           </div>
+          {(info?.isDate || dateFilter) && !isFilterField && (
+            <>
+              <div className="fortune-pivot-dialog-subtitle">
+                {t.dateFilter}
+              </div>
+              <div className="fortune-pivot-dialog-inline">
+                <select
+                  aria-label={t.dateFilter}
+                  value={dateFilter?.period ?? dateFilter?.op ?? ""}
+                  onChange={(e) => {
+                    const op = DATE_OPS.find((x) => x === e.target.value);
+                    if (op) {
+                      const day = dateFilter?.value ?? dateSerial(today())!;
+                      setDateFilter({
+                        op,
+                        value: day,
+                        ...(isRange(op)
+                          ? { value2: dateFilter?.value2 ?? day }
+                          : {}),
+                      });
+                    } else {
+                      setDateFilter(
+                        e.target.value
+                          ? { op: "period", period: e.target.value }
+                          : null
+                      );
+                    }
+                  }}
+                >
+                  <option value="">—</option>
+                  {DATE_OPS.map((op) => (
+                    <option key={op} value={op}>
+                      {t.dateOps[op]}
+                    </option>
+                  ))}
+                  {PERIODS.map((period) => (
+                    <option key={period} value={period}>
+                      {periodName(period)}
+                    </option>
+                  ))}
+                </select>
+                {dateFilter && dateFilter.op !== "period" && (
+                  <input
+                    type="date"
+                    aria-label={t.dateOps[dateFilter.op]}
+                    value={dateInput(dateFilter.value)}
+                    onChange={(e) =>
+                      setDateFilter({
+                        ...dateFilter,
+                        value: dateSerial(e.target.value),
+                      })
+                    }
+                  />
+                )}
+                {dateFilter && isRange(dateFilter.op) && (
+                  <input
+                    type="date"
+                    aria-label={t.and}
+                    value={dateInput(dateFilter.value2)}
+                    onChange={(e) =>
+                      setDateFilter({
+                        ...dateFilter,
+                        value2: dateSerial(e.target.value),
+                      })
+                    }
+                  />
+                )}
+              </div>
+            </>
+          )}
           {pivot.values.length > 0 && (
             <>
               <div className="fortune-pivot-dialog-subtitle">
@@ -559,7 +821,26 @@ export const FieldSettingsDialog: React.FC<{
                     />
                   </>
                 )}
-                {valueFilter?.op === "between" && (
+                {(valueFilter?.op === "top" ||
+                  valueFilter?.op === "bottom") && (
+                  <select
+                    aria-label={t.topUnit}
+                    value={valueFilter.unit ?? "items"}
+                    onChange={(e) =>
+                      setValueFilter({
+                        ...valueFilter,
+                        unit: e.target.value as PivotValueFilter["unit"],
+                      })
+                    }
+                  >
+                    {(["items", "percent", "sum"] as const).map((unit) => (
+                      <option key={unit} value={unit}>
+                        {t.topUnits[unit]}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {isRange(valueFilter?.op) && valueFilter && (
                   <input
                     type="number"
                     aria-label={t.and}

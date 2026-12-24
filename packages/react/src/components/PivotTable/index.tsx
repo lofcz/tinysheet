@@ -7,7 +7,8 @@
  * - sheet overlay "pivotTable": the PivotTable Fields pane (while the
  *   active cell is in a report), drop-down buttons on report filter and
  *   label cells, edit protection of report cells (Excel's message),
- *   drill-down on double-click and auto refresh;
+ *   drill-down on double-click (outer items collapse and expand) and auto
+ *   refresh;
  * - context-menu items "pivot-refresh", "pivot-field-list" and
  *   "pivot-value-settings".
  */
@@ -23,13 +24,17 @@ import {
   pivotCellInfo,
   pivotDrillDown,
   pivotInRange,
+  pivotOuterItemAt,
+  pivotTogglePatch,
   dialogsLocale,
   pivotLocale,
   pivotSourceSignature,
   refreshPivotTable,
+  readPivotSource,
   resolvePivotSource,
+  usablePivot,
 } from "@lofcz/tinysheet-core";
-import type { Context } from "@lofcz/tinysheet-core";
+import type { Context, PivotTable } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
 import { useAlert } from "../../hooks/useAlert";
 import { useDialog } from "../../hooks/useDialog";
@@ -38,6 +43,7 @@ import { registerContextMenuItem } from "../ContextMenu/actions";
 import CreatePivotDialog, { PivotButton } from "./CreatePivotDialog";
 import FieldsPane from "./FieldsPane";
 import { SidePane } from "../SidePane";
+import { usePivotUpdate } from "./usePivotUpdate";
 import { ValueFieldSettingsDialog } from "./FieldSettingsDialog";
 import ReportDropdowns from "./ReportDropdowns";
 import { pivotErrorText } from "./usePivotUpdate";
@@ -125,6 +131,14 @@ function isEditKey(e: KeyboardEvent) {
   );
 }
 
+function hasItsFields(ctx: Context, pivot: PivotTable) {
+  const source = readPivotSource(ctx, pivot.source);
+  return (
+    !("error" in source) &&
+    usablePivot(pivot, source, pivotLocale(ctx)) === pivot
+  );
+}
+
 /**
  * Report cells are protected, double-clicking a value drills down, and
  * auto-refresh PivotTables follow their source.
@@ -134,6 +148,9 @@ function usePivotGuards() {
   const { showAlert } = useAlert();
   const contextRef = useRef(context);
   contextRef.current = context;
+  const apply = usePivotUpdate();
+  const applyRef = useRef(apply);
+  applyRef.current = apply;
 
   useEffect(() => {
     const wb = refs.workbookContainer.current;
@@ -203,6 +220,16 @@ function usePivotGuards() {
         });
         return;
       }
+      const outer = pivotOuterItemAt(ctx, ctx.currentSheetId, r, c);
+      if (outer && ctx.allowEdit !== false) {
+        // shows or hides what is under the item
+        applyRef.current(
+          ctx.currentSheetId,
+          info.pivot.id,
+          pivotTogglePatch(info.pivot, outer.field, outer.key)
+        );
+        return;
+      }
       if (info.kind !== "filter") message();
     };
     const onFxKeyDown = (e: KeyboardEvent) => {
@@ -246,7 +273,10 @@ function usePivotGuards() {
         const error = checkPivotUpdate(ctx, sheetId, pivot.id);
         if (error !== "source" && error !== "notFound") {
           initialized.current.add(pivot.id);
-          if (!error) due.push({ sheetId, id: pivot.id });
+          // a report whose source lost fields keeps what it shows
+          if (!error && hasItsFields(ctx, pivot)) {
+            due.push({ sheetId, id: pivot.id });
+          }
         }
       }
       if (!pivot.options.autoRefresh) {

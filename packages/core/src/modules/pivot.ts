@@ -4,10 +4,10 @@
  * A PivotTable is stored on the sheet showing its report
  * (`sheet.pivotTables`): its source (a range with a header row, or a table
  * name), the anchor of the report body, the fields on the Rows / Columns /
- * Values / Filters areas, per-field settings (sorting, label and value
- * filters, hidden items, date grouping, subtotals) and options (layout,
- * subtotals, grand totals, empty-cell text, preserve formatting, auto
- * refresh).
+ * Values / Filters areas, per-field settings (sorting, label, value and
+ * date filters, hidden items, date, number and manual groups, subtotals),
+ * calculated fields and options (layout, subtotals, grand totals, style,
+ * empty-cell text, preserve formatting, auto refresh).
  *
  * `refreshPivotTable` reads the source, groups and aggregates it
  * (`computePivot`) and writes the report into the sheet's cells as ordinary
@@ -30,8 +30,10 @@ import type {
   CellMatrix,
   PivotAggregate,
   PivotAxisItem,
+  PivotDateFilter,
   PivotDateGroup,
   PivotFieldSettings,
+  PivotGroupRange,
   PivotLabelFilter,
   PivotLayout,
   PivotOptions,
@@ -43,11 +45,12 @@ import type {
 } from "../types";
 import { generateRandomSheetName, getSheetIndex } from "../utils";
 import { pivotLocale, pivotText, PivotLocale } from "../locale/pivot";
-import { customListOf } from "./autofill";
+import { customListOf, serialToDateParts } from "./autofill";
 import { peek } from "./dependencyGraph";
+import { datePeriodRange, type DatePeriod } from "./filter";
 import { is_date, update as formatWithCode } from "./format";
 import { parseInput } from "./inputParse";
-import { recalculateWorkbook } from "./names";
+import { recalculateWorkbook, resolveNameRange } from "./names";
 import { MAX_COLUMNS, MAX_ROWS } from "./refAdjust";
 import { changeSheet, moveSheet } from "./sheet";
 import { compareTexts } from "./textOrder";
@@ -60,6 +63,7 @@ import {
 } from "./tables";
 import { valueIsError } from "./validation";
 import { createWildcardMatcher } from "./wildcard";
+import { holdReadOnlyCells } from "./writeGuard";
 
 type Span = { row: [number, number]; column: [number, number] };
 
@@ -84,6 +88,9 @@ export const PIVOT_DATE_GROUPS: PivotDateGroup[] = [
   "quarters",
   "months",
   "days",
+  "hours",
+  "minutes",
+  "seconds",
 ];
 
 export const DEFAULT_PIVOT_OPTIONS: PivotOptions = {
@@ -97,6 +104,23 @@ export const DEFAULT_PIVOT_OPTIONS: PivotOptions = {
 
 /** Header / total fill of the report (Excel's PivotStyleLight16). */
 export const PIVOT_HEADER_BG = "#DDEBF7";
+/** The same for PivotStyleLight15 to Light21 (black, accents 1 to 6). */
+const LIGHT_STYLE_BG = [
+  "#D9D9D9",
+  PIVOT_HEADER_BG,
+  "#FCE4D6",
+  "#EDEDED",
+  "#FFF2CC",
+  "#D9E1F2",
+  "#E2EFDA",
+];
+
+function headerFill(pivot: PivotTable): string | undefined {
+  const name = pivot.options.style?.name;
+  if (name === "") return undefined;
+  const n = Number(/^PivotStyleLight(\d+)$/.exec(name ?? "")?.[1]);
+  return LIGHT_STYLE_BG[n - 15] ?? PIVOT_HEADER_BG;
+}
 /** Fill of an empty PivotTable's placeholder area. */
 export const PIVOT_PLACEHOLDER_BG = "#F2F2F2";
 
@@ -129,6 +153,7 @@ export type PivotPatch = Partial<
     | "values"
     | "filters"
     | "fields"
+    | "calculatedFields"
     | "anchor"
     | "rowHeaderCaption"
     | "colHeaderCaption"
@@ -311,7 +336,12 @@ export function resolvePivotSource(
 ): { sheetId: string; range: Span; headers?: string[] } | null {
   if (source.table) {
     const t = findTable(ctx, source.table);
-    if (!t) return null;
+    if (!t) {
+      const named = resolveNameRange(ctx, source.table);
+      if (!named) return null;
+      const { sheetId, row, column } = named;
+      return { sheetId, range: { row, column } };
+    }
     const { dataEnd } = tableAreas(t.table);
     const top = t.table.range.row[0];
     return {
@@ -383,6 +413,7 @@ export function readPivotSource(
   // duplicates get a number, as in Excel ("Sales2")
   const names = uniqueColumnNames(headers);
   const records: (Cell | null)[][] = [];
+  let filled = 0;
   for (let r = row[0] + (resolved.headers ? 0 : 1); r <= lastRow; r += 1) {
     const src = peek(data[r]) ?? [];
     const rec: (Cell | null)[] = [];
@@ -392,11 +423,14 @@ export function readPivotSource(
       rec.push(cell);
       if (!isBlankCell(cell)) any = true;
     }
-    // trailing empty rows of a whole-column source are not records
-    if (any || r < lastRow) records.push(rec);
+    records.push(rec);
+    if (any) filled = records.length;
   }
-  while (records.length && records[records.length - 1].every(isBlankCell)) {
-    records.pop();
+  // the empty rows under the data, like those of whole columns, count as one
+  // record ("(blank)")
+  if (records.length > filled || row[1] > lastRow) {
+    records.length = filled;
+    if (filled) records.push(headers.map(() => null));
   }
   const fields = names.map((name, index) => {
     let isDate = true;
@@ -436,6 +470,8 @@ type Item = {
   sort: number | string;
   /** The value GETPIVOTDATA and the xlsx cache use. */
   raw: string | number | boolean | null;
+  /** A number or logical value is one in the report, too. */
+  value?: { v: number | boolean; fa?: string };
 };
 
 const BLANK_KEY = "blank";
@@ -458,7 +494,14 @@ function itemOfCell(cell: Cell | null | undefined, t: PivotLocale): Item {
     if (!label) {
       label = cell?.ct?.fa ? String(formatWithCode(cell.ct.fa, v)) : String(v);
     }
-    return { key: pivotItemKey(v), label, rank: 0, sort: v, raw: v };
+    return {
+      key: pivotItemKey(v),
+      label,
+      rank: 0,
+      sort: v,
+      raw: v,
+      value: { v, fa: cell?.ct?.fa },
+    };
   }
   if (typeof v === "boolean") {
     return {
@@ -467,6 +510,7 @@ function itemOfCell(cell: Cell | null | undefined, t: PivotLocale): Item {
       rank: 2,
       sort: v ? 1 : 0,
       raw: v,
+      value: { v },
     };
   }
   const s = String(v);
@@ -482,28 +526,112 @@ function itemOfCell(cell: Cell | null | undefined, t: PivotLocale): Item {
   };
 }
 
-/** Excel serial number (1900 date system) -> UTC date parts. */
-function serialToDate(serial: number) {
-  // Excel counts a 29 February 1900
-  const days = serial < 60 ? serial + 1 : serial;
-  const ms = Math.round((days - 25569) * 86400000);
-  const d = new Date(ms);
+/** The resolved groups of a level: its bounds and the size of a group. */
+export type PivotLevelRange = {
+  start: number;
+  end: number;
+  by: number;
+  /** Only whole numbers: groups are labelled 1-5, 6-10, not 1-6, 6-11. */
+  integers?: boolean;
+};
+
+const dateText = (serial: number, t: PivotLocale) =>
+  String(formatWithCode(t.shortDate, serial));
+
+/** The item of the values before the first or after the last group. */
+function outsideItem(
+  side: "before" | "after",
+  bound: string
+): Pick<Item, "key" | "label" | "rank" | "sort" | "raw"> {
+  const label = `${side === "before" ? "<" : ">"}${bound}`;
   return {
-    year: d.getUTCFullYear(),
-    month: d.getUTCMonth() + 1,
-    day: d.getUTCDate(),
+    key: side,
+    label,
+    rank: 0,
+    sort: side === "before" ? -Infinity : Infinity,
+    raw: label,
   };
+}
+
+/** Number of groups of `by` between the bounds. */
+export function pivotGroupCount({ start, end, by, integers }: PivotLevelRange) {
+  const n = Number(((end - start) / by).toPrecision(12));
+  // without whole numbers the end belongs to the last group
+  return Math.max(1, integers ? Math.floor(n) + 1 : Math.ceil(n));
+}
+
+const roundNumber = (n: number) => Number(n.toPrecision(12));
+
+/** Start of the `i`th number group and its label ("1-5"). */
+export function pivotNumberGroup(range: PivotLevelRange, i: number) {
+  const from = roundNumber(range.start + i * range.by);
+  const to = roundNumber(from + range.by - (range.integers ? 1 : 0));
+  return { from, label: `${from}-${to}` };
+}
+
+function numberGroupItem(
+  cell: Cell | null | undefined,
+  range: PivotLevelRange,
+  t: PivotLocale
+): Item {
+  const v = cell?.v;
+  if (typeof v !== "number") return itemOfCell(cell, t);
+  if (v < range.start) return outsideItem("before", String(range.start));
+  const count = pivotGroupCount(range);
+  const last = roundNumber(range.start + count * range.by);
+  if (range.integers ? v >= last : v > range.end) {
+    return outsideItem("after", String(last));
+  }
+  const i = Math.min(
+    count - 1,
+    Math.floor(roundNumber((v - range.start) / range.by))
+  );
+  const { from, label } = pivotNumberGroup(range, i);
+  return { key: `g:${from}`, label, rank: 0, sort: from, raw: label };
 }
 
 function dateGroupItem(
   cell: Cell | null | undefined,
   group: PivotDateGroup,
-  t: PivotLocale
+  t: PivotLocale,
+  range?: PivotLevelRange
 ): Item {
   const v = cell?.v;
   if (typeof v !== "number") return itemOfCell(cell, t);
-  const { year, month, day } = serialToDate(v);
+  if (range && v < range.start) {
+    return outsideItem("before", dateText(range.start, t));
+  }
+  if (range && v > range.end) {
+    return outsideItem("after", dateText(range.end, t));
+  }
+  // the time counts to the second
+  const seconds = Math.round((v - Math.floor(v)) * 86400);
+  const {
+    y: year,
+    m,
+    d: day,
+  } = serialToDateParts(Math.floor(v) + (seconds === 86400 ? 1 : 0));
+  const month = m + 1;
+  const time = (key: string, n: number, label: string): Item => ({
+    key: `${key}:${n}`,
+    label,
+    rank: 0,
+    sort: n,
+    raw: label,
+  });
   switch (group) {
+    case "hours": {
+      const h = Math.floor(seconds / 3600) % 24;
+      return time("h", h, String(formatWithCode(t.hourFormat, h / 24)));
+    }
+    case "minutes": {
+      const n = Math.floor(seconds / 60) % 60;
+      return time("min", n, `:${String(n).padStart(2, "0")}`);
+    }
+    case "seconds": {
+      const n = seconds % 60;
+      return time("sec", n, `:${String(n).padStart(2, "0")}`);
+    }
     case "years":
       return {
         key: `y:${year}`,
@@ -522,6 +650,16 @@ function dateGroupItem(
       return { key: `m:${month}`, label, rank: 0, sort: month, raw: label };
     }
     default: {
+      if (range && range.by > 1) {
+        const first = Math.floor(range.start);
+        const from =
+          first + Math.floor((Math.floor(v) - first) / range.by) * range.by;
+        const label = `${dateText(from, t)} - ${dateText(
+          from + range.by - 1,
+          t
+        )}`;
+        return { key: `r:${from}`, label, rank: 0, sort: from, raw: label };
+      }
       const label = `${day}-${t.months[month - 1]}`;
       return {
         key: `d:${month * 100 + day}`,
@@ -563,6 +701,28 @@ function itemOrder(items: Item[], lang: string | null | undefined) {
   };
 }
 
+/** Sorts entries by their items: by label, in source or in hand order. */
+function sortItems<T>(
+  list: T[],
+  itemOf: (x: T) => Item,
+  settings: PivotFieldSettings | null,
+  lang: string | null | undefined
+): T[] {
+  const order = itemOrder(list.map(itemOf), lang);
+  const { sort, itemOrder: byHand } = settings ?? {};
+  if (sort === "none") return list;
+  if (!sort && byHand) {
+    // new items come last
+    const at = new Map(byHand.map((key, i) => [key, i]));
+    const place = (x: T) => at.get(itemOf(x).key) ?? byHand.length;
+    return list.sort(
+      (a, b) => place(a) - place(b) || order(itemOf(a), itemOf(b))
+    );
+  }
+  list.sort((a, b) => order(itemOf(a), itemOf(b)));
+  return sort === "desc" ? list.reverse() : list;
+}
+
 /* ------------------------------------------------------------------------ */
 /* Levels (fields on an axis)                                               */
 /* ------------------------------------------------------------------------ */
@@ -573,9 +733,73 @@ export type PivotLevel = {
   /** Source field index. */
   field: number;
   group?: PivotDateGroup;
+  /** Bounds of date groups, or the number groups. */
+  range?: PivotLevelRange;
+  /** Item key -> the group made by hand the item is in. */
+  groups?: Map<string, Item>;
+  itemCaptions?: Record<string, string>;
   /** Caption: the field name or "Years (Date)". */
   name: string;
 };
+
+/** The bounds number and date groups have for the records of a source. */
+function levelRange(
+  settings: PivotFieldSettings,
+  group: PivotDateGroup | undefined,
+  field: number,
+  records: (Cell | null)[][] | undefined
+): PivotLevelRange | undefined {
+  const { groupRange } = settings;
+  if (!groupRange) return undefined;
+  let min = Infinity;
+  let max = -Infinity;
+  let integers = true;
+  records?.forEach((rec) => {
+    const v = rec[field]?.v;
+    if (typeof v !== "number") return;
+    if (v < min) min = v;
+    if (v > max) max = v;
+    if (!Number.isInteger(v)) integers = false;
+  });
+  if (min > max) {
+    min = 0;
+    max = 0;
+  }
+  const by = groupRange.by && groupRange.by > 0 ? groupRange.by : 1;
+  if (group) {
+    return {
+      start: groupRange.start ?? Math.floor(min),
+      end: groupRange.end ?? Math.floor(max) + 1,
+      by: Math.max(1, Math.trunc(by)),
+    };
+  }
+  const start = groupRange.start ?? min;
+  return {
+    start,
+    end: Math.max(start, groupRange.end ?? max),
+    by,
+    integers: integers && Number.isInteger(start) && Number.isInteger(by),
+  };
+}
+
+function handGroups(settings: PivotFieldSettings, name: string) {
+  const list = settings.itemGroups?.find(
+    (g) => g.name.toUpperCase() === name.toUpperCase()
+  );
+  if (!list) return undefined;
+  const map = new Map<string, Item>();
+  list.groups.forEach((g) => {
+    const item: Item = {
+      key: pivotItemKey(g.name),
+      label: g.name,
+      rank: 1,
+      sort: g.name,
+      raw: g.name,
+    };
+    g.items.forEach((key) => map.set(key, item));
+  });
+  return map;
+}
 
 function splitLevelId(id: string): [string, PivotDateGroup | undefined] {
   const bar = id.lastIndexOf("|");
@@ -600,38 +824,82 @@ function finestGroup(groups: PivotDateGroup[] | undefined) {
   return _.maxBy(groups, (g) => PIVOT_DATE_GROUPS.indexOf(g));
 }
 
-/** Resolves an axis entry into a level, or null for unknown fields. */
+/**
+ * Resolves an axis entry into a level, or null for unknown fields. Groups
+ * without bounds of their own take them from `records`.
+ */
 export function resolvePivotLevel(
   pivot: PivotTable,
   fields: PivotSourceField[],
   id: string,
-  t: PivotLocale
+  t: PivotLocale,
+  records?: (Cell | null)[][]
 ): PivotLevel | null {
+  const { caption, itemCaptions } = settingsOf(pivot, id);
+  const whole = fieldIndexOf(fields, id);
   const [fieldName, group] = splitLevelId(id);
-  const field = fieldIndexOf(fields, fieldName);
-  if (field < 0) return null;
-  const { name } = fields[field];
-  if (group) {
+  const field = whole >= 0 ? whole : fieldIndexOf(fields, fieldName);
+  if (field >= 0) {
+    const { name } = fields[field];
+    const settings = settingsOf(pivot, whole >= 0 ? id : fieldName);
+    const own = whole < 0 && group ? group : finestGroup(settings.dateGroups);
     return {
       id,
       field,
-      group,
-      name: pivotText(t.dateGroupField, { group: t.dateGroups[group], name }),
+      group: own,
+      range: levelRange(settings, own, field, records),
+      itemCaptions,
+      name:
+        caption ||
+        (whole < 0 && group
+          ? pivotText(t.dateGroupField, { group: t.dateGroups[group], name })
+          : name),
     };
   }
-  return {
-    id,
-    field,
-    group: finestGroup(settingsOf(pivot, fieldName).dateGroups),
-    name,
-  };
+  // a level of groups made by hand
+  const bar = id.lastIndexOf("|");
+  if (bar <= 0) return null;
+  const base = fieldIndexOf(fields, id.slice(0, bar));
+  if (base < 0) return null;
+  const name = id.slice(bar + 1);
+  const groups = handGroups(settingsOf(pivot, id.slice(0, bar)), name);
+  if (!groups) return null;
+  return { id, field: base, groups, itemCaptions, name: caption || name };
 }
 
-function levelItem(level: PivotLevel, rec: (Cell | null)[], t: PivotLocale) {
+function levelItem(
+  level: PivotLevel,
+  rec: (Cell | null)[],
+  t: PivotLocale
+): Item {
   const cell = rec[level.field];
-  return level.group
-    ? dateGroupItem(cell, level.group, t)
-    : itemOfCell(cell, t);
+  let item: Item;
+  if (level.group) item = dateGroupItem(cell, level.group, t, level.range);
+  else if (level.range) item = numberGroupItem(cell, level.range, t);
+  else {
+    item = itemOfCell(cell, t);
+    // items in no group stay themselves
+    item = level.groups?.get(item.key) ?? item;
+  }
+  const caption = level.itemCaptions?.[item.key];
+  return caption == null ? item : { ...item, label: caption, value: undefined };
+}
+
+/** The items a level has for the records, in the order of its settings. */
+function itemsOfLevel(
+  level: PivotLevel,
+  settings: PivotFieldSettings | null,
+  records: (Cell | null)[][],
+  t: PivotLocale,
+  lang: string | null | undefined
+) {
+  const map = new Map<string, Item>();
+  records.forEach((rec) => {
+    const item = levelItem(level, rec, t);
+    if (!map.has(item.key)) map.set(item.key, item);
+  });
+  const items = [...map.values()];
+  return sortItems(items, (i) => i, settings, lang);
 }
 
 /** Item keys of a source field (the filter lists of the Fields pane). */
@@ -643,17 +911,54 @@ export function pivotFieldItems(
   const t = pivotLocale(ctx);
   const src = readPivotSource(ctx, pivot.source);
   if ("error" in src) return [];
-  const level = resolvePivotLevel(pivot, src.fields, id, t);
+  const level = resolvePivotLevel(pivot, src.fields, id, t, src.records);
   if (!level) return [];
-  const map = new Map<string, Item>();
-  src.records.forEach((rec) => {
-    const item = levelItem(level, rec, t);
-    if (!map.has(item.key)) map.set(item.key, item);
-  });
-  const items = [...map.values()];
-  return items
-    .sort(itemOrder(items, ctx.lang))
-    .map((i) => ({ key: i.key, label: i.label }));
+  return itemsOfLevel(level, null, src.records, t, ctx.lang).map((i) => ({
+    key: i.key,
+    label: i.label,
+  }));
+}
+
+/** Item values in the order a report gives them ("Sort A to Z"). */
+export function sortPivotValues<T extends Item["raw"]>(
+  values: T[],
+  lang?: string | null
+): T[] {
+  const rank = (v: Item["raw"]) => {
+    if (v == null || v === "") return 4;
+    if (typeof v === "number") return 0;
+    if (typeof v === "boolean") return 2;
+    return valueIsError(v) ? 3 : 1;
+  };
+  const items = values.map((v) => ({
+    v,
+    item: {
+      key: pivotItemKey(v),
+      label: String(v),
+      rank: rank(v),
+      sort: typeof v === "boolean" ? Number(v) : (v ?? 0),
+      raw: v,
+    } as Item,
+  }));
+  return sortItems(items, (x) => x.item, null, lang).map((x) => x.v);
+}
+
+/** The items of an axis entry in the order they have in the report. */
+export function pivotLevelItems(
+  ctx: Context,
+  pivot: PivotTable,
+  source: PivotSourceData,
+  level: PivotLevel
+): Pick<Item, "key" | "label" | "raw">[] {
+  const settings = settingsOf(pivot, level.id);
+  return itemsOfLevel(
+    level,
+    // by value they are in another order under every other item
+    settings.sortByValue == null ? settings : null,
+    source.records,
+    pivotLocale(ctx),
+    ctx.lang
+  );
 }
 
 /* ------------------------------------------------------------------------ */
@@ -775,7 +1080,7 @@ type RecordKeys = { row: Item[]; col: Item[] };
 function build(
   records: (Cell | null)[][],
   keys: RecordKeys[],
-  values: { field: number }[]
+  values: { field: number; read?: (rec: (Cell | null)[]) => Cell }[]
 ): Built {
   const rowTree: Tree = { children: new Map() };
   const colTree: Tree = { children: new Map() };
@@ -807,7 +1112,9 @@ function build(
           list = values.map(() => newAcc());
           accs.set(k, list);
         }
-        values.forEach((v, vi) => addValue(list![vi], rec[v.field]));
+        values.forEach((v, vi) =>
+          addValue(list![vi], v.read ? v.read(rec) : rec[v.field])
+        );
       });
     });
   });
@@ -840,8 +1147,16 @@ function labelTest(f: PivotLabelFilter): (item: Item) => boolean {
     }
     case "beginsWith":
       return like("start");
+    case "notBeginsWith": {
+      const begins = like("start");
+      return (item) => !begins(item);
+    }
     case "endsWith":
       return like("end");
+    case "notEndsWith": {
+      const ends = like("end");
+      return (item) => !ends(item);
+    }
     case "contains":
       return like("any");
     case "notContains": {
@@ -850,14 +1165,32 @@ function labelTest(f: PivotLabelFilter): (item: Item) => boolean {
     }
     case "greaterThan":
       return (item) => compare(item, text) > 0;
+    case "greaterOrEqual":
+      return (item) => compare(item, text) >= 0;
     case "lessThan":
       return (item) => compare(item, text) < 0;
+    case "lessOrEqual":
+      return (item) => compare(item, text) <= 0;
     case "between":
+    case "notBetween": {
+      const to = String(f.value2 ?? "");
       return (item) =>
-        compare(item, text) >= 0 && compare(item, String(f.value2 ?? "")) <= 0;
+        (compare(item, text) >= 0 && compare(item, to) <= 0) ===
+        (f.op === "between");
+    }
     default:
       return () => true;
   }
+}
+
+/** The value of field `index` for an item's accumulators. */
+function finishValue(
+  value: PivotComputed["values"][number],
+  accs: Acc[] | undefined,
+  aggregate: PivotAggregate = value.aggregate
+) {
+  if (value.calculate) return value.calculate(accs ?? []);
+  return finishAcc(accs?.[value.column], aggregate);
 }
 
 function matchesValueFilter(v: number | string | null, f: PivotValueFilter) {
@@ -877,16 +1210,201 @@ function matchesValueFilter(v: number | string | null, f: PivotValueFilter) {
       return x !== f.value;
     case "between":
       return x >= f.value && x <= (f.value2 ?? f.value);
+    case "notBetween":
+      return x < f.value || x > (f.value2 ?? f.value);
     default:
       return true;
   }
+}
+
+/** The items a Top 10 filter keeps; items tied with the last one stay. */
+function topItems<T>(items: { n: T; v: number }[], f: PivotValueFilter) {
+  const ranked = [...items].sort((a, b) =>
+    f.op === "bottom" ? a.v - b.v : b.v - a.v
+  );
+  let count = Math.min(ranked.length, Math.trunc(f.value));
+  if (f.unit === "percent" || f.unit === "sum") {
+    // as many items as it takes to reach the sum
+    const total = ranked.reduce((sum, x) => sum + x.v, 0);
+    const goal = f.unit === "sum" ? f.value : (total * f.value) / 100;
+    let sum = 0;
+    count = 0;
+    while (count < ranked.length && roundNumber(sum) < roundNumber(goal)) {
+      sum += ranked[count].v;
+      count += 1;
+    }
+  }
+  const last = count > 0 ? ranked[count - 1].v : null;
+  return new Set(
+    ranked.filter((x, i) => i < count || x.v === last).map((x) => x.n)
+  );
+}
+
+/** Test of a date filter: the day of the record's date decides. */
+function dateTest(f: PivotDateFilter): (cell: Cell | null) => boolean {
+  const from = Math.floor(f.value ?? 0);
+  const to = Math.floor(f.value2 ?? f.value ?? 0);
+  if (f.op === "period") {
+    const period = f.period ?? "";
+    const q = Number(/^Q([1-4])$/.exec(period)?.[1]);
+    const m = Number(/^M(\d{1,2})$/.exec(period)?.[1]);
+    const range = datePeriodRange(period as DatePeriod);
+    return (cell) => {
+      if (typeof cell?.v !== "number") return false;
+      const month = serialToDateParts(cell.v).m + 1;
+      if (q) return Math.ceil(month / 3) === q;
+      if (m) return month === m;
+      const day = Math.floor(cell.v);
+      return !range || (day >= range[0] && day <= range[1]);
+    };
+  }
+  return (cell) => {
+    if (typeof cell?.v !== "number") return false;
+    const day = Math.floor(cell.v);
+    switch (f.op) {
+      case "equals":
+        return day === from;
+      case "notEquals":
+        return day !== from;
+      case "before":
+        return day < from;
+      case "beforeOrEqual":
+        return day <= from;
+      case "after":
+        return day > from;
+      case "afterOrEqual":
+        return day >= from;
+      case "between":
+        return day >= from && day <= to;
+      default:
+        return day < from || day > to;
+    }
+  };
+}
+
+/* ------------------------------------------------------------------------ */
+/* Calculated fields                                                        */
+/* ------------------------------------------------------------------------ */
+
+/** Formula of a calculated field: texts and, between them, fields. */
+type CalcPart = string | { sum: number } | { error: string };
+
+const CALC_TOKEN =
+  /"(?:[^"]|"")*"|'(?:[^']|'')+'|[\p{L}_\\][\p{L}\p{N}_.\\]*(?:\s*\()?/gu;
+
+/**
+ * Splits the formula of a calculated field at the fields it uses, which
+ * count with their sums; calculated fields in it are written out.
+ */
+function calcParts(
+  pivot: PivotTable,
+  fields: PivotSourceField[],
+  name: string,
+  outer: string[] = []
+): CalcPart[] {
+  const upper = name.toUpperCase();
+  const calc = pivot.calculatedFields?.find(
+    (f) => f.name.toUpperCase() === upper
+  );
+  if (!calc || outer.includes(upper)) return [{ error: "#NAME?" }];
+  const formula = calc.formula.replace(/^\s*=/, "");
+  const parts: CalcPart[] = [];
+  let at = 0;
+  Array.from(formula.matchAll(CALC_TOKEN)).forEach((m) => {
+    const [token] = m;
+    if (token.startsWith('"') || token.endsWith("(")) return;
+    const field = token.startsWith("'")
+      ? token.slice(1, -1).replace(/''/g, "'")
+      : token;
+    if (/^(true|false)$/i.test(field)) return;
+    parts.push(formula.slice(at, m.index));
+    at = m.index! + token.length;
+    const index = fieldIndexOf(fields, field);
+    if (index >= 0) parts.push({ sum: index });
+    else {
+      parts.push(
+        "(",
+        ...calcParts(pivot, fields, field, [...outer, upper]),
+        ")"
+      );
+    }
+  });
+  parts.push(formula.slice(at));
+  return parts;
+}
+
+type PivotCalc = { parts: CalcPart[]; cols: Map<number, number> };
+
+function calculate(ctx: Context, calc: PivotCalc, accs: Acc[]) {
+  let error: string | undefined;
+  const text = calc.parts
+    .map((part) => {
+      if (typeof part === "string") return part;
+      if ("error" in part) {
+        error ??= part.error;
+        return "0";
+      }
+      // fields without values count as 0, also where there are no records
+      const acc = accs[calc.cols.get(part.sum)!];
+      error ??= acc?.err;
+      return `(${acc?.sum ?? 0})`;
+    })
+    .join("");
+  if (error) return error;
+  const parser = ctx.formulaCache?.parser;
+  if (!parser) return "#VALUE!";
+  try {
+    const res = parser.parse(text);
+    const v = res.error ?? res.result;
+    if (typeof v === "number" || typeof v === "string") return v;
+    return typeof v === "boolean" ? Number(v) : "#VALUE!";
+  } catch {
+    return "#VALUE!";
+  }
+}
+
+/** The PivotTable without the fields its source no longer has. */
+export function usablePivot(
+  pivot: PivotTable,
+  { fields }: Pick<PivotSourceData, "fields">,
+  t: PivotLocale
+): PivotTable {
+  const has = (id: string) => resolvePivotLevel(pivot, fields, id, t) != null;
+  const hasValue = ({ field }: PivotValueField) =>
+    has(field) ||
+    !!pivot.calculatedFields?.some(
+      (f) => f.name.toUpperCase() === field.toUpperCase()
+    );
+  if (
+    [...pivot.rows, ...pivot.columns].every(has) &&
+    pivot.filters.every((f) => has(f.field)) &&
+    pivot.values.every(hasValue)
+  ) {
+    return pivot;
+  }
+  const values = pivot.values.filter(hasValue);
+  return {
+    ...pivot,
+    rows: pivot.rows.filter(has),
+    columns: pivot.columns.filter(has),
+    filters: pivot.filters.filter((f) => has(f.field)),
+    values,
+    fields: followValues(pivot.fields, pivot.values, values),
+  };
 }
 
 export type PivotComputed = {
   source: PivotSourceData;
   rowLevels: PivotLevel[];
   colLevels: PivotLevel[];
-  values: (PivotValueField & { index: number; caption: string })[];
+  values: (PivotValueField & {
+    index: number;
+    caption: string;
+    /** Its accumulator among those of an item. */
+    column: number;
+    /** The value of a calculated field. */
+    calculate?: (accs: Acc[]) => number | string | null;
+  })[];
   /** Records left after filters, with their row / column items. */
   records: (Cell | null)[][];
   keys: RecordKeys[];
@@ -900,8 +1418,11 @@ export type PivotComputed = {
 export function pivotValueCaption(ctx: Context, v: PivotValueField) {
   if (v.name) return v.name;
   const t = pivotLocale(ctx);
+  const [name, group] = splitLevelId(v.field);
   return pivotText(t.captions[v.aggregate] ?? t.captions.sum, {
-    name: v.field,
+    name: group
+      ? pivotText(t.dateGroupField, { group: t.dateGroups[group], name })
+      : v.field,
   });
 }
 
@@ -912,25 +1433,23 @@ function sortedChildren(
   lang: string | null | undefined
 ) {
   const list = [...node.children.values()];
-  const order = itemOrder(
-    list.map((n) => n.item),
-    lang
-  );
-  const sort = settings.sort ?? "asc";
   if (settings.sortByValue != null) {
-    const dir = sort === "desc" ? -1 : 1;
+    const order = itemOrder(
+      list.map((n) => n.item),
+      lang
+    );
+    // ties are in the order of their labels, downwards as well
+    const dir = settings.sort === "desc" ? -1 : 1;
     const num = (n: Node) => {
       const v = total(n);
       return typeof v === "number" ? v : -Infinity;
     };
     return list.sort(
-      (a, b) => dir * (num(a) - num(b) || 0) || order(a.item, b.item)
+      (a, b) => dir * (num(a) - num(b) || order(a.item, b.item))
     );
   }
-  if (sort === "none") return list.sort((a, b) => a.order - b.order);
-  list.sort((a, b) => order(a.item, b.item));
-  if (sort === "desc") list.reverse();
-  return list;
+  list.sort((a, b) => a.order - b.order);
+  return sortItems(list, (n) => n.item, settings, lang);
 }
 
 /**
@@ -940,16 +1459,18 @@ function sortedChildren(
  */
 export function computePivot(
   ctx: Context,
-  pivot: PivotTable
+  table: PivotTable
 ): PivotComputed | { error: PivotError } {
   const t = pivotLocale(ctx);
-  const source = readPivotSource(ctx, pivot.source);
+  const source = readPivotSource(ctx, table.source);
   if ("error" in source) return source;
-  const { fields } = source;
+  const pivot = usablePivot(table, source, t);
+  const { fields, records: all } = source;
   const levelsOf = (ids: string[]) =>
     ids
-      .map((id) => resolvePivotLevel(pivot, fields, id, t))
+      .map((id) => resolvePivotLevel(pivot, fields, id, t, all))
       .filter((l): l is PivotLevel => l != null);
+  const calcs: PivotCalc[] = [];
   const rowLevels = levelsOf(pivot.rows);
   const colLevels = levelsOf(pivot.columns);
   const values = pivot.values
@@ -959,18 +1480,84 @@ export function computePivot(
       caption: pivotValueCaption(ctx, v),
       fieldIndex: fieldIndexOf(fields, v.field),
     }))
-    .filter((v) => v.fieldIndex >= 0);
-  const valueCols = values.map((v) => ({ field: v.fieldIndex }));
+    .map((v) => {
+      if (
+        v.fieldIndex >= 0 ||
+        !pivot.calculatedFields?.some(
+          (f) => f.name.toUpperCase() === v.field.toUpperCase()
+        )
+      ) {
+        // the groups of a field are counted like its values
+        const level =
+          v.fieldIndex < 0
+            ? resolvePivotLevel(pivot, fields, v.field, t, all)
+            : null;
+        return level
+          ? {
+              ...v,
+              read: (rec: (Cell | null)[]): Cell => ({
+                v: levelItem(level, rec, t).raw ?? undefined,
+              }),
+            }
+          : v;
+      }
+      const calc: PivotCalc = {
+        parts: calcParts(pivot, fields, v.field),
+        cols: new Map(),
+      };
+      calcs.push(calc);
+      return {
+        ...v,
+        calculate: (accs: Acc[]) => calculate(ctx, calc, accs),
+      };
+    })
+    .filter((v) => v.fieldIndex >= 0 || "calculate" in v || "read" in v)
+    .map((v, column) => ({ ...v, column }));
+  const valueCols: Parameters<typeof build>[2] = values.map((v) => ({
+    field: v.fieldIndex,
+    read: "read" in v ? v.read : undefined,
+  }));
+  // the fields calculated ones use are summed up next to the values
+  calcs.forEach((calc) =>
+    calc.parts.forEach((part) => {
+      if (typeof part === "string" || "error" in part) return;
+      if (calc.cols.has(part.sum)) return;
+      calc.cols.set(part.sum, valueCols.length);
+      valueCols.push({ field: part.sum });
+    })
+  );
 
   // report filters and hidden items
   const filterChecks = pivot.filters
     .map((f) => {
-      const level = resolvePivotLevel(pivot, fields, f.field, t);
+      const level = resolvePivotLevel(pivot, fields, f.field, t, all);
       if (!level || f.selected == null) return null;
       const set = new Set(f.selected);
       return (rec: (Cell | null)[]) => set.has(levelItem(level, rec, t).key);
     })
     .filter(Boolean) as ((rec: (Cell | null)[]) => boolean)[];
+  [...rowLevels, ...colLevels].forEach((l) => {
+    const { dateFilter } = settingsOf(pivot, l.id);
+    if (!dateFilter) return;
+    const passes = dateTest(dateFilter);
+    filterChecks.push((rec) => passes(rec[l.field]));
+  });
+  // slicers filter by fields outside the report as well
+  Object.entries(pivot.fields ?? {}).forEach(([id, settings]) => {
+    const shown = [...rowLevels, ...colLevels].some((l) => l.id === id);
+    if (!settings.sliced || shown) return;
+    const level = resolvePivotLevel(pivot, fields, id, t, all);
+    if (!level) return;
+    const { hiddenItems, dateFilter } = settings;
+    if (hiddenItems?.length) {
+      const out = new Set(hiddenItems);
+      filterChecks.push((rec) => !out.has(levelItem(level, rec, t).key));
+    }
+    if (dateFilter) {
+      const passes = dateTest(dateFilter);
+      filterChecks.push((rec) => passes(rec[level.field]));
+    }
+  });
   const hidden = (levels: PivotLevel[]) =>
     levels.map((l) => {
       const list = settingsOf(pivot, l.id).hiddenItems;
@@ -1014,22 +1601,15 @@ export function computePivot(
         const totalOf = (n: Node) => {
           const p = prefixKeys([...prefix, n.key]).pop()!;
           const k = axis === "row" ? `${p}${AXIS_SEP}` : `${AXIS_SEP}${p}`;
-          return finishAcc(
-            built.accs.get(k)?.[vf.valueIndex],
-            values[vf.valueIndex].aggregate
-          );
+          return finishValue(values[vf.valueIndex], built.accs.get(k));
         };
         if (vf.op === "top" || vf.op === "bottom") {
-          const ranked = visible
-            .map((n) => ({ n, v: totalOf(n) }))
-            .filter((x) => typeof x.v === "number")
-            .sort((a, b) => (b.v as number) - (a.v as number));
-          if (vf.op === "bottom") ranked.reverse();
-          // items tied with the last one stay too
-          const count = Math.min(ranked.length, Math.trunc(vf.value));
-          const last = count > 0 ? ranked[count - 1].v : null;
-          const keep = new Set(
-            ranked.filter((x, i) => i < count || x.v === last).map((x) => x.n)
+          const keep = topItems(
+            visible.flatMap((n) => {
+              const v = totalOf(n);
+              return typeof v === "number" ? [{ n, v }] : [];
+            }),
+            vf
           );
           visible = visible.filter((n) => keep.has(n));
         } else {
@@ -1091,21 +1671,27 @@ export function computePivot(
 type AxisEntry = PivotAxisItem & {
   /** Item labels along the path. */
   labels: string[];
+  /** The values of the items that are numbers or logical ones. */
+  values: Item["value"][];
+  /** Item keys along the path, Σ Values included where it comes. */
+  path: string[];
 };
 
 function aggregateAt(
   comp: PivotComputed,
   rowPath: string[],
   colPath: string[],
-  valueIndex: number
+  valueIndex: number,
+  aggregate?: PivotAggregate
 ) {
   const rp = rowPath.join(SEP);
   const cp = colPath.join(SEP);
   const v = comp.values[valueIndex];
   if (!v) return null;
-  return finishAcc(
-    comp.built.accs.get(`${rp}${AXIS_SEP}${cp}`)?.[valueIndex],
-    v.aggregate
+  return finishValue(
+    v,
+    comp.built.accs.get(`${rp}${AXIS_SEP}${cp}`),
+    aggregate
   );
 }
 
@@ -1121,68 +1707,155 @@ function emitAxis(
   const tabular = axis === "row" && layout === "tabular";
   const out: AxisEntry[] = [];
   const valueCount = comp.values.length;
-  const sortIndex = (s: PivotFieldSettings) =>
-    s.sortByValue != null && comp.values[s.sortByValue] ? s.sortByValue : 0;
+  const sortIndex = (st: PivotFieldSettings) =>
+    st.sortByValue != null && comp.values[st.sortByValue] ? st.sortByValue : 0;
+  // Σ Values is a level as well, the last one unless placed elsewhere
+  const sigmaAt = withValues ? sigmaPosition(pivot.options, levels.length) : -1;
+  const lastDepth = levels.length - (withValues ? 0 : 1);
+  // a value field's own function needs no mark
+  const functionsOf = (st: PivotFieldSettings) =>
+    st.subtotalFunctions?.length ? st.subtotalFunctions : [undefined];
 
-  const emitValues = (t: PivotAxisItem["t"], p: string[], labels: string[]) => {
-    for (let v = 0; v < valueCount; v += 1) {
-      out.push({ t, p, v, labels: [...labels, comp.values[v].caption] });
-    }
+  const push = (t: PivotAxisItem["t"], at: Place, agg?: PivotAggregate) => {
+    const { p, labels, path, values, v } = at;
+    out.push({
+      t,
+      p,
+      labels,
+      path,
+      values,
+      ...(v == null ? {} : { v }),
+      ...(agg ? { agg } : {}),
+    });
+  };
+  /** One entry, or one for each value when Σ Values comes further in. */
+  const pushTotals = (
+    t: PivotAxisItem["t"],
+    at: Place,
+    agg?: PivotAggregate
+  ) => {
+    if (!withValues || at.v != null) push(t, at, agg);
+    else for (let v = 0; v < valueCount; v += 1) push(t, { ...at, v }, agg);
   };
 
-  const walk = (node: Tree, depth: number, p: string[], labels: string[]) => {
-    const level = levels[depth];
+  type Place = {
+    node: Tree;
+    p: string[];
+    labels: string[];
+    path: string[];
+    values: Item["value"][];
+    v?: number;
+  };
+  const walk = (at: Place, depth: number) => {
+    if (depth === sigmaAt) {
+      for (let v = 0; v < valueCount; v += 1) {
+        const next: Place = {
+          ...at,
+          v,
+          labels: [...at.labels, comp.values[v].caption],
+          values: [...at.values, undefined],
+          path: [...at.path, `${PIVOT_VALUES_FIELD}${v}`],
+        };
+        if (depth === lastDepth) push("item", next);
+        else {
+          if (axis === "row" && !tabular) push("label", next);
+          walk(next, depth + 1);
+        }
+      }
+      return;
+    }
+    const levelAt = withValues && depth > sigmaAt ? depth - 1 : depth;
+    const level = levels[levelAt];
     const settings = settingsOf(pivot, level.id);
-    const idx = sortIndex(settings);
+    const idx = at.v ?? sortIndex(settings);
     const total = (n: Node) =>
       axis === "row"
-        ? aggregateAt(comp, [...p, n.key], [], idx)
-        : aggregateAt(comp, [], [...p, n.key], idx);
-    sortedChildren(node, settings, total, comp.lang).forEach((n) => {
-      const path = [...p, n.key];
-      const lab = [...labels, n.item.label];
-      const last = depth === levels.length - 1;
-      if (last) {
-        if (withValues) {
-          // tabular: the first value is on the row of the item
-          if (axis === "row" && !tabular)
-            out.push({ t: "label", p: path, labels: lab });
-          emitValues("item", path, lab);
-        } else {
-          out.push({ t: "item", p: path, labels: lab });
+        ? aggregateAt(comp, [...at.p, n.key], [], idx)
+        : aggregateAt(comp, [], [...at.p, n.key], idx);
+    sortedChildren(at.node, settings, total, comp.lang).forEach((n) => {
+      const next: Place = {
+        ...at,
+        node: n,
+        p: [...at.p, n.key],
+        labels: [...at.labels, n.item.label],
+        values: [...at.values, n.item.value],
+        path: [...at.path, n.key],
+      };
+      if (depth === lastDepth) {
+        push("item", next);
+        return;
+      }
+      if (
+        levelAt < levels.length - 1 &&
+        settings.collapsedItems?.includes(n.key)
+      ) {
+        // only its totals
+        if (!withValues || next.v != null) push("item", next);
+        else {
+          if (axis === "row" && !tabular) push("label", next);
+          comp.values.forEach(({ caption }, v) =>
+            push("item", {
+              ...next,
+              v,
+              labels: [...next.labels, caption],
+              values: [...next.values, undefined],
+              path: [...next.path, `${PIVOT_VALUES_FIELD}${v}`],
+            })
+          );
         }
         return;
       }
-      const sub = settings.subtotal !== false && subtotals !== "off";
+      // the innermost field has no subtotals
+      const sub =
+        levelAt < levels.length - 1 &&
+        settings.subtotal !== false &&
+        subtotals !== "off";
+      const fns = functionsOf(settings);
+      const top =
+        sub &&
+        axis === "row" &&
+        !tabular &&
+        subtotals === "top" &&
+        fns.length === 1 &&
+        (!withValues || next.v != null);
       if (axis === "row" && !tabular) {
-        const top = sub && subtotals === "top" && !withValues;
-        out.push({ t: top ? "item" : "label", p: path, labels: lab });
+        push(top ? "item" : "label", next, top ? fns[0] : undefined);
       }
-      walk(n, depth + 1, path, lab);
-      const bottom =
-        sub && (axis === "col" || tabular || subtotals === "bottom");
-      if (bottom) {
-        if (withValues) emitValues("subtotal", path, lab);
-        else out.push({ t: "subtotal", p: path, labels: lab });
+      walk(next, depth + 1);
+      if (
+        sub &&
+        !top &&
+        (axis === "col" || tabular || subtotals === "bottom" || fns.length > 1)
+      ) {
+        fns.forEach((fn) => pushTotals("subtotal", next, fn));
       }
     });
   };
 
+  const root: Place = {
+    node: tree,
+    p: [],
+    labels: [],
+    path: [],
+    values: [],
+  };
   if (levels.length === 0) {
-    if (withValues) emitValues("item", [], []);
-    else out.push({ t: "item", p: [], labels: [] });
+    if (withValues) walk(root, 0);
+    else push("item", root);
     return out;
   }
-  walk(tree, 0, [], []);
+  walk(root, 0);
   const grand =
     axis === "row"
       ? pivot.options.grandTotalRow
       : pivot.options.grandTotalColumn;
-  if (grand) {
-    if (withValues) emitValues("grand", [], []);
-    else out.push({ t: "grand", p: [], labels: [] });
-  }
+  if (grand) pushTotals("grand", root);
   return out;
+}
+
+/** The level Σ Values is among the fields of its axis. */
+export function sigmaPosition(options: PivotOptions, fields: number) {
+  return Math.max(0, Math.min(options.valuesPosition ?? fields, fields));
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1211,7 +1884,7 @@ export type PivotReport = {
 
 function valueFormat(v: PivotValueField) {
   if (v.numberFormat) return v.numberFormat;
-  if (v.showAs && v.showAs.startsWith("percent")) return "0.00%";
+  if (v.showAs?.startsWith("percent")) return "0.00%";
   return "General";
 }
 
@@ -1225,6 +1898,14 @@ function showAsValue(
 ): number | string | null {
   const v = comp.values[vi];
   const mode = v.showAs ?? "normal";
+  if (mode === "runningTotal" || mode === "percentOfRunningTotal") {
+    // an item without data has the total reached so far
+    if (typeof raw !== "string")
+      return alongBaseField(comp, pivot, row, col, vi, raw ?? 0);
+  }
+  if (mode === "percentOf" && raw == null) {
+    return alongBaseField(comp, pivot, row, col, vi, null);
+  }
   if (mode === "normal" || raw == null) return raw;
   if (typeof raw !== "number") return raw;
   const ratio = (d: number | string | null) => {
@@ -1238,54 +1919,132 @@ function showAsValue(
       return ratio(aggregateAt(comp, [], col.p, vi));
     case "percentOfRowTotal":
       return ratio(aggregateAt(comp, row.p, [], vi));
-    default: {
-      // difference from a base item of a row or column field
-      const base = v.baseField ?? "";
-      const rowAt = comp.rowLevels.findIndex(
-        (l) => l.id.toUpperCase() === base.toUpperCase()
-      );
-      const colAt = comp.colLevels.findIndex(
-        (l) => l.id.toUpperCase() === base.toUpperCase()
-      );
-      const onRow = rowAt >= 0;
-      const at = onRow ? rowAt : colAt;
-      if (at < 0) return "#N/A";
-      const path = onRow ? row.p : col.p;
-      if (path.length <= at) return null;
-      const tree = onRow ? comp.built.rowTree : comp.built.colTree;
-      let node: Tree | undefined = tree;
-      for (let i = 0; i < at && node; i += 1) node = node.children.get(path[i]);
-      if (!node) return null;
-      const levels = onRow ? comp.rowLevels : comp.colLevels;
-      const siblings = sortedChildren(
-        node,
-        settingsOf(pivot, levels[at].id),
-        () => 0,
-        comp.lang
-      );
-      const cur = siblings.findIndex((n) => n.key === path[at]);
-      let baseKey: string | undefined;
-      const t = v.baseItem ?? "(previous)";
-      if (t === "(previous)" || t === "(next)") {
-        const j = cur + (t === "(previous)" ? -1 : 1);
-        if (j < 0 || j >= siblings.length) return null;
-        baseKey = siblings[j].key;
-      } else {
-        baseKey = siblings.find(
-          (n) => n.item.label.toLowerCase() === t.toLowerCase()
-        )?.key;
-        if (!baseKey) return "#N/A";
+    case "percentOfParentRow":
+      return ratio(aggregateAt(comp, row.p.slice(0, -1), col.p, vi));
+    case "percentOfParentColumn":
+      return ratio(aggregateAt(comp, row.p, col.p.slice(0, -1), vi));
+    case "index": {
+      const parts = [
+        aggregateAt(comp, [], [], vi),
+        aggregateAt(comp, row.p, [], vi),
+        aggregateAt(comp, [], col.p, vi),
+      ];
+      if (parts.some((x) => typeof x !== "number")) return null;
+      const [all, ofRow, ofCol] = parts as number[];
+      return ofRow * ofCol === 0 ? "#DIV/0!" : (raw * all) / (ofRow * ofCol);
+    }
+    default:
+      return alongBaseField(comp, pivot, row, col, vi, raw);
+  }
+}
+
+/** The calculations that go along the items of a row or column field. */
+function alongBaseField(
+  comp: PivotComputed,
+  pivot: PivotTable,
+  row: PivotAxisItem,
+  col: PivotAxisItem,
+  vi: number,
+  value: number | null
+): number | string | null {
+  const raw = value ?? 0;
+  const v = comp.values[vi];
+  const base = (v.baseField ?? "").toUpperCase();
+  const indexIn = (levels: PivotLevel[]) =>
+    levels.findIndex((l) => l.id.toUpperCase() === base);
+  const rowAt = indexIn(comp.rowLevels);
+  const onRow = rowAt >= 0;
+  const at = onRow ? rowAt : indexIn(comp.colLevels);
+  if (at < 0) return "#N/A";
+  const path = onRow ? row.p : col.p;
+  // totals of the outer fields have no item of the base field
+  if (path.length <= at) return null;
+  const valueAt = (p: string[]) =>
+    onRow ? aggregateAt(comp, p, col.p, vi) : aggregateAt(comp, row.p, p, vi);
+  if (v.showAs === "percentOfParent") {
+    const parent = valueAt(path.slice(0, at + 1));
+    if (typeof parent !== "number") return parent;
+    return parent === 0 ? "#DIV/0!" : raw / parent;
+  }
+  let node: Tree | undefined = onRow ? comp.built.rowTree : comp.built.colTree;
+  for (let i = 0; i < at && node; i += 1) node = node.children.get(path[i]);
+  if (!node) return null;
+  const settings = settingsOf(
+    pivot,
+    (onRow ? comp.rowLevels : comp.colLevels)[at].id
+  );
+  const outer = path.slice(0, at);
+  const sortBy =
+    settings.sortByValue != null && comp.values[settings.sortByValue]
+      ? settings.sortByValue
+      : vi;
+  const siblings = sortedChildren(
+    node,
+    settings,
+    (n) =>
+      onRow
+        ? aggregateAt(comp, [...outer, n.key], [], sortBy)
+        : aggregateAt(comp, [], [...outer, n.key], sortBy),
+    comp.lang
+  );
+  const cur = siblings.findIndex((n) => n.key === path[at]);
+  /** The value next to this one at another item of the base field. */
+  const beside = (key: string) =>
+    valueAt([...outer, key, ...path.slice(at + 1)]);
+
+  switch (v.showAs) {
+    case "runningTotal":
+    case "percentOfRunningTotal": {
+      let sum = 0;
+      for (let i = 0; i <= cur; i += 1) {
+        const x = beside(siblings[i].key);
+        if (typeof x === "string") return x;
+        sum += x ?? 0;
       }
-      if (baseKey === path[at]) return null;
-      const basePath = [...path];
-      basePath[at] = baseKey;
-      const other = onRow
-        ? aggregateAt(comp, basePath, col.p, vi)
-        : aggregateAt(comp, row.p, basePath, vi);
+      if (v.showAs === "runningTotal") return sum;
+      let total = 0;
+      siblings.forEach((n) => {
+        const x = beside(n.key);
+        if (typeof x === "number") total += x;
+      });
+      return total === 0 ? "#DIV/0!" : sum / total;
+    }
+    case "rankAscending":
+    case "rankDescending": {
+      // equal values share a rank, the next one follows without a gap
+      const better = new Set<number>();
+      siblings.forEach((n) => {
+        const x = beside(n.key);
+        if (typeof x !== "number") return;
+        if (v.showAs === "rankAscending" ? x < raw : x > raw) better.add(x);
+      });
+      return better.size + 1;
+    }
+    default: {
+      let key: string | undefined;
+      const item = v.baseItem ?? "(previous)";
+      if (item === "(previous)" || item === "(next)") {
+        const j = cur + (item === "(previous)" ? -1 : 1);
+        if (j < 0 || j >= siblings.length) return null;
+        ({ key } = siblings[j]);
+      } else {
+        key = siblings.find(
+          (n) =>
+            n.item.label.toLowerCase() === item.toLowerCase() ||
+            String(n.item.raw).toLowerCase() === item.toLowerCase()
+        )?.key;
+        if (!key) return "#N/A";
+      }
+      const share = v.showAs === "percentOf";
+      if (key === path[at]) return share && value != null ? 1 : null;
+      // Excel: no value has no share, and of no value there is none
+      if (share && value == null) return "#NULL!";
+      const other = beside(key);
       if (other == null) return null;
       if (typeof other !== "number") return other;
-      if (mode === "difference") return raw - other;
-      return other === 0 ? "#DIV/0!" : (raw - other) / other;
+      if (v.showAs === "difference") return raw - other;
+      if (other === 0) return "#DIV/0!";
+      return share ? raw / other : (raw - other) / other;
     }
   }
 }
@@ -1293,11 +2052,12 @@ function showAsValue(
 /** Lays out a computed PivotTable (without writing it). */
 export function buildPivotReport(
   ctx: Context,
-  pivot: PivotTable,
+  table: PivotTable,
   comp: PivotComputed
 ): PivotReport {
   const t = pivotLocale(ctx);
-  const { layout: layoutMode, emptyText } = pivot.options;
+  const pivot = usablePivot(table, comp.source, t);
+  const { layout: layoutMode, emptyText, errorText } = pivot.options;
   const compact = layoutMode === "compact";
   const rowItems = emitAxis(comp, pivot, "row");
   const colItems = emitAxis(comp, pivot, "col");
@@ -1337,7 +2097,16 @@ export function buildPivotReport(
   }
   let labelCols = compact ? 1 : Math.max(1, rowAxisLevels);
   if (!hasRowAxis && !hasColAxis) labelCols = 0;
-  const headerRows = hasColAxis ? 1 + colAxisLevels : 1;
+  // the values have a row of their own above their names
+  const classic = !!pivot.options.classic && !compact && !hasColAxis;
+  const valuesRow =
+    comp.valuesAxis === "columns" &&
+    !hasColAxis &&
+    (classic || !!pivot.options.valuesRow);
+  const classicTotal = classic && V === 1 && hasRowAxis;
+  const headerRows = hasColAxis
+    ? 1 + colAxisLevels
+    : 1 + Number(valuesRow || classicTotal);
   const dataCols = V === 0 && !hasColAxis ? 0 : colItems.length;
   const width = Math.max(1, labelCols + dataCols);
   const height = headerRows + (V === 0 && !hasRowAxis ? 0 : rowItems.length);
@@ -1347,25 +2116,66 @@ export function buildPivotReport(
   const put = (r: number, c: number, cell: PivotReportCell) => {
     if (r < height && c < width) cells[r][c] = { ...cells[r][c], ...cell };
   };
-  const rowLevelNames = [
-    ...comp.rowLevels.map((l) => l.name),
-    ...(comp.valuesAxis === "rows" ? [t.values] : []),
-  ];
-  const colLevelNames = [
-    ...comp.colLevels.map((l) => l.name),
-    ...(comp.valuesAxis === "columns" ? [t.values] : []),
-  ];
-  const rowCaption = pivot.rowHeaderCaption || t.rowLabels;
-  const colCaption = pivot.colHeaderCaption || t.columnLabels;
+  const valuesName = pivot.options.valuesCaption || t.values;
+  // the report can do without the names of its fields
+  const named = pivot.options.fieldHeaders !== false;
+  const levelNames = (levels: PivotLevel[], withValues: boolean) => {
+    if (!named) return [];
+    const names = levels.map((l) => l.name);
+    if (withValues) {
+      names.splice(sigmaPosition(pivot.options, names.length), 0, valuesName);
+    }
+    return names;
+  };
+  const rowLevelNames = levelNames(comp.rowLevels, comp.valuesAxis === "rows");
+  const colLevelNames = levelNames(
+    comp.colLevels,
+    comp.valuesAxis === "columns"
+  );
+  const rowCaption = named ? (pivot.rowHeaderCaption ?? t.rowLabels) : null;
+  const colCaption = named ? (pivot.colHeaderCaption ?? t.columnLabels) : null;
   const single = V === 1 ? comp.values[0].caption : "";
+  const fill = headerFill(pivot);
+  const grandLabel = (item: AxisEntry) => {
+    if (item.v == null) return pivot.options.grandTotalCaption || t.grandTotal;
+    return pivotText(t.totalOf, { name: comp.values[item.v].caption });
+  };
+  /** What the label of an item is in its cell. */
+  const labelCell = (item: AxisEntry, l: number): PivotReportCell =>
+    item.values[l] ?? { v: item.labels[l] ?? null };
+  /** "East Total", "East Average", "East Sum of Sales". */
+  const subtotalLabel = (item: AxisEntry, axis: "row" | "col") => {
+    const name = [
+      ...(item.agg
+        ? [t.aggregates[item.agg === "countNums" ? "count" : item.agg]]
+        : []),
+      ...(item.v != null && item.path.length === item.p.length
+        ? [comp.values[item.v].caption]
+        : []),
+    ].join(" ");
+    const of = item.labels[item.labels.length - 1];
+    if (!name) {
+      // "? Sum": the item is where the question mark is
+      const levels = axis === "row" ? comp.rowLevels : comp.colLevels;
+      const own = settingsOf(
+        pivot,
+        levels[item.p.length - 1].id
+      ).subtotalCaption;
+      if (own) return own.replace("?", () => of);
+    }
+    return name
+      ? pivotText(t.itemValueTotal, { item: of, name })
+      : pivotText(t.itemTotal, { item: of });
+  };
 
   // header rows
   for (let c = 0; c < width; c += 1) {
     for (let r = 0; r < headerRows; r += 1)
-      put(r, c, { v: null, bold: true, bg: PIVOT_HEADER_BG });
+      put(r, c, { v: null, bold: true, bg: fill });
   }
   if (hasColAxis) {
-    if (labelCols > 0) put(0, 0, { v: single || null, bold: true, left: true });
+    // without row fields the name of the value is next to its row
+    if (hasRowAxis) put(0, 0, { v: single || null, bold: true, left: true });
     if (compact) {
       put(0, labelCols, { v: colCaption, left: true });
     } else {
@@ -1386,49 +2196,41 @@ export function buildPivotReport(
       const c = labelCols + j;
       const prev = colItems[j - 1];
       if (item.t === "grand") {
-        const label =
-          item.v != null
-            ? pivotText(t.totalOf, { name: comp.values[item.v].caption })
-            : t.grandTotal;
-        put(1, c, { v: label, left: true });
+        put(1, c, { v: grandLabel(item), left: true });
         return;
       }
       if (item.t === "subtotal") {
-        const d = item.p.length - 1;
-        const itemLabel = item.labels[d];
-        const label =
-          item.v != null
-            ? pivotText(t.itemValueTotal, {
-                item: itemLabel,
-                name: comp.values[item.v].caption,
-              })
-            : pivotText(t.itemTotal, { item: itemLabel });
-        put(1 + d, c, { v: label, left: true });
+        put(item.path.length, c, {
+          v: subtotalLabel(item, "col"),
+          left: true,
+        });
         return;
       }
       for (let l = 0; l < item.labels.length; l += 1) {
-        // an item's label shows on the first column of its group; value
-        // captions (Σ Values) show on every column
+        // an item's label shows on the first column of its group
         const show =
-          l >= item.p.length ||
           !prev ||
-          prev.t !== "item" ||
-          !_.isEqual(prev.p.slice(0, l + 1), item.p.slice(0, l + 1));
-        if (show) put(1 + l, c, { v: item.labels[l], left: true });
+          !_.isEqual(prev.path.slice(0, l + 1), item.path.slice(0, l + 1));
+        if (show) put(1 + l, c, { ...labelCell(item, l), left: true });
       }
     });
   } else {
-    // one header row: row captions + value captions
+    // row captions + value captions
+    const last = headerRows - 1;
     if (hasRowAxis) {
-      if (compact) put(0, 0, { v: rowCaption, left: true });
+      if (compact) put(last, 0, { v: rowCaption, left: true });
       else
-        rowLevelNames.forEach((name, i) => put(0, i, { v: name, left: true }));
+        rowLevelNames.forEach((name, i) =>
+          put(last, i, { v: name, left: true })
+        );
     }
+    if (valuesRow) put(0, labelCols, { v: valuesName, left: true });
+    if (classicTotal) put(0, 0, { v: single, left: true });
     if (V > 0 && comp.valuesAxis !== "rows") {
       colItems.forEach((item, j) => {
         const vi = item.v ?? 0;
-        put(0, labelCols + j, {
-          v: comp.values[vi]?.caption ?? null,
+        put(last, labelCols + j, {
+          v: classicTotal ? t.total : (comp.values[vi]?.caption ?? null),
           left: false,
         });
       });
@@ -1445,23 +2247,11 @@ export function buildPivotReport(
       if (labelCols > 0)
         put(r, 0, { v: single || null, left: true, bold: false });
     } else if (item.t === "grand") {
-      const label =
-        item.v != null
-          ? pivotText(t.totalOf, { name: comp.values[item.v].caption })
-          : t.grandTotal;
-      put(r, 0, { v: label, left: true, bold: true });
+      put(r, 0, { v: grandLabel(item), left: true, bold: true });
     } else if (item.t === "subtotal") {
-      const d = item.p.length - 1;
-      const itemLabel = item.labels[d];
-      const label =
-        item.v != null
-          ? pivotText(t.itemValueTotal, {
-              item: itemLabel,
-              name: comp.values[item.v].caption,
-            })
-          : pivotText(t.itemTotal, { item: itemLabel });
+      const d = item.path.length - 1;
       put(r, compact ? 0 : d, {
-        v: label,
+        v: subtotalLabel(item, "row"),
         left: true,
         bold: true,
         indent: compact ? d : undefined,
@@ -1472,14 +2262,14 @@ export function buildPivotReport(
       if (compact || layoutMode === "outline") {
         const col = compact ? 0 : deepest;
         put(r, col, {
-          v: item.labels[deepest] ?? null,
+          ...labelCell(item, deepest),
           left: true,
           bold: item.t === "label" || depth < rowAxisLevels,
           indent: compact ? deepest : undefined,
         });
         if (!compact && pivot.options.repeatLabels) {
           for (let l = 0; l < deepest; l += 1)
-            put(r, l, { v: item.labels[l], left: true });
+            put(r, l, { ...labelCell(item, l), left: true });
         }
       } else {
         // tabular: ancestors' labels on the first row of their group
@@ -1492,7 +2282,11 @@ export function buildPivotReport(
             ) ||
             l === deepest;
           if (changed)
-            put(r, l, { v: item.labels[l], left: true, bold: l < deepest });
+            put(r, l, {
+              ...labelCell(item, l),
+              left: true,
+              bold: l < deepest,
+            });
         }
       }
       prevLabels = item.labels;
@@ -1506,11 +2300,12 @@ export function buildPivotReport(
     colItems.forEach((col, j) => {
       const vi = item.v ?? col.v ?? 0;
       if (!comp.values[vi]) return;
-      const raw = aggregateAt(comp, item.p, col.p, vi);
-      const shown = showAsValue(comp, pivot, item, col, vi, raw);
-      const empty = shown == null;
+      const raw = aggregateAt(comp, item.p, col.p, vi, item.agg ?? col.agg);
+      let shown = showAsValue(comp, pivot, item, col, vi, raw);
+      if (shown == null) shown = emptyText || null;
+      else if (typeof shown === "string") shown = errorText ?? shown;
       put(r, labelCols + j, {
-        v: empty ? emptyText || null : shown,
+        v: shown,
         fa: valueFormat(comp.values[vi]),
         bold: bold || col.t === "subtotal",
       });
@@ -1519,7 +2314,7 @@ export function buildPivotReport(
       for (let c = 0; c < width; c += 1)
         put(r, c, {
           v: cells[r][c]?.v ?? null,
-          bg: PIVOT_HEADER_BG,
+          bg: fill,
           bold: true,
         });
     }
@@ -1527,7 +2322,13 @@ export function buildPivotReport(
 
   // report filters
   const filters: [string, string][] = pivot.filters.map((f) => {
-    const level = resolvePivotLevel(pivot, comp.source.fields, f.field, t);
+    const level = resolvePivotLevel(
+      pivot,
+      comp.source.fields,
+      f.field,
+      t,
+      comp.source.records
+    );
     const name = level?.name ?? f.field;
     if (f.selected == null) return [name, t.all];
     if (f.selected.length === 1 && level) {
@@ -1542,18 +2343,21 @@ export function buildPivotReport(
   const labels: Record<string, Record<string, string>> = {};
   const collect = (items: AxisEntry[], prefix: string) => {
     items.forEach((it) => {
+      const shown = it.labels.filter(
+        (_label, l) => !it.path[l].startsWith(PIVOT_VALUES_FIELD)
+      );
       it.p.forEach((k, l) => {
         const key = `${prefix}${l}`;
         labels[key] ??= {};
-        labels[key][k] = it.labels[l];
+        labels[key][k] = shown[l];
       });
     });
   };
   collect(rowItems, "r");
   collect(colItems, "c");
   const strip = (items: AxisEntry[]): PivotAxisItem[] =>
-    items.map(({ t: kind, p, v }) =>
-      v == null ? { t: kind, p } : { t: kind, p, v }
+    items.map(
+      ({ labels: _labels, path: _path, values: _values, ...item }) => item
     );
   return {
     cells,
@@ -1730,6 +2534,7 @@ function planRefresh(
   if (getTables(ctx, sheetId).some((t) => spansOverlap(t.table.range, span))) {
     return { error: "overlapTable" };
   }
+  if (holdReadOnlyCells(ctx, [span], sheetId)) return { error: "location" };
   const data = peek(sheet.data);
   const old = pivot.output;
   if (!force) {
@@ -2133,6 +2938,24 @@ export function updatePivotTable(
   return res;
 }
 
+/** The change collapsing or expanding an outer item of an axis. */
+export function pivotTogglePatch(
+  pivot: PivotTable,
+  field: string,
+  key: string
+): PivotPatch {
+  const { collapsedItems, ...settings } = settingsOf(pivot, field);
+  const collapsed = _.xor(collapsedItems ?? [], [key]);
+  return {
+    fields: {
+      ...pivot.fields,
+      [field]: collapsed.length
+        ? { ...settings, collapsedItems: collapsed }
+        : settings,
+    },
+  };
+}
+
 /** Settings of one field (merged into the existing ones). */
 export function updatePivotField(
   ctx: Context,
@@ -2177,16 +3000,19 @@ export function groupPivotDateField(
   );
 }
 
-/** The change of a PivotTable grouping a date field (groupPivotDateField). */
+/** The change of a PivotTable grouping a field by dates or numbers. */
 export function pivotDateGroupPatch(
   pivot: PivotTable,
   field: string,
-  groups: PivotDateGroup[]
+  groups: PivotDateGroup[],
+  /** Bounds and size of the groups; without date groups: number groups. */
+  range?: PivotGroupRange
 ): PivotPatch {
   const ordered = PIVOT_DATE_GROUPS.filter((g) => groups.includes(g));
   const finest = ordered[ordered.length - 1];
   const coarser = ordered.slice(0, -1).map((g) => `${field}|${g}`);
-  const isGroupLevel = (x: string) => x.startsWith(`${field}|`);
+  const isGroupLevel = (x: string) =>
+    PIVOT_DATE_GROUPS.some((g) => x === `${field}|${g}`);
   const rebuild = (axis: string[]) => {
     const out: string[] = [];
     axis.forEach((x) => {
@@ -2197,15 +3023,23 @@ export function pivotDateGroupPatch(
     return out;
   };
   const fields = { ...(pivot.fields ?? {}) };
-  fields[field] = {
-    ...fields[field],
-    dateGroups: finest ? ordered : undefined,
-  };
-  if (!finest) delete fields[field].dateGroups;
+  const before = fields[field] ?? {};
+  const settings: PivotFieldSettings = { ...before };
+  const groupRange = range ?? (finest ? before.groupRange : undefined);
+  if (finest) settings.dateGroups = ordered;
+  else delete settings.dateGroups;
+  if (groupRange) settings.groupRange = groupRange;
+  else delete settings.groupRange;
   // the field has other items now
-  if (!_.isEqual(pivot.fields?.[field]?.dateGroups ?? [], ordered)) {
-    delete fields[field].hiddenItems;
+  if (
+    !_.isEqual(before.dateGroups ?? [], ordered) ||
+    !_.isEqual(before.groupRange, groupRange)
+  ) {
+    delete settings.hiddenItems;
+    delete settings.itemOrder;
+    delete settings.itemCaptions;
   }
+  fields[field] = settings;
   Object.keys(fields).forEach((k) => {
     if (isGroupLevel(k) && !coarser.includes(k)) delete fields[k];
   });
@@ -2219,6 +3053,29 @@ export function pivotDateGroupPatch(
   };
 }
 
+/**
+ * The levels the groups of a field add next to it ("Date|years"): the
+ * coarser date groups and the groups made by hand, plus those in use.
+ */
+export function groupLevels(pivot: PivotTable, field: string): string[] {
+  const { dateGroups = [], itemGroups = [] } = settingsOf(pivot, field);
+  const used = [
+    ...pivot.rows,
+    ...pivot.columns,
+    ...pivot.filters.map((f) => f.field),
+  ];
+  const coarser = PIVOT_DATE_GROUPS.filter((g) => dateGroups.includes(g)).slice(
+    0,
+    -1
+  );
+  return [
+    ...PIVOT_DATE_GROUPS.filter(
+      (g) => coarser.includes(g) || used.includes(`${field}|${g}`)
+    ),
+    ...itemGroups.map((g) => g.name),
+  ].map((g) => `${field}|${g}`);
+}
+
 /** The fields a PivotTable can use: source fields plus date-group levels. */
 export function pivotFieldList(ctx: Context, pivot: PivotTable) {
   const t = pivotLocale(ctx);
@@ -2229,31 +3086,30 @@ export function pivotFieldList(ctx: Context, pivot: PivotTable) {
     name: string;
     isDate: boolean;
     isNumeric: boolean;
+    /** Computed from the sums of other fields: for the Values area only. */
+    calculated?: boolean;
   }[] = [];
   src.fields.forEach((f) => {
     out.push({
       id: f.name,
-      name: f.name,
+      name: settingsOf(pivot, f.name).caption || f.name,
       isDate: f.isDate,
       isNumeric: f.isNumeric,
     });
-    const groups = settingsOf(pivot, f.name).dateGroups ?? [];
-    PIVOT_DATE_GROUPS.filter((g) => groups.includes(g))
-      .slice(0, -1)
-      .forEach((g) => {
-        const level = resolvePivotLevel(
-          pivot,
-          src.fields,
-          `${f.name}|${g}`,
-          t
-        )!;
-        out.push({
-          id: level.id,
-          name: level.name,
-          isDate: false,
-          isNumeric: false,
-        });
-      });
+    groupLevels(pivot, f.name).forEach((id) => {
+      const level = resolvePivotLevel(pivot, src.fields, id, t);
+      if (!level) return;
+      out.push({ id, name: level.name, isDate: false, isNumeric: false });
+    });
+  });
+  pivot.calculatedFields?.forEach(({ name }) => {
+    out.push({
+      id: name,
+      name,
+      isDate: false,
+      isNumeric: true,
+      calculated: true,
+    });
   });
   return out;
 }
@@ -2272,16 +3128,25 @@ export type PivotAreaPosition = { area: PivotArea; index: number };
 /** The axis entries of an area (field ids; Σ Values included). */
 export function pivotAreaFields(pivot: PivotTable, area: PivotArea): string[] {
   const sigma = pivot.values.length > 1;
+  const withValues = (fields: string[]) => {
+    const list = [...fields];
+    list.splice(
+      sigmaPosition(pivot.options, list.length),
+      0,
+      PIVOT_VALUES_FIELD
+    );
+    return list;
+  };
   switch (area) {
     case "filters":
       return pivot.filters.map((f) => f.field);
     case "rows":
       return sigma && pivot.options.valuesOnRows
-        ? [...pivot.rows, PIVOT_VALUES_FIELD]
+        ? withValues(pivot.rows)
         : [...pivot.rows];
     case "columns":
       return sigma && !pivot.options.valuesOnRows
-        ? [...pivot.columns, PIVOT_VALUES_FIELD]
+        ? withValues(pivot.columns)
         : [...pivot.columns];
     default:
       return pivot.values.map((v) => v.field);
@@ -2317,15 +3182,40 @@ export function pivotMoveField(
   to: { area: PivotArea; index?: number } | null,
   aggregate: PivotAggregate = "sum"
 ): PivotPatch {
-  if (field === PIVOT_VALUES_FIELD) {
-    if (to?.area === "rows") return { options: { valuesOnRows: true } };
-    if (to?.area === "columns") return { options: { valuesOnRows: false } };
-    return {};
-  }
   const up = field.toUpperCase();
   const other = (x: string) => x.toUpperCase() !== up;
-  let rows = [...pivot.rows];
-  let columns = [...pivot.columns];
+  // with Σ Values where it is, so that fields can move past it
+  let rows = pivotAreaFields(pivot, "rows");
+  let columns = pivotAreaFields(pivot, "columns");
+  const isSigma = (x: string) => x === PIVOT_VALUES_FIELD;
+  /** The rows and columns without Σ Values, and its place when it moved. */
+  const axes = (onRows = pivot.options.valuesOnRows): PivotPatch => {
+    const at = (onRows ? rows : columns).findIndex(isSigma);
+    const patch: PivotPatch = {
+      rows: rows.filter((x) => !isSigma(x)),
+      columns: columns.filter((x) => !isSigma(x)),
+    };
+    if (at < 0) return patch;
+    const last = (onRows ? patch.rows : patch.columns)!.length;
+    const valuesPosition = at < last ? at : undefined;
+    if (valuesPosition !== pivot.options.valuesPosition) {
+      patch.options = { valuesPosition };
+    }
+    return patch;
+  };
+  if (isSigma(field)) {
+    if (to?.area !== "rows" && to?.area !== "columns") return {};
+    const list = to.area === "rows" ? rows : columns;
+    const at = list.findIndex(isSigma);
+    let index = to.index ?? list.length;
+    if (at >= 0) {
+      list.splice(at, 1);
+      if (at < index) index -= 1;
+    }
+    list.splice(Math.max(0, Math.min(index, list.length)), 0, field);
+    const { options } = axes(to.area === "rows");
+    return { options: { ...options, valuesOnRows: to.area === "rows" } };
+  }
   let filters = [...pivot.filters];
   let values = [...pivot.values];
   const insertAt = <T>(list: T[], item: T, index?: number) => {
@@ -2345,7 +3235,7 @@ export function pivotMoveField(
       filters = filters.filter((f) => other(f.field));
       values = values.filter((v) => other(v.field));
     }
-    return { rows, columns, filters, values };
+    return { ...axes(), filters, values };
   }
   if (to.area === "values") {
     if (from?.area === "values") {
@@ -2361,7 +3251,7 @@ export function pivotMoveField(
       filters = filters.filter((f) => other(f.field));
     }
     insertAt(values, { field, aggregate }, to.index);
-    return { rows, columns, filters, values };
+    return { ...axes(), filters, values };
   }
   // to an axis: the field leaves the other axes
   let { index } = to;
@@ -2373,10 +3263,14 @@ export function pivotMoveField(
   columns = columns.filter(other);
   filters = filters.filter((f) => other(f.field));
   if (from?.area === "values") values.splice(from.index, 1);
-  if (to.area === "rows") insertAt(rows, field, index);
-  else if (to.area === "columns") insertAt(columns, field, index);
-  else insertAt(filters, keep ?? { field }, index);
-  return { rows, columns, filters, values };
+  if (to.area === "filters") insertAt(filters, keep ?? { field }, index);
+  else {
+    const list = to.area === "rows" ? rows : columns;
+    // added at the end, a field leaves Σ Values last
+    const end = list.length - (isSigma(list[list.length - 1] ?? "") ? 1 : 0);
+    insertAt(list, field, index ?? end);
+  }
+  return { ...axes(), filters, values };
 }
 
 /* ------------------------------------------------------------------------ */
@@ -2425,6 +3319,39 @@ export function pivotCellInfo(
   if (!row || !col || row.t === "label")
     return { pivot, kind: "rowLabel", row };
   return { pivot, kind: "value", row, col, valueIndex: row.v ?? col.v ?? 0 };
+}
+
+/** The outer item (with fields under it) whose label is in a cell. */
+export function pivotOuterItemAt(
+  ctx: Context,
+  sheetId: string,
+  r: number,
+  c: number
+): { field: string; key: string } | null {
+  const info = pivotCellInfo(ctx, sheetId, r, c);
+  const layout = info?.pivot.layout;
+  if (!info || !layout) return null;
+  const onRows = info.kind === "rowLabel";
+  const item = onRows ? info.row : info.col;
+  if (!item || (item.t !== "item" && item.t !== "label")) return null;
+  if (!onRows && info.kind !== "colLabel") return null;
+  const levels = onRows ? layout.rowLevels : layout.colLevels;
+  const items = onRows ? layout.rowItems : layout.colItems;
+  // Σ Values has a place of its own among the fields
+  const sigma = items.some((it) => it.v != null)
+    ? sigmaPosition(info.pivot.options, levels.length)
+    : -1;
+  const inPath = item.v != null;
+  const compact = info.pivot.options.layout === "compact";
+  const last = item.p.length - 1 + Number(inPath);
+  let at = r - layout.row - 1;
+  if (onRows) at = compact ? last : c - layout.col;
+  if (inPath && at === sigma) return null;
+  const level = at - Number(inPath && at > sigma);
+  const key = item.p[level];
+  return key == null || level >= levels.length - 1
+    ? null
+    : { field: levels[level], key };
 }
 
 /**
@@ -2504,7 +3431,9 @@ function keysForItem(
   });
   // date groups: "y:2024", "q:1", ...
   if (typeof item === "number") {
-    ["y", "q", "m", "d"].forEach((p) => out.add(`${p}:${item}`));
+    ["y", "q", "m", "d", "h", "min", "sec"].forEach((p) =>
+      out.add(`${p}:${item}`)
+    );
   }
   return out;
 }
@@ -2542,6 +3471,8 @@ export function getPivotData(
       const l = levels.findIndex((id) => {
         const [base, group] = splitLevelId(id);
         if (id.toLowerCase() === fname) return true;
+        if (settingsOf(pivot, id).caption?.toLowerCase() === fname) return true;
+        if (!group && id.toLowerCase().endsWith(`|${fname}`)) return true;
         if (!group) return base.toLowerCase() === fname;
         const t = pivotLocale(ctx);
         return (
