@@ -312,7 +312,7 @@ export const NameManager: React.FC<{
     }
     return true;
   });
-  const current = rows.find((row) => row.key === selected) ?? null;
+  const current = visible.find((row) => row.key === selected) ?? null;
 
   const edit = (entry: DefinedNameEntry | null) => {
     if (editable) setMode({ kind: "edit", entry });

@@ -12,6 +12,7 @@ import React, { useContext, useMemo, useState } from "react";
 import WorkbookContext from "../../context";
 import { useDialog } from "../../hooks/useDialog";
 import "../DataVerification/dataTools.css";
+import { useOpenedSheetShown } from "../CellTools/openedSheet";
 import { Button, DialogShell } from "../ui";
 
 const TEXT_OPERATORS: FilterOperator[] = [
@@ -74,6 +75,7 @@ export const CustomFilterDialog: React.FC<Props> = ({
 }) => {
   const { context, setContext } = useContext(WorkbookContext);
   const { hideDialog } = useDialog();
+  const shown = useOpenedSheetShown();
   const t = dataToolsLocale(context).filter;
   const existing = useMemo(() => {
     const c = getColumnFilterCondition(context, col);
@@ -142,6 +144,10 @@ export const CustomFilterDialog: React.FC<Props> = ({
   );
 
   const onOk = () => {
+    if (!shown) {
+      hideDialog();
+      return;
+    }
     const condition: FilterCondition = {
       type: "custom",
       op1: first,
@@ -209,6 +215,7 @@ export const CustomFilterDialog: React.FC<Props> = ({
 export const Top10Dialog: React.FC<{ col: number }> = ({ col }) => {
   const { context, setContext } = useContext(WorkbookContext);
   const { hideDialog } = useDialog();
+  const shown = useOpenedSheetShown();
   const t = dataToolsLocale(context).filter;
   const existing = useMemo(() => {
     const c = getColumnFilterCondition(context, col);
@@ -220,6 +227,10 @@ export const Top10Dialog: React.FC<{ col: number }> = ({ col }) => {
   const [percent, setPercent] = useState(!!existing?.percent);
 
   const onOk = () => {
+    if (!shown) {
+      hideDialog();
+      return;
+    }
     const n = Math.max(1, Math.floor(Number(count) || 0));
     setContext((ctx) => {
       applyFilterCondition(ctx, col, {

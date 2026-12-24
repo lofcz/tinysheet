@@ -14,6 +14,7 @@ import React, { useCallback, useContext, useState } from "react";
 import WorkbookContext from "../../context";
 import { useDialog } from "../../hooks/useDialog";
 import { Button, DialogShell } from "../ui";
+import { useOpenedSheetShown } from "./openedSheet";
 import { RefField, useRefPick } from "./refPick";
 
 type Fields = { setCell: string; toValue: string; changingCell: string };
@@ -108,6 +109,7 @@ const GoalSeek: React.FC<{ initial?: Fields }> = ({ initial }) => {
   const { context, setContext } = useContext(WorkbookContext);
   const { showDialog, hideDialog } = useDialog();
   const pickRef = useRefPick();
+  const shown = useOpenedSheetShown();
   const t = cellToolsLocale(context).goalSeek;
   const [fields, setFields] = useState<Fields>(() => {
     if (initial) return initial;
@@ -144,6 +146,10 @@ const GoalSeek: React.FC<{ initial?: Fields }> = ({ initial }) => {
   };
 
   const onOk = () => {
+    if (!shown) {
+      hideDialog();
+      return;
+    }
     const setRef = parseRefText(context, fields.setCell);
     if (
       !setRef ||

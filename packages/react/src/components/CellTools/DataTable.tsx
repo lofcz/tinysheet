@@ -12,6 +12,7 @@ import WorkbookContext from "../../context";
 import { useDialog } from "../../hooks/useDialog";
 import { RefField, useRefPick } from "./refPick";
 import { Button, DialogShell } from "../ui";
+import { useOpenedSheetShown } from "./openedSheet";
 
 type Fields = { rowInput: string; colInput: string };
 
@@ -26,6 +27,7 @@ const DataTable: React.FC<{
   const { context, setContext } = useContext(WorkbookContext);
   const { showDialog, hideDialog } = useDialog();
   const pickRef = useRefPick();
+  const shown = useOpenedSheetShown();
   const t = cellToolsLocale(context).dataTable;
   const [range] = useState(() => {
     if (initialRange) return initialRange;
@@ -78,6 +80,10 @@ const DataTable: React.FC<{
   };
 
   const onOk = () => {
+    if (!shown) {
+      hideDialog();
+      return;
+    }
     const rowInput = cellOf(fields.rowInput);
     const colInput = cellOf(fields.colInput);
     if (!rowInput.ok || !colInput.ok) {

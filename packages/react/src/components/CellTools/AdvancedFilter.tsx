@@ -14,6 +14,7 @@ import { useDialog } from "../../hooks/useDialog";
 import DtCheck from "../DataVerification/DtCheck";
 import { RefField, useRefPick } from "./refPick";
 import { Button, DialogShell } from "../ui";
+import { useOpenedSheetShown } from "./openedSheet";
 
 type Fields = {
   action: "inPlace" | "copy";
@@ -31,6 +32,7 @@ const AdvancedFilter: React.FC<{ initial?: Fields }> = ({ initial }) => {
   const { context, setContext, refs } = useContext(WorkbookContext);
   const { showDialog, hideDialog } = useDialog();
   const pickRef = useRefPick();
+  const shown = useOpenedSheetShown();
   const t = cellToolsLocale(context).advancedFilter;
   const [fields, setFields] = useState<Fields>(() => {
     if (initial) return initial;
@@ -85,6 +87,10 @@ const AdvancedFilter: React.FC<{ initial?: Fields }> = ({ initial }) => {
   };
 
   const onOk = () => {
+    if (!shown) {
+      hideDialog();
+      return;
+    }
     const onSheet = (text: string) => {
       const ref = parseRefText(context, text);
       return ref && ref.sheetId === context.currentSheetId ? ref : null;
