@@ -1,7 +1,12 @@
 // What a chart part written by exportToXlsx keeps.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chartToXml, importChartXml } from "../dist/index.js";
+import {
+  chartExToXml,
+  chartToXml,
+  importChartExXml,
+  importChartXml,
+} from "../dist/index.js";
 import { roundTrip, zipText } from "./helpers.mjs";
 
 const cell = (v, m, fa, t = "n") => ({ v, m, ct: { fa, t } });
@@ -108,4 +113,80 @@ test("a chart far down a sheet is anchored at its row", async () => {
   const xml = await zipText(bytes, "xl/drawings/drawing1.xml");
   // rows of 19 px and their grid line
   assert.equal(/<xdr:row>(\d+)</.exec(xml)[1], "30000");
+});
+
+const barGroup = (xml) => /<c:barChart>.*?<\/c:barChart>/.exec(xml)[0];
+
+test("gap width and overlap are written and read, per axis", () => {
+  const series = [0, 1].map((i) => ({
+    name: "s",
+    values: range(1),
+    secondary: i === 1 || undefined,
+  }));
+  const settings = {
+    gapWidth: 219,
+    overlap: -27,
+    secondaryGapWidth: 40,
+    secondaryOverlap: 10,
+  };
+  const xml = xmlOf({ type: "column", series, ...settings });
+  assert.match(
+    barGroup(xml),
+    /<\/c:dLbls><c:gapWidth val="219"\/><c:overlap val="-27"\/><c:axId/
+  );
+  const back = read(xml);
+  Object.entries(settings).forEach(([k, v]) => assert.equal(back[k], v, k));
+});
+
+test("bars as a new chart has them set nothing", () => {
+  ["clustered", "stacked", "percentStacked"].forEach((grouping) => {
+    const back = read(xmlOf({ type: "column", grouping }));
+    assert.equal(back.gapWidth, undefined);
+    assert.equal(back.overlap, undefined);
+  });
+  // stacked bars without the element stand side by side
+  const xml = xmlOf({ type: "column", grouping: "stacked" });
+  assert.equal(read(xml.replace(/<c:overlap [^>]*>/, "")).overlap, 0);
+  assert.equal(
+    read(xml.replace('gapWidth val="150"', 'gapWidth val="70000"')).gapWidth,
+    500
+  );
+});
+
+test("smoothed lines are written and read per series", () => {
+  const series = [true, undefined].map((smooth) => ({
+    name: "s",
+    values: range(1),
+    smooth,
+  }));
+  ["line", "scatter"].forEach((type) => {
+    const xml = xmlOf({ type, series, scatterLines: true });
+    assert.deepEqual(
+      Array.from(xml.matchAll(/<c:smooth val="(\d)"\/><\/c:ser>/g)).map(
+        (m) => m[1]
+      ),
+      ["1", "0"]
+    );
+    assert.deepEqual(
+      read(xml).series.map((s) => s.smooth),
+      [true, undefined]
+    );
+  });
+  const old = xmlOf({ type: "scatter", series, scatterLines: true })
+    .replace(/<c:smooth [^>]*>/g, "")
+    .replace("lineMarker", "smoothMarker");
+  assert.deepEqual(
+    read(old).series.map((s) => s.smooth),
+    [true, true]
+  );
+});
+
+test("the gap of a waterfall chart is written and read", () => {
+  const base = { type: "waterfall", series: [{ name: "s", values: range(1) }] };
+  const file = { luckysheetfile: [sheet] };
+  const readEx = (xml) => importChartExXml(xml, { resolveRange: () => null });
+  const xml = chartExToXml(file, chart({ ...base, gapWidth: 120 }));
+  assert.match(xml, /<cx:catScaling gapWidth="1.2"\/>/);
+  assert.equal(readEx(xml).gapWidth, 120);
+  assert.equal(readEx(chartExToXml(file, chart(base))).gapWidth, undefined);
 });

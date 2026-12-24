@@ -246,6 +246,8 @@ export type ChartRenderSeries = {
   type?: ChartSeriesType;
   /** Plot on the secondary value axis. */
   secondary?: boolean;
+  /** Line and scatter charts: a smoothed line (c:smooth). */
+  smooth?: boolean;
   /** Bubble sizes. */
   sizes?: (number | null)[];
   trendlines?: ChartTrendline[];
@@ -305,6 +307,19 @@ export type ChartRenderModel = {
   waterfallColors?: [string, string, string];
   /** Size of the largest bubble in % of the default (default 100). */
   bubbleScale?: number;
+  /**
+   * Space between the categories' bars in % of a bar (0–500, c:gapWidth);
+   * absent: the chart style's, else 150.
+   */
+  gapWidth?: number;
+  /**
+   * How far the bars of a category lie over each other in % of a bar
+   * (-100–100, c:overlap); absent: 0, stacked bars 100.
+   */
+  overlap?: number;
+  /** The same for the bars on the secondary axis. */
+  secondaryGapWidth?: number;
+  secondaryOverlap?: number;
   style?: ChartStyleSpec;
   labels?: Partial<ChartRenderLabels>;
   categories: string[];

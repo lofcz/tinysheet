@@ -165,6 +165,8 @@ export type ImportChartOptions = {
 type ReadOptions = ImportChartOptions & {
   blanks: BlankBudget;
   theme: ThemeColors;
+  /** Whether a series without c:smooth is smoothed. */
+  smooth: boolean;
 };
 
 function numberVal(node: XmlNode | undefined, ...path: string[]) {
@@ -370,6 +372,12 @@ function readSeries(
   const symbol = val(ser, "marker", "symbol");
   if (symbol != null) series.markers = symbol !== "none";
 
+  if (
+    (type === "line" || type === "scatter") &&
+    flag(ser, "smooth", opts.smooth)
+  )
+    series.smooth = true;
+
   const trendlines = children(ser, "trendline")
     .map((t) => readTrendline(t, opts.theme))
     .filter((t): t is ChartTrendline => !!t);
@@ -513,14 +521,15 @@ export function importChartXml(
   xml: string,
   options: ImportChartOptions
 ): ImportedChart | null {
+  const root = parseXml(xml);
+  const chart = find(root, "chart");
+  const plot = child(chart, "plotArea");
   const opts: ReadOptions = {
     ...options,
     blanks: blankBudget(),
     theme: options.theme ?? DEFAULT_THEME_COLORS,
+    smooth: !!val(plot, "scatterChart", "scatterStyle")?.startsWith("smooth"),
   };
-  const root = parseXml(xml);
-  const chart = find(root, "chart");
-  const plot = child(chart, "plotArea");
   if (!chart || !plot) return null;
   const allGroups = plot.children.filter((c) => c.name.endsWith("Chart"));
   if (allGroups.length === 0 || !SUPPORTED[allGroups[0].name]) return null;
@@ -653,6 +662,21 @@ export function importChartXml(
     const lineGroup = used.find((g) => g.name.startsWith("line")) ?? first;
     out.markers = markersSeen ? anyMarker : flag(lineGroup, "marker", true);
   }
+  // bars: gap and overlap, where they are not what a chart has anyway
+  used.forEach((g) => {
+    if (!/^bar(3D)?Chart$/.test(g.name)) return;
+    const secondary = combinable && isSecondary(g);
+    const stacked = out.grouping !== "clustered";
+    const within = (v: number, least: number, most: number) =>
+      Math.min(most, Math.max(least, v));
+    const gap = within(numberVal(g, "gapWidth") ?? 150, 0, 500);
+    if (gap !== 150) out[secondary ? "secondaryGapWidth" : "gapWidth"] = gap;
+    // without the element bars stand side by side, stacked ones too
+    const overlap = within(numberVal(g, "overlap") ?? 0, -100, 100);
+    // (3-D bars have no overlap: stacked ones lie on each other)
+    if (g.name === "barChart" && overlap !== (stacked ? 100 : 0))
+      out[secondary ? "secondaryOverlap" : "overlap"] = overlap;
+  });
   if (type === "scatter") {
     const style = val(first, "scatterStyle") ?? "marker";
     out.markers = markersSeen ? anyMarker : !/^(line|smooth)$/.test(style);

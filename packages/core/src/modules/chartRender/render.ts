@@ -55,6 +55,8 @@ import {
   TITLE_SIZE,
   truncateText,
   labelVisible,
+  linePath,
+  LinePoint,
   widestText,
 } from "./svg";
 import { chartThemes } from "./theme";
@@ -689,7 +691,10 @@ function renderCategory(
   const tc: TrendContext = { plot: frame.plot, theme, notes: [] };
   const family = theme.fontFamily;
   const opts = model.dataLabelOptions ?? {};
-  const gap = style.gapWidth ?? GAP_WIDTH;
+  const percentOf = (v: number | undefined, least: number, most: number) =>
+    v != null && Number.isFinite(v)
+      ? Math.min(most, Math.max(least, v)) / 100
+      : undefined;
   const order: Kind[] = ["area", "column", "bar", "line"];
   const sorted = groups
     .slice()
@@ -704,10 +709,23 @@ function renderCategory(
     const base = frame.baseline(g.secondary);
     if (g.kind === "column" || g.kind === "bar") {
       const clustered = !stacked;
-      const size = frame.band;
-      const barW = clustered
-        ? size / (g.members.length + gap)
-        : size / (1 + gap);
+      const gap =
+        percentOf(
+          g.secondary ? model.secondaryGapWidth : model.gapWidth,
+          0,
+          500
+        ) ??
+        style.gapWidth ??
+        GAP_WIDTH;
+      const overlap =
+        percentOf(
+          g.secondary ? model.secondaryOverlap : model.overlap,
+          -100,
+          100
+        ) ?? (clustered ? 0 : 1);
+      // the bars of a category take `bars` bar widths, the gap one more
+      const bars = g.members.length - (g.members.length - 1) * overlap;
+      const barW = frame.band / (bars + gap);
       g.members.forEach((si, gi) => {
         const s = model.series[si];
         const spans = g.spans.get(si)!;
@@ -723,8 +741,7 @@ function renderCategory(
           const p1 = vPos(a);
           const p2 = vPos(b);
           const offset =
-            frame.bandStart(i) +
-            (clustered ? (gap / 2) * barW + gi * barW : (gap / 2) * barW);
+            frame.bandStart(i) + ((gap / 2) * barW + gi * barW * (1 - overlap));
           centers[i] = offset + barW / 2;
           const color =
             model.varyColors && model.series.length === 1
@@ -827,21 +844,21 @@ function renderCategory(
           );
         }
       } else {
-        let d = "";
-        let pen = false;
+        const points: LinePoint[] = [];
+        let gap = false;
         for (let i = 0; i < count; i += 1) {
           const span = spans[i];
           if (!span || (!stacked && !finite(s.values[i]))) {
             // #N/A and "connect data points with line" pass over the gap
-            if (!s.connect?.[i]) pen = false;
+            if (!s.connect?.[i]) gap = true;
             continue;
           }
-          d += `${pen ? "L" : "M"}${n(xAt(i))} ${n(vPos(span[1]))} `;
-          pen = true;
+          points.push({ x: xAt(i), y: vPos(span[1]), gap });
+          gap = false;
         }
-        if (d) {
+        if (points.length) {
           marks.push(
-            `<path d="${d.trim()}" fill="none" stroke="${escapeXml(
+            `<path d="${linePath(points, s.smooth)}" fill="none" stroke="${escapeXml(
               s.color
             )}" stroke-width="${lineW}" stroke-linejoin="round" stroke-linecap="round"/>`
           );
@@ -1167,12 +1184,14 @@ function renderXY(
           return false;
         };
         marks.push(
-          `<path d="${pts
-            .map(
-              ([x, y, at], i) =>
-                `${i && !breaks(pts[i - 1][2], at) ? "L" : "M"}${n(x)} ${n(y)}`
-            )
-            .join(" ")}" fill="none" stroke="${escapeXml(
+          `<path d="${linePath(
+            pts.map(([x, y, at], i) => ({
+              x,
+              y,
+              gap: i > 0 && breaks(pts[i - 1][2], at),
+            })),
+            s.smooth
+          )}" fill="none" stroke="${escapeXml(
             s.color
           )}" stroke-width="${style.lineWidth ?? 2}"/>`
         );

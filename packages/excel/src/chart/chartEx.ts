@@ -150,11 +150,11 @@ export function chartExToXml(ctx: SheetsCtx, chart: Chart): string {
         )}</cx:v></cx:txData></cx:tx></cx:title>`
       : "";
   const catAxis = (gap: number, hidden = false) =>
-    `<cx:axis id="0"${
-      hidden ? ' hidden="1"' : ""
-    }><cx:catScaling gapWidth="${gap}"/>${axisTitle(
-      chart.categoryAxisTitle
-    )}<cx:tickLabels/></cx:axis>`;
+    `<cx:axis id="0"${hidden ? ' hidden="1"' : ""}><cx:catScaling gapWidth="${
+      chart.gapWidth != null
+        ? Math.min(500, Math.max(0, chart.gapWidth)) / 100
+        : gap
+    }"/>${axisTitle(chart.categoryAxisTitle)}<cx:tickLabels/></cx:axis>`;
   const valAxis = (id: number, extra = "", hidden = false) =>
     `<cx:axis id="${id}"${
       hidden ? ' hidden="1"' : ""
@@ -391,6 +391,12 @@ export function importChartExXml(
   const axes = children(find(chartNode, "plotArea"), "axis");
   const catAxis = axes.find((a) => child(a, "catScaling"));
   const valAxis = axes.find((a) => a.attrs.id === "1");
+  // a fraction of a bar here; each type has its own default
+  const gap = num(child(catAxis, "catScaling")?.attrs.gapWidth);
+  const gapWidth = gap != null && gap >= 0 ? Math.round(gap * 100) : undefined;
+  const usual = { waterfall: 50, funnel: 6 }[type as string] ?? 0;
+  if (gapWidth != null && gapWidth !== usual)
+    out.gapWidth = Math.min(500, gapWidth);
   const catTitle = textOf(child(catAxis, "title"));
   const valTitle = textOf(child(valAxis, "title"));
   if (catTitle) out.categoryAxisTitle = catTitle;

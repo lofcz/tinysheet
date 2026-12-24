@@ -100,6 +100,38 @@ export function formatWithCode(code: string | undefined, value: number) {
   }
 }
 
+/**
+ * A point of a line; `gap`: the line starts anew here (after an empty cell).
+ */
+export type LinePoint = { x: number; y: number; gap?: boolean };
+
+/**
+ * Path data of a line through the points; smoothed: cubic curves whose
+ * tangent at each point is parallel to the chord between its neighbours
+ * (Catmull-Rom), so the line still runs through every point.
+ */
+export function linePath(points: LinePoint[], smooth = false) {
+  return points
+    .map((p, i) => {
+      if (i === 0 || p.gap) return `M${n(p.x)} ${n(p.y)}`;
+      if (!smooth) return `L${n(p.x)} ${n(p.y)}`;
+      const from = points[i - 1];
+      const before = i > 1 && !from.gap ? points[i - 2] : from;
+      const next = points[i + 1];
+      const after = next && !next.gap ? next : p;
+      const c = [
+        from.x + (p.x - before.x) / 6,
+        from.y + (p.y - before.y) / 6,
+        p.x - (after.x - from.x) / 6,
+        p.y - (after.y - from.y) / 6,
+        p.x,
+        p.y,
+      ];
+      return `C${c.map(n).join(" ")}`;
+    })
+    .join(" ");
+}
+
 export type TextOptions = {
   size: number;
   fill: string;

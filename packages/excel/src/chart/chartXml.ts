@@ -414,6 +414,10 @@ function dLblsXml(chart: Chart, kind: GroupKind, stacked: boolean) {
   return `${x}</c:dLbls>`;
 }
 
+/** A whole percentage within the bounds the schema gives it. */
+const percent = (v: number, least: number, most: number) =>
+  Math.min(most, Math.max(least, Math.round(v)));
+
 type SeriesOptions = {
   kind: GroupKind;
   index: number;
@@ -545,7 +549,7 @@ function seriesXml(
         m.sizes ?? m.values.map(() => 1),
         hidden
       )}</c:bubbleSize><c:bubble3D val="0"/>`;
-    } else x += '<c:smooth val="0"/>';
+    } else x += `<c:smooth val="${s.smooth ? 1 : 0}"/>`;
   } else {
     if (s.categories || categories.length) {
       x += `<c:cat>${
@@ -562,7 +566,8 @@ function seriesXml(
       }</c:cat>`;
     }
     x += `<c:val>${numSource(ctx, s.values, m.values, hidden)}</c:val>`;
-    if (kind === "line" || kind === "stock") x += '<c:smooth val="0"/>';
+    if (kind === "line" || kind === "stock")
+      x += `<c:smooth val="${kind === "line" && s.smooth ? 1 : 0}"/>`;
   }
   return `${x}</c:ser>`;
 }
@@ -644,12 +649,22 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
       const { shown: series, ext } = groupSeries(chart, g.kind, g.members, ser);
       const dLbls = dLblsXml(chart, g.kind, stacked);
       if (g.kind === "bar") {
+        const gap = g.secondary ? chart.secondaryGapWidth : chart.gapWidth;
+        const overlap =
+          (g.secondary ? chart.secondaryOverlap : chart.overlap) ??
+          (stacked ? 100 : 0);
         groups +=
           `<c:barChart><c:barDir val="${type === "bar" ? "bar" : "col"}"/>` +
           `<c:grouping val="${grouping}"/><c:varyColors val="${
             vary ? 1 : 0
-          }"/>${series}${dLbls}<c:gapWidth val="150"/>${
-            grouping === "clustered" ? "" : '<c:overlap val="100"/>'
+          }"/>${series}${dLbls}<c:gapWidth val="${percent(
+            gap ?? 150,
+            0,
+            500
+          )}"/>${
+            overlap === 0 && !stacked
+              ? ""
+              : `<c:overlap val="${percent(overlap, -100, 100)}"/>`
           }${axIds(g.secondary)}${ext}</c:barChart>`;
       } else if (g.kind === "line") {
         groups += `<c:lineChart><c:grouping val="${xmlGrouping(

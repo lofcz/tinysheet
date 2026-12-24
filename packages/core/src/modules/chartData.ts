@@ -613,6 +613,7 @@ export function applyChartDataBlock(chart: Chart, block: ChartDataBlock) {
       if (old.shadow) s.shadow = true;
       if (old.type) s.type = old.type;
       if (old.secondary) s.secondary = true;
+      if (old.smooth) s.smooth = true;
       if (old.trendlines) s.trendlines = old.trendlines;
       if (old.errorBars) s.errorBars = old.errorBars;
       if (old.filtered) s.filtered = true;
@@ -860,6 +861,7 @@ export function setChartDataRange(
     if (old.outline !== undefined) s.outline = old.outline;
     if (old.type) s.type = old.type;
     if (old.secondary) s.secondary = true;
+    if (old.smooth) s.smooth = true;
     if (old.trendlines) s.trendlines = old.trendlines;
     if (old.errorBars) s.errorBars = old.errorBars;
   });

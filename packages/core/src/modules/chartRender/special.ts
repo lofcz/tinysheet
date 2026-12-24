@@ -34,6 +34,13 @@ const DEFAULT_ACCENTS: [string, string, string] = [
   "#A5A5A5",
 ];
 
+/** Space between bars as a fraction of a bar: own, the style's, default. */
+function barGap(model: ChartRenderModel, otherwise: number) {
+  return model.gapWidth != null
+    ? Math.min(500, Math.max(0, model.gapWidth)) / 100
+    : (model.style?.gapWidth ?? otherwise);
+}
+
 function accents(model: ChartRenderModel) {
   return model.waterfallColors ?? DEFAULT_ACCENTS;
 }
@@ -248,7 +255,7 @@ export function renderWaterfall(
   });
   out.push(...frame.pre);
   const [inc, dec, tot] = accents(model);
-  const gap = model.style?.gapWidth ?? 0.5;
+  const gap = barGap(model, 0.5);
   const barW = frame.band / (1 + gap);
   const dataLabels: string[] = [];
   let prevEnd: { x: number; value: number } | null = null;
@@ -371,7 +378,7 @@ export function renderHistogram(
     style: model.style,
   });
   out.push(...frame.pre);
-  const gap = model.style?.gapWidth ?? 0;
+  const gap = barGap(model, 0);
   const barW = frame.band / (1 + gap);
   const outline = model.style?.seriesOutline ?? theme.background;
   const dataLabels: string[] = [];
@@ -461,7 +468,7 @@ export function renderFunnel(
   });
   if (max === 0) max = 1;
   const band = plot.height / count;
-  const gap = model.style?.gapWidth ?? 0.06;
+  const gap = barGap(model, 0.06);
   const barH = band / (1 + gap);
   for (let i = 0; i < count; i += 1) {
     const y = plot.y + i * band + (gap / 2) * barH;

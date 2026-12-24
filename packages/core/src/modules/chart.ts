@@ -141,6 +141,8 @@ export type ChartSeries = {
   type?: ChartSeriesType;
   /** Plot on the secondary value axis (combo, column, line, area). */
   secondary?: boolean;
+  /** Line and scatter charts: Format Data Series › Smoothed line. */
+  smooth?: boolean;
   /** Bubble charts: bubble sizes. */
   sizes?: ChartRange | null;
   trendlines?: ChartTrendline[];
@@ -180,6 +182,15 @@ export type Chart = {
   waterfallConnectors?: boolean;
   /** Bubble size scale in % (default 100). */
   bubbleScale?: number;
+  /**
+   * Format Data Series › Gap Width, 0–500 % of a bar (absent: the chart
+   * style's, else 150), and Series Overlap, -100–100 % (absent: 0, stacked
+   * bars 100). Excel keeps them per axis.
+   */
+  gapWidth?: number;
+  overlap?: number;
+  secondaryGapWidth?: number;
+  secondaryOverlap?: number;
   /** Chart style from the style gallery (1–8, default 1). */
   style?: number;
   /** Colour palette id (`colorful1`, `monochrome2`, ...). */
@@ -1188,6 +1199,7 @@ export function setChartSource(
     if (old.color) s.color = old.color;
     if (old.type) s.type = old.type;
     if (old.secondary) s.secondary = true;
+    if (old.smooth) s.smooth = true;
     if (old.trendlines) s.trendlines = old.trendlines;
     if (old.errorBars) s.errorBars = old.errorBars;
   });
@@ -1473,6 +1485,7 @@ export function resolveChartModel(
       ...(s.secondary && chartSupportsSecondaryAxis(chart.type)
         ? { secondary: true }
         : {}),
+      ...(s.smooth ? { smooth: true } : {}),
       ...(sizes ? { sizes } : {}),
       ...(s.trendlines?.length && chartSupportsTrendlines(chart.type)
         ? { trendlines: s.trendlines }
@@ -1534,6 +1547,14 @@ export function resolveChartModel(
     waterfallConnectors: chart.waterfallConnectors,
     waterfallColors: [pick(0), pick(1), pick(2)],
     bubbleScale: chart.bubbleScale,
+    ...(chart.gapWidth != null ? { gapWidth: chart.gapWidth } : {}),
+    ...(chart.overlap != null ? { overlap: chart.overlap } : {}),
+    ...(chart.secondaryGapWidth != null
+      ? { secondaryGapWidth: chart.secondaryGapWidth }
+      : {}),
+    ...(chart.secondaryOverlap != null
+      ? { secondaryOverlap: chart.secondaryOverlap }
+      : {}),
     style,
     labels: {
       increase: loc.increase ?? chartLocales.en.increase,
