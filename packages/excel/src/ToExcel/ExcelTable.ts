@@ -10,6 +10,7 @@ import type { SheetExportContext } from "./buildWorkbook";
 import {
   filterCell,
   filterColumnXml,
+  isWrittenAsValues,
   slicerExport,
   tableFormulaText,
   TableZipExport,
@@ -69,20 +70,28 @@ const TOTAL_FUNCTIONS = new Set([
   "custom",
 ]);
 
-function snapshot(worksheet: Xlsx.Worksheet, table: any) {
-  const [r1, r2] = table.range.row;
-  const [c1, c2] = table.range.column;
-  const values: Xlsx.CellValue[][] = [];
-  for (let r = r1; r <= r2; r += 1) {
-    const row: Xlsx.CellValue[] = [];
-    for (let c = c1; c <= c2; c += 1) {
-      const cell = worksheet.getCell(cellAddress(r, c));
-      const value = cell.value;
-      row.push(value);
-    }
-    values.push(row);
+/** Ranges of so many cells are looked through cell by cell. */
+const SMALL_RANGE = 10000;
+
+/** The cells a worksheet has in a range (0-based), however large that is. */
+function* storedCells(
+  worksheet: Xlsx.Worksheet,
+  [r1, r2]: [number, number],
+  [c1, c2]: [number, number]
+) {
+  if ((r2 - r1 + 1) * (c2 - c1 + 1) <= SMALL_RANGE) {
+    for (let r = r1; r <= r2; r += 1)
+      for (let c = c1; c <= c2; c += 1)
+        if (worksheet.hasCell(r + 1, c + 1))
+          yield worksheet.getCell(cellAddress(r, c));
+    return;
   }
-  return values;
+  for (const row of worksheet.rows()) {
+    if (row.number <= r1) continue;
+    if (row.number > r2 + 1) return;
+    for (const cell of row.cells)
+      if (cell.col > c1 && cell.col <= c2 + 1) yield cell;
+  }
 }
 
 /** Excel table parts for the sheet's tables. */
@@ -109,8 +118,10 @@ export function writeTables(ctx: SheetExportContext) {
       dataEnd = dataStart;
     }
 
-    const saved = snapshot(worksheet, table);
-    if (insertRow) saved.push(columns.map(() => null));
+    // the table writes its total row; TinySheet's own cells are the right ones
+    const totals = totalsRow
+      ? columns.map((_, j) => worksheet.getCell(cellAddress(r2, c1 + j)).value)
+      : [];
     const fn = (col: any) => {
       const f = TOTAL_FUNCTIONS.has(col?.totalFunction)
         ? col.totalFunction
@@ -153,22 +164,20 @@ export function writeTables(ctx: SheetExportContext) {
       tablesInfo.insertRow.push(String(table.name));
     }
 
-    // Keep the original cells and authoritative table header names,
-    // with the structured references Excel expects
-    saved.forEach((row, i) => {
-      if ((headerRow && i === 0) || (insertRow && i > 0)) return;
-      row.forEach((value, j) => {
-        const cell = worksheet.getCell(cellAddress(r1 + i, c1 + j));
-        let v: any = value;
-        if (v && typeof v === "object" && typeof v.formula === "string") {
-          v = {
-            ...v,
-            formula: qualifyStructuredReferences(v.formula, table.name),
-          };
-        }
-        cell.value = v;
-      });
+    totals.forEach((value, j) => {
+      worksheet.getCell(cellAddress(r2, c1 + j)).value = value;
     });
+    // with the structured references Excel expects
+    const body: [number, number] = [dataStart, r2];
+    for (const cell of storedCells(worksheet, body, [c1, c2])) {
+      const value: any = cell.value;
+      if (typeof value?.formula === "string") {
+        cell.value = {
+          ...value,
+          formula: qualifyStructuredReferences(value.formula, table.name),
+        };
+      }
+    }
 
     // filter state, calculated columns, custom totals and slicers
     const extras: TableZipExport = {
@@ -182,14 +191,30 @@ export function writeTables(ctx: SheetExportContext) {
       totals: {},
       slicers: [],
     };
+    const rows: any[][] = [];
+    const rowNumbers: number[] = [];
+    if (table.filters) {
+      const end = Math.min(dataEnd, ctx.data.length - 1);
+      for (let r = dataStart; r <= end; r += 1)
+        if (ctx.data[r]) {
+          rows.push(ctx.data[r]);
+          rowNumbers.push(r);
+        }
+    }
     columns.forEach((col, j) => {
       const filter = table.filters?.[j];
       if (buttons && filter?.condition) {
-        const cells = [];
-        for (let r = dataStart; r <= dataEnd; r += 1) {
-          cells.push(filterCell(ctx.data[r]?.[c1 + j]));
+        const cells = rows.map((row) => filterCell(row[c1 + j]));
+        // rows without a cell are blank
+        if (rows.length <= dataEnd - dataStart) cells.push(filterCell(null));
+        let { condition } = filter;
+        if (isWrittenAsValues(condition) && !condition.hidden) {
+          const hidden = rowNumbers.flatMap((r, i) =>
+            r in (filter.rowhidden ?? {}) ? [cells[i].text] : []
+          );
+          condition = { type: "values", hidden };
         }
-        const xml = filterColumnXml(j, filter.condition, cells);
+        const xml = filterColumnXml(j, condition, cells);
         if (xml) extras.filterColumns.push(xml);
       }
       if (typeof col?.calculatedFormula === "string") {

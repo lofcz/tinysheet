@@ -1254,3 +1254,21 @@ test("notes keep a place and size of their own", async () => {
   assert.deepEqual(read("5_1"), box);
   assert.deepEqual(read("9_1"), { ...none, width: 300 });
 });
+
+test("a table over the whole grid is exported", async () => {
+  const sheet = await quickly(
+    tableBook(
+      "A1:XFD1048576",
+      16384,
+      '<filterColumn colId="0"><filters><filter val="1"/></filters></filterColumn>',
+      LAST_CELL
+    )
+  );
+  const start = performance.now();
+  const bytes = await exportToXlsx([sheet]);
+  assert.ok(performance.now() - start < 4 * LIMIT_MS);
+  assert.match(
+    await zipText(bytes, "xl/tables/table1.xml"),
+    /ref="A1:XFD1048576"/
+  );
+});
