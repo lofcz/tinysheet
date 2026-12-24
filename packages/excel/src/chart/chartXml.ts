@@ -112,15 +112,12 @@ function numCache(values: (number | null)[], format = "General") {
   }"/>${pts}`;
 }
 
-/** The number format of a reference's first number (Excel's cache code). */
-function sourceFormat(ctx: SheetsCtx, range: ChartRange) {
-  return readChartRange(ctx, range).find((c) => c.numeric != null)?.format;
-}
-
 function strCache(values: string[]) {
   let pts = "";
+  // as Excel, without the points of empty cells
   values.forEach((v, i) => {
-    pts += `<c:pt idx="${i}"><c:v>${esc(v ?? "")}</c:v></c:pt>`;
+    if (v || values.length === 1)
+      pts += `<c:pt idx="${i}"><c:v>${esc(v ?? "")}</c:v></c:pt>`;
   });
   return `<c:ptCount val="${values.length}"/>${pts}`;
 }
@@ -184,6 +181,19 @@ function refXml(
   )}</c:f><c:${kind}Cache>${cache}</c:${kind}Cache>${ext}</c:${kind}Ref>`;
 }
 
+/** The values of a series, without the empty cells it plots as zero. */
+export function cellValues(
+  ctx: SheetsCtx,
+  range: ChartRange | null | undefined,
+  values: (number | null)[]
+) {
+  if (!range || !values.includes(0)) return values;
+  const cells = readChartRange(ctx, range);
+  return values.map((v, i) =>
+    v === 0 && cells[i]?.numeric == null ? null : v
+  );
+}
+
 function numSource(
   ctx: SheetsCtx,
   range: ChartRange | null | undefined,
@@ -191,7 +201,9 @@ function numSource(
   hidden?: Set<number>
 ) {
   if (range) {
-    const format = sourceFormat(ctx, range);
+    const cells = readChartRange(ctx, range);
+    // the number format of the first number is that of the cache
+    const format = cells.find((c) => c.numeric != null)?.format;
     const visible = visiblePart(range, hidden);
     if (visible) {
       const shown = values.filter((_, i) => !hidden!.has(i));
@@ -579,10 +591,13 @@ function seriesXml(
       : '<c:marker><c:symbol val="none"/></c:marker>';
   }
   // formatted points: varied colours, explicit colours, own outlines
+  const values = cellValues(ctx, s.values, m.values);
   const outlines = m.pointOutlines ?? {};
   const pointIdx = new Set<number>();
   if (o.vary && m.pointColors)
-    m.pointColors.forEach((_c, p) => pointIdx.add(p));
+    m.pointColors.forEach((_c, p) => {
+      if (values[p] != null) pointIdx.add(p);
+    });
   s.pointColors?.forEach((c, p) => c && pointIdx.add(p));
   Object.keys(outlines).forEach((k) => pointIdx.add(Number(k)));
   const marked = kind === "line" || kind === "scatter" || kind === "radar";
@@ -639,18 +654,20 @@ function seriesXml(
   const categories = cells ? cells.map((c) => c.display) : model.categories;
   const hidden = o.hidden;
   if (kind === "scatter" || kind === "bubble") {
-    const xs = m.xValues ?? m.values.map((_, p) => p + 1);
+    const xs = m.xValues ?? values.map((v, p) => (v == null ? null : p + 1));
     x += `<c:xVal>${
       o.catNumeric || !s.categories || (s.scatter && m.xValues)
         ? numSource(ctx, s.categories, xs, hidden)
         : strSource(ctx, s.categories, categories, hidden)
     }</c:xVal>`;
-    x += `<c:yVal>${numSource(ctx, s.values, m.values, hidden)}</c:yVal>`;
+    x += `<c:yVal>${numSource(ctx, s.values, values, hidden)}</c:yVal>`;
     if (kind === "bubble") {
       x += `<c:bubbleSize>${numSource(
         ctx,
         s.sizes,
-        m.sizes ?? m.values.map(() => 1),
+        s.sizes || s.cache?.sizes
+          ? (m.sizes ?? [])
+          : values.map((v) => (v == null ? null : 1)),
         hidden
       )}</c:bubbleSize><c:bubble3D val="0"/>`;
     } else x += `<c:smooth val="${s.smooth ? 1 : 0}"/>`;
@@ -669,7 +686,7 @@ function seriesXml(
           : strSource(ctx, s.categories, categories, hidden)
       }</c:cat>`;
     }
-    x += `<c:val>${numSource(ctx, s.values, m.values, hidden)}</c:val>`;
+    x += `<c:val>${numSource(ctx, s.values, values, hidden)}</c:val>`;
     if (kind === "line" || kind === "stock")
       x += `<c:smooth val="${kind === "line" && s.smooth ? 1 : 0}"/>`;
   }

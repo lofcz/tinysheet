@@ -1,0 +1,169 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { exportToXlsx } from "../dist/index.js";
+import { importXlsx, zipText } from "./helpers.mjs";
+
+const cell = (r, c, v) => ({
+  r,
+  c,
+  v: {
+    v,
+    m: String(v),
+    ct: { fa: "General", t: typeof v === "number" ? "n" : "g" },
+  },
+});
+const LAST_ROW = 1048575;
+const column = (c, last = 3) => ({
+  sheetId: "a",
+  row: [1, last],
+  column: [c, c],
+});
+const chart = (type, series, extra) => ({
+  id: "c",
+  type,
+  left: 0,
+  top: 0,
+  width: 300,
+  height: 200,
+  series: [series],
+  ...extra,
+});
+const workbook = (extra) => [
+  {
+    id: "a",
+    name: "A",
+    celldata: [
+      ["h", "v"],
+      ["x", 1],
+      ["y", 0],
+      ["z", 3],
+    ].flatMap((row, r) => row.map((v, c) => cell(r, c, v))),
+    ...extra,
+  },
+];
+
+test("charts of whole columns are exported, whatever their type", async () => {
+  for (const type of [
+    "column",
+    "pie",
+    "scatter",
+    "bubble",
+    "waterfall",
+    "histogram",
+    "pareto",
+    "funnel",
+  ])
+    for (const displayBlanksAs of ["gap", "zero"]) {
+      const series = {
+        name: "S",
+        values: column(1, LAST_ROW),
+        categories: column(0, LAST_ROW),
+      };
+      const bytes = await exportToXlsx(
+        workbook({ charts: [chart(type, series, { displayBlanksAs })] })
+      );
+      const [sheet] = (await importXlsx(bytes)).sheets;
+      assert.deepEqual(
+        sheet.charts[0].series[0].values.row,
+        [1, LAST_ROW],
+        `${type} ${displayBlanksAs}`
+      );
+    }
+});
+
+test("the cache of a chart has the cells with a value, zero included", async () => {
+  const xml = await zipText(
+    await exportToXlsx(
+      workbook({
+        charts: [
+          chart(
+            "column",
+            { name: "S", values: column(1, 5), categories: column(0, 5) },
+            { displayBlanksAs: "zero" }
+          ),
+        ],
+      })
+    ),
+    "xl/charts/chart1.xml"
+  );
+  const values = /<c:val>.*<\/c:val>/s.exec(xml)[0];
+  assert.match(values, /<c:ptCount val="5"\/>/);
+  assert.deepEqual(
+    [...values.matchAll(/<c:pt idx="(\d+)"><c:v>([^<]*)/g)].map((m) => [
+      m[1],
+      m[2],
+    ]),
+    [
+      ["0", "1"],
+      ["1", "0"],
+      ["2", "3"],
+    ]
+  );
+});
+
+test("a setting DrawingML does not have leaves the chart its default", async () => {
+  const junk = ["", -1, 1e9, "a<b", null, {}, []];
+  const base = { name: "S", values: column(1), categories: column(0) };
+  for (const value of junk) {
+    const bytes = await exportToXlsx(
+      workbook({
+        charts: [
+          chart(
+            "column",
+            { ...base, name: value, lineWidth: value, type: value },
+            {
+              id: value,
+              title: value,
+              legend: value,
+              valueAxis: { min: value, max: value, labelPosition: value },
+              gapWidth: value,
+              overlap: value,
+              formats: { chartArea: { lineWidth: value, effects: value } },
+            }
+          ),
+        ],
+      })
+    );
+    const xml = await zipText(bytes, "xl/charts/chart1.xml");
+    const what = JSON.stringify(value);
+    assert.doesNotMatch(xml, /val="(?:undefined|null|NaN|\[|a<b|-?1e)/, what);
+    assert.match(xml, /<c:legendPos val="r"\/>|<c:plotVisOnly/, what);
+  }
+});
+
+test("a shape keeps to the values of DrawingML", async () => {
+  const shape = (extra) => ({
+    id: "s",
+    prst: "rect",
+    from: { r: 1, c: 1, dx: 0, dy: 0 },
+    to: { r: 3, c: 3, dx: 0, dy: 0 },
+    ...extra,
+  });
+  const xml = async (extra) =>
+    zipText(
+      await exportToXlsx(workbook({ shapes: [shape(extra)] })),
+      "xl/drawings/drawing1.xml"
+    );
+  assert.match(await xml({ prst: "no such" }), /prst="rect"/);
+  assert.match(await xml({ prst: "flowChartMagneticDrum" }), /MagneticDrum"/);
+  assert.match(await xml({ rot: 1e9 }), /rot="\d{1,8}"/);
+  assert.match(
+    await xml({ line: { color: "#000000", width: 1e9 } }),
+    /<a:ln w="20116800">/
+  );
+  const text = { paragraphs: [{ align: "?", runs: [{ text: 5, size: 1e9 }] }] };
+  const written = await xml({ text });
+  assert.match(written, /<a:pPr algn="ctr"\/>/);
+  assert.match(written, /sz="400000".*<a:t>5<\/a:t>/s);
+  // beyond the grid: to its last cell
+  assert.match(
+    await xml({ to: { r: 1e9, c: 1e9, dx: 0, dy: 0 } }),
+    /<xdr:col>16383<\/xdr:col>.*<xdr:row>1048575<\/xdr:row>/s
+  );
+  // no place at all
+  const bytes = await exportToXlsx(
+    workbook({ shapes: [shape({ from: { r: null, c: 0 } }), shape()] })
+  );
+  const [sheet] = (await importXlsx(bytes)).sheets;
+  assert.equal(sheet.shapes.length, 1);
+});

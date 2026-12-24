@@ -11,97 +11,31 @@ import { CF_ICON_SETS } from "@lofcz/tinysheet-core";
 import { isWritableName } from "../common/definedNames";
 import { MAX_COL, MAX_ROW } from "../common/formulaText";
 import { excelWidthToPx, pointsToPx } from "../common/units";
-
-type Span = [number, number];
+import {
+  drawingBox,
+  exportableChart,
+  exportableShape,
+  exportableSparklines,
+} from "./exportableDrawing";
+import {
+  area,
+  bounded,
+  isCell,
+  isIndex,
+  mapList,
+  mapRecord,
+  patched,
+  span,
+  text,
+  whole,
+} from "./exportableValues";
+import type { Span } from "./exportableValues";
 
 /** Excel's largest row height and column width, in pixels. */
 const MAX_ROW_PX = pointsToPx(409.5);
 const MAX_COLUMN_PX = excelWidthToPx(255);
-/** Far beyond the grid, well within a DrawingML coordinate. */
-const MAX_DRAWING_PX = 100_000_000;
 /** Office's limit of hash iterations ([MS-OI29500], spinCount). */
 const MAX_SPIN_COUNT = 10_000_000;
-
-const isIndex = (value: unknown, count: number): value is number =>
-  Number.isInteger(value) && Number(value) >= 0 && Number(value) < count;
-
-const isCell = (r: unknown, c: unknown) =>
-  isIndex(r, MAX_ROW) && isIndex(c, MAX_COL);
-
-/** A finite number within bounds, undefined for anything else. */
-function bounded(value: unknown, min: number, max: number) {
-  if (value == null || typeof value === "boolean" || `${value}`.trim() === "")
-    return undefined;
-  const number = Number(value);
-  return Number.isFinite(number)
-    ? Math.min(Math.max(number, min), max)
-    : undefined;
-}
-
-const whole = (value: unknown, min: number, max: number) => {
-  const number = bounded(value, min, max);
-  return number === undefined ? undefined : Math.round(number);
-};
-
-/** First and last index of a range, cut at the end of the grid. */
-function span(value: any, count: number): Span | null {
-  const first = value?.[0];
-  const last = value?.[1] ?? first;
-  if (!isIndex(first, count) || !Number.isInteger(last) || last < first)
-    return null;
-  return last < count && value[1] === last
-    ? value
-    : [first, Math.min(last, count - 1)];
-}
-
-function area<T extends { row: any; column: any }>(range: T): T | null {
-  const row = span(range?.row, MAX_ROW);
-  const column = span(range?.column, MAX_COL);
-  if (!row || !column) return null;
-  return row === range.row && column === range.column
-    ? range
-    : { ...range, row, column };
-}
-
-/** The list with `fn` applied, without its nulls; itself when unchanged. */
-function mapList<T>(list: T[], fn: (item: T) => T | null): T[] {
-  if (!Array.isArray(list)) return [];
-  const out = list.map(fn).filter((item): item is T & {} => item != null);
-  return out.length === list.length && out.every((item, i) => item === list[i])
-    ? list
-    : out;
-}
-
-function mapRecord<T>(
-  record: Record<string, T>,
-  fn: (value: T, key: string) => T | null | undefined
-): Record<string, T> {
-  let changed = false;
-  const out: Record<string, T> = {};
-  Object.entries(record).forEach(([key, value]) => {
-    const next = fn(value, key);
-    if (next !== value) changed = true;
-    if (next != null) out[key] = next;
-  });
-  return changed ? out : record;
-}
-
-/** `value` with the changed fields of `patch`; undefined removes one. */
-function patched<T extends object>(value: T, patch: Record<string, any>): T {
-  const changed = Object.entries(patch).filter(
-    ([key, next]) => (value as any)[key] !== next
-  );
-  if (changed.length === 0) return value;
-  const out: any = { ...value };
-  changed.forEach(([key, next]) => {
-    if (next === undefined) delete out[key];
-    else out[key] = next;
-  });
-  return out;
-}
-
-const text = (value: unknown) =>
-  value == null || typeof value === "string" ? value : String(value);
 
 /* ------------------------------------------------------------------ */
 
@@ -365,17 +299,6 @@ function exportableCalcSettings(settings: any) {
   return patched(settings, patch);
 }
 
-function drawingBox(item: any) {
-  if (!item || typeof item !== "object") return null;
-  const patch: Record<string, any> = {};
-  ["left", "top", "width", "height"].forEach((key) => {
-    if (item[key] === undefined) return;
-    const px = bounded(item[key], 0, MAX_DRAWING_PX) ?? 0;
-    if (px !== Number(item[key])) patch[key] = px;
-  });
-  return patched(item, patch);
-}
-
 const author = (person: any) =>
   person && patched(person, { id: text(person.id), name: text(person.name) });
 
@@ -402,20 +325,10 @@ export function exportableSheet(sheet: any, tableNames: Set<string>) {
   if (sheet.config)
     patch.config = exportableConfig(sheet.config, patch.tables ?? []);
   list("luckysheet_conditionformat_save", exportableRule);
-  list("charts", drawingBox);
+  list("charts", exportableChart);
+  list("shapes", exportableShape);
   if (Array.isArray(sheet.images)) list("images", drawingBox);
-  list(
-    "sparklineGroups",
-    (group) =>
-      group &&
-      patched(group, {
-        sparklines: mapList<any>(group.sparklines ?? [], (item) =>
-          item && isCell(item.r, item.c)
-            ? patched(item, { f: text(item.f) })
-            : null
-        ),
-      })
-  );
+  list("sparklineGroups", exportableSparklines);
   list("threadedComments", (thread) =>
     thread && isCell(thread.r, thread.c)
       ? patched(thread, {

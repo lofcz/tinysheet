@@ -123,6 +123,23 @@ test("one setting outside Excel's grid or limits does not stop an export", async
         },
       },
     },
+    charts: {
+      id: "a",
+      charts: [
+        {
+          id: "c",
+          type: "column",
+          left: 0,
+          top: 0,
+          width: 300,
+          height: 200,
+          series: [
+            { values: { sheetId: "a", row: [0, 1], column: [0, 1e9] } },
+            { values: { sheetId: "a", row: [0.5, 1], column: [0, 0] } },
+          ],
+        },
+      ],
+    },
     names: { name: 2026, definedNames: [{ name: "A", refersTo: 5 }] },
   };
   for (const [what, extra] of Object.entries(damaged))

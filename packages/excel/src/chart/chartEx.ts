@@ -29,6 +29,7 @@ import {
   NS_R,
   SheetsCtx,
   solidFill,
+  cellValues,
 } from "./chartXml";
 import {
   shapeFormat,
@@ -118,7 +119,7 @@ export function chartExToXml(ctx: SheetsCtx, chart: Chart): string {
   const { type } = chart;
   const s: ChartSeries | undefined = chart.series[0];
   const m = model.series[0];
-  const values = m?.values ?? [];
+  const values = cellValues(ctx, s?.values, m?.values ?? []);
   const cats = model.categories;
   const count = Math.max(values.length, cats.length);
 
@@ -127,7 +128,7 @@ export function chartExToXml(ctx: SheetsCtx, chart: Chart): string {
   if (catRef || (cats.length && type !== "histogram")) {
     let pts = "";
     for (let i = 0; i < count; i += 1)
-      pts += `<cx:pt idx="${i}">${esc(cats[i] ?? "")}</cx:pt>`;
+      if (cats[i]) pts += `<cx:pt idx="${i}">${esc(cats[i])}</cx:pt>`;
     data += `<cx:strDim type="cat">${
       catRef ? `<cx:f>${esc(chartRangeToText(ctx, catRef))}</cx:f>` : ""
     }<cx:lvl ptCount="${count}">${pts}</cx:lvl></cx:strDim>`;

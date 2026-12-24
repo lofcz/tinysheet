@@ -94,6 +94,8 @@ export type SheetExportContext = {
   data: ExportCellMatrix;
   /** All sheets being exported (for cross-sheet lookups). */
   sheets: any[];
+  /** The same sheets, every one with its cells as a matrix (`data`). */
+  loadedSheets: () => any[];
   options: XlsxExportOptions;
   /** Zip-level fixups collected while writing (dynamic arrays, ...). */
   post: XlsxPostProcessInfo;
@@ -313,6 +315,13 @@ export function buildExcelWorkbookWithInfo(
   post.externalReferences =
     options.preservation != null || options.keepExternalReferences;
   const worksheets: (Xlsx.Worksheet | null)[] = [];
+  let loaded: any[] | undefined;
+  const loadedSheets = () =>
+    (loaded ??= ordered.map((sheet) =>
+      sheet == null || sheet.data?.length
+        ? sheet
+        : Object.create(sheet, { data: { value: sheetCellMatrix(sheet) } })
+    ));
 
   ordered.forEach((sheet) => {
     if (isSkipped(sheet)) {
@@ -338,6 +347,7 @@ export function buildExcelWorkbookWithInfo(
       sheet,
       data: sheetCellMatrix(sheet),
       sheets: ordered,
+      loadedSheets,
       options,
       post,
     };

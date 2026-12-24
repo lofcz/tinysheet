@@ -16,6 +16,9 @@ export function writeCharts(ctx: SheetExportContext) {
     ctx.worksheet.pageSetup.orientation ??= "landscape";
   }
   const charts: Chart[] = ctx.sheet.charts ?? [];
+  if (charts.length === 0) return;
+  // the cells of saved sheets are read too: a chart shows them from its cache
+  const workbook = { luckysheetfile: ctx.loadedSheets() };
   for (const chart of charts) {
     (ctx.post.features ||= {})["native-charts"] = true;
     const geometry = anchorFor(ctx.sheet, chart);
@@ -29,8 +32,8 @@ export function writeCharts(ctx: SheetExportContext) {
     ctx.worksheet.addChartPart(
       {
         xml: isChartExType(chart.type)
-          ? chartExToXml({ luckysheetfile: ctx.sheets }, chart)
-          : chartToXml({ luckysheetfile: ctx.sheets }, chart),
+          ? chartExToXml(workbook, chart)
+          : chartToXml(workbook, chart),
         name: chart.id || chart.title || "Chart",
         ...(shapes
           ? {
