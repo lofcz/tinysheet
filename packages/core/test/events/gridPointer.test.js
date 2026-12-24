@@ -5,7 +5,9 @@ import {
   handleContextMenu,
   handleOverlayMouseMove,
   handleOverlayMouseUp,
+  getDragAutoScroll,
 } from "../../src/events/mouse";
+import { onCellsMoveStart } from "../../src/modules/moveCells";
 
 const rows = 12;
 const cols = 6;
@@ -200,5 +202,30 @@ describe("Ctrl on a selected cell", () => {
       [0, 0, 0, 0],
       [1, 1, 1, 1],
     ]);
+  });
+});
+
+test("a drop that merged cells refuse ends the drag", () => {
+  const ctx = context();
+  ctx.config = { merge: { "3_2": { r: 3, c: 2, rs: 1, cs: 2 } } };
+  const { data } = ctx.luckysheetfile[0];
+  data[0][0] = { v: 1, m: "1" };
+  data[3][2] = { mc: { r: 3, c: 2, rs: 1, cs: 2 } };
+  data[3][3] = { mc: { r: 3, c: 2 } };
+  ctx.luckysheet_select_save = [select(0, 0)];
+  const cache = {};
+  onCellsMoveStart(ctx, cache, at("mousedown", 5, 5), area, area, area);
+  const move = at("mousemove", 150, 70);
+  handleOverlayMouseMove(ctx, cache, move, area, area, area, area);
+  const up = at("mouseup", 150, 70);
+  expect(() =>
+    handleOverlayMouseUp(ctx, cache, {}, up, area, area, area, null, null)
+  ).toThrow();
+  expect(data[0][0]).toEqual({ v: 1, m: "1" });
+  // the sheet does not scroll on its own when the pointer leaves it
+  const outside = { clientX: 700, clientY: 500 };
+  expect(getDragAutoScroll(ctx, cache, outside, area, 16)).toEqual({
+    dx: 0,
+    dy: 0,
   });
 });

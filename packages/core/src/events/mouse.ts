@@ -2550,6 +2550,8 @@ export function handleOverlayMouseUp(
   fxInput: HTMLDivElement | null
 ) {
   const rect = container.getBoundingClientRect();
+  // the drag is over, a refused drop (which throws) too
+  ctx.luckysheet_scroll_status = false;
   endReferenceDrag(ctx);
 
   onImageMoveEnd(ctx, globalCache);
@@ -2669,7 +2671,6 @@ export function handleOverlayMouseUp(
   }
 
   ctx.luckysheet_select_status = false;
-  ctx.luckysheet_scroll_status = false;
 
   // $("#luckysheet-cell-selected")
   //   .find(".luckysheet-cs-fillhandle")
