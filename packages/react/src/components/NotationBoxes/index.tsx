@@ -24,6 +24,9 @@ import "./index.css";
 
 const NO_COLS: number[] = [];
 
+const isLaidOut = (ctx: Context, r: number, c: number) =>
+  r < ctx.visibledatarow.length && c < ctx.visibledatacolumn.length;
+
 const NotationBoxes: React.FC = () => {
   const { context, setContext, refs } = useContext(WorkbookContext);
   const flowdata = getFlowdata(context);
@@ -38,6 +41,7 @@ const NotationBoxes: React.FC = () => {
     data: CellMatrix;
     shown: Map<number, number[]>;
   } | null>(null);
+  const waiting = useRef<{ r: number; c: number }[]>([]);
   const hasCommentBoxes = (context.commentBoxes?.length ?? 0) > 0;
   const hasCommentBoxesRef = useRef(hasCommentBoxes);
   hasCommentBoxesRef.current = hasCommentBoxes;
@@ -91,19 +95,28 @@ const NotationBoxes: React.FC = () => {
         });
       // nothing shown and nothing to clear: skip the extra context update
       if (psShownCells.length === 0 && !hasCommentBoxesRef.current) return;
-      setContext((ctx) => showComments(ctx, psShownCells));
+      setContext((ctx) => {
+        // a sheet just shown gets its sizes a moment later (see below)
+        const [now, later] = _.partition(psShownCells, ({ r, c }) =>
+          isLaidOut(ctx, r, c)
+        );
+        waiting.current = later;
+        showComments(ctx, now);
+      });
     }
   }, [flowdata, setContext]);
 
   // shown notes stay with their cells when sizes or the zoom change
   const { visibledatarow, visibledatacolumn } = context;
   useEffect(() => {
-    if (!hasCommentBoxesRef.current) return;
+    if (!hasCommentBoxesRef.current && waiting.current.length === 0) return;
     setContext(
       (ctx) =>
         showComments(
           ctx,
-          (ctx.commentBoxes ?? []).map(({ r, c }) => ({ r, c }))
+          [...(ctx.commentBoxes ?? []), ...waiting.current]
+            .filter(({ r, c }) => isLaidOut(ctx, r, c))
+            .map(({ r, c }) => ({ r, c }))
         ),
       { noHistory: true }
     );
