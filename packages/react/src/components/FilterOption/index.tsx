@@ -4,6 +4,9 @@ import {
   fixRowStyleOverflowInFreeze,
   getOutlineGutterSize,
   getSheetIndex,
+  indexToColumnChar,
+  peekCell,
+  tableToolsLocale,
 } from "@lofcz/tinysheet-core";
 import _ from "lodash";
 import React, { useCallback, useContext, useEffect } from "react";
@@ -20,7 +23,8 @@ const FilterOptions: React.FC = () => {
     visibledatacolumn,
   } = context;
   const sheetIndex = getSheetIndex(context, context.currentSheetId);
-  const { filter_select, frozen } = context.luckysheetfile[sheetIndex!];
+  const { filter_select, data } = context.luckysheetfile[sheetIndex!];
+  const tableText = tableToolsLocale(context);
 
   useEffect(() => {
     setContext((draftCtx) => {
@@ -88,23 +92,18 @@ const FilterOptions: React.FC = () => {
     [filterOptions, refs.scrollbarX, refs.scrollbarY, setContext]
   );
 
-  const freezeType = frozen?.type;
-  let frozenColumns = -1;
-  let frozenRows = -1;
+  if (filterOptions == null) return <div />;
+  const freeze = refs.globalCache.freezen?.[context.currentSheetId];
+  const rowStyle = fixRowStyleOverflowInFreeze(
+    context,
+    filterOptions.startRow,
+    filterOptions.startRow,
+    freeze
+  );
+  const headerHidden =
+    context.config?.rowhidden?.[filterOptions.startRow] != null;
 
-  if (freezeType === "row") frozenRows = 0;
-  else if (freezeType === "column") frozenColumns = 0;
-  else if (freezeType === "both") {
-    frozenColumns = 0;
-    frozenRows = 0;
-  } else {
-    frozenColumns = frozen?.range?.column_focus || -1;
-    frozenRows = frozen?.range?.row_focus || -1;
-  }
-
-  return filterOptions == null ? (
-    <div />
-  ) : (
+  return (
     <>
       <div
         id="luckysheet-filter-selected-sheet"
@@ -121,74 +120,69 @@ const FilterOptions: React.FC = () => {
             context,
             filterOptions.startRow,
             filterOptions.endRow,
-            refs.globalCache.freezen?.[context.currentSheetId]
+            freeze
           ),
           fixColumnStyleOverflowInFreeze(
             context,
             filterOptions.startCol,
             filterOptions.endCol,
-            refs.globalCache.freezen?.[context.currentSheetId]
+            freeze
           )
         )}
       />
       {filterOptions.items.map((v, i) => {
-        const filterParam = filter[i];
-        const columnOverflowFreezeStyle = fixColumnStyleOverflowInFreeze(
+        if (headerHidden || context.config?.colhidden?.[v.col] != null) {
+          return null;
+        }
+        const active = filter[i] != null;
+        const colStyle = fixColumnStyleOverflowInFreeze(
           context,
-          i + filterOptions.startCol,
-          i + filterOptions.startCol,
-          refs.globalCache.freezen?.[context.currentSheetId]
+          v.col,
+          v.col,
+          freeze
         );
-
-        const rowOverflowFreezeStyle = fixRowStyleOverflowInFreeze(
-          context,
-          filterOptions.startRow,
-          filterOptions.startRow,
-          refs.globalCache.freezen?.[context.currentSheetId]
-        );
-
-        const col = visibledatacolumn[v.col];
-        const col_pre = v.col > 0 ? visibledatacolumn[v.col - 1] : 0;
-
+        const colStart = v.col > 0 ? visibledatacolumn[v.col - 1] : 0;
         const left =
-          v.col <= frozenColumns && columnOverflowFreezeStyle.left
-            ? columnOverflowFreezeStyle.left + col - col_pre - 20
+          colStyle.left != null
+            ? colStyle.left + visibledatacolumn[v.col] - colStart - 20
             : v.left;
-
-        const top =
-          filterOptions.startRow <= frozenRows && rowOverflowFreezeStyle.top
-            ? rowOverflowFreezeStyle.top
-            : v.top;
-
-        const v_adjusted = { ...v, left, top };
+        const top = rowStyle.top ?? v.top;
+        const header = peekCell(data, filterOptions.startRow, v.col);
+        const open = () => showFilterContextMenu({ ...v, left, top }, i);
 
         return (
           <div
+            key={v.col}
+            role="button"
+            tabIndex={0}
+            aria-label={tableText.filterColumn.replace("{column}", () =>
+              String(header?.m ?? header?.v ?? indexToColumnChar(v.col))
+            )}
+            aria-pressed={active}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
-              showFilterContextMenu(v_adjusted, i);
+              open();
             }}
             onDoubleClick={(e) => e.stopPropagation()}
-            tabIndex={0}
-            key={i}
-            style={_.assign(rowOverflowFreezeStyle, columnOverflowFreezeStyle, {
-              left,
-              top,
-              height: undefined,
-              width: undefined,
-            })}
-            className={`luckysheet-filter-options ${
-              filterParam == null ? "" : "luckysheet-filter-options-active"
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" && e.key !== " ") return;
+              e.preventDefault();
+              e.stopPropagation();
+              open();
+            }}
+            style={{ left, top, display: rowStyle.display ?? colStyle.display }}
+            className={`luckysheet-filter-options${
+              active ? " luckysheet-filter-options-active" : ""
             }`}
           >
-            {filterParam == null ? (
-              <div className="caret down" />
-            ) : (
+            {active ? (
               <SVGIcon
                 name="filter-fill-white"
                 style={{ width: 15, height: 15 }}
               />
+            ) : (
+              <div className="caret down" />
             )}
           </div>
         );
