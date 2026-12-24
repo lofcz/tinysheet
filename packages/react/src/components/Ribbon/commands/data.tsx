@@ -10,13 +10,13 @@ import _ from "lodash";
 import {
   activeCellTable,
   autoOutline,
+  checkProtection,
   clearAdvancedFilter,
   clearAllFilterConditions,
   clearOutline,
   createFilter,
   getAdvancedFilter,
   groupSelection,
-  handleSort,
   hasDataTables,
   isShowingInvalidDataCircles,
   locale,
@@ -58,7 +58,11 @@ import {
 } from "lucide-react";
 import type { MenuItem } from "../../ui";
 import type { RibbonCommandProps } from "../registry";
-import { shortcutText, useRibbonCommandHelpers } from "./helpers";
+import {
+  shortcutText,
+  sortAndReport,
+  useRibbonCommandHelpers,
+} from "./helpers";
 import type { RibbonCommandHelpers } from "./helpers";
 import { RibbonButton, useFdrText, useNotify } from "./kit";
 import CustomSort from "../../CustomSort";
@@ -82,6 +86,7 @@ const editable = (h: RibbonCommandHelpers) => h.context.allowEdit !== false;
 export const SortAscCommand: React.FC<RibbonCommandProps> = ({ size }) => {
   const h = useRibbonCommandHelpers();
   const t = useFdrText().data;
+  const notify = useNotify();
   return (
     <RibbonButton
       size={size}
@@ -89,10 +94,7 @@ export const SortAscCommand: React.FC<RibbonCommandProps> = ({ size }) => {
       label={t.sortAsc}
       description={t.sortAscTip}
       disabled={!editable(h)}
-      onClick={() => {
-        h.setContext((ctx) => handleSort(ctx, true));
-        h.focusSheet();
-      }}
+      onClick={() => sortAndReport(h, true, notify)}
     />
   );
 };
@@ -100,6 +102,7 @@ export const SortAscCommand: React.FC<RibbonCommandProps> = ({ size }) => {
 export const SortDescCommand: React.FC<RibbonCommandProps> = ({ size }) => {
   const h = useRibbonCommandHelpers();
   const t = useFdrText().data;
+  const notify = useNotify();
   return (
     <RibbonButton
       size={size}
@@ -107,10 +110,7 @@ export const SortDescCommand: React.FC<RibbonCommandProps> = ({ size }) => {
       label={t.sortDesc}
       description={t.sortDescTip}
       disabled={!editable(h)}
-      onClick={() => {
-        h.setContext((ctx) => handleSort(ctx, false));
-        h.focusSheet();
-      }}
+      onClick={() => sortAndReport(h, false, notify)}
     />
   );
 };
@@ -138,12 +138,27 @@ export function isFilterOn(context: Context) {
   return !_.isEmpty(context.luckysheet_filter_save);
 }
 
-function hasFilterState(context: Context) {
+/** A filter that Clear has something to clear of. */
+export function hasFilterState(context: Context) {
   return (
     !_.isEmpty(context.filter) ||
     !!getAdvancedFilter(context) ||
     !!activeCellTable(context)
   );
+}
+
+/** Reapply works on the conditions of the sheet's, or the table's, filter. */
+export function canReapplyFilter(context: Context) {
+  return !_.isEmpty(context.filter) || !!activeCellTable(context);
+}
+
+/** Clear: every filter condition, and an advanced filter. */
+export function clearFilters(ctx: Context) {
+  if (getAdvancedFilter(ctx)) {
+    if (!checkProtection(ctx, "filter")) return;
+    clearAdvancedFilter(ctx);
+  }
+  clearAllFilterConditions(ctx);
 }
 
 export const FilterCommand: React.FC<RibbonCommandProps> = ({ size }) => {
@@ -179,10 +194,7 @@ export const ClearFilterCommand: React.FC<RibbonCommandProps> = ({ size }) => {
       description={t.clearTip}
       disabled={!editable(h) || !hasFilterState(h.context)}
       onClick={() => {
-        h.setContext((ctx) => {
-          if (getAdvancedFilter(ctx)) clearAdvancedFilter(ctx);
-          clearAllFilterConditions(ctx);
-        });
+        h.setContext(clearFilters);
         h.focusSheet();
       }}
     />
@@ -202,10 +214,7 @@ export const ReapplyFilterCommand: React.FC<RibbonCommandProps> = ({
       label={t.reapply}
       shortcut={shortcutText(t.reapplyShortcut)}
       description={t.reapplyTip}
-      disabled={
-        !editable(h) ||
-        !(!_.isEmpty(h.context.filter) || activeCellTable(h.context))
-      }
+      disabled={!editable(h) || !canReapplyFilter(h.context)}
       onClick={() => {
         h.setContext((ctx) => reapplyFilter(ctx));
         h.focusSheet();

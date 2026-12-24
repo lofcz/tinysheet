@@ -4,9 +4,11 @@
  * Protect Workbook, Allow Edit Ranges). Threaded comments, notes and
  * protection live in core and their own features.
  */
-import React from "react";
+import React, { useMemo } from "react";
 import {
   addThreadedComment,
+  checkProtection,
+  createThreadedCommentId,
   deleteComment,
   deleteThreadedCommentsInRanges,
   editComment,
@@ -25,7 +27,7 @@ import {
   threadedCommentsLocale,
   activeCell,
 } from "@lofcz/tinysheet-core";
-import type { Context } from "@lofcz/tinysheet-core";
+import type { CellMatrix, Context } from "@lofcz/tinysheet-core";
 import {
   ArrowLeft,
   ArrowRight,
@@ -45,7 +47,7 @@ import {
 } from "lucide-react";
 import type { MenuItem } from "../../ui";
 import type { RibbonCommandProps } from "../registry";
-import { shortcutText, useRibbonCommandHelpers } from "./helpers";
+import { applyNow, shortcutText, useRibbonCommandHelpers } from "./helpers";
 import type { RibbonCommandHelpers } from "./helpers";
 import { RibbonButton, useFdrText } from "./kit";
 import { useAlert } from "../../../hooks/useAlert";
@@ -84,6 +86,37 @@ function threadsInSelection(context: Context) {
   );
 }
 
+/**
+ * Deletes the comments of the ranges, after `first` in the same step, and
+ * tells the host which ones went.
+ */
+export function deleteThreads(
+  h: RibbonCommandHelpers,
+  ranges: { row: number[]; column: number[] }[],
+  first?: (ctx: Context) => void
+) {
+  const sheetId = h.context.currentSheetId;
+  const before = getThreadedComments(h.context, sheetId);
+  applyNow(h, (ctx) => {
+    first?.(ctx);
+    if (deleteThreadedCommentsInRanges(ctx, ranges, sheetId) > 0)
+      ctx.threadedCommentCard = null;
+  });
+  const left = new Set(
+    getThreadedComments(h.context, sheetId).map((x) => x.id)
+  );
+  before.forEach((old) => {
+    if (left.has(old.id)) return;
+    h.settings.hooks?.onCommentChange?.({
+      type: "deleteThread",
+      sheetId,
+      threadId: old.id,
+      thread: null,
+      post: old,
+    });
+  });
+}
+
 export const NewCommentCommand: React.FC<RibbonCommandProps> = ({ size }) => {
   const h = useRibbonCommandHelpers();
   const t = useFdrText().review;
@@ -114,22 +147,7 @@ export const DeleteCommentCommand: React.FC<RibbonCommandProps> = ({
       label={t.delete}
       description={t.deleteTip}
       disabled={threads.length === 0 || h.context.allowEdit === false}
-      onClick={() => {
-        const ranges = selectionRanges(h.context);
-        h.setContext((ctx) => {
-          deleteThreadedCommentsInRanges(ctx, ranges);
-          ctx.threadedCommentCard = null;
-        });
-        threads.forEach((old) =>
-          h.settings.hooks?.onCommentChange?.({
-            type: "deleteThread",
-            sheetId: h.context.currentSheetId,
-            threadId: old.id,
-            thread: null,
-            post: old,
-          })
-        );
-      }}
+      onClick={() => deleteThreads(h, selectionRanges(h.context))}
     />
   );
 };
@@ -188,8 +206,7 @@ export const ShowCommentsCommand: React.FC<RibbonCommandProps> = ({ size }) => {
 /* ------------------------------------------------------------------ */
 
 /** Cells of the current sheet with a note, row by row. */
-function noteCells(context: Context) {
-  const data = getFlowdata(context);
+function noteCells(data: CellMatrix | null | undefined) {
   const out: { r: number; c: number; shown: boolean }[] = [];
   data?.forEach((row, r) =>
     row?.forEach((cell, c) => {
@@ -200,7 +217,7 @@ function noteCells(context: Context) {
 }
 
 function goToNote(h: RibbonCommandHelpers, dir: 1 | -1) {
-  const notes = noteCells(h.context);
+  const notes = noteCells(getFlowdata(h.context));
   if (!notes.length) return;
   const at = activeCell(h.context) ?? { r: 0, c: -1 };
   const cmp = (n: { r: number; c: number }) => n.r - at.r || n.c - at.c;
@@ -230,9 +247,9 @@ export const NotesCommand: React.FC<RibbonCommandProps> = ({ size }) => {
   const t = useFdrText().review;
   const { showAlert, hideAlert } = useAlert();
   const at = activeCell(h.context);
-  const cell = at ? getFlowdata(h.context)?.[at.r]?.[at.c] : null;
-  const note = cell?.ps;
-  const notes = noteCells(h.context);
+  const data = getFlowdata(h.context);
+  const note = at ? data?.[at.r]?.[at.c]?.ps : null;
+  const notes = useMemo(() => noteCells(data), [data]);
   const allShown = notes.length > 0 && notes.every((n) => n.shown);
   const editable = h.context.allowEdit !== false;
   const run =
@@ -254,17 +271,44 @@ export const NotesCommand: React.FC<RibbonCommandProps> = ({ size }) => {
       "yesno",
       () => {
         hideAlert();
-        h.setContext((ctx) => {
-          const data = getFlowdata(ctx);
-          noteCells(ctx).forEach(({ r, c }) => {
-            const target = data?.[r]?.[c];
+        const sheetId = h.context.currentSheetId;
+        const answered = new Set(
+          getThreadedComments(h.context, sheetId).map((x) => x.id)
+        );
+        const date = new Date().toISOString();
+        const posts = noteCells(getFlowdata(h.context)).map(({ r, c }) => ({
+          r,
+          c,
+          id: createThreadedCommentId(),
+        }));
+        applyNow(h, (ctx) => {
+          if (!checkProtection(ctx, "editObjects")) return;
+          const cells = getFlowdata(ctx);
+          posts.forEach(({ r, c, id }) => {
+            const target = cells?.[r]?.[c];
             if (!target?.ps) return;
             const text = plainNote(target.ps.value);
-            if (text) addThreadedComment(ctx, { r, c, text, author: user });
+            if (text)
+              addThreadedComment(ctx, { r, c, text, author: user, id, date });
             target.ps = undefined;
           });
           ctx.commentBoxes = [];
           ctx.editingCommentBox = undefined;
+        });
+        const threads = getThreadedComments(h.context, sheetId);
+        posts.forEach(({ r, c, id }) => {
+          const thread = threads.find((x) => x.r === r && x.c === c);
+          const post = [thread, ...(thread?.replies ?? [])].find(
+            (p) => p?.id === id
+          );
+          if (!thread || !post) return;
+          h.settings.hooks?.onCommentChange?.({
+            type: answered.has(thread.id) ? "reply" : "add",
+            sheetId,
+            threadId: thread.id,
+            thread,
+            post,
+          });
         });
       },
       hideAlert

@@ -39,16 +39,15 @@ import {
 } from "lucide-react";
 import {
   api,
+  CellMatrix,
   autoSelectionFormula,
   applyGoToSpecial,
   checkProtection,
-  clearAllFilterConditions,
   clearGroupedSheetsContents,
   Context,
   createFilter,
   deleteComment,
   deleteSelectedCellText,
-  deleteThreadedCommentsInRanges,
   dropCellCache,
   fillSelectionFromEdge,
   getFlowdata,
@@ -63,7 +62,6 @@ import {
   reapplyFilter,
   removeHyperlink,
   runFlashFillCommand,
-  sortSelection,
   updateDropCell,
 } from "@lofcz/tinysheet-core";
 import _ from "lodash";
@@ -81,7 +79,14 @@ import { InsertFunctionDialog } from "../functions";
 import CustomSort from "../../../CustomSort";
 import { LocationCondition } from "../../../LocationCondition";
 import type { RibbonCommandProps } from "../../registry";
-import { shortcutText } from "../helpers";
+import { applyNow, shortcutText, sortAndReport } from "../helpers";
+import {
+  canReapplyFilter,
+  clearFilters,
+  hasFilterState,
+  isFilterOn,
+} from "../data";
+import { deleteThreads } from "../review";
 import { Home, moreLabel, useHome } from "./shared";
 
 type Range = { row: number[]; column: number[] };
@@ -161,6 +166,13 @@ export const AutoSumCommand: React.FC<RibbonCommandProps> = () => {
 
 /* ---------------- Fill ---------------- */
 
+const hasMerge = (d: CellMatrix, { row, column }: Range) =>
+  d
+    .slice(row[0], row[1] + 1)
+    .some((cells) =>
+      cells?.slice(column[0], column[1] + 1).some((cell) => cell?.mc != null)
+    );
+
 /**
  * Fill Up / Left: the bottom row (right column) of each range into the
  * rest of it, or the cell below (to the right) of a single row (column);
@@ -195,6 +207,7 @@ export function fillSelectionTowards(ctx: Context, direction: "up" | "left") {
       copyRange = { row: [r1, r2], column: [c2, c2] };
       applyRange = { row: [r1, r2], column: [c1, c2 - 1] };
     }
+    if (hasMerge(d, copyRange) || hasMerge(d, applyRange)) return;
     dropCellCache.copyRange = copyRange;
     dropCellCache.applyRange = applyRange;
     dropCellCache.direction = direction;
@@ -217,7 +230,7 @@ type SeriesOptions = {
 /**
  * Fill › Series: each row (or column) of the selection continues from its
  * first cell, adding (Linear) or multiplying by (Growth) the step, up to
- * the stop value.
+ * the stop value, in the number format of the first cell.
  */
 export function fillSeries(ctx: Context, opts: SeriesOptions) {
   const d = getFlowdata(ctx);
@@ -230,19 +243,34 @@ export function fillSeries(ctx: Context, opts: SeriesOptions) {
   lines.forEach((line) => {
     const first = opts.byRows ? d[line]?.[c1] : d[r1]?.[line];
     const start = Number(first?.v);
-    if (first?.v == null || first.v === "" || !Number.isFinite(start)) return;
+    if (
+      first?.v == null ||
+      first.v === "" ||
+      typeof first.v === "boolean" ||
+      first.ct?.t === "s" ||
+      !Number.isFinite(start)
+    ) {
+      return;
+    }
+    // a growth series with a step below 1 comes down to its stop value
+    const falls = opts.growth ? Math.abs(opts.step) < 1 : opts.step < 0;
+    const size = (v: number) => (opts.growth ? Math.abs(v) : v);
     const count = opts.byRows ? c2 - c1 : r2 - r1;
     for (let i = 1; i <= count; i += 1) {
       const value = opts.growth
         ? start * opts.step ** i
         : start + opts.step * i;
       if (opts.stop != null) {
-        const past = opts.step >= 0 ? value > opts.stop : value < opts.stop;
-        if (past) break;
+        const [at, stop] = [size(value), size(opts.stop)];
+        if (falls ? at < stop : at > stop) break;
       }
       const r = opts.byRows ? line : r1 + i;
       const c = opts.byRows ? c1 + i : line;
-      api.setCellValue(ctx, r, c, Number(value.toPrecision(15)), null);
+      const mc = d[r]?.[c]?.mc;
+      if (!mc || mc.rs != null) {
+        const v = Number(value.toPrecision(15));
+        api.setCellValue(ctx, r, c, first.ct ? { v, ct: first.ct } : v, null);
+      }
     }
   });
 }
@@ -263,7 +291,8 @@ const SeriesDialog: React.FC<{ home: Home }> = ({ home }) => {
   };
   const ok = () => {
     close();
-    const stopValue = stop.trim() === "" ? null : Number(stop);
+    const stopValue =
+      stop.trim() === "" ? null : Number(stop.trim().replace(",", "."));
     home.run((ctx) =>
       fillSeries(ctx, {
         byRows,
@@ -318,6 +347,7 @@ const SeriesDialog: React.FC<{ home: Home }> = ({ home }) => {
             aria-label={t.stepValue}
             value={step}
             step={1}
+            precision={10}
             onChange={setStep}
             width={120}
           />
@@ -399,13 +429,13 @@ export const FillCommand: React.FC<RibbonCommandProps> = () => {
 
 /* ---------------- Clear ---------------- */
 
-function clearComments(ctx: Context, home: Home) {
+/** The notes of the selection; `deleteThreads` runs it with the comments. */
+function clearNotes(ctx: Context, home: Home) {
   const d = getFlowdata(ctx);
   if (!d) return;
   eachSelectedCell(ctx, (r, c) => {
     if (d[r][c]?.ps) deleteComment(ctx, home.h.refs.globalCache, r, c);
   });
-  deleteThreadedCommentsInRanges(ctx, selectionRanges(ctx));
 }
 
 function clearHyperlinks(ctx: Context, removeFormatting: boolean) {
@@ -436,25 +466,34 @@ export const ClearCommand: React.FC<RibbonCommandProps> = () => {
   const home = useHome();
   const { t } = home;
   const { generalDialog } = locale(home.context);
-  const clearContents = (ctx: Context) => {
-    const msg = deleteSelectedCellText(ctx);
+  const { h } = home;
+  /** Clears the contents and does `more` as one step. */
+  const clearContents = (apply: (recipe: (ctx: Context) => void) => void) => {
+    let msg = "";
+    apply((ctx) => {
+      msg = deleteSelectedCellText(ctx);
+      if (msg === "success") clearGroupedSheetsContents(ctx);
+      jfrefreshgrid(ctx, null, undefined);
+    });
+    h.focusSheet();
     if (msg === "partMC") home.alert(generalDialog.partiallyError);
     else if (msg === "allowEdit") home.alert(generalDialog.readOnlyError);
-    else if (msg === "success") clearGroupedSheetsContents(ctx);
-    jfrefreshgrid(ctx, null, undefined);
   };
+  const ranges = () => selectionRanges(home.context);
   const menu: MenuItem[] = [
     {
       id: "clear-all",
       label: t.clearAll,
       icon: Eraser,
       onSelect: () =>
-        home.run((ctx) => {
-          clearContents(ctx);
-          handleClearFormat(ctx);
-          clearComments(ctx, home);
-          clearHyperlinks(ctx, false);
-        }),
+        clearContents((recipe) =>
+          deleteThreads(h, ranges(), (ctx) => {
+            recipe(ctx);
+            handleClearFormat(ctx);
+            clearNotes(ctx, home);
+            clearHyperlinks(ctx, false);
+          })
+        ),
     },
     {
       id: "clear-formats",
@@ -467,13 +506,16 @@ export const ClearCommand: React.FC<RibbonCommandProps> = () => {
       label: t.clearContents,
       icon: Delete,
       shortcut: "Del",
-      onSelect: () => home.run(clearContents),
+      onSelect: () => clearContents((recipe) => applyNow(h, recipe)),
     },
     {
       id: "clear-comments",
       label: t.clearComments,
       icon: MessageSquareX,
-      onSelect: () => home.run((ctx) => clearComments(ctx, home)),
+      onSelect: () => {
+        deleteThreads(h, ranges(), (ctx) => clearNotes(ctx, home));
+        h.focusSheet();
+      },
     },
     {
       id: "clear-hyperlinks",
@@ -505,12 +547,7 @@ export const ClearCommand: React.FC<RibbonCommandProps> = () => {
 export const SortFilterCommand: React.FC<RibbonCommandProps> = ({ size }) => {
   const home = useHome();
   const { t, h, context } = home;
-  const hasFilter = _.size(context.luckysheet_filter_save) > 0;
-  const sort = (asc: boolean) => () =>
-    home.run((ctx) => {
-      const error = sortSelection(ctx, asc);
-      if (error) home.alert(error);
-    });
+  const sort = (asc: boolean) => () => sortAndReport(h, asc, home.alert);
   const menu: MenuItem[] = [
     {
       id: "sort-az",
@@ -535,7 +572,7 @@ export const SortFilterCommand: React.FC<RibbonCommandProps> = ({ size }) => {
       id: "filter-toggle",
       label: t.filter,
       icon: Funnel,
-      checked: hasFilter,
+      checked: isFilterOn(context),
       shortcut: shortcutText(t.filterShortcut),
       onSelect: () => home.run((ctx) => createFilter(ctx)),
     },
@@ -543,14 +580,14 @@ export const SortFilterCommand: React.FC<RibbonCommandProps> = ({ size }) => {
       id: "filter-clear",
       label: t.clearFilter,
       icon: FunnelX,
-      disabled: !hasFilter,
-      onSelect: () => home.run((ctx) => clearAllFilterConditions(ctx)),
+      disabled: !hasFilterState(context),
+      onSelect: () => home.run(clearFilters),
     },
     {
       id: "filter-reapply",
       label: t.reapply,
       icon: RefreshCw,
-      disabled: !hasFilter,
+      disabled: !canReapplyFilter(context),
       onSelect: () => home.run((ctx) => reapplyFilter(ctx)),
     },
   ];
