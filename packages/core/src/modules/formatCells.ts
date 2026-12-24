@@ -13,6 +13,7 @@ import { Cell, CellMatrix } from "../types";
 import { getSheetIndex, isAllowEdit } from "../utils";
 import { getBorderInfoComputeRange } from "./border";
 import { normalizedCellAttr } from "./cell";
+import { rowsHiddenByFilter, skippedRanges } from "./filteredRows";
 import { updateInlineStringFormatOutside } from "./inline-string";
 import { handleMerge, updateFormatCell } from "./toolbar";
 
@@ -418,25 +419,26 @@ function removeEdges(ctx: Context, range: Rect, changes: BorderChanges) {
 }
 
 function applyBorders(ctx: Context, changes: BorderChanges, ranges: Rect[]) {
+  const skip = rowsHiddenByFilter(ctx);
   const cfg = ctx.config;
   if (!cfg.borderInfo) cfg.borderInfo = [];
-  ranges.forEach((range) => {
+  const applyTo = (range: Rect, part: BorderChanges) => {
     const single = [range];
     const multiRow = range.row[1] > range.row[0];
     const multiCol = range.column[1] > range.column[0];
-    if (changes.none) {
+    if (part.none) {
       pushBorder(ctx, "border-none", null, single);
     } else if (
       [
-        changes.top,
-        changes.bottom,
-        changes.left,
-        changes.right,
-        changes.insideH,
-        changes.insideV,
+        part.top,
+        part.bottom,
+        part.left,
+        part.right,
+        part.insideH,
+        part.insideV,
       ].some((x) => x === null)
     ) {
-      removeEdges(ctx, range, changes);
+      removeEdges(ctx, range, part);
     }
     const set: [keyof BorderChanges, string, boolean][] = [
       ["top", "border-top", true],
@@ -447,11 +449,26 @@ function applyBorders(ctx: Context, changes: BorderChanges, ranges: Rect[]) {
       ["insideV", "border-vertical", multiCol],
     ];
     set.forEach(([key, type, applies]) => {
-      const line = changes[key];
+      const line = part[key];
       if (applies && line && typeof line === "object") {
         pushBorder(ctx, type, line, single);
       }
     });
+  };
+  ranges.forEach((range) => {
+    // the visible parts of the range
+    const parts = skippedRanges(
+      range as Parameters<typeof skippedRanges>[0],
+      (r) => !skip(r)
+    );
+    parts.forEach((part, i) =>
+      // the edges at a gap are inside the selection
+      applyTo(part, {
+        ...changes,
+        top: i === 0 ? changes.top : changes.insideH,
+        bottom: i === parts.length - 1 ? changes.bottom : changes.insideH,
+      })
+    );
   });
   const index = getSheetIndex(ctx, ctx.currentSheetId);
   if (index != null) ctx.luckysheetfile[index].config = ctx.config;
@@ -473,14 +490,17 @@ function setStyleAttr(cell: FormatCell, attr: string, value: any) {
   }
 }
 
+/** Every cell of the ranges but those in rows a filter hides (Excel). */
 function eachCell(
+  ctx: Context,
   d: CellMatrix,
   ranges: Rect[],
   fn: (cell: FormatCell, r: number, c: number) => void
 ) {
+  const skip = rowsHiddenByFilter(ctx);
   ranges.forEach((range) => {
     for (let r = range.row[0]; r <= range.row[1]; r += 1) {
-      if (d[r]) {
+      if (d[r] && !skip(r)) {
         for (let c = range.column[0]; c <= range.column[1]; c += 1) {
           if (c < d[r].length) {
             if (!d[r][c]) d[r][c] = {};
@@ -524,7 +544,7 @@ export function applyFormatCells(
     );
   }
 
-  eachCell(d, ranges, (cell) => {
+  eachCell(ctx, d, ranges, (cell) => {
     if (changes.ht !== undefined) {
       if (changes.ht === "general") delete cell.ht;
       else cell.ht = changes.ht as any;
@@ -800,7 +820,7 @@ export function applyCellStyle(
     });
     const d = getFlowdata(ctx);
     if (!d) return;
-    eachCell(d, (ctx.luckysheet_select_save ?? []) as Rect[], (cell) => {
+    eachCell(ctx, d, (ctx.luckysheet_select_save ?? []) as Rect[], (cell) => {
       setStyleAttr(cell, "fs", null);
       setStyleAttr(cell, "va", null);
       delete cell.vt;
