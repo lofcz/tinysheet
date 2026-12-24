@@ -20,7 +20,6 @@ import React, {
   useState,
 } from "react";
 import WorkbookContext from "../../context";
-import { useOutsideClick } from "../../hooks/useOutsideClick";
 import { Check } from "lucide-react";
 import EditModeIndicator from "../EditModeIndicator";
 import { Icon } from "../ui/icons";
@@ -81,7 +80,7 @@ type MenuState = { x: number; y: number } | null;
  * formatted like the active cell; click a value to copy it.
  */
 const StatusBar: React.FC = () => {
-  const { context } = useContext(WorkbookContext);
+  const { context, refs } = useContext(WorkbookContext);
   const { statusBar } = locale(context);
   const [enabled, setEnabled] = useState<StatusBarStatKey[]>(loadEnabled);
   const [stats, setStats] = useState<SelectionStats>(emptySelectionStats);
@@ -94,13 +93,17 @@ const StatusBar: React.FC = () => {
   const rootRef = useRef<HTMLDivElement>(null);
 
   const data = getFlowdata(context);
+  const { rowhidden, colhidden } = context.config ?? {};
   const selection = context.luckysheet_select_save;
   const numberFormat = getActiveCellNumberFormat(context);
 
   useEffect(() => {
     let cancelled = false;
     let timer: number | undefined;
-    const task = createSelectionStatsTask(data, selection);
+    const task = createSelectionStatsTask(data, selection, {
+      rowhidden,
+      colhidden,
+    });
     const size = selectionSize(
       selection,
       data?.length ?? 0,
@@ -128,9 +131,13 @@ const StatusBar: React.FC = () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [data, selection]);
+  }, [data, selection, rowhidden, colhidden]);
 
-  useOutsideClick(menuRef, () => setMenu(null), [menuRef]);
+  useEffect(() => {
+    if (!copied) return undefined;
+    const id = window.setTimeout(() => setCopied(null), 1200);
+    return () => window.clearTimeout(id);
+  }, [copied]);
 
   // keep the menu inside the window
   useLayoutEffect(() => {
@@ -143,15 +150,27 @@ const StatusBar: React.FC = () => {
 
   useEffect(() => {
     if (!menu) return undefined;
+    // capture phase: panes and popovers keep their events to themselves
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenu(null);
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setMenu(null);
+      refs.cellInput.current?.focus({ preventScroll: true });
     };
-    document.addEventListener("keydown", onKey);
+    const onDown = (e: MouseEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenu(null);
+    };
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("mousedown", onDown, true);
     menuRef.current
       ?.querySelector<HTMLElement>(".fortune-status-bar-menu-item")
       ?.focus();
-    return () => document.removeEventListener("keydown", onKey);
-  }, [menu]);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("mousedown", onDown, true);
+    };
+  }, [menu, refs.cellInput]);
 
   const toggle = useCallback((key: StatusBarStatKey) => {
     setEnabled((prev) => {
@@ -170,10 +189,7 @@ const StatusBar: React.FC = () => {
     const root = rootRef.current?.getBoundingClientRect();
     const rect = item?.getBoundingClientRect();
     if (root && rect) setCopiedAt(rect.left + rect.width / 2 - root.left);
-    const done = () => {
-      setCopied(key);
-      window.setTimeout(() => setCopied((k) => (k === key ? null : k)), 1200);
-    };
+    const done = () => setCopied(key);
     try {
       const p = navigator.clipboard?.writeText(text);
       if (p) p.then(done, () => {});
@@ -244,6 +260,8 @@ const StatusBar: React.FC = () => {
               // first aggregates wrap out of sight and Sum stays (CSS)
               style={{ order: shown.length - i }}
               title={copied === key ? statusBar.copied : statusBar.clickToCopy}
+              // the mouse leaves the keyboard with the grid
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => copy(key, text)}
             >
               <span className="fortune-status-bar-label">

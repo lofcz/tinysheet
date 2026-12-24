@@ -652,7 +652,7 @@ export function setSplitPosition(
 ) {
   const sheet = currentSheetFile(ctx);
   const frozen = sheet?.frozen;
-  if (!sheet || !frozen?.split) return;
+  if (!sheet || !frozen?.split || ctx.allowEdit === false) return;
   const hasRows = frozen.type === "rangeRow" || frozen.type === "rangeBoth";
   const hasCols = frozen.type === "rangeColumn" || frozen.type === "rangeBoth";
   const range = frozen.range ?? { row_focus: 0, column_focus: 0 };
@@ -684,7 +684,8 @@ export function setSplitPosition(
 
 /**
  * Scrolls the top (axis "row") or left (axis "column") pane of a split by
- * `delta` rows/columns, keeping its size. Returns whether it moved.
+ * `delta` visible rows/columns; it keeps showing as many of them. Returns
+ * whether it moved.
  */
 export function scrollSplitPane(
   ctx: Context,
@@ -694,22 +695,41 @@ export function scrollSplitPane(
   const sheet = currentSheetFile(ctx);
   const frozen = sheet?.frozen;
   if (!frozen?.split || !frozen.range || delta === 0) return false;
-  const count =
-    axis === "row"
-      ? (ctx.visibledatarow?.length ?? 0)
-      : (ctx.visibledatacolumn?.length ?? 0);
-  const first = (axis === "row" ? frozen.top : frozen.left) ?? 0;
-  const last =
-    axis === "row" ? frozen.range.row_focus : frozen.range.column_focus;
-  const size = last - first;
-  const nextFirst = Math.max(0, Math.min(count - 1 - size, first + delta));
-  if (nextFirst === first) return false;
+  const edges =
+    (axis === "row" ? ctx.visibledatarow : ctx.visibledatacolumn) ?? [];
+  const dir = delta > 0 ? 1 : -1;
+  /** The nearest visible row/column from `index` on, -1 past the end. */
+  const visible = (index: number, step: 1 | -1) => {
+    let i = index;
+    while (i >= 0 && i < edges.length) {
+      if (edges[i] > startPx(edges, i)) return i;
+      i += step;
+    }
+    return -1;
+  };
+  const from = (axis === "row" ? frozen.top : frozen.left) ?? 0;
+  let first = visible(from, 1);
+  let last = visible(
+    axis === "row" ? frozen.range.row_focus : frozen.range.column_focus,
+    -1
+  );
+  if (first < 0 || last < first) return false;
+  let moved = false;
+  for (let n = Math.abs(delta); n > 0; n -= 1) {
+    const nextFirst = visible(first + dir, dir);
+    const nextLast = visible(last + dir, dir);
+    if (nextFirst < 0 || nextLast < 0) break;
+    first = nextFirst;
+    last = nextLast;
+    moved = true;
+  }
+  if (!moved) return false;
   if (axis === "row") {
-    frozen.top = nextFirst;
-    frozen.range.row_focus = nextFirst + size;
+    frozen.top = first;
+    frozen.range.row_focus = last;
   } else {
-    frozen.left = nextFirst;
-    frozen.range.column_focus = nextFirst + size;
+    frozen.left = first;
+    frozen.range.column_focus = last;
   }
   return true;
 }

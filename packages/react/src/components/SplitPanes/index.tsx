@@ -6,7 +6,13 @@ import {
   setSplitPosition,
 } from "@lofcz/tinysheet-core";
 import _ from "lodash";
-import React, { useCallback, useContext, useEffect, useState } from "react";
+import React, {
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import WorkbookContext from "../../context";
 import { trackPointerDrag } from "../../hooks/pointerDrag";
 import "./index.css";
@@ -57,12 +63,22 @@ const SplitPanes: React.FC = () => {
       ((split!.left ?? 0) > 0 ? (cols[(split!.left ?? 0) - 1] ?? 0) : 0)
     : 0;
 
+  const readOnly = context.allowEdit === false;
+  const zoom = context.zoomRatio || 1;
+  const rowPx = (context.defaultrowlen + 1) * zoom;
+  const colPx = (context.defaultcollen + 1) * zoom;
+  /** What a wheel left over that is no whole row / column yet (px). */
+  const wheelRest = useRef({ row: 0, column: 0 });
+  const stopDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopDrag.current?.(), []);
+
   // wheel over the top / left pane scrolls that pane only
   useEffect(() => {
     const area = refs.cellArea.current;
     if (!area || !split) return undefined;
     const onWheel = (e: WheelEvent) => {
-      if (isWheelOverPopup(e, area)) return;
+      // Ctrl+wheel zooms the sheet
+      if (e.ctrlKey || isWheelOverPopup(e, area)) return;
       const rect = area.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
@@ -71,15 +87,23 @@ const SplitPanes: React.FC = () => {
       if (!inTop && !inLeft) return;
       const horizontal = e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY);
       const delta = horizontal ? e.deltaX || e.deltaY : e.deltaY;
-      const steps =
-        Math.sign(delta) * Math.max(1, Math.round(Math.abs(delta) / 60));
       if (horizontal && !inLeft) return;
       if (!horizontal && !inTop) return;
       e.preventDefault();
       e.stopPropagation();
+      const axis = horizontal ? "column" : "row";
+      const size = horizontal ? colPx : rowPx;
+      let rest = wheelRest.current[axis];
+      if (Math.sign(rest) !== Math.sign(delta)) rest = 0;
+      if (e.deltaMode === 0) rest += delta / size;
+      else if (e.deltaMode === 1) rest += delta;
+      else rest += Math.sign(delta) * 10;
+      const steps = Math.trunc(rest);
+      wheelRest.current[axis] = rest - steps;
+      if (steps === 0) return;
       setContext(
         (ctx) => {
-          scrollSplitPane(ctx, horizontal ? "column" : "row", steps);
+          scrollSplitPane(ctx, axis, steps);
         },
         { noHistory: true }
       );
@@ -87,6 +111,8 @@ const SplitPanes: React.FC = () => {
     area.addEventListener("wheel", onWheel, { passive: false });
     return () => area.removeEventListener("wheel", onWheel);
   }, [
+    colPx,
+    rowPx,
     hasCols,
     hasRows,
     paneHeight,
@@ -98,6 +124,7 @@ const SplitPanes: React.FC = () => {
 
   const startDrag = useCallback(
     (axis: "row" | "column", e: React.MouseEvent) => {
+      if (e.button !== 0 || readOnly) return;
       e.preventDefault();
       e.stopPropagation();
       const overlay = (e.currentTarget as HTMLElement).parentElement;
@@ -142,7 +169,7 @@ const SplitPanes: React.FC = () => {
         });
       };
       // Esc: the split stays where it was
-      trackPointerDrag(e, {
+      stopDrag.current = trackPointerDrag(e, {
         onMove,
         onEnd: onUp,
         onCancel: () => {
@@ -151,7 +178,7 @@ const SplitPanes: React.FC = () => {
         },
       });
     },
-    [refs.cellInput, setContext]
+    [readOnly, refs.cellInput, setContext]
   );
 
   if (!split) return null;

@@ -7,7 +7,8 @@
  *   errors, formulas that return "").
  * - Numeric aggregates only look at real numbers (dates are numbers).
  *   Numbers stored as text and booleans are counted but not summed.
- * - Hidden and filtered-out rows are included, like Excel's status bar.
+ * - Hidden rows and columns are left out, whether hidden by hand or by a
+ *   filter: Excel's status bar aggregates the visible cells.
  * - Overlapping ranges of a multi-range selection are counted once per range,
  *   as Excel does.
  * - When the selection contains an error value, only `count` is meaningful;
@@ -58,6 +59,12 @@ export type SelectionStats = {
   hasError: boolean;
 };
 
+/** Rows and columns that are not shown (`config.rowhidden` / `colhidden`). */
+export type HiddenLines = {
+  rowhidden?: Record<string, number> | null;
+  colhidden?: Record<string, number> | null;
+};
+
 export type StatsRange = { row: number[]; column: number[] };
 
 const ERROR_VALUES = new Set([
@@ -92,7 +99,7 @@ function classify(cell: Cell | null | undefined): [CellKind, number] {
   }
   if (typeof v === "boolean") return ["other", 0];
   if (typeof v === "string") {
-    if (ERROR_VALUES.has(v) && t !== "s") return ["error", 0];
+    if (t === "e" || (ERROR_VALUES.has(v) && t !== "s")) return ["error", 0];
     if (t === "n" || t === "d") {
       const n = Number(v);
       if (v.trim() !== "" && Number.isFinite(n)) return ["number", n];
@@ -125,13 +132,16 @@ export type SelectionStatsTask = {
 };
 
 /**
- * An incremental scanner over `ranges` of `data`. Only stored cells are
+ * An incremental scanner over `ranges` of `data` without the `hidden` rows
+ * and columns. Only stored cells are
  * visited, so a whole-column selection costs as much as the used range.
  */
 export function createSelectionStatsTask(
   data: CellMatrix | null | undefined,
-  ranges: StatsRange[] | null | undefined
+  ranges: StatsRange[] | null | undefined,
+  hidden: HiddenLines = {}
 ): SelectionStatsTask {
+  const { rowhidden, colhidden } = hidden;
   const stats = emptySelectionStats();
   const list = (ranges || []).filter(
     (r) => r?.row?.length >= 2 && r?.column?.length >= 2
@@ -168,9 +178,10 @@ export function createSelectionStatsTask(
       const c2 = Math.max(range.column[0], range.column[1]);
       while (r <= r2 && visited < budget) {
         const row = data![r];
-        if (row) {
+        if (row && rowhidden?.[r] == null) {
           const end = Math.min(c2, row.length - 1);
           for (let c = c1; c <= end; c += 1) {
+            if (colhidden?.[c] != null) continue;
             const [kind, n] = classify(row[c]);
             if (kind === "empty") continue;
             stats.count += 1;
@@ -211,16 +222,21 @@ export function createSelectionStatsTask(
 /** Scan the whole selection synchronously. */
 export function computeSelectionStats(
   data: CellMatrix | null | undefined,
-  ranges: StatsRange[] | null | undefined
+  ranges: StatsRange[] | null | undefined,
+  hidden?: HiddenLines
 ): SelectionStats {
-  const task = createSelectionStatsTask(data, ranges);
+  const task = createSelectionStatsTask(data, ranges, hidden);
   task.step(Infinity);
   return task.result();
 }
 
 /** Aggregates for `ctx.luckysheet_select_save` on the current sheet. */
 export function getSelectionStats(ctx: Context): SelectionStats {
-  return computeSelectionStats(getFlowdata(ctx), ctx.luckysheet_select_save);
+  return computeSelectionStats(
+    getFlowdata(ctx),
+    ctx.luckysheet_select_save,
+    ctx.config
+  );
 }
 
 /**
