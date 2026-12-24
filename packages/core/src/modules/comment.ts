@@ -592,6 +592,16 @@ export function showComments(
   }
 }
 
+/**
+ * Whether a note is shown. In a read-only workbook that is the view of this
+ * user only: the workbook does not change.
+ */
+export function isNoteShown(ctx: Context, r: number, c: number) {
+  return ctx.allowEdit === false
+    ? !!ctx.commentBoxes?.some((box) => box.r === r && box.c === c)
+    : !!peekCell(getFlowdata(ctx), r, c)?.ps?.isShow;
+}
+
 export function showHideComment(
   ctx: Context,
   globalCache: GlobalCache,
@@ -601,15 +611,16 @@ export function showHideComment(
   const flowdata = getFlowdata(ctx);
   const comment = flowdata?.[r][c]?.ps;
   if (!comment) return;
-  const { isShow } = comment;
-  const rc = `${r}_${c}`;
-
+  const isShow = isNoteShown(ctx, r, c);
   if (isShow) {
-    comment.isShow = false;
-    ctx.commentBoxes = _.filter(ctx.commentBoxes, (v) => v.rc !== rc);
-  } else {
-    comment.isShow = true;
+    ctx.commentBoxes = _.filter(ctx.commentBoxes, (v) => v.rc !== `${r}_${c}`);
+  } else if (ctx.allowEdit === false) {
+    ctx.commentBoxes = [
+      ...(ctx.commentBoxes ?? []),
+      getCommentBoxByRC(ctx, flowdata, r, c),
+    ];
   }
+  if (ctx.allowEdit !== false) comment.isShow = !isShow;
 }
 
 export function showHideAllComments(ctx: Context) {
@@ -618,6 +629,9 @@ export function showHideAllComments(ctx: Context) {
 
   let isAllShow = true;
   const allComments = [];
+  // the view of this user only in a read-only workbook (see isNoteShown)
+  const view =
+    ctx.allowEdit === false ? new Set(_.map(ctx.commentBoxes, "rc")) : null;
 
   for (let r = 0; r < flowdata.length; r += 1) {
     for (let c = 0; c < flowdata[0].length; c += 1) {
@@ -626,11 +640,16 @@ export function showHideAllComments(ctx: Context) {
       if (cell?.ps) {
         allComments.push({ r, c });
 
-        if (!cell.ps.isShow) {
+        if (view ? !view.has(`${r}_${c}`) : !cell.ps.isShow) {
           isAllShow = false;
         }
       }
     }
+  }
+
+  if (view) {
+    showComments(ctx, isAllShow ? [] : allComments);
+    return;
   }
 
   const rcs = [];
@@ -678,7 +697,7 @@ export function overShowComment(
   const comment = peekCell(flowdata, r, c)?.ps;
   if (
     comment == null ||
-    comment.isShow ||
+    isNoteShown(ctx, r, c) ||
     _.findIndex(ctx.commentBoxes, (v) => v.rc === rc) !== -1 ||
     ctx.editingCommentBox?.rc === rc
   ) {

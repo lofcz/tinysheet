@@ -1125,6 +1125,54 @@ export function canDeleteSpans(
   );
 }
 
+/**
+ * Whether rows or columns can be inserted at all these spans, so that a
+ * refused one leaves the others as well. Tells about protection; throws
+ * Error("readOnly") or Error("maxExceeded") as insertRowCol does.
+ */
+export function canInsertSpans(
+  ctx: Context,
+  type: "row" | "column",
+  spans: [number, number][],
+  sheetId: string = ctx.currentSheetId
+) {
+  const index = getSheetIndex(ctx, sheetId);
+  const file = index == null ? null : ctx.luckysheetfile[index];
+  const data = file?.data;
+  if (!data) return false;
+  const lines =
+    type === "row" ? file.config?.rowReadOnly : file.config?.colReadOnly;
+  if (spans.some(([start]) => lines?.[start])) throw new Error("readOnly");
+  const size = type === "row" ? data.length : (data[0]?.length ?? 0);
+  if (
+    size + _.sumBy(spans, ([start, end]) => end - start + 1) >
+    (type === "row" ? MAX_ROWS : MAX_COLUMNS)
+  ) {
+    throw new Error("maxExceeded");
+  }
+  const action = type === "row" ? "insertRows" : "insertColumns";
+  if (!checkProtection(ctx, action, null, sheetId)) return false;
+  return spans.every(([start, end]) => {
+    const following =
+      type === "row"
+        ? { row: [start, Infinity], column: [0, Infinity] }
+        : { row: [0, Infinity], column: [start, Infinity] };
+    return (
+      checkPivotReports(ctx, [following], sheetId, {
+        sheetId,
+        range: following,
+      }) &&
+      checkDataTables(ctx, {
+        type: "insert",
+        sheetId,
+        axis: type,
+        index: start,
+        count: end - start + 1,
+      })
+    );
+  });
+}
+
 export function deleteRowCol(
   ctx: Context,
   op: {

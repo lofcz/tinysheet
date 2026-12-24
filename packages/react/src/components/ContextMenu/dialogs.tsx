@@ -1,6 +1,7 @@
 import {
   api,
   canDeleteSpans,
+  canInsertSpans,
   deleteCells,
   deleteRowCol,
   filterOwnedRows,
@@ -106,8 +107,8 @@ export function insertDeleteOptions(
 }
 
 /**
- * Inserts or deletes; entire rows or columns of several ranges are deleted in
- * one undo step, all or none, without the rows a filter hides.
+ * Inserts or deletes; entire rows or columns of several ranges are one undo
+ * step, all or none. Rows a filter hides are not deleted.
  */
 export function useInsertDeleteRunner() {
   const { setContext, context, refs } = useContext(WorkbookContext);
@@ -133,22 +134,25 @@ export function useInsertDeleteRunner() {
         },
         insertDeleteOptions(context, mode, choice, range)
       );
-    if (mode === "insert" || !choice.startsWith("entire")) {
+    if (!choice.startsWith("entire")) {
       ranges.forEach((range) => change(range));
     } else {
       const type = choice === "entireRow" ? "row" : "column";
-      const spans = spansToDelete(
-        context,
-        type,
-        ranges.map((range) => range[type])
-      );
+      const selected = ranges.map((range) => range[type]);
+      const spans =
+        mode === "delete"
+          ? spansToDelete(context, type, selected)
+          : selected
+              .map(([start, end]): [number, number] => [start, end])
+              .sort((a, b) => b[0] - a[0]);
+      const can = mode === "delete" ? canDeleteSpans : canInsertSpans;
       let allowed = false;
       withUndoGroup(refs.globalCache, () =>
         spans.forEach((span, i) =>
           change({ ...ranges[0], [type]: span }, (draftCtx) => {
             if (i > 0) return allowed;
             try {
-              allowed = canDeleteSpans(draftCtx, type, spans);
+              allowed = can(draftCtx, type, spans);
             } catch (e: any) {
               allowed = false;
               error = e?.message || "error";

@@ -21,6 +21,7 @@ import {
   newComment,
   notePlainText,
   selectRangesOnSheet,
+  isNoteShown,
   showHideAllComments,
   showHideComment,
   startThreadedComment,
@@ -207,10 +208,10 @@ export const ShowCommentsCommand: React.FC<RibbonCommandProps> = ({ size }) => {
 
 /** Cells of the current sheet with a note, row by row. */
 function noteCells(data: CellMatrix | null | undefined) {
-  const out: { r: number; c: number; shown: boolean }[] = [];
+  const out: { r: number; c: number }[] = [];
   data?.forEach((row, r) =>
     row?.forEach((cell, c) => {
-      if (cell?.ps) out.push({ r, c, shown: !!cell.ps.isShow });
+      if (cell?.ps) out.push({ r, c });
     })
   );
   return out;
@@ -250,7 +251,8 @@ export const NotesCommand: React.FC<RibbonCommandProps> = ({ size }) => {
   const data = getFlowdata(h.context);
   const note = at ? data?.[at.r]?.[at.c]?.ps : null;
   const notes = useMemo(() => noteCells(data), [data]);
-  const allShown = notes.length > 0 && notes.every((n) => n.shown);
+  const allShown =
+    notes.length > 0 && notes.every(({ r, c }) => isNoteShown(h.context, r, c));
   const editable = h.context.allowEdit !== false;
   const run =
     (fn: typeof newComment, history = true) =>
@@ -359,7 +361,7 @@ export const NotesCommand: React.FC<RibbonCommandProps> = ({ size }) => {
       id: "show-note",
       label: t.showHideNote,
       icon: Eye,
-      checked: !!note?.isShow,
+      checked: !!at && !!note && isNoteShown(h.context, at.r, at.c),
       disabled: !note,
       onSelect: run(showHideComment),
     },

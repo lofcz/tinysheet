@@ -56,13 +56,16 @@ import {
   GoToSpecialType,
   handleClearFormat,
   isAllowEdit,
+  isSheetProtected,
   jfrefreshgrid,
   locale,
+  mayWriteCells,
   normalizeSelection,
   reapplyFilter,
   removeHyperlink,
   runFlashFillCommand,
   updateDropCell,
+  visibleRowSpans,
 } from "@lofcz/tinysheet-core";
 import _ from "lodash";
 import { ModalContext } from "../../../../context/modal";
@@ -91,11 +94,20 @@ import { Home, moreLabel, useHome } from "./shared";
 
 type Range = { row: number[]; column: number[] };
 
+/** The selected ranges without the rows a filter hides, which Clear leaves. */
+const selectionRanges = (ctx: Context): Range[] =>
+  (ctx.luckysheet_select_save ?? []).flatMap(({ row, column }) =>
+    visibleRowSpans(ctx, row[0], row[1]).map((span) => ({
+      row: span,
+      column: [...column],
+    }))
+  );
+
 /** Every existing cell of the selection, clipped to the sheet. */
 function eachSelectedCell(ctx: Context, fn: (r: number, c: number) => void) {
   const d = getFlowdata(ctx);
   if (!d) return;
-  (ctx.luckysheet_select_save ?? []).forEach((sel) => {
+  selectionRanges(ctx).forEach((sel) => {
     const r2 = Math.min(sel.row[1], d.length - 1);
     for (let r = Math.max(0, sel.row[0]); r <= r2; r += 1) {
       const row = d[r];
@@ -106,12 +118,6 @@ function eachSelectedCell(ctx: Context, fn: (r: number, c: number) => void) {
     }
   });
 }
-
-const selectionRanges = (ctx: Context): Range[] =>
-  (ctx.luckysheet_select_save ?? []).map((s) => ({
-    row: [...s.row],
-    column: [...s.column],
-  }));
 
 /* ---------------- AutoSum ---------------- */
 
@@ -228,50 +234,53 @@ type SeriesOptions = {
 };
 
 /**
- * Fill › Series: each row (or column) of the selection continues from its
- * first cell, adding (Linear) or multiplying by (Growth) the step, up to
- * the stop value, in the number format of the first cell.
+ * Fill › Series: each row (or column) of the selected ranges continues from
+ * its first cell, adding (Linear) or multiplying by (Growth) the step, up to
+ * the stop value, in the number format of the first cell. Rows a filter hides
+ * count but keep their cells, as when the fill handle is dragged.
  */
 export function fillSeries(ctx: Context, opts: SeriesOptions) {
   const d = getFlowdata(ctx);
-  const sel = ctx.luckysheet_select_save?.[0];
-  if (!d || !sel) return;
-  if (!checkProtection(ctx, "editCells") || !isAllowEdit(ctx)) return;
-  const [r1, r2] = sel.row;
-  const [c1, c2] = sel.column;
-  const lines = opts.byRows ? _.range(r1, r2 + 1) : _.range(c1, c2 + 1);
-  lines.forEach((line) => {
-    const first = opts.byRows ? d[line]?.[c1] : d[r1]?.[line];
-    const start = Number(first?.v);
-    if (
-      first?.v == null ||
-      first.v === "" ||
-      typeof first.v === "boolean" ||
-      first.ct?.t === "s" ||
-      !Number.isFinite(start)
-    ) {
-      return;
-    }
-    // a growth series with a step below 1 comes down to its stop value
-    const falls = opts.growth ? Math.abs(opts.step) < 1 : opts.step < 0;
-    const size = (v: number) => (opts.growth ? Math.abs(v) : v);
-    const count = opts.byRows ? c2 - c1 : r2 - r1;
-    for (let i = 1; i <= count; i += 1) {
-      const value = opts.growth
-        ? start * opts.step ** i
-        : start + opts.step * i;
-      if (opts.stop != null) {
-        const [at, stop] = [size(value), size(opts.stop)];
-        if (falls ? at < stop : at > stop) break;
+  const ranges = ctx.luckysheet_select_save;
+  if (!d || !ranges?.length || !mayWriteCells(ctx, ranges)) return;
+  ranges.forEach(({ row: [r1, r2], column: [c1, c2] }) => {
+    const visible = new Set(
+      visibleRowSpans(ctx, r1, r2).flatMap(([a, b]) => _.range(a, b + 1))
+    );
+    const lines = opts.byRows ? _.range(r1, r2 + 1) : _.range(c1, c2 + 1);
+    lines.forEach((line) => {
+      const first = opts.byRows ? d[line]?.[c1] : d[r1]?.[line];
+      const start = Number(first?.v);
+      if (
+        first?.v == null ||
+        first.v === "" ||
+        typeof first.v === "boolean" ||
+        first.ct?.t === "s" ||
+        !Number.isFinite(start)
+      ) {
+        return;
       }
-      const r = opts.byRows ? line : r1 + i;
-      const c = opts.byRows ? c1 + i : line;
-      const mc = d[r]?.[c]?.mc;
-      if (!mc || mc.rs != null) {
-        const v = Number(value.toPrecision(15));
-        api.setCellValue(ctx, r, c, first.ct ? { v, ct: first.ct } : v, null);
+      // a growth series with a step below 1 comes down to its stop value
+      const falls = opts.growth ? Math.abs(opts.step) < 1 : opts.step < 0;
+      const size = (v: number) => (opts.growth ? Math.abs(v) : v);
+      const count = opts.byRows ? c2 - c1 : r2 - r1;
+      for (let i = 1; i <= count; i += 1) {
+        const value = opts.growth
+          ? start * opts.step ** i
+          : start + opts.step * i;
+        if (opts.stop != null) {
+          const [at, stop] = [size(value), size(opts.stop)];
+          if (falls ? at < stop : at > stop) break;
+        }
+        const r = opts.byRows ? line : r1 + i;
+        const c = opts.byRows ? c1 + i : line;
+        const mc = d[r]?.[c]?.mc;
+        if (visible.has(r) && (!mc || mc.rs != null)) {
+          const v = Number(value.toPrecision(15));
+          api.setCellValue(ctx, r, c, first.ct ? { v, ct: first.ct } : v, null);
+        }
       }
-    }
+    });
   });
 }
 
@@ -438,19 +447,33 @@ function clearNotes(ctx: Context, home: Home) {
   });
 }
 
+/** The keys ("r_c") of a sheet's per-cell map that lie in the selection. */
+function selectedKeys(ctx: Context, map: Record<string, unknown>) {
+  const ranges = selectionRanges(ctx);
+  return Object.keys(map).filter((key) => {
+    const [r, c] = key.split("_").map(Number);
+    return ranges.some(
+      ({ row, column }) =>
+        r >= row[0] && r <= row[1] && c >= column[0] && c <= column[1]
+    );
+  });
+}
+
+function clearValidation(ctx: Context) {
+  const index = getSheetIndex(ctx, ctx.currentSheetId);
+  const rules =
+    index == null ? null : ctx.luckysheetfile[index].dataVerification;
+  // a protected sheet lets no validation change
+  if (!rules || isSheetProtected(ctx)) return;
+  selectedKeys(ctx, rules).forEach((key) => delete rules[key]);
+}
+
 function clearHyperlinks(ctx: Context, removeFormatting: boolean) {
   const index = getSheetIndex(ctx, ctx.currentSheetId);
   if (index == null) return;
   const links = ctx.luckysheetfile[index].hyperlink;
   if (!links) return;
-  const inSelection = (key: string) => {
-    const [r, c] = key.split("_").map(Number);
-    return (ctx.luckysheet_select_save ?? []).some(
-      (s) =>
-        r >= s.row[0] && r <= s.row[1] && c >= s.column[0] && c <= s.column[1]
-    );
-  };
-  const keys = Object.keys(links).filter(inSelection);
+  const keys = selectedKeys(ctx, links);
   if (removeFormatting) {
     keys.forEach((key) => {
       const [r, c] = key.split("_").map(Number);
@@ -498,6 +521,7 @@ export const ClearCommand: React.FC<RibbonCommandProps> = () => {
               return;
             }
             handleClearFormat(ctx);
+            clearValidation(ctx);
             clearNotes(ctx, home);
             clearHyperlinks(ctx, false);
           });
