@@ -16,17 +16,15 @@ import { ERROR_DIV_ZERO, ERROR_NUM, ERROR_VALUE } from "../error";
 import {
   MAX_SERIAL,
   collectNumbers,
-  clean15,
   dateToSerial,
-  daysInMonth,
   fail,
   flatten,
   isErrorValue,
-  isLeapYear,
   optNumber,
   parseDateTimeParts,
   scalar,
   serialFromYMD,
+  strictNumber,
   toBoolean,
   toError,
   toNumber,
@@ -39,16 +37,46 @@ import {
 /* Argument helpers                                                           */
 /* -------------------------------------------------------------------------- */
 
-/** A date/time argument as a serial number (fraction = time of day). */
-function dateArg(v) {
-  const n = toNumber(v);
+function checkDate(n) {
   if (n < 0 || n >= MAX_SERIAL + 1) fail(ERROR_NUM);
   return n;
+}
+
+/** A date/time argument as a serial number (fraction = time of day). */
+function dateArg(v) {
+  return checkDate(toNumber(v));
 }
 
 /** A date argument truncated to whole days. */
 function dayArg(v) {
   return Math.floor(dateArg(v));
+}
+
+/** Seconds since midnight, an exact half second rounded to the even one. */
+function secondsOf(serial) {
+  const seconds = (serial - Math.floor(serial)) * 86400;
+  const rounded = Math.round(seconds);
+  return rounded - seconds === 0.5 && rounded % 2 === 1 ? rounded - 1 : rounded;
+}
+
+/** The day of a serial rounded to the second: 23:59:59.5 is the next day. */
+function roundedDayArg(v) {
+  const n = dateArg(v);
+  return checkDate(Math.floor(n) + (secondsOf(n) === 86400 ? 1 : 0));
+}
+
+/** Seconds since midnight (0 to 86399) of a date/time argument. */
+function timeArg(v) {
+  roundedDayArg(v);
+  return secondsOf(dateArg(v)) % 86400;
+}
+
+function strictDay(v) {
+  return Math.floor(checkDate(strictNumber(v)));
+}
+
+function strictInt(v) {
+  return Math.trunc(strictNumber(v));
 }
 
 function intArg(v) {
@@ -60,12 +88,44 @@ function checkSerial(n) {
   return n;
 }
 
-/** [year, month] `months` months after year/month; #NUM! before 1900. */
-function addMonths(y, m, months) {
-  const target = m + months;
-  const ty = y + Math.floor((target - 1) / 12);
-  if (ty < 1900 || ty > 9999) fail(ERROR_NUM);
-  return [ty, ((((target - 1) % 12) + 12) % 12) + 1];
+function gregorianDaysInMonth(y, m) {
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+/**
+ * Whole months later (or earlier), the day limited to the length of the month.
+ * February 1900 has 28 days here: only serial 60 itself is a 29 February.
+ */
+function addMonths([y, m, d], months) {
+  const target = m + months - 1;
+  const ty = y + Math.floor(target / 12);
+  const tm = (((target % 12) + 12) % 12) + 1;
+  return [ty, tm, Math.min(d, gregorianDaysInMonth(ty, tm))];
+}
+
+function endOfMonth([y, m]) {
+  return [y, m, gregorianDaysInMonth(y, m)];
+}
+
+function isEndOfMonth([y, m, d]) {
+  if (y === 1900 && m === 2) return d === 29;
+  return d === gregorianDaysInMonth(y, m);
+}
+
+function isEndOfFebruary([y, m, d]) {
+  return m === 2 && d === gregorianDaysInMonth(y, 2);
+}
+
+function toSerial([y, m, d]) {
+  return serialFromYMD(y, m, d);
+}
+
+/** Serial of a date moved by a number of months; #NUM! outside 1900-9999. */
+function monthsFrom(start, months, move) {
+  if (Math.abs(months) > 9999 * 12) fail(ERROR_NUM);
+  const date = move(addMonths(ymdFromSerial(start), months));
+  if (date[0] < 1900 || date[0] > 9999) fail(ERROR_NUM);
+  return toSerial(date);
 }
 
 function textArg(v) {
@@ -79,123 +139,117 @@ function textArg(v) {
 /* Day counting                                                               */
 /* -------------------------------------------------------------------------- */
 
-/** DAYS360: US (NASD) method when `us`, else the European method. */
-function days360(start, end, us) {
-  const [y1, m1, day1] = ymdFromSerial(start);
-  let [y2, m2, d2] = ymdFromSerial(end);
-  let d1 = day1;
-  if (d1 === 31) d1 = 30;
-  else if (us && m1 === 2 && d1 === daysInMonth(y1, 2)) d1 = 30;
-  if (d2 === 31) {
-    if (us && d1 !== 30) {
-      d2 = 1;
-      m2 += 1;
-      if (m2 > 12) {
-        m2 = 1;
-        y2 += 1;
-      }
-    } else {
-      d2 = 30;
-    }
-  }
-  return d2 + m2 * 30 + y2 * 360 - (d1 + m1 * 30 + y1 * 360);
+function days30E(start, end) {
+  const day = (d) => Math.min(d, 30);
+  return (
+    360 * (end[0] - start[0]) +
+    30 * (end[1] - start[1]) +
+    day(end[2]) -
+    day(start[2])
+  );
 }
 
-function feb29Between(s, e) {
-  const [y1] = ymdFromSerial(s);
-  const mar1y1 = serialFromYMD(y1, 3, 1);
-  if (isLeapYear(y1) && s < mar1y1 && e >= mar1y1) return true;
-  const [y2] = ymdFromSerial(e);
-  const mar1y2 = serialFromYMD(y2, 3, 1);
-  return isLeapYear(y2) && e >= mar1y2 && s < mar1y2;
+/** DAYS360: US (NASD) method when `us`, else the European method. */
+function days360(start, end, us) {
+  const from = ymdFromSerial(start);
+  const to = ymdFromSerial(end);
+  if (!us) return days30E(from, to);
+  const d1 = isEndOfMonth(from) ? 30 : from[2];
+  const d2 = to[2] === 31 && d1 === 30 ? 30 : to[2];
+  return 360 * (to[0] - from[0]) + 30 * (to[1] - from[1]) + d2 - d1;
+}
+
+/**
+ * Days between two dates by the US 30/360 rule of YEARFRAC and the bond
+ * functions, which differs from DAYS360 around the end of a month.
+ */
+function days30US(start, end) {
+  let d1 = start[2];
+  let d2 = end[2];
+  if (d1 >= 30) {
+    d1 = 30;
+    if (d2 === 31) d2 = 30;
+  } else if (isEndOfFebruary(start)) {
+    d1 = 30;
+    if (isEndOfFebruary(end)) d2 = 30;
+  }
+  return 360 * (end[0] - start[0]) + 30 * (end[1] - start[1]) + d2 - d1;
+}
+
+function isGregorianLeapYear(y) {
+  return gregorianDaysInMonth(y, 2) === 29;
+}
+
+/** Year length of basis 1 for a span of dates. */
+function actualYearLength([sy, sm, sd], [ey, em, ed]) {
+  const withinYear =
+    sy === ey || (ey === sy + 1 && (sm > em || (sm === em && sd >= ed)));
+  if (withinYear) {
+    const hasLeapDay =
+      (isGregorianLeapYear(sy) && sm <= 2) ||
+      (isGregorianLeapYear(ey) && em >= 3) ||
+      (em === 2 && ed === 29);
+    return hasLeapDay ? 366 : 365;
+  }
+  const leapYears = (y) =>
+    Math.floor(y / 4) - Math.floor(y / 100) + Math.floor(y / 400);
+  const years = ey - sy + 1;
+  return (years * 365 + leapYears(ey) - leapYears(sy - 1)) / years;
 }
 
 /** Excel's YEARFRAC for whole-day serials, basis 0-4. */
 function yearFrac(start, end, basis) {
-  let s = start;
-  let e = end;
-  if (s > e) [s, e] = [e, s];
-  if (s === e) return 0;
-  const [sy, sm, sday] = ymdFromSerial(s);
-  const [ey, em, eday] = ymdFromSerial(e);
-  let sd = sday;
-  let ed = eday;
+  const s = Math.min(start, end);
+  const e = Math.max(start, end);
+  const from = ymdFromSerial(s);
+  const to = ymdFromSerial(e);
   switch (basis) {
     case 0:
-      if (sd === 31 && ed === 31) {
-        sd = 30;
-        ed = 30;
-      } else if (sd === 31) {
-        sd = 30;
-      } else if (sd === 30 && ed === 31) {
-        ed = 30;
-      } else if (
-        sm === 2 &&
-        em === 2 &&
-        sd === daysInMonth(sy, 2) &&
-        ed === daysInMonth(ey, 2)
-      ) {
-        sd = 30;
-        ed = 30;
-      } else if (sm === 2 && sd === daysInMonth(sy, 2)) {
-        sd = 30;
-      }
-      return (ed + em * 30 + ey * 360 - (sd + sm * 30 + sy * 360)) / 360;
-    case 1: {
-      if (
-        sy === ey ||
-        (ey === sy + 1 && (sm > em || (sm === em && sd >= ed)))
-      ) {
-        let yearLength = 365;
-        if (sy === ey && isLeapYear(sy)) yearLength = 366;
-        else if (feb29Between(s, e) || (em === 2 && ed === 29))
-          yearLength = 366;
-        return (e - s) / yearLength;
-      }
-      const years = ey - sy + 1;
-      const days = serialFromYMD(ey + 1, 1, 1) - serialFromYMD(sy, 1, 1);
-      return (e - s) / (days / years);
-    }
+      return days30US(from, to) / 360;
+    case 1:
+      return (e - s) / actualYearLength(from, to);
     case 2:
       return (e - s) / 360;
     case 3:
       return (e - s) / 365;
     default:
-      sd = Math.min(sd, 30);
-      ed = Math.min(ed, 30);
-      return (ed + em * 30 + ey * 360 - (sd + sm * 30 + sy * 360)) / 360;
+      return days30E(from, to) / 360;
   }
 }
 
 function basisArg(v) {
-  const b = Math.trunc(optNumber(v, 0));
-  if (b < 0 || b > 4) fail(ERROR_NUM);
-  return b;
+  const b = v === undefined ? 0 : strictNumber(v);
+  if (b < 0 || b >= 5) fail(ERROR_NUM);
+  return Math.trunc(b);
 }
 
 /* -------------------------------------------------------------------------- */
 /* Weekends & holidays                                                        */
 /* -------------------------------------------------------------------------- */
 
-/** isWeekend[dow] (0 = Sunday) for a NETWORKDAYS.INTL/WORKDAY.INTL code. */
-function weekendMask(v) {
+/**
+ * isWeekend[dow] (0 = Sunday) for a NETWORKDAYS.INTL/WORKDAY.INTL code. An
+ * error given as the weekend is replaced by `errorCode`.
+ */
+function weekendMask(v, errorCode) {
   const x = scalar(v);
   const mask = [false, false, false, false, false, false, false];
-  if (x === undefined || x === null) {
+  if (x === undefined) {
     mask[0] = true;
     mask[6] = true;
     return mask;
   }
-  if (typeof x === "string" && !isErrorValue(x)) {
+  if (isErrorValue(x)) fail(errorCode);
+  if (typeof x === "string") {
     if (!/^[01]{7}$/.test(x)) fail(ERROR_VALUE);
     for (let i = 0; i < 7; i++) mask[(i + 1) % 7] = x[i] === "1"; // Mon..Sun
     return mask;
   }
-  const code = toNumber(x);
-  if (code >= 1 && code <= 7 && Number.isInteger(code)) {
+  const code = Math.trunc(toNumber(x));
+  if (code >= 1 && code <= 7) {
     mask[(6 + code - 1) % 7] = true;
     mask[(code - 1) % 7] = true;
-  } else if (code >= 11 && code <= 17 && Number.isInteger(code)) {
+  } else if (code >= 11 && code <= 17) {
     mask[code - 11] = true;
   } else {
     fail(ERROR_NUM);
@@ -203,21 +257,19 @@ function weekendMask(v) {
   return mask;
 }
 
-function holidaySet(v) {
+/** Serials of the holidays that do not fall on a weekend, each once. */
+function holidaySet(v, mask) {
   const set = new Set();
   if (v === undefined) return set;
   flatten(v).forEach((h) => {
-    if (h === null || h === undefined || h === "") return;
-    if (isErrorValue(h)) throw toError(h);
-    if (typeof h === "boolean") fail(ERROR_VALUE);
-    set.add(dayArg(h));
+    if (h === null || h === undefined) return;
+    const day = strictDay(h);
+    if (!mask[weekdayOf(day)]) set.add(day);
   });
   return set;
 }
 
-function networkDays(start, end, mask, holidays) {
-  const s = dayArg(start);
-  const e = dayArg(end);
+function networkDays(s, e, mask, holidays) {
   const lo = Math.min(s, e);
   const hi = Math.max(s, e);
   const perWeek = mask.filter((w) => !w).length;
@@ -225,21 +277,41 @@ function networkDays(start, end, mask, holidays) {
   let count = weeks * perWeek;
   for (let d = lo + weeks * 7; d <= hi; d++) if (!mask[weekdayOf(d)]) count++;
   holidays.forEach((h) => {
-    if (h >= lo && h <= hi && !mask[weekdayOf(h)]) count--;
+    if (h >= lo && h <= hi) count--;
   });
-  return s <= e ? count : -count;
+  return s <= e || count === 0 ? count : -count;
 }
 
-function workDay(start, days, mask, holidays) {
-  const s = dayArg(start);
-  const n = intArg(days);
-  if (mask.every(Boolean)) fail(ERROR_VALUE);
+function workDay(start, days, weekend, holidayArg) {
+  const s = strictDay(start);
+  const n = Math.floor(strictNumber(days));
+  // Excel looks at the weekend and the holidays only when there is a way to go.
+  if (n === 0) return s;
+  checkSerial(s + n);
+  const mask = weekendMask(weekend, ERROR_NUM);
+  const holidays = holidaySet(holidayArg, mask);
+  const perWeek = mask.filter((w) => !w).length;
+  if (perWeek === 0) fail(ERROR_VALUE);
+
   const step = n < 0 ? -1 : 1;
+  const ahead = [...holidays]
+    .filter((h) => (h - s) * step > 0)
+    .sort((a, b) => (a - b) * step);
+  let passed = 0;
   let left = Math.abs(n);
   let d = s;
+  // Whole weeks hold the same number of working days, less the holidays.
+  while (left > perWeek) {
+    const weeks = Math.floor((left - 1) / perWeek);
+    d = checkSerial(d + step * 7 * weeks);
+    left -= weeks * perWeek;
+    while (passed < ahead.length && (ahead[passed] - d) * step <= 0) {
+      passed++;
+      left++;
+    }
+  }
   while (left > 0) {
-    d += step;
-    if (d < 0 || d > MAX_SERIAL) fail(ERROR_NUM);
+    d = checkSerial(d + step);
     if (!mask[weekdayOf(d)] && !holidays.has(d)) left--;
   }
   return d;
@@ -253,7 +325,8 @@ function isoWeekNum(serial) {
   const n = Math.floor(serial);
   const dowMon = (weekdayOf(n) + 6) % 7; // Monday = 0
   const thursday = n - dowMon + 3;
-  const [y] = ymdFromSerial(Math.max(thursday, 1));
+  if (thursday < 1) return 52; // the last week of 1899
+  const [y] = ymdFromSerial(thursday);
   return Math.floor((thursday - serialFromYMD(y, 1, 1)) / 7) + 1;
 }
 
@@ -273,119 +346,312 @@ const WEEK_START = {
 /* Coupons & bonds                                                            */
 /* -------------------------------------------------------------------------- */
 
-function bondArgs(settlement, maturity, frequency, basis) {
-  const s = dayArg(settlement);
-  const m = dayArg(maturity);
-  const f = intArg(frequency);
-  const b = basisArg(basis);
-  if (![1, 2, 4].includes(f) || s >= m) fail(ERROR_NUM);
-  return { s, m, f, b };
+function frequencyArg(v) {
+  const f = strictInt(v);
+  if (![1, 2, 4].includes(f)) fail(ERROR_NUM);
+  return f;
 }
 
 /**
  * Coupon schedule around the settlement date: coupons are paid every 12/f
  * months counting back from maturity (month-end maturities pay month-end).
  */
-function couponInfo({ s, m, f, b }) {
-  const [my, mm, md] = ymdFromSerial(m);
-  const endOfMonth = md === daysInMonth(my, mm);
+function couponInfo(s, m, f, b) {
+  const settlement = ymdFromSerial(s);
+  const maturity = ymdFromSerial(m);
   const step = 12 / f;
-  const at = (k) => {
-    const t = mm - k * step;
-    const y = my + Math.floor((t - 1) / 12);
-    const mo = ((((t - 1) % 12) + 12) % 12) + 1;
-    const dim = daysInMonth(y, mo);
-    return serialFromYMD(y, mo, endOfMonth ? dim : Math.min(md, dim));
+  const atMonthEnd = isEndOfMonth(maturity);
+  const couponDate = (k) => {
+    if (k === 0) return maturity;
+    const date = addMonths(maturity, -k * step);
+    return atMonthEnd ? endOfMonth(date) : date;
   };
-  let k = 1;
-  while (at(k) > s) k++;
-  const pcd = at(k);
-  const ncd = at(k - 1);
-  let A;
-  if (b === 0) A = days360(pcd, s, true);
-  else if (b === 4) A = days360(pcd, s, false);
-  else A = s - pcd;
-  let E;
+  const months =
+    12 * (maturity[0] - settlement[0]) + maturity[1] - settlement[1];
+  let N = Math.max(1, Math.floor(months / step));
+  while (toSerial(couponDate(N)) > s) N++;
+  while (toSerial(couponDate(N - 1)) <= s) N--;
+
+  const previous = couponDate(N);
+  const next = couponDate(N - 1);
+  const hasPrevious = previous[0] >= 1900;
+  const pcd = hasPrevious ? toSerial(previous) : 0;
+  const ncd = toSerial(next);
+  const from = ymdFromSerial(pcd);
+
+  let A = s - pcd;
+  let DSC = ncd - s;
+  if (b === 0) {
+    // A next coupon on the 31st or at the end of February is on the 30th.
+    const end =
+      next[2] === 31 || isEndOfFebruary(next) ? [next[0], next[1], 30] : next;
+    A = days30US(from, settlement);
+    DSC = days30US(from, end) - A;
+  } else if (b === 4) {
+    A = days30E(from, settlement);
+    DSC = days30E(settlement, next);
+  }
+  let E = 360 / f;
   if (b === 1) E = ncd - pcd;
   else if (b === 3) E = 365 / f;
-  else E = 360 / f;
-  const DSC = b === 0 || b === 4 ? E - A : ncd - s;
-  return { pcd, ncd, N: k, A, E, DSC };
+  return { s, m, f, b, N, pcd, ncd, hasPrevious, A, DSC, E };
 }
 
-function bond(settlement, maturity, frequency, basis) {
-  const args = bondArgs(settlement, maturity, frequency, basis);
-  return { ...args, ...couponInfo(args) };
+/**
+ * COUPDAYS with basis 1. Excel does not subtract COUPPCD from COUPNCD here:
+ * it walks back from maturity date by date, so a day limited by a short month
+ * stays limited, and then steps between month ends whatever the maturity was.
+ */
+function actualDaysInPeriod({ s, m, f }) {
+  const step = 12 / f;
+  const settlement = ymdFromSerial(s);
+  const after = (a, b) => (a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) > 0;
+  let next = ymdFromSerial(m);
+  for (;;) {
+    const earlier = addMonths(next, -step);
+    if (!after(earlier, settlement)) break;
+    next = earlier;
+  }
+  for (;;) {
+    const earlier = addMonths(next, -step);
+    const previous = isEndOfMonth(next) ? endOfMonth(earlier) : earlier;
+    if (!after(previous, settlement)) {
+      const days = toSerial(next) - toSerial(previous);
+      // Before 1900 there is no 29 February 1900 to count.
+      return previous[0] < 1900 && toSerial(next) > 60 ? days - 1 : days;
+    }
+    next = previous;
+  }
+}
+
+function coupon(settlement, maturity, frequency, basis) {
+  const s = strictDay(settlement);
+  const m = strictDay(maturity);
+  if (s >= m) fail(ERROR_NUM);
+  return couponInfo(s, m, frequencyArg(frequency), basisArg(basis));
+}
+
+/** Schedule of a priced bond, which needs a coupon date before settlement. */
+function bondCoupons(s, m, f, b) {
+  if (s >= m) fail(ERROR_NUM);
+  const c = couponInfo(s, m, f, b);
+  if (!c.hasPrevious || c.pcd < 1) fail(ERROR_NUM);
+  // The pricing formulas take the days to the next coupon as the days in the
+  // period less the days passed.
+  return { ...c, t0: (c.E - c.A) / c.E, accrued: c.A / c.E };
+}
+
+function finite(x) {
+  return Number.isFinite(x) ? x : fail(ERROR_NUM);
+}
+
+/** Present value of the remaining payments and its slope by the yield. */
+function discountedPayments({ N, f, t0 }, payment, yld, redemption) {
+  const base = 1 + yld / f;
+  let value = 0;
+  let slope = 0;
+  for (let k = 0; k <= N; k++) {
+    const periods = k === N ? N - 1 + t0 : k + t0;
+    const pv = (k === N ? redemption : payment) / base ** periods;
+    value += pv;
+    slope -= (periods * pv) / (base * f);
+  }
+  return [value, slope];
 }
 
 function bondPrice(c, rate, yld, redemption) {
-  const { A, E, DSC, N, f } = c;
-  const coupon = (100 * rate) / f;
-  if (N === 1) {
-    return (
-      (redemption + coupon) / (1 + (DSC / E) * (yld / f)) - (coupon * A) / E
-    );
+  const payment = (100 * rate) / c.f;
+  const accrued = payment * c.accrued;
+  if (c.N === 1) {
+    return (redemption + payment) / (1 + (yld / c.f) * c.t0) - accrued;
   }
-  const base = 1 + yld / f;
-  const t0 = DSC / E;
-  let p = redemption / base ** (N - 1 + t0);
-  for (let k = 1; k <= N; k++) p += coupon / base ** (k - 1 + t0);
-  return p - (coupon * A) / E;
+  finite((1 + yld / c.f) ** (c.N - 1 + c.t0));
+  return discountedPayments(c, payment, yld, redemption)[0] - accrued;
 }
 
-/** Solve decreasing fn(y) = target by bracketing + bisection. */
-function solveDecreasing(fn, target, lower) {
-  let lo = lower;
+/** Yield with one coupon left: simple interest up to maturity. */
+function lastCouponYield(c, rate, price, redemption) {
+  const { s, m, f, b, A } = c;
+  let period = 360 / f;
+  let left = m - s;
+  if (b === 0) left = days30US(ymdFromSerial(s), ymdFromSerial(m));
+  else if (b === 4) left = days30E(ymdFromSerial(s), ymdFromSerial(m));
+  else period = c.ncd - c.pcd;
+  if (left === 0) return 0;
+  const payment = rate / f;
+  const cost = price / 100 + (A / period) * payment;
+  return ((redemption / 100 + payment - cost) / cost) * ((f * period) / left);
+}
+
+/** The yield at which the discounted payments are worth `target`. */
+function solveYield(c, rate, target, redemption) {
+  const payment = (100 * rate) / c.f;
+  const at = (yld) => discountedPayments(c, payment, yld, redemption);
+  let y = rate;
+  for (let i = 0; i < 50 && y > -c.f; i++) {
+    const [value, slope] = at(y);
+    const next = y - (value - target) / slope;
+    if (!Number.isFinite(next)) break;
+    if (Math.abs(next - y) <= 1e-15 * Math.max(1, Math.abs(next))) return next;
+    y = next;
+  }
+  // Far from par Newton's method can leave the range; the value of the
+  // payments falls with the yield, so bisect.
+  let lo = -c.f;
   let hi = 1;
-  let guard = 0;
-  while (fn(hi) > target) {
+  while (at(hi)[0] > target) {
     lo = hi;
     hi *= 2;
-    if (++guard > 60) fail(ERROR_NUM);
+    finite(hi);
   }
-  for (let i = 0; i < 200 && hi - lo > 1e-15; i++) {
-    const mid = (lo + hi) / 2;
-    if (fn(mid) > target) lo = mid;
-    else hi = mid;
+  for (;;) {
+    const mid = lo + (hi - lo) / 2;
+    if (mid <= lo || mid >= hi) return mid;
+    if (at(mid)[0] <= target) hi = mid;
+    else lo = mid;
   }
-  return (lo + hi) / 2;
 }
 
 /** Macaulay duration over the remaining coupon flows (in years). */
-function duration(settlement, maturity, coupon, yld, frequency, basis) {
-  const c = bond(settlement, maturity, frequency, basis);
-  const cpn = toNumber(coupon);
-  const y = toNumber(yld);
-  if (cpn < 0 || y < 0) fail(ERROR_NUM);
-  const cf = (cpn * 100) / c.f;
-  const base = 1 + y / c.f;
-  const t0 = c.DSC / c.E;
-  let weighted = 0;
-  let pv = 0;
-  for (let k = 1; k <= c.N; k++) {
-    const t = k - 1 + t0;
-    const flow = (k === c.N ? cf + 100 : cf) / base ** t;
-    weighted += t * flow;
-    pv += flow;
-  }
-  return { dur: weighted / pv / c.f, y, f: c.f };
-}
-
-/** settlement/maturity pair for the discount-security functions. */
-function discountArgs(settlement, maturity, basis) {
-  const s = dayArg(settlement);
-  const m = dayArg(maturity);
+function duration(settlement, maturity, couponRate, yld, frequency, basis) {
+  const s = strictDay(settlement);
+  const m = strictDay(maturity);
+  const rate = strictNumber(couponRate);
+  const y = strictNumber(yld);
+  const f = frequencyArg(frequency);
   const b = basisArg(basis);
-  if (s >= m) fail(ERROR_NUM);
-  return { s, m, b, yf: yearFrac(s, m, b) };
+  if (rate < 0 || y < 0) fail(ERROR_NUM);
+  const c = bondCoupons(s, m, f, b);
+  finite((1 + y / f) ** (c.N - 1 + c.t0));
+  const [value, slope] = discountedPayments(c, (100 * rate) / f, y, 100);
+  const modified = -slope / value;
+  return {
+    modified: finite(modified),
+    macaulay: finite(modified * (1 + y / f)),
+  };
 }
 
-function tbillDays(settlement, maturity) {
-  const s = dayArg(settlement);
-  const m = dayArg(maturity);
+/* Accrued interest --------------------------------------------------------- */
+
+/**
+ * Coupon periods accrued by ACCRINT. The coupon dates step from the first
+ * interest date, each from the one next to it, so a day limited by a short
+ * month stays limited.
+ */
+function accruedPeriods(issue, first, settlement, f, b, fromIssue) {
+  if (issue <= 0 || first <= 0) fail(ERROR_NUM);
+  const step = 12 / f;
+  const firstDate = ymdFromSerial(first);
+  const atMonthEnd = first === 59 || (first !== 60 && isEndOfMonth(firstDate));
+  const move = (date, direction) => {
+    const moved = addMonths(date, direction * step);
+    return atMonthEnd ? endOfMonth(moved) : moved;
+  };
+  const daysBetween = (from, to) => {
+    if (b === 0) return days30US(from, to);
+    if (b === 4) return days30E(from, to);
+    return toSerial(to) - toSerial(from);
+  };
+  const issueDate = ymdFromSerial(issue);
+  const beforeFirst = move(firstDate, -1);
+
+  let start = beforeFirst;
+  if (fromIssue && settlement > first) {
+    start = firstDate;
+    for (
+      let next = move(firstDate, 1);
+      toSerial(next) < settlement;
+      next = move(next, 1)
+    ) {
+      start = next;
+    }
+  }
+  if (toSerial(start) < 1) fail(ERROR_NUM);
+
+  let period = 360 / f;
+  if (b === 1) period = first - Math.max(toSerial(beforeFirst), 0);
+  else if (b === 3) period = 365 / f;
+  let periods =
+    daysBetween(
+      toSerial(start) < issue ? issueDate : start,
+      ymdFromSerial(settlement)
+    ) / period;
+
+  while (toSerial(start) > issue) {
+    const end = start;
+    start = move(end, -1);
+    if (toSerial(start) < 1) return 0;
+    if (toSerial(start) >= issue) {
+      periods += fromIssue ? 1 : 0;
+      continue;
+    }
+    let length = 365 / f;
+    if (b === 1) length = toSerial(end) - toSerial(start);
+    else if (b === 4) length = days30E(start, end);
+    else if (b !== 3) {
+      const day = (date) =>
+        date[2] === 31 || isEndOfFebruary(date) ? 30 : date[2];
+      length =
+        360 * (end[0] - start[0]) +
+        30 * (end[1] - start[1]) +
+        day(end) -
+        day(start);
+    }
+    periods += daysBetween(issueDate, end) / length;
+  }
+  return periods;
+}
+
+/** calc_method of ACCRINT: TRUE when omitted; text is no logical value. */
+function calcMethodArg(v) {
+  const x = scalar(v);
+  if (x === undefined) return true;
+  if (typeof x === "string" && !isErrorValue(x)) fail(ERROR_VALUE);
+  return toBoolean(x);
+}
+
+/* Discounted securities ---------------------------------------------------- */
+
+/** Arguments of the discount securities; the checks follow the reading. */
+function discountArgs(settlement, maturity, amount1, amount2, basis) {
+  const b = basisArg(basis);
+  const s = strictDay(settlement);
+  const m = strictDay(maturity);
+  const x = strictNumber(amount1);
+  const y = strictNumber(amount2);
+  positive(x, y);
+  if (s >= m) fail(ERROR_NUM);
+  const yf = yearFrac(s, m, b);
+  positive(yf);
+  return { x, y, yf };
+}
+
+/** Arguments and year fractions of PRICEMAT and YIELDMAT. */
+function maturityArgs(settlement, maturity, issue, rate, amount, basis) {
+  const b = basisArg(basis);
+  const s = strictDay(settlement);
+  const m = strictDay(maturity);
+  const iss = strictDay(issue);
+  const r = strictNumber(rate);
+  const x = strictNumber(amount);
+  if (r < 0 || iss >= s || s >= m) fail(ERROR_NUM);
+  // Settlement to maturity is the difference of the other two, and basis 1
+  // counts all three in years of issue to settlement.
+  const issSet = yearFrac(iss, s, b);
+  const issMat =
+    b === 1 ? (issSet / (s - iss)) * (m - iss) : yearFrac(iss, m, b);
+  const setMat = b === 1 ? (issSet / (s - iss)) * (m - s) : issMat - issSet;
+  return { r, x, issSet, issMat, setMat };
+}
+
+function tbillArgs(settlement, maturity, amount) {
+  const s = strictDay(settlement);
+  const m = strictDay(maturity);
+  const x = strictNumber(amount);
   const [y, mo, d] = ymdFromSerial(s);
-  if (s >= m || m > serialFromYMD(y + 1, mo, d)) fail(ERROR_NUM);
-  return m - s;
+  if (y === 9999 || s >= m || m > serialFromYMD(y + 1, mo, d)) fail(ERROR_NUM);
+  positive(x);
+  return [m - s, x];
 }
 
 function positive(...values) {
@@ -404,7 +670,15 @@ const FUNCTIONS = {
     let y = intArg(year);
     if (y < 0 || y >= 10000) fail(ERROR_NUM);
     if (y < 1900) y += 1900;
-    return checkSerial(serialFromYMD(y, intArg(month), intArg(day)));
+    const m = Math.floor(toNumber(month));
+    const d = Math.floor(toNumber(day));
+    if (m < -32767 || m >= 32767) fail(ERROR_NUM);
+    const monthYear = y + Math.floor((m - 1) / 12);
+    if (monthYear < 1900 || monthYear > 9999) fail(ERROR_NUM);
+    // Excel takes a day out of its range for the largest one.
+    return checkSerial(
+      serialFromYMD(y, m, d < -32768 || d > 32767 ? 32767 : d)
+    );
   },
   DATEVALUE: (text) => {
     const parts = parseDateTimeParts(textArg(text));
@@ -412,10 +686,10 @@ const FUNCTIONS = {
     return parts.date;
   },
   TIME: (hour, minute, second) => {
-    const h = intArg(hour);
-    const m = intArg(minute);
-    const s = intArg(second);
-    if (h > 32767 || m > 32767 || s > 32767) fail(ERROR_NUM);
+    const [h, m, s] = [hour, minute, second].map((v) =>
+      Math.floor(toNumber(v))
+    );
+    if ([h, m, s].some((n) => Math.abs(n) > 32767)) fail(ERROR_NUM);
     const total = h * 3600 + m * 60 + s;
     if (total < 0) fail(ERROR_NUM);
     return (total % 86400) / 86400;
@@ -432,25 +706,14 @@ const FUNCTIONS = {
   NOW: () => dateToSerial(new Date()),
 
   // Parts
-  YEAR: (serial) => ymdFromSerial(dateArg(serial))[0],
-  MONTH: (serial) => ymdFromSerial(dateArg(serial))[1],
-  DAY: (serial) => ymdFromSerial(dateArg(serial))[2],
-  HOUR: (serial) => {
-    const n = dateArg(serial);
-    return (
-      Math.floor(Math.round(clean15(n - Math.floor(n)) * 86400) / 3600) % 24
-    );
-  },
-  MINUTE: (serial) => {
-    const n = dateArg(serial);
-    return Math.floor(Math.round(clean15(n - Math.floor(n)) * 86400) / 60) % 60;
-  },
-  SECOND: (serial) => {
-    const n = dateArg(serial);
-    return Math.round(clean15(n - Math.floor(n)) * 86400) % 60;
-  },
+  YEAR: (serial) => ymdFromSerial(roundedDayArg(serial))[0],
+  MONTH: (serial) => ymdFromSerial(roundedDayArg(serial))[1],
+  DAY: (serial) => ymdFromSerial(roundedDayArg(serial))[2],
+  HOUR: (serial) => Math.floor(timeArg(serial) / 3600),
+  MINUTE: (serial) => Math.floor(timeArg(serial) / 60) % 60,
+  SECOND: (serial) => timeArg(serial) % 60,
   WEEKDAY: (serial, returnType) => {
-    const dow = weekdayOf(dateArg(serial));
+    const dow = weekdayOf(roundedDayArg(serial));
     const type = Math.trunc(optNumber(returnType, 1));
     if (type === 1) return dow + 1;
     if (type === 2) return ((dow + 6) % 7) + 1;
@@ -460,8 +723,8 @@ const FUNCTIONS = {
     return fail(ERROR_NUM);
   },
   WEEKNUM: (serial, returnType) => {
-    const n = dayArg(serial);
-    const type = Math.trunc(optNumber(returnType, 1));
+    const n = strictDay(serial);
+    const type = returnType === undefined ? 1 : strictInt(returnType);
     if (type === 21) return isoWeekNum(n);
     const start = WEEK_START[type];
     if (start === undefined) fail(ERROR_NUM);
@@ -472,25 +735,21 @@ const FUNCTIONS = {
   ISOWEEKNUM: (serial) => isoWeekNum(dayArg(serial)),
 
   // Arithmetic
-  EDATE: (start, months) => {
-    const [y, m, d] = ymdFromSerial(dayArg(start));
-    const [ty, tm] = addMonths(y, m, intArg(months));
-    return checkSerial(serialFromYMD(ty, tm, Math.min(d, daysInMonth(ty, tm))));
-  },
-  EOMONTH: (start, months) => {
-    const [y, m] = ymdFromSerial(dayArg(start));
-    const [ty, tm] = addMonths(y, m, intArg(months));
-    return checkSerial(serialFromYMD(ty, tm, daysInMonth(ty, tm)));
-  },
+  EDATE: (start, months) =>
+    monthsFrom(strictDay(start), strictInt(months), (date) => date),
+  EOMONTH: (start, months) =>
+    monthsFrom(strictDay(start), strictInt(months), endOfMonth),
   DAYS: (end, start) => dayArg(end) - dayArg(start),
   DAYS360: (start, end, method) =>
     days360(
-      dayArg(start),
-      dayArg(end),
+      roundedDayArg(start),
+      roundedDayArg(end),
       !(method !== undefined && toBoolean(method))
     ),
-  YEARFRAC: (start, end, basis) =>
-    yearFrac(dayArg(start), dayArg(end), basisArg(basis)),
+  YEARFRAC: (start, end, basis) => {
+    const b = basisArg(basis);
+    return yearFrac(strictDay(start), strictDay(end), b);
+  },
   DATEDIF: (start, end, unit) => {
     const s = dayArg(start);
     const e = dayArg(end);
@@ -499,7 +758,9 @@ const FUNCTIONS = {
     const [ey, em, ed] = ymdFromSerial(e);
     let months = (ey - sy) * 12 + em - sm;
     if (ed < sd) months -= 1;
-    switch (textArg(unit).toUpperCase()) {
+    switch (
+      typeof scalar(unit) === "string" ? textArg(unit).toUpperCase() : ""
+    ) {
       case "Y":
         return Math.floor(months / 12);
       case "M":
@@ -511,9 +772,9 @@ const FUNCTIONS = {
       case "YM":
         return months % 12;
       case "YD": {
-        let anchor = serialFromYMD(ey, sm, sd);
-        if (anchor > e) anchor = serialFromYMD(ey - 1, sm, sd);
-        return e - anchor;
+        // The end date is moved next to the start date, not the other way.
+        const follows = em > sm || (em === sm && ed >= sd);
+        return serialFromYMD(follows ? sy : sy + 1, em, ed) - s;
       }
       default:
         return fail(ERROR_NUM);
@@ -521,14 +782,20 @@ const FUNCTIONS = {
   },
 
   // Working days
-  NETWORKDAYS: (start, end, holidays) =>
-    networkDays(start, end, weekendMask(1), holidaySet(holidays)),
-  "NETWORKDAYS.INTL": (start, end, weekend, holidays) =>
-    networkDays(start, end, weekendMask(weekend), holidaySet(holidays)),
-  WORKDAY: (start, days, holidays) =>
-    workDay(start, days, weekendMask(1), holidaySet(holidays)),
-  "WORKDAY.INTL": (start, days, weekend, holidays) =>
-    workDay(start, days, weekendMask(weekend), holidaySet(holidays)),
+  NETWORKDAYS: (start, end, holidays) => {
+    const s = strictDay(start);
+    const e = strictDay(end);
+    const mask = weekendMask(undefined);
+    return networkDays(s, e, mask, holidaySet(holidays, mask));
+  },
+  "NETWORKDAYS.INTL": (start, end, weekend, holidays) => {
+    const mask = weekendMask(weekend, ERROR_VALUE);
+    const s = strictDay(start);
+    const e = strictDay(end);
+    return networkDays(s, e, mask, holidaySet(holidays, mask));
+  },
+  WORKDAY: (start, days, holidays) => workDay(start, days, undefined, holidays),
+  "WORKDAY.INTL": workDay,
 
   // Cash flows
   NPV: (rate, ...values) => {
@@ -541,55 +808,43 @@ const FUNCTIONS = {
   },
 
   // Coupons
-  COUPDAYBS: (settlement, maturity, frequency, basis) =>
-    bond(settlement, maturity, frequency, basis).A,
-  COUPDAYS: (settlement, maturity, frequency, basis) =>
-    bond(settlement, maturity, frequency, basis).E,
-  COUPDAYSNC: (settlement, maturity, frequency, basis) =>
-    bond(settlement, maturity, frequency, basis).DSC,
-  COUPNCD: (settlement, maturity, frequency, basis) =>
-    bond(settlement, maturity, frequency, basis).ncd,
-  COUPPCD: (settlement, maturity, frequency, basis) =>
-    bond(settlement, maturity, frequency, basis).pcd,
-  COUPNUM: (settlement, maturity, frequency, basis) =>
-    bond(settlement, maturity, frequency, basis).N,
+  COUPDAYBS: (...args) => coupon(...args).A,
+  COUPDAYS: (...args) => {
+    const c = coupon(...args);
+    return c.b === 1 ? actualDaysInPeriod(c) : c.E;
+  },
+  COUPDAYSNC: (...args) => coupon(...args).DSC,
+  COUPNCD: (...args) => coupon(...args).ncd,
+  COUPPCD: (...args) => coupon(...args).pcd,
+  COUPNUM: (...args) => {
+    const c = coupon(...args);
+    return c.hasPrevious && c.pcd >= 1 ? c.N : fail(ERROR_NUM);
+  },
 
   // Coupon bonds
   PRICE: (settlement, maturity, rate, yld, redemption, frequency, basis) => {
-    const c = bond(settlement, maturity, frequency, basis);
-    const r = toNumber(rate);
-    const y = toNumber(yld);
-    const red = toNumber(redemption);
+    const b = basisArg(basis);
+    const s = strictDay(settlement);
+    const m = strictDay(maturity);
+    const [r, y, red] = [rate, yld, redemption].map(strictNumber);
+    const f = frequencyArg(frequency);
     if (r < 0 || y < 0 || red <= 0) fail(ERROR_NUM);
-    return bondPrice(c, r, y, red);
+    return finite(bondPrice(bondCoupons(s, m, f, b), r, y, red));
   },
   YIELD: (settlement, maturity, rate, pr, redemption, frequency, basis) => {
-    const c = bond(settlement, maturity, frequency, basis);
-    const r = toNumber(rate);
-    const price = toNumber(pr);
-    const red = toNumber(redemption);
+    const b = basisArg(basis);
+    const s = strictDay(settlement);
+    const m = strictDay(maturity);
+    const [r, price, red] = [rate, pr, redemption].map(strictNumber);
+    const f = frequencyArg(frequency);
     if (r < 0) fail(ERROR_NUM);
     positive(price, red);
-    if (c.N === 1) {
-      const { A, E, DSC, f } = c;
-      const paid = price / 100 + (A / E) * (r / f);
-      return ((red / 100 + r / f - paid) / paid) * ((f * E) / DSC);
-    }
-    return solveDecreasing((y) => bondPrice(c, r, y, red), price, -c.f + 1e-10);
+    const c = bondCoupons(s, m, f, b);
+    if (c.N === 1) return finite(lastCouponYield(c, r, price, red));
+    return solveYield(c, r, price + ((100 * r) / f) * c.accrued, red);
   },
-  DURATION: (settlement, maturity, coupon, yld, frequency, basis) =>
-    duration(settlement, maturity, coupon, yld, frequency, basis).dur,
-  MDURATION: (settlement, maturity, coupon, yld, frequency, basis) => {
-    const { dur, y, f } = duration(
-      settlement,
-      maturity,
-      coupon,
-      yld,
-      frequency,
-      basis
-    );
-    return dur / (1 + y / f);
-  },
+  DURATION: (...args) => duration(...args).macaulay,
+  MDURATION: (...args) => duration(...args).modified,
   ACCRINT: (
     issue,
     firstInterest,
@@ -600,116 +855,84 @@ const FUNCTIONS = {
     basis,
     calcMethod
   ) => {
-    const iss = dayArg(issue);
-    const first = dayArg(firstInterest);
-    const s = dayArg(settlement);
-    const r = toNumber(rate);
-    const p = optNumber(par, 1000);
-    const f = intArg(frequency);
-    const b = basisArg(basis);
-    const fromIssue =
-      calcMethod === undefined || calcMethod === null || toBoolean(calcMethod);
-    positive(r, p);
-    if (![1, 2, 4].includes(f) || iss >= s) fail(ERROR_NUM);
-    const from = !fromIssue && s > first ? first : iss;
-    return p * r * yearFrac(from, s, b);
-  },
-  ACCRINTM: (issue, settlement, rate, par, basis) => {
-    const iss = dayArg(issue);
-    const s = dayArg(settlement);
-    const r = toNumber(rate);
-    const p = optNumber(par, 1000);
+    const fromIssue = calcMethodArg(calcMethod);
+    const [iss, first, s] = [issue, firstInterest, settlement].map(strictDay);
+    const r = strictNumber(rate);
+    const p = par === undefined ? 1000 : strictNumber(par);
+    const f = frequencyArg(frequency);
     const b = basisArg(basis);
     positive(r, p);
     if (iss >= s) fail(ERROR_NUM);
+    const interest =
+      ((p * r) / f) * accruedPeriods(iss, first, s, f, b, fromIssue);
+    return Number.isFinite(interest) ? interest : 0;
+  },
+  ACCRINTM: (issue, settlement, rate, par, basis) => {
+    const iss = strictDay(issue);
+    const s = strictDay(settlement);
+    const r = strictNumber(rate);
+    const p = par === undefined ? 1000 : strictNumber(par);
+    const b = basisArg(basis);
+    positive(r, p);
+    if (iss > s) fail(ERROR_NUM);
     return p * r * yearFrac(iss, s, b);
   },
 
   // Discounted & at-maturity securities
-  PRICEDISC: (settlement, maturity, discount, redemption, basis) => {
-    const { yf } = discountArgs(settlement, maturity, basis);
-    const d = toNumber(discount);
-    const red = toNumber(redemption);
-    positive(d, red);
-    return red * (1 - d * yf);
+  PRICEDISC: (...args) => {
+    const { x: discount, y: redemption, yf } = discountArgs(...args);
+    return redemption - discount * redemption * yf;
   },
-  YIELDDISC: (settlement, maturity, pr, redemption, basis) => {
-    const { yf } = discountArgs(settlement, maturity, basis);
-    const price = toNumber(pr);
-    const red = toNumber(redemption);
-    positive(price, red);
-    return (red / price - 1) / yf;
+  YIELDDISC: (...args) => {
+    const { x: price, y: redemption, yf } = discountArgs(...args);
+    return (redemption - price) / price / yf;
   },
-  DISC: (settlement, maturity, pr, redemption, basis) => {
-    const { yf } = discountArgs(settlement, maturity, basis);
-    const price = toNumber(pr);
-    const red = toNumber(redemption);
-    positive(price, red);
-    return (1 - price / red) / yf;
+  DISC: (...args) => {
+    const { x: price, y: redemption, yf } = discountArgs(...args);
+    return (redemption - price) / redemption / yf;
   },
-  INTRATE: (settlement, maturity, investment, redemption, basis) => {
-    const { yf } = discountArgs(settlement, maturity, basis);
-    const inv = toNumber(investment);
-    const red = toNumber(redemption);
-    positive(inv, red);
-    return (red / inv - 1) / yf;
+  INTRATE: (...args) => {
+    const { x: investment, y: redemption, yf } = discountArgs(...args);
+    return (redemption - investment) / investment / yf;
   },
-  RECEIVED: (settlement, maturity, investment, discount, basis) => {
-    const { yf } = discountArgs(settlement, maturity, basis);
-    const inv = toNumber(investment);
-    const d = toNumber(discount);
-    positive(inv, d);
-    const denom = 1 - d * yf;
-    if (denom <= 0) fail(ERROR_NUM);
-    return inv / denom;
+  RECEIVED: (...args) => {
+    const { x: investment, y: discount, yf } = discountArgs(...args);
+    const share = 1 - discount * yf;
+    positive(share);
+    return investment / share;
   },
-  PRICEMAT: (settlement, maturity, issue, rate, yld, basis) => {
-    const { s, m, b, yf: setMat } = discountArgs(settlement, maturity, basis);
-    const iss = dayArg(issue);
-    const r = toNumber(rate);
-    const y = toNumber(yld);
-    if (r < 0 || y < 0 || iss > s) fail(ERROR_NUM);
-    const issMat = yearFrac(iss, m, b);
-    const issSet = yearFrac(iss, s, b);
-    return ((1 + issMat * r) / (1 + setMat * y) - issSet * r) * 100;
+  PRICEMAT: (...args) => {
+    const { r, x: yld, issSet, issMat, setMat } = maturityArgs(...args);
+    if (yld < 0) fail(ERROR_NUM);
+    return ((1 + issMat * r) / (1 + setMat * yld) - issSet * r) * 100;
   },
-  YIELDMAT: (settlement, maturity, issue, rate, pr, basis) => {
-    const { s, m, b, yf: setMat } = discountArgs(settlement, maturity, basis);
-    const iss = dayArg(issue);
-    const r = toNumber(rate);
-    const price = toNumber(pr);
-    if (r < 0 || iss > s) fail(ERROR_NUM);
+  YIELDMAT: (...args) => {
+    const { r, x: price, issSet, issMat, setMat } = maturityArgs(...args);
     positive(price);
-    const issMat = yearFrac(iss, m, b);
-    const issSet = yearFrac(iss, s, b);
-    return ((1 + issMat * r) / (price / 100 + issSet * r) - 1) / setMat;
+    const paid = price / 100 + issSet * r;
+    return (1 + issMat * r - paid) / paid / setMat;
   },
 
   // Treasury bills
-  TBILLPRICE: (settlement, maturity, discount) => {
-    const dsm = tbillDays(settlement, maturity);
-    const d = toNumber(discount);
-    positive(d);
-    const price = 100 * (1 - (d * dsm) / 360);
+  TBILLPRICE: (...args) => {
+    const [days, discount] = tbillArgs(...args);
+    const price = 100 * (1 - (discount * days) / 360);
     positive(price);
     return price;
   },
-  TBILLYIELD: (settlement, maturity, pr) => {
-    const dsm = tbillDays(settlement, maturity);
-    const price = toNumber(pr);
-    positive(price);
-    return ((100 - price) / price) * (360 / dsm);
+  TBILLYIELD: (...args) => {
+    const [days, price] = tbillArgs(...args);
+    return ((100 - price) / price) * (360 / days);
   },
-  TBILLEQ: (settlement, maturity, discount) => {
-    const dsm = tbillDays(settlement, maturity);
-    const d = toNumber(discount);
-    positive(d);
-    if (dsm <= 182) return (365 * d) / (360 - d * dsm);
-    const price = 100 * (1 - (d * dsm) / 360);
+  TBILLEQ: (...args) => {
+    const [days, discount] = tbillArgs(...args);
+    const price = 100 - (100 * discount * days) / 360;
     positive(price);
-    const t = dsm / 365;
+    if (days <= 182) return (365 * discount) / (360 - discount * days);
+    const t = Math.min(days, 365) / 365;
     return (
-      (-t + Math.sqrt(t * t - (2 * t - 1) * (1 - 100 / price))) / (t - 0.5)
+      (-2 * t + 2 * Math.sqrt(t * t - (2 * t - 1) * (1 - 100 / price))) /
+      (2 * t - 1)
     );
   },
 };

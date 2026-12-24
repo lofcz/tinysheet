@@ -123,8 +123,9 @@ describe(".parse() date & time formulas", () => {
       error: "#VALUE!",
       result: null,
     });
+    // Recorded from Excel 16: February 1900 ends on the 28th here, although
     // Excel's calendar has a 29 February 1900 (serial 60).
-    expectSerial(parser.parse('EOMONTH("1/1/1900", 1)'), 60);
+    expectSerial(parser.parse('EOMONTH("1/1/1900", 1)'), 59);
   });
 
   it("HOUR", () => {
