@@ -41,6 +41,13 @@ function barGap(model: ChartRenderModel, otherwise: number) {
     : (model.style?.gapWidth ?? otherwise);
 }
 
+/** Waterfall and histogram axes always run upwards from zero (cx:axis). */
+function upright(axis: ChartRenderModel["valueAxis"]) {
+  if (!axis) return undefined;
+  const { reversed, crosses, crossesAt, ...rest } = axis;
+  return rest;
+}
+
 function accents(model: ChartRenderModel) {
   return model.waterfallColors ?? DEFAULT_ACCENTS;
 }
@@ -97,10 +104,15 @@ export function renderRadar(
     cy + radius(v) * Math.sin(angle(i)),
   ];
 
+  const [inner, outer] = scale.reversed
+    ? [scale.max, scale.min]
+    : [scale.min, scale.max];
+
   // web: gridline polygons, spokes, value labels on the first spoke
   if (model.gridlines !== false) {
     scale.ticks.forEach((t) => {
-      if (t <= scale.min + 1e-9 || t > scale.max + 1e-9) return;
+      if (t < scale.min - 1e-9 || t > scale.max + 1e-9) return;
+      if (Math.abs(t - inner) <= 1e-9) return;
       const pts: string[] = [];
       for (let i = 0; i < count; i += 1) {
         const [x, y] = at(i, t);
@@ -114,7 +126,7 @@ export function renderRadar(
     });
   }
   for (let i = 0; i < count; i += 1) {
-    const [x, y] = at(i, scale.max);
+    const [x, y] = at(i, outer);
     out.push(line(cx, cy, x, y, theme.axisLine));
     const lx = cx + (R + 6) * Math.cos(angle(i));
     const ly = cy + (R + 6) * Math.sin(angle(i));
@@ -134,7 +146,8 @@ export function renderRadar(
   }
   scale.ticks.forEach((t) => {
     // the outermost ring's label would sit on the first category label
-    if (t < scale.min - 1e-9 || t > scale.max - 1e-9) return;
+    if (t < scale.min - 1e-9 || t > scale.max + 1e-9) return;
+    if (Math.abs(t - outer) <= 1e-9) return;
     out.push(
       svgText(cx + 3, cy - radius(t), axis.format(t), {
         size: LABEL_SIZE - 1,
@@ -152,7 +165,7 @@ export function renderRadar(
     for (let i = 0; i < count; i += 1) {
       const v = s.values[i];
       // blanks plot at the centre, as in Excel
-      const [x, y] = at(i, finite(v) ? v : scale.min);
+      const [x, y] = at(i, finite(v) ? v : inner);
       pts.push([x, y, i]);
     }
     const d = `${pts
@@ -244,7 +257,7 @@ export function renderWaterfall(
     primary: makeValueAxis(
       min,
       max,
-      model.valueAxis,
+      upright(model.valueAxis),
       false,
       model.axisFormats?.value
     ),
@@ -366,7 +379,7 @@ export function renderHistogram(
     primary: makeValueAxis(
       min,
       max,
-      model.valueAxis,
+      upright(model.valueAxis),
       false,
       model.axisFormats?.value
     ),
@@ -564,6 +577,8 @@ export function renderStock(
     valueTitle: model.valueAxisTitle,
     gridlines: model.gridlines,
     style: model.style,
+    categoryAxis: model.categoryAxisOptions,
+    edgeToEdge: model.categoryAxisOptions?.crossBetween === "midCat",
   });
   out.push(...frame.pre);
   const bodyW = Math.max(2, Math.min(24, frame.band * 0.5));

@@ -9,6 +9,7 @@
  */
 import type {
   Chart,
+  ChartCategoryAxisOptions,
   ChartDataLabelOptions,
   ChartEffects,
   ChartElementFormat,
@@ -20,6 +21,7 @@ import type {
   ChartSeriesType,
   ChartTrendline,
   ChartType,
+  ChartValueAxisOptions,
 } from "@lofcz/tinysheet-core";
 import { child, children, find, findAll, parseXml, val, XmlNode } from "./xml";
 import { readEffects, readTextDecor } from "./effectsXml";
@@ -460,21 +462,49 @@ function axisBounds(axis: XmlNode | undefined) {
   const min = numberVal(axis, "scaling", "min");
   const max = numberVal(axis, "scaling", "max");
   const majorUnit = numberVal(axis, "majorUnit");
+  const minorUnit = numberVal(axis, "minorUnit");
   const logBase = numberVal(axis, "scaling", "logBase");
   const scale = {
     ...(min != null ? { min } : {}),
     ...(max != null ? { max } : {}),
     ...(majorUnit != null ? { majorUnit } : {}),
+    ...(minorUnit != null && minorUnit > 0 ? { minorUnit } : {}),
     ...(logBase != null && logBase >= 2 && logBase <= 1000 ? { logBase } : {}),
   };
   return Object.keys(scale).length ? scale : undefined;
 }
 
 /** Scale and number format of a value axis. */
-function valueAxisOptions(axis: XmlNode | undefined) {
-  const scale = axisBounds(axis);
-  const format = axisNumberFormat(axis);
-  return scale || format ? { ...scale, ...format } : undefined;
+/**
+ * The order of an axis and where the axis across it crosses, which that
+ * other axis holds (c:crosses, c:crossesAt).
+ */
+function axisCrossing(
+  axis: XmlNode | undefined,
+  across: XmlNode | undefined
+): Pick<ChartValueAxisOptions, "reversed" | "crosses" | "crossesAt"> {
+  const crosses = val(across, "crosses");
+  const at = numberVal(across, "crossesAt");
+  return {
+    ...(val(axis, "scaling", "orientation") === "maxMin"
+      ? { reversed: true }
+      : {}),
+    ...(crosses === "min" || crosses === "max" ? { crosses } : {}),
+    // (the days of a date axis are no category numbers)
+    ...(at != null && axis?.name !== "dateAx" ? { crossesAt: at } : {}),
+  };
+}
+
+function valueAxisOptions(
+  axis: XmlNode | undefined,
+  across: XmlNode | undefined
+): ChartValueAxisOptions | undefined {
+  const options = {
+    ...axisBounds(axis),
+    ...axisCrossing(axis, across),
+    ...axisNumberFormat(axis),
+  };
+  return Object.keys(options).length ? options : undefined;
 }
 
 const POSITIONS: Record<string, ChartDataLabelOptions["position"]> = {
@@ -742,8 +772,21 @@ export function importChartXml(
   }
   if (type !== "pie" && type !== "doughnut") {
     out.gridlines = !!child(valueAxis, "majorGridlines");
-    const bounds = valueAxisOptions(valueAxis);
+    const bounds = valueAxisOptions(valueAxis, categoryAxis);
     if (bounds) out.valueAxis = bounds;
+    const between = val(valueAxis, "crossBetween");
+    const usual = type === "area" ? "midCat" : "between";
+    const category: ChartCategoryAxisOptions = {
+      ...axisCrossing(categoryAxis, valueAxis),
+      ...(type !== "scatter" &&
+      type !== "bubble" &&
+      type !== "radar" &&
+      between !== usual &&
+      (between === "between" || between === "midCat")
+        ? { crossBetween: between }
+        : {}),
+    };
+    if (Object.keys(category).length) out.categoryAxisOptions = category;
   } else {
     out.gridlines = false;
   }
@@ -753,7 +796,10 @@ export function importChartXml(
     );
     const secTitle = axisTitle(secondaryAxis);
     if (secTitle) out.secondaryValueAxisTitle = secTitle;
-    const bounds = valueAxisOptions(secondaryAxis);
+    const bounds = valueAxisOptions(
+      secondaryAxis,
+      catAxes.find((a) => val(a, "axId") === val(secondaryAxis, "crossAx"))
+    );
     if (bounds) out.secondaryValueAxis = bounds;
   }
   out.legend = legendPosition(chart);

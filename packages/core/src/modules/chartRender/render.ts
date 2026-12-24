@@ -634,6 +634,8 @@ function renderCategory(
   const labels: string[] = [];
   for (let i = 0; i < count; i += 1) labels.push(categoryLabel(model, i));
   const allArea = groups.every((g) => g.kind === "area");
+  const bars = groups.some((g) => g.kind === "column" || g.kind === "bar");
+  const catOptions = model.categoryAxisOptions;
   // Data table: a row of categories and a row per series under the plot
   const table = model.dataTable && !horizontal ? model.dataTable : null;
   const rowH = LABEL_SIZE + 6;
@@ -655,7 +657,13 @@ function renderCategory(
     primary,
     secondary,
     horizontal,
-    edgeToEdge: allArea,
+    // a data table has a column for each category under its band
+    edgeToEdge:
+      catOptions?.crossBetween && !table
+        ? catOptions.crossBetween === "midCat"
+        : allArea,
+    wideBands: bars,
+    categoryAxis: catOptions,
     categoryTitle: model.categoryAxisTitle,
     valueTitle: model.valueAxisTitle,
     secondaryTitle: model.secondaryValueAxisTitle,
@@ -723,10 +731,18 @@ function renderCategory(
           -100,
           100
         ) ?? (clustered ? 0 : 1);
-      // the bars of a category take `bars` bar widths, the gap one more
-      const bars = g.members.length - (g.members.length - 1) * overlap;
-      const barW = frame.band / (bars + gap);
-      g.members.forEach((si, gi) => {
+      // in bar widths, without the gap
+      const barsWide = g.members.length - (g.members.length - 1) * overlap;
+      const barW = frame.band / (barsWide + gap);
+      const reversed = !!(g.secondary ? secondary : primary)?.scale.reversed;
+      // the whole axis is mirrored, the bars of a category too; bar charts
+      // list them from the top either way
+      const mirrored = !!catOptions?.reversed && !horizontal;
+      const { plot } = frame;
+      const from = horizontal ? plot.y : plot.x;
+      const to = from + (horizontal ? plot.height : plot.width);
+      g.members.forEach((si, member) => {
+        const gi = mirrored ? g.members.length - 1 - member : member;
         const s = model.series[si];
         const spans = g.spans.get(si)!;
         const centers: (number | null)[] = [];
@@ -742,6 +758,11 @@ function renderCategory(
           const p2 = vPos(b);
           const offset =
             frame.bandStart(i) + ((gap / 2) * barW + gi * barW * (1 - overlap));
+          // bars on the ends of the axis reach past the plot
+          const cut = offset < from - 0.01 || offset + barW > to + 0.01;
+          const start = cut ? Math.max(from, offset) : offset;
+          const width = cut ? Math.min(to, offset + barW) - start : barW;
+          if (width < 0) continue;
           centers[i] = offset + barW / 2;
           const color =
             model.varyColors && model.series.length === 1
@@ -750,14 +771,14 @@ function renderCategory(
           const r: Rect = horizontal
             ? {
                 x: Math.min(p1, p2),
-                y: offset,
+                y: start,
                 width: Math.abs(p2 - p1),
-                height: barW,
+                height: width,
               }
             : {
-                x: offset,
+                x: start,
                 y: Math.min(p1, p2),
-                width: barW,
+                width,
                 height: Math.abs(p2 - p1),
               };
           marks.push(
@@ -774,7 +795,7 @@ function renderCategory(
               horizontal,
               opts.position,
               !clustered,
-              b >= a
+              b >= a !== reversed
             );
             dataLabels.push(
               svgText(place.x, place.y, dataLabelText(model, s, i, raw), {
@@ -1011,8 +1032,12 @@ function renderDataTable(
       baseline: "central",
       family,
     });
+  const column = (i: number) =>
+    plot.x +
+    ((model.categoryAxisOptions?.reversed ? count - 1 - i : i) + 0.5) *
+      frame.band;
   for (let i = 0; i < count; i += 1) {
-    parts.push(cell(plot.x + (i + 0.5) * frame.band, top, o.labels[i] ?? ""));
+    parts.push(cell(column(i), top, o.labels[i] ?? ""));
   }
   model.series.forEach((s, si) => {
     const y = top + (si + 1) * rowH;
@@ -1039,7 +1064,7 @@ function renderDataTable(
       const label = s.labels?.[i];
       parts.push(
         cell(
-          plot.x + (i + 0.5) * frame.band,
+          column(i),
           y,
           label != null && label !== "" ? label : formatChartNumber(v)
         )
@@ -1107,7 +1132,7 @@ function renderXY(
     x: makeValueAxis(
       xmin,
       xmax,
-      model.categoryAxisScale,
+      { ...model.categoryAxisScale, ...model.categoryAxisOptions },
       false,
       model.axisFormats?.category
     ),

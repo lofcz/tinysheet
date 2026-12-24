@@ -7,6 +7,10 @@ export type AxisScale = {
   ticks: number[];
   /** Logarithmic scales: the base (`step` is the first tick then). */
   logBase?: number;
+  /** Distance of the minor gridlines, else half a step. */
+  minorUnit?: number;
+  /** Values in reverse order, the highest at the left or bottom end. */
+  reversed?: boolean;
 };
 
 /** Explicit value-axis bounds / major unit from chart XML (c:scaling / c:majorUnit). */
@@ -198,12 +202,14 @@ export function formatAxisTick(value: number, step: number): string {
     .replace(/\.0+$/, "");
 }
 
-/** Where a value lies between the ends of a scale, 0–1. */
+/** Where a value lies along the axis from its left or bottom end, 0–1. */
 export function axisFraction(scale: AxisScale, value: number): number {
   const { min, max } = scale;
   const v = Math.min(max, Math.max(min, value));
-  if (scale.logBase) return Math.log(v / min) / (Math.log(max / min) || 1);
-  return (v - min) / (max - min || 1);
+  const at = scale.logBase
+    ? Math.log(v / min) / (Math.log(max / min) || 1)
+    : (v - min) / (max - min || 1);
+  return scale.reversed ? 1 - at : at;
 }
 
 /** The values of the minor gridlines after tick `i`. */
@@ -213,6 +219,12 @@ export function minorTicks(scale: AxisScale, i: number): number[] {
   const out: number[] = [];
   if (logBase) {
     for (let k = 2; k < Math.min(logBase, 11); k += 1) out.push(tick * k);
+  } else if (scale.minorUnit) {
+    const most = Math.max(1, Math.floor(MAX_TICKS / ticks.length));
+    const every = Math.ceil(scale.step / scale.minorUnit / most);
+    const unit = scale.minorUnit * every;
+    for (let k = 1; k * unit < scale.step * (1 - 1e-9); k += 1)
+      out.push(tick + k * unit);
   } else out.push(tick + scale.step / 2);
   return out.filter((v) => v < max - (max - tick) * 1e-9);
 }

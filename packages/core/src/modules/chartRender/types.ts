@@ -151,6 +151,21 @@ export type ChartValueAxisOptions = {
   min?: number;
   max?: number;
   majorUnit?: number;
+  /**
+   * Distance of the minor gridlines (c:minorUnit); absent: half the major
+   * unit. Not used by logarithmic axes.
+   */
+  minorUnit?: number;
+  /** Values in reverse order (c:orientation maxMin). */
+  reversed?: boolean;
+  /**
+   * Where the category (X) axis crosses this one: at its lowest or highest
+   * value, or at `crossesAt`; absent: at zero, or the end next to it.
+   * Bars and areas start there. (In xlsx: c:crosses, c:crossesAt of the
+   * category axis.)
+   */
+  crosses?: "min" | "max";
+  crossesAt?: number;
   /** Logarithmic scale with this base, 2–1000 (c:logBase). */
   logBase?: number;
   /**
@@ -168,8 +183,27 @@ export type ChartValueAxisOptions = {
 /** Bounds and scale of the X axis of scatter and bubble charts. */
 export type ChartAxisScale = Pick<
   ChartValueAxisOptions,
-  "min" | "max" | "majorUnit" | "logBase"
+  "min" | "max" | "majorUnit" | "minorUnit" | "logBase"
 >;
+
+/** Order and crossing of the category (X) axis. */
+export type ChartCategoryAxisOptions = {
+  /** Categories in reverse order (c:orientation maxMin). */
+  reversed?: boolean;
+  /**
+   * Where the value axis crosses this one: at the first or last category, or
+   * at `crossesAt` (a category's number from 1; the X value of scatter and
+   * bubble charts); absent: at the first. (In xlsx: c:crosses, c:crossesAt
+   * of the value axis.)
+   */
+  crosses?: "min" | "max";
+  crossesAt?: number;
+  /**
+   * Axis position: the value axis crosses between the categories or on them
+   * (c:crossBetween); absent: on them in area charts, else between.
+   */
+  crossBetween?: "between" | "midCat";
+};
 
 /** Number format of the category (X) axis: Format Axis › Number. */
 export type ChartAxisNumberFormat = Pick<
@@ -286,6 +320,7 @@ export type ChartRenderModel = {
   valueAxis?: ChartValueAxisOptions;
   /** X axis bounds and scale (scatter, bubble). */
   categoryAxisScale?: ChartAxisScale;
+  categoryAxisOptions?: ChartCategoryAxisOptions;
   /** Secondary value axis bounds (combo charts). */
   secondaryValueAxis?: ChartValueAxisOptions;
   /**

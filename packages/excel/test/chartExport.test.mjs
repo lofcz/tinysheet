@@ -190,3 +190,97 @@ test("the gap of a waterfall chart is written and read", () => {
   assert.equal(readEx(xml).gapWidth, 120);
   assert.equal(readEx(chartExToXml(file, chart(base))).gapWidth, undefined);
 });
+
+const axes = {
+  valueAxis: { min: -5, max: 5, majorUnit: 5, minorUnit: 1, reversed: true },
+  categoryAxisOptions: { reversed: true },
+};
+
+test("reversed axes and the minor unit are written and read", () => {
+  ["column", "bar", "line", "area", "stock", "scatter", "bubble"].forEach(
+    (type) => {
+      const xml = xmlOf({ type, ...axes });
+      assert.match(
+        xml,
+        /<c:orientation val="maxMin"\/><c:max val="5"\/><c:min val="-5"\/>/
+      );
+      assert.match(
+        xml,
+        /<c:majorUnit val="5"\/><c:minorUnit val="1"\/><\/c:valAx>/
+      );
+      const back = read(xml);
+      assert.equal(back.type, type);
+      Object.entries(axes.valueAxis).forEach(([k, v]) =>
+        assert.equal(back.valueAxis[k], v, `${type} ${k}`)
+      );
+      assert.deepEqual(back.categoryAxisOptions, axes.categoryAxisOptions);
+    }
+  );
+  const xy = { type: "scatter", categoryAxisScale: { minorUnit: 0.5 } };
+  assert.deepEqual(read(xmlOf(xy)).categoryAxisScale, { minorUnit: 0.5 });
+});
+
+const axisXml = (xml, name) =>
+  new RegExp(`<c:${name}>.*?</c:${name}>`).exec(xml)[0];
+
+test("where an axis crosses is written with the axis that crosses it", () => {
+  const settings = {
+    valueAxis: { crossesAt: 2.5 },
+    categoryAxisOptions: { crosses: "max", crossBetween: "midCat" },
+  };
+  const xml = xmlOf({ type: "column", ...settings });
+  assert.match(
+    axisXml(xml, "catAx"),
+    /<c:crossAx [^>]*><c:crossesAt val="2.5"\/><c:auto/
+  );
+  assert.match(
+    axisXml(xml, "valAx"),
+    /<c:axPos val="r"\/>.*<c:crossAx [^>]*><c:crosses val="max"\/><c:crossBetween val="midCat"\/>/
+  );
+  const back = read(xml);
+  assert.equal(back.valueAxis.crossesAt, 2.5);
+  assert.deepEqual(back.categoryAxisOptions, settings.categoryAxisOptions);
+  const scatter = read(
+    xmlOf({
+      type: "scatter",
+      valueAxis: { crosses: "min" },
+      categoryAxisOptions: { crossesAt: 7 },
+    })
+  );
+  assert.equal(scatter.valueAxis.crosses, "min");
+  assert.deepEqual(scatter.categoryAxisOptions, { crossesAt: 7 });
+});
+
+test("the secondary axis has its own order, unit and crossing", () => {
+  const secondaryValueAxis = { reversed: true, minorUnit: 3, crossesAt: 4 };
+  const series = [undefined, true].map((secondary) => ({
+    name: "s",
+    values: range(1),
+    secondary,
+  }));
+  const back = read(xmlOf({ type: "column", series, secondaryValueAxis }));
+  Object.entries(secondaryValueAxis).forEach(([k, v]) =>
+    assert.equal(back.secondaryValueAxis[k], v)
+  );
+  assert.equal(back.valueAxis?.reversed, undefined);
+});
+
+test("axes as a new chart has them set nothing", () => {
+  [
+    "column",
+    "bar",
+    "line",
+    "area",
+    "stock",
+    "scatter",
+    "bubble",
+    "radar",
+  ].forEach((type) => {
+    const back = read(xmlOf({ type }));
+    assert.equal(back.categoryAxisOptions, undefined, type);
+    assert.equal(back.categoryAxisScale, undefined, type);
+    ["reversed", "crosses", "crossesAt", "minorUnit"].forEach((k) =>
+      assert.equal(back.valueAxis?.[k], undefined, type)
+    );
+  });
+});
