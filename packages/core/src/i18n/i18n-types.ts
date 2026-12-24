@@ -2225,6 +2225,44 @@ export type NamespaceChartToolsTranslation = {
 		 */
 		rotateChartTip: string
 	}
+	markers: {
+		/**
+		 * C​i​r​c​l​e
+		 */
+		circle: string
+		/**
+		 * S​q​u​a​r​e
+		 */
+		square: string
+		/**
+		 * D​i​a​m​o​n​d
+		 */
+		diamond: string
+		/**
+		 * T​r​i​a​n​g​l​e
+		 */
+		triangle: string
+		/**
+		 * X
+		 */
+		x: string
+		/**
+		 * S​t​a​r
+		 */
+		star: string
+		/**
+		 * D​o​t
+		 */
+		dot: string
+		/**
+		 * D​a​s​h
+		 */
+		dash: string
+		/**
+		 * P​l​u​s
+		 */
+		plus: string
+	}
 	names: {
 		/**
 		 * S​h​a​p​e
@@ -2436,6 +2474,22 @@ export type NamespaceChartToolsTranslation = {
 		 */
 		lineWidth: string
 		/**
+		 * M​a​r​k​e​r​ ​t​y​p​e
+		 */
+		markerType: string
+		/**
+		 * M​a​r​k​e​r​ ​s​i​z​e
+		 */
+		markerSize: string
+		/**
+		 * M​a​r​k​e​r​ ​f​i​l​l
+		 */
+		markerFill: string
+		/**
+		 * M​a​r​k​e​r​ ​b​o​r​d​e​r
+		 */
+		markerLine: string
+		/**
 		 * S​e​c​o​n​d​a​r​y​ ​H​o​r​i​z​o​n​t​a​l​ ​(​C​a​t​e​g​o​r​y​)​ ​A​x​i​s
 		 */
 		secondaryHorizontalCategoryAxis: string
@@ -2443,6 +2497,14 @@ export type NamespaceChartToolsTranslation = {
 		 * S​e​c​o​n​d​a​r​y​ ​V​e​r​t​i​c​a​l​ ​(​V​a​l​u​e​)​ ​A​x​i​s
 		 */
 		secondaryVerticalValueAxis: string
+		/**
+		 * S​e​c​o​n​d​a​r​y​ ​V​e​r​t​i​c​a​l​ ​(​C​a​t​e​g​o​r​y​)​ ​A​x​i​s
+		 */
+		secondaryVerticalCategoryAxis: string
+		/**
+		 * S​e​c​o​n​d​a​r​y​ ​H​o​r​i​z​o​n​t​a​l​ ​(​V​a​l​u​e​)​ ​A​x​i​s
+		 */
+		secondaryHorizontalValueAxis: string
 		/**
 		 * U​n​i​t​s
 		 */
@@ -20941,6 +21003,44 @@ export type TranslationFunctions = {
 			 */
 			rotateChartTip: () => LocalizedString
 		}
+		markers: {
+			/**
+			 * Circle
+			 */
+			circle: () => LocalizedString
+			/**
+			 * Square
+			 */
+			square: () => LocalizedString
+			/**
+			 * Diamond
+			 */
+			diamond: () => LocalizedString
+			/**
+			 * Triangle
+			 */
+			triangle: () => LocalizedString
+			/**
+			 * X
+			 */
+			x: () => LocalizedString
+			/**
+			 * Star
+			 */
+			star: () => LocalizedString
+			/**
+			 * Dot
+			 */
+			dot: () => LocalizedString
+			/**
+			 * Dash
+			 */
+			dash: () => LocalizedString
+			/**
+			 * Plus
+			 */
+			plus: () => LocalizedString
+		}
 		names: {
 			/**
 			 * Shape
@@ -21147,6 +21247,22 @@ export type TranslationFunctions = {
 			 */
 			lineWidth: () => LocalizedString
 			/**
+			 * Marker type
+			 */
+			markerType: () => LocalizedString
+			/**
+			 * Marker size
+			 */
+			markerSize: () => LocalizedString
+			/**
+			 * Marker fill
+			 */
+			markerFill: () => LocalizedString
+			/**
+			 * Marker border
+			 */
+			markerLine: () => LocalizedString
+			/**
 			 * Secondary Horizontal (Category) Axis
 			 */
 			secondaryHorizontalCategoryAxis: () => LocalizedString
@@ -21154,6 +21270,14 @@ export type TranslationFunctions = {
 			 * Secondary Vertical (Value) Axis
 			 */
 			secondaryVerticalValueAxis: () => LocalizedString
+			/**
+			 * Secondary Vertical (Category) Axis
+			 */
+			secondaryVerticalCategoryAxis: () => LocalizedString
+			/**
+			 * Secondary Horizontal (Value) Axis
+			 */
+			secondaryHorizontalValueAxis: () => LocalizedString
 			/**
 			 * Units
 			 */
