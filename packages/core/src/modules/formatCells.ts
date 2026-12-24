@@ -83,6 +83,18 @@ export type FormatCellsChanges = {
   hidden?: boolean;
 };
 
+type SelectionEdge =
+  | "top"
+  | "bottom"
+  | "left"
+  | "right"
+  | "insideH"
+  | "insideV";
+
+export type SelectionBorders = Record<SelectionEdge, BorderLine | null> & {
+  mixed: SelectionEdge[];
+};
+
 /** Formatting of the active cell as the dialog shows it. */
 export type FormatCellsState = {
   value: unknown;
@@ -108,6 +120,11 @@ export type FormatCellsState = {
     left: BorderLine | null;
     right: BorderLine | null;
   };
+  /**
+   * The outer and inner edges of the selection. `mixed` lists the edges
+   * whose lines differ from cell to cell; they are null.
+   */
+  selectionBorders: SelectionBorders;
   locked: boolean;
   hidden: boolean;
   /** Number formats used on the sheet (for the Custom list). */
@@ -185,6 +202,81 @@ function fontName(ctx: Context, ff: Cell["ff"]) {
   return `${ff}`;
 }
 
+function shownLine(x: any): BorderLine | null {
+  return x && x.style != null && `${x.style}` !== "0"
+    ? { style: `${x.style}`, color: x.color || "#000000" }
+    : null;
+}
+
+/** Both ends of a long span; the edges between them are taken to be alike. */
+function spanEnds([from, to]: number[], length: number) {
+  return to - from < 2 * length
+    ? [[from, to]]
+    : [
+        [from, from + length - 1],
+        [to - length + 1, to],
+      ];
+}
+
+function selectionBorders(
+  ctx: Context,
+  data: CellMatrix,
+  range: { row: number[]; column: number[] }
+): SelectionBorders {
+  const [r1, r2] = range.row;
+  const [c1, c2] = range.column;
+  const { rowhidden = {}, colhidden = {} } = ctx.config ?? {};
+  const seen = new Map<SelectionEdge, BorderLine | null>();
+  const mixed = new Set<SelectionEdge>();
+  const see = (edge: SelectionEdge, x: any) => {
+    const line = shownLine(x);
+    if (!seen.has(edge)) seen.set(edge, line);
+    else if (!_.isEqual(seen.get(edge), line)) mixed.add(edge);
+  };
+  spanEnds(range.row, 500).forEach(([top, bottom]) =>
+    spanEnds(range.column, 100).forEach(([left, right]) => {
+      const lines = getBorderInfoComputeRange(ctx, top, bottom, left, right);
+      const at = (r: number, c: number) => lines[`${r}_${c}`];
+      const merged = (r: number, c: number, r0: number, c0: number) => {
+        const mc = data[r]?.[c]?.mc;
+        return (
+          !!mc &&
+          _.isEqual(
+            [mc.r, mc.c],
+            [data[r0]?.[c0]?.mc?.r, data[r0]?.[c0]?.mc?.c]
+          )
+        );
+      };
+      for (let r = top; r <= bottom; r += 1) {
+        if (r in rowhidden) continue;
+        for (let c = left; c <= right; c += 1) {
+          if (c in colhidden) continue;
+          const cell = at(r, c);
+          if (r === r1) see("top", cell?.t);
+          if (r === r2) see("bottom", cell?.b);
+          else if (r < bottom && !merged(r, c, r + 1, c))
+            see("insideH", cell?.b ?? at(r + 1, c)?.t);
+          if (c === c1) see("left", cell?.l);
+          if (c === c2) see("right", cell?.r);
+          else if (c < right && !merged(r, c, r, c + 1))
+            see("insideV", cell?.r ?? at(r, c + 1)?.l);
+        }
+      }
+    })
+  );
+  const edge = (key: SelectionEdge) =>
+    mixed.has(key) ? null : (seen.get(key) ?? null);
+  return {
+    top: edge("top"),
+    bottom: edge("bottom"),
+    left: edge("left"),
+    right: edge("right"),
+    insideH: edge("insideH"),
+    insideV: edge("insideV"),
+    mixed: [...mixed],
+  };
+}
+
 /** Snapshot of the active cell's formatting for the Format Cells dialog. */
 export function getFormatCellsState(ctx: Context): FormatCellsState | null {
   const flowdata = getFlowdata(ctx);
@@ -198,10 +290,7 @@ export function getFormatCellsState(ctx: Context): FormatCellsState | null {
 
   const borderMap = getBorderInfoComputeRange(ctx, r, r, c, c);
   const b = borderMap[`${r}_${c}`] || {};
-  const line = (x: any): BorderLine | null =>
-    x && x.style != null && `${x.style}` !== "0"
-      ? { style: `${x.style}`, color: x.color || "#000000" }
-      : null;
+  const line = shownLine;
 
   const used = new Set<string>();
   for (let i = 0; i < flowdata.length && used.size < 200; i += 1) {
@@ -244,6 +333,11 @@ export function getFormatCellsState(ctx: Context): FormatCellsState | null {
       left: line(b.l),
       right: line(b.r),
     },
+    selectionBorders: selectionBorders(
+      ctx,
+      flowdata,
+      selections[selections.length - 1]
+    ),
     locked: cell?.lo !== 0,
     hidden: !!cell?.hi,
     usedFormats: Array.from(used),
@@ -308,8 +402,11 @@ function removeEdges(ctx: Context, range: Rect, changes: BorderChanges) {
           b: keep("b"),
           l: keep("l"),
           r: keep("r"),
+          // the dialog has no diagonals: those of the cell stay
+          ...(b.s && { s: _.pick(b.s, ["color", "style"]) }),
+          ...(b.u && { u: _.pick(b.u, ["color", "style"]) }),
         };
-        if (value.t || value.b || value.l || value.r) {
+        if (Object.values(value).some(Boolean)) {
           cfg.borderInfo!.push({
             rangeType: "cell",
             value: { row_index: r, col_index: c, ...value },
@@ -395,6 +492,9 @@ function eachCell(
   });
 }
 
+const canFormatCells = (ctx: Context) =>
+  checkProtection(ctx, "formatCells") && isAllowEdit(ctx, undefined, true);
+
 /**
  * Apply Format Cells changes to every selected cell (one undo step when
  * run inside one setContext).
@@ -404,8 +504,7 @@ export function applyFormatCells(
   changes: FormatCellsChanges,
   canvas?: CanvasRenderingContext2D
 ) {
-  if (!checkProtection(ctx, "formatCells")) return;
-  if (!isAllowEdit(ctx, undefined, true)) return;
+  if (!canFormatCells(ctx)) return;
   const d = getFlowdata(ctx);
   const ranges = (ctx.luckysheet_select_save ?? []) as Rect[];
   if (!d || ranges.length === 0) return;
@@ -673,7 +772,7 @@ export function getCellStyles(currency = "$"): CellStyleDef[] {
 /**
  * Apply a built-in cell style to the selection. Like Excel, a style
  * replaces the attribute groups it defines (a font colour style resets
- * bold/italic/size); "normal" removes all formatting, borders included.
+ * bold, italic, size, underline and font name); "normal" removes all formatting, borders included.
  */
 export function applyCellStyle(
   ctx: Context,
@@ -686,6 +785,7 @@ export function applyCellStyle(
   );
   if (!style) return;
   if (id === "normal") {
+    if (!canFormatCells(ctx)) return;
     applyFormatCells(ctx, {
       fa: "General",
       ht: "general",
@@ -701,12 +801,15 @@ export function applyCellStyle(
     const d = getFlowdata(ctx);
     if (!d) return;
     eachCell(d, (ctx.luckysheet_select_save ?? []) as Rect[], (cell) => {
-      delete cell.fs;
+      setStyleAttr(cell, "fs", null);
+      setStyleAttr(cell, "va", null);
       delete cell.vt;
       delete cell.tr;
       delete cell.rt;
       delete cell.sk;
       delete cell.ind;
+      delete cell.lo;
+      delete cell.hi;
       if (cell.tb === "2") delete cell.tb;
     });
     return;
@@ -718,10 +821,20 @@ export function applyCellStyle(
     changes.bl = !!style.font.bl;
     changes.it = !!style.font.it;
     changes.fs = style.font.fs ?? ctx.defaultFontSize ?? 10;
+    changes.un = 0;
+    changes.cl = false;
+    changes.ff = "";
   }
   if (style.fill !== undefined) changes.bg = style.fill;
   if (style.border) {
-    changes.borders = { none: true, ...style.border };
+    // every cell has the borders of the style, also those between two cells
+    const { top, bottom, left, right } = style.border;
+    changes.borders = {
+      none: true,
+      insideH: bottom ?? top,
+      insideV: right ?? left,
+      ...style.border,
+    };
   }
   applyFormatCells(ctx, changes, canvas);
 }

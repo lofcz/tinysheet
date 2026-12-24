@@ -3,6 +3,7 @@ import { locale } from "@lofcz/tinysheet-core";
 import type { FormatCellsState } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
 import ColorPalette from "./ColorPalette";
+import NumberBox from "./NumberBox";
 
 export type FontState = Pick<
   FormatCellsState,
@@ -74,17 +75,13 @@ const FontTab: React.FC<Props> = ({ state, onChange }) => {
         </label>
         <label className="fortune-fc-field" htmlFor="fortune-fc-font-3">
           <span>{formatCells.size}:</span>
-          <input
+          <NumberBox
             id="fortune-fc-font-3"
-            type="number"
             min={1}
             max={409}
             list="fortune-fc-font-sizes"
             value={state.fs}
-            onChange={(e) => {
-              const n = parseFloat(e.target.value);
-              if (n > 0 && n <= 409) onChange({ fs: n });
-            }}
+            onChange={(fs) => onChange({ fs })}
           />
           <datalist id="fortune-fc-font-sizes">
             {SIZES.map((s) => (

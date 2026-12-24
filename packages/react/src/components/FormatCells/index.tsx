@@ -39,7 +39,14 @@ const TABS: FormatCellsTab[] = [
   "protection",
 ];
 
-type Draft = Omit<FormatCellsState, "borders" | "usedFormats" | "value">;
+const NOT_IN_DRAFT = [
+  "borders",
+  "selectionBorders",
+  "usedFormats",
+  "value",
+] as const;
+
+type Draft = Omit<FormatCellsState, (typeof NOT_IN_DRAFT)[number]>;
 
 const DRAFT_KEYS: (keyof Draft)[] = [
   "ht",
@@ -110,11 +117,7 @@ const FormatCells: React.FC = () => {
     describeFormat(initial?.fa)
   );
   const [draft, setDraft] = useState<Draft>(() => {
-    return _.omit(initial ?? ({} as FormatCellsState), [
-      "borders",
-      "usedFormats",
-      "value",
-    ]) as Draft;
+    return _.omit(initial ?? ({} as FormatCellsState), NOT_IN_DRAFT) as Draft;
   });
   const [borderDraft, setBorderDraft] = useState<BorderDraft>({
     none: false,
@@ -195,7 +198,7 @@ const FormatCells: React.FC = () => {
   } else if (tab === "border") {
     body = (
       <BorderTab
-        initial={initial.borders}
+        initial={initial.selectionBorders}
         draft={borderDraft}
         multiRow={initial.multiRow}
         multiCol={initial.multiCol}

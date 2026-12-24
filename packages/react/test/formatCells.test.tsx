@@ -125,6 +125,29 @@ describe("Format Cells dialog", () => {
     expect(d[0][0]?.it).toBeUndefined();
   });
 
+  it("a size or an angle can be cleared and typed anew", () => {
+    render(
+      <Harness>
+        <FormatCells />
+      </Harness>
+    );
+    const type = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    fireEvent.click(screen.getByRole("tab", { name: "Font" }));
+    type("Size:", "");
+    expect((screen.getByLabelText("Size:") as HTMLInputElement).value).toBe("");
+    type("Size:", "20");
+    fireEvent.click(screen.getByRole("tab", { name: "Alignment" }));
+    const angle = screen.getByRole("spinbutton", { name: "Degrees" });
+    fireEvent.change(angle, { target: { value: "" } });
+    expect((angle as HTMLInputElement).value).toBe("");
+    fireEvent.change(angle, { target: { value: "-30" } });
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "OK" }));
+    });
+    expect(getFlowdata(latest)![0][0]).toMatchObject({ fs: 20, rt: 120 });
+  });
+
   it("an invalid custom code keeps the dialog open", () => {
     render(
       <Harness>

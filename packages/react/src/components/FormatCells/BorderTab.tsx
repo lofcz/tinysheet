@@ -1,7 +1,10 @@
 import React, { useContext } from "react";
+import _ from "lodash";
 import { locale } from "@lofcz/tinysheet-core";
-import type { BorderLine, FormatCellsState } from "@lofcz/tinysheet-core";
+import type { BorderLine, SelectionBorders } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
+
+const EDGES = ["top", "bottom", "left", "right", "insideH", "insideV"] as const;
 
 export type EdgeKey =
   | "top"
@@ -73,9 +76,9 @@ const StyledLine: React.FC<{
   );
 };
 
-/** The edges as they will look: the active cell's, then the edits. */
+/** The edges as they will look: the selection's, then the edits. */
 export function displayedEdges(
-  initial: FormatCellsState["borders"],
+  initial: SelectionBorders,
   draft: BorderDraft
 ): Record<EdgeKey, BorderLine | null> {
   const base: Record<EdgeKey, BorderLine | null> = draft.none
@@ -87,7 +90,7 @@ export function displayedEdges(
         insideH: null,
         insideV: null,
       }
-    : { ...initial, insideH: null, insideV: null };
+    : _.pick(initial, EDGES);
   (Object.keys(draft.edges) as EdgeKey[]).forEach((k) => {
     base[k] = draft.edges[k] ?? null;
   });
@@ -95,7 +98,7 @@ export function displayedEdges(
 }
 
 type Props = {
-  initial: FormatCellsState["borders"];
+  initial: SelectionBorders;
   draft: BorderDraft;
   multiRow: boolean;
   multiCol: boolean;
@@ -116,6 +119,10 @@ const BorderTab: React.FC<Props> = ({
   const { context } = useContext(WorkbookContext);
   const { formatCells } = locale(context);
   const shown = displayedEdges(initial, draft);
+  const isMixed = (edge: EdgeKey) =>
+    !draft.none &&
+    draft.edges[edge] === undefined &&
+    initial.mixed.includes(edge);
   const { line } = draft;
 
   const setEdges = (edges: Partial<Record<EdgeKey, BorderLine | null>>) =>
@@ -143,7 +150,7 @@ const BorderTab: React.FC<Props> = ({
     <button
       type="button"
       className={`fortune-fc-edge${shown[edge] ? " on" : ""}`}
-      aria-pressed={!!shown[edge]}
+      aria-pressed={isMixed(edge) ? "mixed" : !!shown[edge]}
       aria-label={edgeLabel[edge]}
       title={edgeLabel[edge]}
       disabled={disabled}
@@ -322,6 +329,26 @@ const BorderTab: React.FC<Props> = ({
               >
                 {formatCells.categories.text}
               </text>
+              {EDGES.filter(isMixed).map((edge) => {
+                const [x1, y1, x2, y2] = {
+                  top: [PAD, PAD, W - PAD, PAD],
+                  bottom: [PAD, H - PAD, W - PAD, H - PAD],
+                  left: [PAD, PAD, PAD, H - PAD],
+                  right: [W - PAD, PAD, W - PAD, H - PAD],
+                  insideH: [PAD, midY, W - PAD, midY],
+                  insideV: [midX, PAD, midX, H - PAD],
+                }[edge];
+                return (
+                  <line
+                    key={edge}
+                    className="fortune-fc-border-mixed"
+                    x1={x1}
+                    y1={y1}
+                    x2={x2}
+                    y2={y2}
+                  />
+                );
+              })}
               {shown.top && (
                 <StyledLine
                   x1={PAD}

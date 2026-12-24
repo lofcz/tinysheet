@@ -2,6 +2,7 @@ import React, { useContext } from "react";
 import { locale } from "@lofcz/tinysheet-core";
 import type { FormatCellsState } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
+import NumberBox from "./NumberBox";
 
 export type AlignmentState = Pick<
   FormatCellsState,
@@ -46,23 +47,19 @@ const AlignmentTab: React.FC<Props> = ({ state, onChange }) => {
           </label>
           <label className="fortune-fc-field" htmlFor="fortune-fc-align-2">
             <span>{formatCells.indent}:</span>
-            <input
+            <NumberBox
               id="fortune-fc-align-2"
-              type="number"
+              integer
               min={0}
               max={15}
               value={state.indent}
-              onChange={(e) => {
-                const n = Math.max(
-                  0,
-                  Math.min(15, parseInt(e.target.value, 10) || 0)
-                );
-                // like Excel, indenting General text aligns it left
+              // like Excel, indenting General text aligns it left
+              onChange={(indent) =>
                 onChange({
-                  indent: n,
-                  ht: n > 0 && !indentable ? "1" : state.ht,
-                });
-              }}
+                  indent,
+                  ht: indent > 0 && !indentable ? "1" : state.ht,
+                })
+              }
             />
           </label>
           <label className="fortune-fc-field" htmlFor="fortune-fc-align-3">
@@ -142,17 +139,14 @@ const AlignmentTab: React.FC<Props> = ({ state, onChange }) => {
           onChange={(e) => onChange({ rotation: Number(e.target.value) })}
         />
         <label className="fortune-fc-field" htmlFor="fortune-fc-align-7">
-          <input
+          <NumberBox
             id="fortune-fc-align-7"
-            type="number"
+            integer
             min={-90}
             max={90}
             value={degrees}
             disabled={vertical}
-            onChange={(e) => {
-              const n = parseInt(e.target.value, 10) || 0;
-              onChange({ rotation: Math.max(-90, Math.min(90, n)) });
-            }}
+            onChange={(rotation) => onChange({ rotation })}
           />
           <span>{formatCells.degrees}</span>
         </label>

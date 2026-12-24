@@ -94,6 +94,31 @@ describe("getFormatCellsState", () => {
     expect(s.usedFormats).toContain("0.00%");
   });
 
+  test("the edges of a selection, mixed where its cells differ", () => {
+    const ctx = makeCtx({ row: [0, 1], column: [0, 1] });
+    const red = { style: "1", color: "#ff0000" };
+    const border = (borderType, row, column) => ({
+      rangeType: "range",
+      borderType,
+      ...red,
+      range: [{ row, column }],
+    });
+    ctx.config.borderInfo = [
+      border("border-horizontal", [0, 1], [0, 1]),
+      border("border-top", [0, 0], [0, 0]),
+      border("border-bottom", [1, 1], [0, 1]),
+    ];
+    expect(getFormatCellsState(ctx).selectionBorders).toEqual({
+      top: null,
+      bottom: red,
+      left: null,
+      right: null,
+      insideH: red,
+      insideV: null,
+      mixed: ["top"],
+    });
+  });
+
   test("defaults for an empty cell", () => {
     const ctx = makeCtx({ row: [2, 2], column: [2, 2] });
     ctx.luckysheet_select_save[0].row_focus = 2;
@@ -345,6 +370,80 @@ describe("cell styles", () => {
     expect(cell.fc).toBeUndefined();
     expect(cell.ct.fa).toBe("General");
     expect(getBorderInfoComputeRange(ctx, 0, 1, 0, 1)["0_0"]).toBeUndefined();
+  });
+});
+
+describe("cell styles replace all they define", () => {
+  const ctx2 = () => makeCtx({ row: [0, 1], column: [0, 1] });
+
+  test("every cell of the selection has the borders of the style", () => {
+    const ctx = ctx2();
+    applyCellStyle(ctx, "input");
+    const box = { style: "1", color: "#7F7F7F" };
+    const borders = getBorderInfoComputeRange(ctx, 0, 1, 0, 1);
+    ["0_0", "0_1", "1_0", "1_1"].forEach((key) => {
+      expect(borders[key]).toEqual({ t: box, b: box, l: box, r: box });
+    });
+    const line = { style: "7", color: "#4472C4" };
+    applyCellStyle(ctx, "total");
+    expect(getBorderInfoComputeRange(ctx, 0, 1, 0, 1)["0_0"].b).toEqual(line);
+  });
+
+  test("the font of a style has no underline, strikethrough or own name", () => {
+    const ctx = ctx2();
+    Object.assign(getFlowdata(ctx)[0][0], { un: 1, cl: 1, ff: "Arial" });
+    applyCellStyle(ctx, "good");
+    const cell = getFlowdata(ctx)[0][0];
+    expect([cell.un, cell.cl, cell.ff]).toEqual([0, 0, undefined]);
+  });
+
+  test("normal resets protection, script and the size of rich text", () => {
+    const ctx = ctx2();
+    getFlowdata(ctx)[0][0] = {
+      lo: 0,
+      hi: 1,
+      va: 1,
+      ct: { t: "inlineStr", s: [{ v: "a", fs: 20, va: 1 }] },
+    };
+    applyCellStyle(ctx, "normal");
+    const cell = getFlowdata(ctx)[0][0];
+    expect([cell.lo, cell.hi, cell.va]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(cell.ct.s[0].fs).toBeUndefined();
+    expect(cell.ct.s[0].va).toBeUndefined();
+  });
+
+  test("normal changes nothing where formatting is not allowed", () => {
+    const ctx = ctx2();
+    ctx.allowEdit = false;
+    getFlowdata(ctx)[0][0].fs = 20;
+    applyCellStyle(ctx, "normal");
+    expect(getFlowdata(ctx)[0][0].fs).toBe(20);
+  });
+
+  test("removing an edge keeps the diagonals", () => {
+    const ctx = ctx2();
+    const line = { style: "1", color: "#ff0000" };
+    ctx.config.borderInfo = [
+      {
+        rangeType: "cell",
+        value: {
+          row_index: 0,
+          col_index: 0,
+          t: line,
+          l: line,
+          s: line,
+          u: line,
+        },
+      },
+    ];
+    applyFormatCells(ctx, { borders: { top: null } });
+    const cell = getBorderInfoComputeRange(ctx, 0, 1, 0, 1)["0_0"];
+    expect(cell).toMatchObject({ l: line, s: line, u: line });
+    expect(cell.t).toBeNull();
   });
 });
 
