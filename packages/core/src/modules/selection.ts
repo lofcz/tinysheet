@@ -2,6 +2,7 @@ import _ from "lodash";
 import { checkProtection, checkProtectionAllSelected } from "./protection";
 import type {
   Cell,
+  CellMatrix,
   Sheet as SheetType,
   Freezen,
   Range,
@@ -19,6 +20,7 @@ import clipboard, {
   clipboardState,
   newClipboardToken,
   rangeToClipboard,
+  setCopySource,
 } from "./clipboard";
 import { getBorderInfoCompute } from "./border";
 import { cellFocus } from "./dataVerification";
@@ -1720,6 +1722,7 @@ export function copy(ctx: Context) {
   ctx.luckysheet_selection_range = [];
 
   const copyRange = [];
+  const rows: CellMatrix = [];
   let RowlChange = false;
   let HasMC = false;
 
@@ -1732,6 +1735,7 @@ export function copy(ctx: Context) {
     const c2 = range.column[1];
 
     for (let copyR = r1; copyR <= r2; copyR += 1) {
+      if (flowdata?.[copyR]) rows[copyR] = peek(flowdata[copyR]);
       if (
         !_.isNil(ctx.config.rowhidden) &&
         !_.isNil(ctx.config.rowhidden[copyR])
@@ -1768,12 +1772,13 @@ export function copy(ctx: Context) {
 
   // selectionCopyShow();
 
-  ctx.luckysheet_copy_save = {
+  const save = {
     dataSheetId: ctx.currentSheetId,
     copyRange,
     RowlChange,
     HasMC,
   };
+  ctx.luckysheet_copy_save = save;
 
   // HTML (styles, merges, borders, number formats) + TSV, tagged with a
   // token so a paste can recognise our own copy (see clipboard.ts)
@@ -1786,6 +1791,7 @@ export function copy(ctx: Context) {
   );
 
   if (cp) {
+    setCopySource(save, { token, rows });
     clipboardState.token = token;
     clipboardState.text = cp.text;
     ctx.iscopyself = true;

@@ -18,6 +18,7 @@ import { reconcileSpills } from "../modules/spill";
 import {
   clipboardState,
   getClipboardToken,
+  getCopySource,
   parseClipboardHtml,
   parseTsvFields,
   ParsedClipboard,
@@ -353,10 +354,18 @@ function pasteTextHandler(ctx: Context, rows: string[][]) {
   reconcileSpills(ctx, ctx.currentSheetId, { pasted: [target] });
 }
 
-/** Whether the clipboard holds this page's current copy. */
+/** Whether the copied range is what this page wrote to the clipboard last. */
+function isLastCopy(ctx: Context) {
+  return (
+    !!ctx.luckysheet_copy_save?.copyRange?.length &&
+    !!clipboardState.token &&
+    getCopySource(ctx)?.token === clipboardState.token
+  );
+}
+
+/** Whether the clipboard holds the copied range. */
 function isOwnCopy(ctx: Context, html: string, text: string) {
-  const save = ctx.luckysheet_copy_save;
-  if (!save?.copyRange?.length || !clipboardState.token) return false;
+  if (!isLastCopy(ctx)) return false;
   const token = getClipboardToken(html);
   if (token) return token === clipboardState.token;
   // plain text only (e.g. the context menu reads text): compare with what
@@ -367,9 +376,7 @@ function isOwnCopy(ctx: Context, html: string, text: string) {
 /** Whether this page holds a copy (or an unpasted cut) to paste. */
 function hasPendingOwnCopy(ctx: Context) {
   return (
-    !!ctx.luckysheet_copy_save?.copyRange?.length &&
-    !!clipboardState.token &&
-    clipboardState.token !== clipboardState.consumedCutToken
+    isLastCopy(ctx) && clipboardState.token !== clipboardState.consumedCutToken
   );
 }
 
@@ -391,7 +398,7 @@ export function pasteClipboardContent(
   ctx: Context,
   html: string,
   text: string,
-  files?: FileList | File[]
+  _files?: FileList | File[]
 ) {
   if (isOwnCopy(ctx, html, text)) {
     pasteOwnCopy(ctx);
@@ -411,10 +418,8 @@ export function pasteClipboardContent(
       return;
     }
   }
-  if (files && files.length === 1 && files[0].type.indexOf("image") > -1) {
-    // images are not pasted into cells
-    return;
-  }
+  // (a picture copied together with text, as Word does, is left out; one copied
+  // alone is no text)
   if (text) pasteTextHandler(ctx, parseTsvFields(text));
 }
 
@@ -498,6 +503,14 @@ export function handlePasteByClick(
   }
 }
 
+/** Whether there is a range to paste from (the Format Painter leaves none). */
+function hasCopiedRange(ctx: Context) {
+  const save = ctx.luckysheet_copy_save;
+  return (
+    !!save?.copyRange?.length && getSheetIndex(ctx, save.dataSheetId) != null
+  );
+}
+
 /**
  * Paste Special from the internal clipboard (the last copy of this page).
  * Returns false when there is no copied range to paste from.
@@ -505,7 +518,7 @@ export function handlePasteByClick(
 export function handlePasteSpecial(ctx: Context, options: PasteSpecialOptions) {
   if (!checkProtection(ctx, "editCells")) return false;
   if (!isAllowEdit(ctx)) return false;
-  if (!ctx.luckysheet_copy_save?.copyRange?.length) return false;
+  if (!hasCopiedRange(ctx)) return false;
   // Excel offers only a plain paste for a cut
   if (ctx.luckysheet_paste_iscut) return pasteOwnCopy(ctx);
   return pasteHandlerOfCopyPaste(ctx, ctx.luckysheet_copy_save, options);
@@ -519,7 +532,7 @@ export function handlePasteSpecial(ctx: Context, options: PasteSpecialOptions) {
 export function openPasteSpecial(ctx: Context) {
   if (!checkProtection(ctx, "editCells")) return false;
   if (!isAllowEdit(ctx)) return false;
-  if (!ctx.luckysheet_copy_save?.copyRange?.length) return false;
+  if (!hasCopiedRange(ctx)) return false;
   // Excel has no Paste Special for a cut
   if (ctx.luckysheet_paste_iscut) return false;
   if ((ctx.luckysheet_select_save?.length ?? 0) !== 1) return false;

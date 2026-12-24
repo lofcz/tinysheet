@@ -1,8 +1,9 @@
 /**
  * Pasting our own copy (Ctrl+V and Paste Special), with Excel semantics.
  *
- * The source is read live from the copied range (`ctx.luckysheet_copy_save`)
- * so formulas can be pasted with their relative references shifted by the
+ * The source is the copied range (`ctx.luckysheet_copy_save`) with its cells
+ * as they were copied, so formulas can be pasted with their relative
+ * references shifted by the
  * paste offset ({@link offsetFormula}); absolute references are kept, also
  * across sheets.
  *
@@ -24,7 +25,7 @@ import { jfrefreshgrid } from "./refresh";
 // eslint-disable-next-line import/no-cycle
 import { reconcileSpills } from "./spill";
 import { applyCellImage } from "./cellImage";
-import { copiedCell } from "./clipboard";
+import { copiedCell, getCopySource } from "./clipboard";
 import { peek, peekCell } from "./dependencyGraph";
 import { rowsHiddenByFilter } from "./filteredRows";
 import { expandRowsAndColumns } from "./sheet";
@@ -183,7 +184,7 @@ export function getCopyBlock(ctx: Context, visibleOnly = false): Block | null {
   if (idx == null) return null;
   const file = ctx.luckysheetfile[idx];
   // read without drafting: a draft of every copied cell takes seconds
-  const d = peek(file.data);
+  const d = getCopySource(ctx)?.rows ?? peek(file.data);
   if (!d) return null;
   const cfg = (sheetId === ctx.currentSheetId ? ctx.config : file.config) || {};
 

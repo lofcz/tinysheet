@@ -14,6 +14,7 @@
  * `data-sheets-value`, borders, merges, number formats) and TSV
  * ({@link parseTsv}).
  */
+import { isDraft, original } from "immer";
 import _ from "lodash";
 import type { Context } from "../context";
 import type { Cell, CellMatrix } from "../types";
@@ -40,6 +41,33 @@ export const clipboardState: {
   /** the cut that was already pasted (a cut can only be pasted once) */
   consumedCutToken: string;
 } = { token: "", text: "", consumedCutToken: "" };
+
+/**
+ * What a copy keeps besides its range: the token it wrote, and the rows as
+ * they were. The cells may be cleared, sorted or typed over before the paste.
+ */
+type CopySource = { token: string; rows?: CellMatrix };
+
+// by the object of the copy: another copied range (the Format Painter, a drag
+// of cells, another workbook on the page) is none of the system clipboard
+const copySources = new WeakMap<object, CopySource>();
+
+function copyIdentity(save: object) {
+  return isDraft(save) ? original(save)! : save;
+}
+
+export function setCopySource(
+  save: NonNullable<Context["luckysheet_copy_save"]>,
+  source: CopySource
+) {
+  copySources.set(copyIdentity(save), source);
+}
+
+/** The {@link CopySource} of the range copied last, if a copy wrote it. */
+export function getCopySource(ctx: Context) {
+  const save = ctx.luckysheet_copy_save;
+  return save && copySources.get(copyIdentity(save));
+}
 
 let tokenCounter = 0;
 export function newClipboardToken() {

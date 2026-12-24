@@ -1,10 +1,10 @@
 /**
- * The copied or cut cells (`ctx.luckysheet_copy_save`) are read when they are
- * pasted, so they are followed as rows, columns and cells move.
+ * The range copied or cut (`ctx.luckysheet_copy_save`) follows its cells as
+ * rows, columns and cells move.
  */
 import _ from "lodash";
 import type { Context } from "../context";
-import { clipboardState } from "./clipboard";
+import { clipboardState, getCopySource, setCopySource } from "./clipboard";
 import { registerReferenceAdjuster } from "./refAdjust";
 import type { RangeRect, ReferenceChange } from "./refAdjust";
 
@@ -31,6 +31,9 @@ const span = ([from, to]: number[]) => to - from;
 
 registerReferenceAdjuster("copiedRange", (ctx, change, api) => {
   const save = ctx.luckysheet_copy_save;
+  const source = getCopySource(ctx);
+  // the formulas of the cells follow the change, those of the copy do not
+  if (save && source) setCopySource(save, { token: source.token });
   if (
     change.type === "renameSheet" ||
     !save?.copyRange?.length ||
@@ -67,9 +70,11 @@ registerReferenceAdjuster("copiedRange", (ctx, change, api) => {
   if (_.isEqual(ctx.luckysheet_selection_range, save.copyRange)) {
     ctx.luckysheet_selection_range = _.cloneDeep(ranges);
   }
-  ctx.luckysheet_copy_save = {
+  const moved = {
     ...save,
     dataSheetId: first.sheetId,
     copyRange: ranges,
   };
+  ctx.luckysheet_copy_save = moved;
+  if (source) setCopySource(moved, { token: source.token });
 });
