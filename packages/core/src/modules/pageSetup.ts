@@ -24,6 +24,7 @@ import type {
   Sheet,
 } from "../types";
 import { columnCharToIndex, getSheetIndex, indexToColumnChar } from "../utils";
+import { getBorderInfoCompute } from "./border";
 import { computeAxisPositions } from "./geometry";
 import {
   ReferenceChange,
@@ -680,8 +681,23 @@ export function sheetPrintGeometry(
   };
 }
 
-function hasContent(cell: Cell | null | undefined) {
+/** Whether borders of a cell (by side) hold a line. */
+const hasLine = (sides: Record<string, any> | null | undefined) =>
+  _.some(
+    sides,
+    (line, side) =>
+      /^[lrtbsu]$/.test(side) && line != null && `${line.style}` !== "0"
+  );
+
+/** Whether an entry of `borderInfo` draws lines or takes some away. */
+const drawsLines = (entry: any) =>
+  entry?.rangeType === "cell"
+    ? hasLine(entry.value)
+    : entry?.borderType !== "border-none" && `${entry?.style}` !== "0";
+
+function hasContent(cell: Cell | null | undefined, ownBorders: boolean) {
   if (!cell) return false;
+  if (ownBorders && hasLine(cell.sourceBorder)) return true;
   if (cell.mc) return true;
   if (cell.v != null && `${cell.v}` !== "") return true;
   if (cell.f) return true;
@@ -715,12 +731,20 @@ export function getPrintUsedRange(
     c2 = Math.max(c2, cb);
   };
   const data = printCellMatrix(sheet);
+  // removing borders is recorded too: what is left of them is computed
+  const borders = sheet.config?.borderInfo ?? [];
+  const firstLine = borders.findIndex(drawsLines);
+  const someRemoved =
+    firstLine >= 0 &&
+    borders.slice(firstLine).some((b: any) => !drawsLines(b)) &&
+    !!sheet.data?.length;
+  const ownBorders = !!sheet.config?.sourceBorders;
   for (let r = 0; r < data.length; r += 1) {
     const row = data[r];
     if (row) {
       for (let c = 0; c < row.length; c += 1) {
         const cell = row[c];
-        if (hasContent(cell)) {
+        if (hasContent(cell, ownBorders)) {
           const mc = cell?.mc;
           if (mc?.rs != null && mc.cs != null) {
             add(r, r + mc.rs - 1, c, c + mc.cs - 1);
@@ -729,7 +753,15 @@ export function getPrintUsedRange(
       }
     }
   }
-  (sheet.config?.borderInfo ?? []).forEach((b: any) => {
+  if (someRemoved) {
+    _.forEach(getBorderInfoCompute(ctx, sheet.id), (lines, key) => {
+      if (!hasLine(lines)) return;
+      const [r, c] = key.split("_").map(Number);
+      add(r, r, c, c);
+    });
+  }
+  (someRemoved ? [] : borders).forEach((b: any) => {
+    if (!drawsLines(b)) return;
     if (b?.rangeType === "cell" && b.value) {
       add(
         b.value.row_index,

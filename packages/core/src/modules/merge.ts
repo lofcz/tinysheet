@@ -30,6 +30,10 @@ export function formatsOf(anchor: Cell): Cell {
   return next;
 }
 
+/** The borders a cell of an imported sheet carries; they stay in place. */
+const ownBorder = (cell: Cell | null | undefined): Cell =>
+  cell?.sourceBorder ? { sourceBorder: cell.sourceBorder } : {};
+
 /** The areas a merge command makes of one selected range. */
 function targetAreas(area: Area, type: string): Area[] {
   const { r, c, rs, cs } = area;
@@ -106,7 +110,8 @@ export function mergeCells(
     const formats = formatsOf(anchor ?? {});
     for (let i = r; i < Math.min(r + rs, d.length); i += 1) {
       for (let j = c; j < Math.min(c + cs, d[i].length); j += 1) {
-        if (i !== r || j !== c) d[i][j] = _.cloneDeep(formats);
+        if (i === r && j === c) continue;
+        d[i][j] = { ..._.cloneDeep(formats), ...ownBorder(d[i][j]) };
       }
     }
   });
@@ -122,7 +127,10 @@ export function mergeCells(
       }
     }
     const stays = !from || (from.r === r && from.c === c);
-    const kept: Cell = _.cloneDeep(d[from?.r ?? r][from?.c ?? c]) ?? {};
+    const kept: Cell = {
+      ..._.omit(_.cloneDeep(d[from?.r ?? r][from?.c ?? c]), "sourceBorder"),
+      ...ownBorder(d[r][c]),
+    };
     for (let i = r; i < r + rs; i += 1) {
       for (let j = c; j < c + cs; j += 1) {
         const cell = d[i][j];
@@ -131,7 +139,7 @@ export function mergeCells(
           if (cell!.f) delFunctionGroup(ctx, i, j, sheetId);
           changed.push({ r: i, c: j, id: sheetId });
         }
-        d[i][j] = first ? kept : { mc: { r, c } };
+        d[i][j] = first ? kept : { mc: { r, c }, ...ownBorder(cell) };
       }
     }
     kept.mc = { r, c, rs, cs };
