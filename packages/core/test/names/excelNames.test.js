@@ -5,9 +5,9 @@ import JSZip from "jszip";
 // eslint-disable-next-line import/no-relative-packages
 import { FortuneFile } from "../../../excel/src/ToFortuneSheet/FortuneFile";
 // eslint-disable-next-line import/no-relative-packages
+import { toExcelFormula } from "../../../excel/src/common/formulaText";
+// eslint-disable-next-line import/no-relative-packages
 import {
-  addFutureFunctionPrefixes,
-  exportDefinedNames,
   importDefinedNames,
   readDefinedNamesXml,
   setDefinedNames,
@@ -24,6 +24,18 @@ const WORKBOOK_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <definedName name="Double">_xlfn.LAMBDA(_xlpm.x,_xlpm.x*2)</definedName>
 <definedName name="Secret" hidden="1">Data!$C$1</definedName>
 </definedNames></workbook>`;
+
+/** The xlsx file with the names of `sheets`, as the export writes them. */
+function writeNames(sheets) {
+  const workbook = new Workbook();
+  const worksheets = sheets.map(({ name }, i) => {
+    const worksheet = workbook.addWorksheet(name);
+    worksheet.getCell("A1").value = i + 1;
+    return worksheet;
+  });
+  setDefinedNames({ workbook, sheets, worksheets, options: {}, post: {} });
+  return JSZip.loadAsync(writeXlsx(workbook));
+}
 
 describe("defined names in xlsx", () => {
   test("reading workbook.xml", () => {
@@ -53,18 +65,17 @@ describe("defined names in xlsx", () => {
     expect(stripFutureFunctionPrefixes('_xlfn.LET(_xlpm.a,1,"_xlpm.a")')).toBe(
       'LET(a,1,"_xlpm.a")'
     );
-    expect(addFutureFunctionPrefixes("LAMBDA(x, y, x*y+Sheet1!$A$1)")).toBe(
+    const written = (formula) => toExcelFormula(formula).formula;
+    expect(written("LAMBDA(x, y, x*y+Sheet1!$A$1)")).toBe(
       "_xlfn.LAMBDA(_xlpm.x, _xlpm.y, _xlpm.x*_xlpm.y+Sheet1!$A$1)"
     );
-    expect(addFutureFunctionPrefixes("LET(n, 2, n*SUM(A1:A2))")).toBe(
+    expect(written("LET(n, 2, n*SUM(A1:A2))")).toBe(
       "_xlfn.LET(_xlpm.n, 2, _xlpm.n*SUM(A1:A2))"
     );
-    expect(addFutureFunctionPrefixes("Sheet1!$A$1:$B$2")).toBe(
-      "Sheet1!$A$1:$B$2"
-    );
+    expect(written("Sheet1!$A$1:$B$2")).toBe("Sheet1!$A$1:$B$2");
   });
 
-  test("export models", () => {
+  test("names in the written file", async () => {
     const sheets = [
       {
         name: "Data",
@@ -78,11 +89,23 @@ describe("defined names in xlsx", () => {
         definedNames: [{ name: "Local", refersTo: "=Calc!$A$1", local: true }],
       },
     ];
-    expect(exportDefinedNames(sheets, ["Data", "Calc"])).toEqual([
-      { name: "Rate", ranges: ["0.2"] },
-      { name: "Fn", ranges: ["_xlfn.LAMBDA(_xlpm.x,_xlpm.x+1)"] },
-      { name: "Local", localSheetId: 1, ranges: ["Calc!$A$1"] },
-    ]);
+    const zip = await writeNames(sheets);
+    const xml = await zip.file("xl/workbook.xml").async("string");
+    const names = readDefinedNamesXml(xml).map(
+      ({ name, localSheetId, text }) => ({ name, localSheetId, text })
+    );
+    expect(names).toHaveLength(3);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        { name: "Rate", localSheetId: undefined, text: "0.2" },
+        {
+          name: "Fn",
+          localSheetId: undefined,
+          text: "_xlfn.LAMBDA(_xlpm.x,_xlpm.x+1)",
+        },
+        { name: "Local", localSheetId: 1, text: "Calc!$A$1" },
+      ])
+    );
   });
 
   test("round trip through the native workbook writer", async () => {
@@ -99,12 +122,7 @@ describe("defined names in xlsx", () => {
         definedNames: [{ name: "Local", refersTo: "=Calc!$A$1", local: true }],
       },
     ];
-    const workbook = new Workbook();
-    workbook.addWorksheet("Data").getCell("A1").value = 1;
-    workbook.addWorksheet("Calc").getCell("A1").value = 2;
-    setDefinedNames(workbook, sheets);
-    const buffer = writeXlsx(workbook);
-    const zip = await JSZip.loadAsync(buffer);
+    const zip = await writeNames(sheets);
     const xml = await zip.file("xl/workbook.xml").async("string");
     const back = importDefinedNames(readDefinedNamesXml(xml), ["Data", "Calc"]);
     expect(back.get("Data")).toEqual(sheets[0].definedNames);
