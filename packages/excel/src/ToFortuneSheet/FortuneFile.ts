@@ -843,6 +843,8 @@ export class FortuneFile {
         "showRowColHeaders",
         "rightToLeft",
         "workbookProtection",
+        "filter_select",
+        "_sourceFilter",
         "dataTables",
       ].forEach((key) => {
         if ((sheet as any)[key] != null) sheetout[key] = (sheet as any)[key];

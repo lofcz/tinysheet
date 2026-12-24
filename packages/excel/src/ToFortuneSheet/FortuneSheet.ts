@@ -140,32 +140,6 @@ const MAX_RANGE_CELLS = 2 * MAX_ROW;
 /** Excel's default column width for Calibri 11 (8.43 characters + padding). */
 const EXCEL_DEFAULT_COLUMN_WIDTH = 9.140625;
 
-/** `<pane xSplit ySplit state="frozen">` -> TinySheet `frozen`. */
-export function frozenFromPane(panes: Element[] | null) {
-  if (panes == null || panes.length == 0) return undefined;
-  const attrList = panes[0].attributeList;
-  const state = getXmlAttibute(attrList, "state", "split");
-  if (state != "frozen" && state != "frozenSplit") return undefined;
-  const xSplit = Math.round(
-    parseFloat(getXmlAttibute(attrList, "xSplit", "0"))
-  );
-  const ySplit = Math.round(
-    parseFloat(getXmlAttibute(attrList, "ySplit", "0"))
-  );
-  if (!(xSplit > 0) && !(ySplit > 0)) return undefined;
-  const range = {
-    row_focus: ySplit > 0 ? ySplit - 1 : 0,
-    column_focus: xSplit > 0 ? xSplit - 1 : 0,
-  };
-  const type: "rangeRow" | "rangeColumn" | "rangeBoth" =
-    xSplit > 0 && ySplit > 0
-      ? "rangeBoth"
-      : ySplit > 0
-        ? "rangeRow"
-        : "rangeColumn";
-  return { type, range };
-}
-
 const DV_RANGE_RE =
   /^(?:(?:'[^']+'|[^!'"]+)!)?\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?$/;
 
@@ -281,38 +255,13 @@ export class FortuneSheet extends FortuneSheetBase {
     );
     let showGridLines = "1",
       tabSelected = "0",
-      zoomScale = "100",
-      activeCell = "A1";
+      zoomScale = "100";
     if (sheetView.length > 0) {
       let attrList = sheetView[0].attributeList;
       showGridLines = getXmlAttibute(attrList, "showGridLines", "1");
       tabSelected = getXmlAttibute(attrList, "tabSelected", "0");
       zoomScale = getXmlAttibute(attrList, "zoomScale", "100");
       // let colorId = getXmlAttibute(attrList, "colorId", "0");
-      this.frozen = frozenFromPane(sheetView[0].getInnerElements("pane"));
-      let selections = sheetView[0].getInnerElements("selection");
-      if (selections != null && selections.length > 0) {
-        // every pane has a selection; the active pane's is the sheet's
-        const activePane =
-          sheetView[0].getInnerElements("pane")?.[0].attributeList.activePane ??
-          "topLeft";
-        const selection =
-          selections.find(
-            ({ attributeList }) =>
-              (attributeList.pane ?? "topLeft") == activePane
-          ) ?? selections[0];
-        activeCell = getXmlAttibute(
-          selection.attributeList,
-          "activeCell",
-          "A1"
-        );
-        let range: IfortuneSheetSelection = getcellrange(
-          activeCell,
-          this.sheetList,
-          sheetId
-        );
-        if (range != null) this.luckysheet_select_save = [range];
-      }
     }
     this.showGridLines = showGridLines;
     this.status = isTrue(tabSelected) ? "1" : "0";

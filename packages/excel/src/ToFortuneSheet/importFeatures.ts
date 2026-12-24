@@ -41,6 +41,10 @@ import { importCalcProperties } from "../common/calcProperties";
 // eslint-disable-next-line import/no-cycle
 import { readSparklines } from "./FortuneSparkline";
 import { readOutline } from "../common/outline";
+// eslint-disable-next-line import/no-cycle
+import { readSheetFilter } from "../common/sheetFilter";
+// eslint-disable-next-line import/no-cycle
+import { readSheetView } from "../common/sheetViews";
 import { readShapes } from "../shapes/importXlsx";
 // eslint-disable-next-line import/no-cycle
 import { readPivotTables } from "../common/pivotTables";
@@ -443,6 +447,9 @@ export function readTables(ctx: SheetImportContext) {
 
 /** Per-sheet readers, in order. */
 export const sheetImportFeatures: SheetImportFeature[] = [
+  // frozen and split panes, selection
+  { name: "sheet-view", read: (ctx) => readSheetView(ctx) },
+  { name: "auto-filter", read: (ctx) => readSheetFilter(ctx) },
   { name: "notes", read: readNotes },
   { name: "threadedComments", read: readThreadedComments },
   { name: "tables", read: readTables },

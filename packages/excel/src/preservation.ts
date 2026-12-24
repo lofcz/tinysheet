@@ -3,6 +3,10 @@ import type { Sheet } from "@lofcz/tinysheet-core";
 import type { ExcelImportResult } from "./parse/types";
 import { exportToXlsx } from "./ToExcel/buildWorkbook";
 import JSZip from "jszip";
+import {
+  mergeViewsAndFilters,
+  type SheetMapping,
+} from "./common/preservedViews";
 
 /** Plain JSON: safe to persist alongside the editor's sheets and restore in a later session. */
 type PreservationSource = {
@@ -80,7 +84,7 @@ export async function preserveWorkbookEdits(
             timestamp: new Date("2000-01-01T00:00:00.000Z"),
           }
         );
-  const mapping = sheets.map((sheet) => {
+  const mapping: SheetMapping[] = sheets.map((sheet) => {
     const name = original.get(String(sheet.id));
     return {
       name: sheet.name,
@@ -93,9 +97,18 @@ export async function preserveWorkbookEdits(
       originalName: listSheet,
       baselineName: listSheet,
     });
-  return mergeXlsxEdits(decodeWorkbookBytes(source.source), baseline, edited, {
-    sheets: mapping,
-  });
+  const bytes = decodeWorkbookBytes(source.source);
+  const merged = mergeXlsxEdits(bytes, baseline, edited, { sheets: mapping });
+  return {
+    ...merged,
+    data: await mergeViewsAndFilters(
+      bytes,
+      baseline,
+      edited,
+      merged.data,
+      mapping
+    ),
+  };
 }
 
 /** Capture editor content and its import metadata together, so saves cannot silently drop fidelity. */

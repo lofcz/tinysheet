@@ -114,27 +114,62 @@ function customFilter(op: string, value: string) {
   )}"/>`;
 }
 
+/** What a filter's value list compares: a cell's text, or its date. */
+export type FilterCell = { text: string; date?: number[] };
+
+/** The cell as Excel's filter sees it; dates are compared part by part. */
+export function filterCell(cell: any): FilterCell {
+  if (cell == null) return { text: "" };
+  if (cell.ct?.t === "inlineStr") {
+    return { text: (cell.ct.s ?? []).map((x: any) => x?.v ?? "").join("") };
+  }
+  const v = cell.m ?? cell.v;
+  const text = v == null ? "" : String(v);
+  if (cell.ct?.t !== "d" || typeof cell.v !== "number" || cell.v < 1)
+    return { text };
+  // serial 60 is the 29 February 1900 that never was
+  const epoch = Date.UTC(1899, 11, cell.v < 60 ? 31 : 30);
+  const at = new Date(epoch + Math.round(cell.v * 86400) * 1000);
+  if (Number.isNaN(at.getTime())) return { text };
+  const day = [at.getUTCFullYear(), at.getUTCMonth() + 1, at.getUTCDate()];
+  return {
+    text,
+    date: Number.isInteger(cell.v)
+      ? day
+      : [...day, at.getUTCHours(), at.getUTCMinutes(), at.getUTCSeconds()],
+  };
+}
+
+const DATE_PARTS = ["year", "month", "day", "hour", "minute", "second"];
+
+function dateGroupXml(date: number[]) {
+  const parts = date.map((value, i) => ` ${DATE_PARTS[i]}="${value}"`).join("");
+  return `<dateGroupItem${parts} dateTimeGrouping="${DATE_PARTS[date.length - 1]}"/>`;
+}
+
 /**
- * The `<filterColumn>` of a table column filter, or null when it cannot be
- * written. `texts` are the display texts of the column's data cells.
+ * The `<filterColumn>` of a column filter, or null when it cannot be
+ * written. `cells` are the column's data cells.
  */
 export function filterColumnXml(
   colId: number,
   condition: any,
-  texts: string[]
+  cells: FilterCell[]
 ): string | null {
   if (!condition?.type) return null;
   let body: string | null = null;
   switch (condition.type) {
     case "values": {
       const hidden = new Set<string>(condition.hidden ?? []);
-      const shown = Array.from(new Set(texts)).filter((t) => !hidden.has(t));
-      const blank = shown.includes("") ? ' blank="1"' : "";
-      const items = shown
-        .filter((t) => t !== "")
-        .map((t) => `<filter val="${xmlEscape(t)}"/>`)
-        .join("");
-      body = `<filters${blank}>${items}</filters>`;
+      const shown = cells.filter(({ text }) => !hidden.has(text));
+      const blank = shown.some(({ text }) => text === "") ? ' blank="1"' : "";
+      const texts = new Set<string>();
+      const dates = new Set<string>();
+      shown.forEach(({ text, date }) => {
+        if (date) dates.add(dateGroupXml(date));
+        else if (text !== "") texts.add(`<filter val="${xmlEscape(text)}"/>`);
+      });
+      body = `<filters${blank}>${[...texts, ...dates].join("")}</filters>`;
       break;
     }
     case "custom": {
@@ -154,7 +189,10 @@ export function filterColumnXml(
     case "top10": {
       const top = condition.bottom ? ' top="0"' : "";
       const percent = condition.percent ? ' percent="1"' : "";
-      body = `<top10${top}${percent} val="${Number(condition.count) || 0}"/>`;
+      // Excel's dialog takes 1-500 items or percent
+      const count = Math.round(Number(condition.count)) || 10;
+      const val = Math.min(Math.max(count, 1), condition.percent ? 100 : 500);
+      body = `<top10${top}${percent} val="${val}"/>`;
       break;
     }
     case "average":

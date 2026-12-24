@@ -27,6 +27,7 @@ import { encodeWorkbookBytes } from "../preservation";
 import { isForeignPart } from "./repairPackage";
 import type { IuploadfileList } from "../common/ICommon";
 import type { ExcelImportResult } from "./types";
+import { restoreSheetFilter } from "../common/sheetFilter";
 import { restoreValidationLists } from "../common/validationLists";
 import { importedTableFormatter } from "../common/tableLook";
 import { checkboxXfIndexes, FEATURE_BAG_PATH } from "../ToExcel/ExcelCheckbox";
@@ -381,6 +382,7 @@ export function bindSourceImport(result: ExcelImportResult): ExcelImportResult {
         delete (next as any)._sourceFilters;
         return next;
       });
+    restoreSheetFilter(sheet, usedCells);
     // Sparse output remains available to callers explicitly requesting it.
     // Non-enumerability prevents object spread/Workbook initialization from
     // accidentally materializing it.

@@ -84,3 +84,62 @@ test("damaged border entries and stale merges do not stop an export", async () =
   );
   assert.match(xml, /<left style="thin"><color rgb="FF000000"\/>/);
 });
+
+test("diagonal borders are exported", async () => {
+  const slash = (row_focus, column_focus) => ({
+    rangeType: "range",
+    borderType: "border-slash",
+    style: "8",
+    color: "#FF0000",
+    range: [
+      {
+        row: [row_focus, 4],
+        column: [column_focus, 4],
+        row_focus,
+        column_focus,
+      },
+    ],
+  });
+  const bytes = await exportToXlsx([
+    sheet({
+      celldata: [cell(0, 0, "x")],
+      row: 10,
+      column: 10,
+      config: {
+        merge: { "3_3": { r: 3, c: 3, rs: 2, cs: 2 } },
+        borderInfo: [
+          slash(1, 1),
+          slash(3, 3),
+          {
+            rangeType: "cell",
+            value: {
+              row_index: 6,
+              col_index: 0,
+              u: { style: 1, color: "#0000FF" },
+            },
+          },
+        ],
+      },
+    }),
+  ]);
+  const xml = await zipText(bytes, SHEET1);
+  const styles = await zipText(bytes, "xl/styles.xml");
+  const borders = [
+    ...styles.matchAll(/<border\b[^>]*?(?:\/>|>.*?<\/border>)/gs),
+  ].map((m) => m[0]);
+  const formats = [
+    .../<cellXfs.*<\/cellXfs>/s
+      .exec(styles)[0]
+      .matchAll(/<xf\b[^>]*borderId="(\d+)"/g),
+  ].map((m) => borders[Number(m[1])]);
+  const borderOf = (ref) =>
+    formats[Number(new RegExp(`<c r="${ref}" s="(\\d+)"`).exec(xml)[1])];
+  const down =
+    /^<border diagonalDown="1">.*<diagonal style="medium"><color rgb="FFFF0000"\/>/;
+  assert.match(borderOf("B2"), down);
+  assert.match(borderOf("D4"), down);
+  assert.match(
+    borderOf("A7"),
+    /^<border diagonalUp="1">.*<diagonal style="thin"><color rgb="FF0000FF"\/>/
+  );
+});

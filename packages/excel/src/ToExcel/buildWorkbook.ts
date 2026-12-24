@@ -30,11 +30,9 @@ import { setDataValidations } from "./ExcelValidation";
 import { writeDataTables } from "../common/dataTables";
 import { writeTables } from "./ExcelTable";
 import { writeThreadedComments } from "./ExcelThreadedComments";
-import {
-  writeColumnsAndRows,
-  writeMerges,
-  writeSheetViews,
-} from "./ExcelConfig";
+import { writeColumnsAndRows, writeMerges } from "./ExcelConfig";
+import { writeSheetFilter } from "../common/sheetFilter";
+import { writeSheetViews } from "../common/sheetViews";
 import { xmlText, xmlTextDeep } from "./xlsxParts";
 import { colorToArgb } from "../common/units";
 import {
@@ -110,37 +108,6 @@ export type WorkbookExportFeature = {
   write: (ctx: WorkbookExportContext) => void;
 };
 
-function borders(ctx: SheetExportContext) {
-  const { config } = ctx.sheet;
-  if (!config?.borderInfo?.length && !config?.sourceBorders) return;
-  // Borders on hidden rows/columns are still borders in Excel.
-  const visibleConfig = { ...config };
-  if (config.sourceBorders) {
-    const source: any[] = [];
-    ctx.data.forEach((row, r) =>
-      row?.forEach((cell, c) => {
-        if (cell?.sourceBorder)
-          source.push({
-            rangeType: "cell",
-            value: {
-              ...cell.sourceBorder,
-              row_index: r,
-              col_index: c,
-            },
-          });
-      })
-    );
-    visibleConfig.borderInfo = source.concat(config.borderInfo ?? []);
-  }
-  if (!visibleConfig.borderInfo?.length) return;
-  delete visibleConfig.rowhidden;
-  delete visibleConfig.colhidden;
-  setBorder(
-    { ...ctx.sheet, config: visibleConfig, data: ctx.data },
-    ctx.worksheet
-  );
-}
-
 /** Per-sheet writers, in order. */
 export const sheetExportFeatures: SheetExportFeature[] = [
   { name: "columns-rows", write: writeColumnsAndRows },
@@ -154,7 +121,10 @@ export const sheetExportFeatures: SheetExportFeature[] = [
   // after notes: a thread's legacy note replaces a note on the same cell
   { name: "threaded-comments", write: writeThreadedComments },
   { name: "merges", write: writeMerges },
-  { name: "borders", write: borders },
+  {
+    name: "borders",
+    write: (ctx) => setBorder({ ...ctx.sheet, data: ctx.data }, ctx.worksheet),
+  },
   {
     name: "images",
     write: (ctx) =>
@@ -168,6 +138,7 @@ export const sheetExportFeatures: SheetExportFeature[] = [
     name: "conditional-formatting",
     write: (ctx) => setConditionalFormatting(ctx.sheet, ctx.worksheet),
   },
+  { name: "auto-filter", write: writeSheetFilter },
   { name: "views", write: writeSheetViews },
   { name: "page-setup", write: writePageSetup },
   { name: "sparklines", write: writeSparklines },

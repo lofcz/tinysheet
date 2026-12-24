@@ -8,6 +8,7 @@ import { cellAddress } from "../common/formulaText";
 import { qualifyStructuredReferences } from "../common/structuredRefs";
 import type { SheetExportContext } from "./buildWorkbook";
 import {
+  filterCell,
   filterColumnXml,
   slicerExport,
   tableFormulaText,
@@ -67,16 +68,6 @@ const TOTAL_FUNCTIONS = new Set([
   "var",
   "custom",
 ]);
-
-/** Display text of a TinySheet cell (value filters compare it). */
-function cellText(cell: any) {
-  if (cell == null) return "";
-  if (cell.ct?.t === "inlineStr") {
-    return (cell.ct.s || []).map((x: any) => x?.v ?? "").join("");
-  }
-  const v = cell.m ?? cell.v;
-  return v == null ? "" : String(v);
-}
 
 function snapshot(worksheet: Xlsx.Worksheet, table: any) {
   const [r1, r2] = table.range.row;
@@ -194,11 +185,11 @@ export function writeTables(ctx: SheetExportContext) {
     columns.forEach((col, j) => {
       const filter = table.filters?.[j];
       if (buttons && filter?.condition) {
-        const texts: string[] = [];
+        const cells = [];
         for (let r = dataStart; r <= dataEnd; r += 1) {
-          texts.push(cellText(ctx.data[r]?.[c1 + j]));
+          cells.push(filterCell(ctx.data[r]?.[c1 + j]));
         }
-        const xml = filterColumnXml(j, filter.condition, texts);
+        const xml = filterColumnXml(j, filter.condition, cells);
         if (xml) extras.filterColumns.push(xml);
       }
       if (typeof col?.calculatedFormula === "string") {
