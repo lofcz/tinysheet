@@ -11,6 +11,7 @@
  * Export: `sheetToCsv(sheet)` / `exportCsv(sheet)` (Blob).
  */
 import { formatValue, genarate } from "@lofcz/tinysheet-core";
+import { MAX_COL, MAX_ROW } from "../common/formulaText";
 
 export type CsvDelimiter = "," | ";" | "\t" | "|";
 export type CsvEncoding =
@@ -22,7 +23,10 @@ export type CsvEncoding =
 export type CsvDateOrder = "MDY" | "DMY" | "YMD";
 
 export type CsvParseOptions = {
-  /** Field delimiter, or "auto" (default) to sniff , ; tab and |. */
+  /**
+   * Field delimiter, or "auto" (default): the one a first line "sep=;"
+   * names, as in Excel, else , ; tab or |, whichever fits.
+   */
   delimiter?: CsvDelimiter | string | "auto";
   /** Byte decoding for binary input; "auto" (default) uses the BOM / UTF-8 validity. */
   encoding?: CsvEncoding;
@@ -418,15 +422,19 @@ function makeCell(raw: string, options: Required<ParseSettings>): any | null {
   return { v, m: display, ct: { fa, t: ct.t } };
 }
 
+/** The first line Excel reads as an instruction and does not import. */
+const SEPARATOR_LINE = /^\uFEFF?sep=([^\r\n])(?:\r\n|\r|\n|$)/i;
+
 /** Parse CSV text into a TinySheet sheet (celldata). */
 export function csvToSheet(
   text: string,
   options: CsvParseOptions = {}
 ): CsvSheet & { delimiter: string } {
-  const delimiter =
-    !options.delimiter || options.delimiter === "auto"
-      ? sniffDelimiter(text)
-      : options.delimiter;
+  const given = options.delimiter === "auto" ? undefined : options.delimiter;
+  const named = SEPARATOR_LINE.exec(text);
+  if (named && (!given || given === named[1]))
+    text = text.slice(named[0].length);
+  const delimiter = given || named?.[1] || sniffDelimiter(text);
   let decimal: "." | "," = delimiter === ";" ? "," : ".";
   if (options.decimalSeparator && options.decimalSeparator !== "auto") {
     decimal = options.decimalSeparator;
@@ -479,10 +487,14 @@ export async function parseCsv(
 // Export
 // ---------------------------------------------------------------------------
 
+const isIndex = (value: unknown, count: number) =>
+  Number.isInteger(value) && Number(value) >= 0 && Number(value) < count;
+
 function cellMatrix(sheet: any): any[][] {
   if (Array.isArray(sheet?.data) && sheet.data.length > 0) return sheet.data;
   const matrix: any[][] = [];
   (sheet?.celldata || []).forEach((cell: any) => {
+    if (!isIndex(cell?.r, MAX_ROW) || !isIndex(cell.c, MAX_COL)) return;
     if (!matrix[cell.r]) matrix[cell.r] = [];
     matrix[cell.r][cell.c] = cell.v;
   });

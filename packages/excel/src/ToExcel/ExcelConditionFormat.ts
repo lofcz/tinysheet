@@ -1,4 +1,7 @@
-import { toExcelFormula } from "../common/formulaText";
+import { textLiteral, toExcelFormula } from "../common/formulaText";
+import { numberFormatConvert } from "./ExcelConvert";
+import type { XlsxPostProcessInfo } from "./postProcess";
+import { isWritableFormula } from "./writableFormula";
 import {
   cfFormulaCell,
   formatSqref,
@@ -59,7 +62,8 @@ export function cfStyleToDxf(format: CFStyle | undefined) {
     const side = { style: "thin", color: argb(f.borderColor) };
     style.border = { top: side, left: side, bottom: side, right: side };
   }
-  if (f.numberFormat) style.numFmt = f.numberFormat;
+  const numFmt = f.numberFormat && numberFormatConvert(f.numberFormat);
+  if (numFmt) style.numFmt = numFmt;
   return style;
 }
 
@@ -80,11 +84,11 @@ function operandFormula(v: any): string {
   const s = `${v ?? ""}`;
   if (s.trim().startsWith("=")) return toExcelFormula(s).formula;
   if (s.trim() !== "" && !Number.isNaN(Number(s))) return s.trim();
-  return `"${s.replace(/"/g, '""')}"`;
+  return textLiteral(s);
 }
 
 function quote(text: any) {
-  return `"${`${text ?? ""}`.replace(/"/g, '""')}"`;
+  return textLiteral(`${text ?? ""}`);
 }
 
 function cfvo(
@@ -352,11 +356,23 @@ export function cfRuleToExcel(raw: CFRule): any | null {
 }
 
 /** Add rules directly; ts-xlsx owns both classic and extension records. */
-export function setConditionalFormatting(table: any, worksheet: any) {
+export function setConditionalFormatting(
+  table: any,
+  worksheet: any,
+  post?: XlsxPostProcessInfo
+) {
   const rules: CFRule[] = table?.luckysheet_conditionformat_save ?? [];
   rules.forEach((rule, i) => {
     const model = cfRuleToExcel(rule);
     if (!model) return;
+    // Excel repairs a file with a rule it cannot read
+    const formulas: unknown[] = [
+      ...(model.formulae ?? []),
+      ...(model.cfvo ?? [])
+        .filter((vo: any) => vo.type === "formula")
+        .map((vo: any) => vo.value),
+    ];
+    if (formulas.some((f) => !isWritableFormula(String(f), post))) return;
     worksheet.addConditionalFormatting({
       ref: formatSqref(normalizeRule(rule).cellrange, " "),
       rules: [{ ...model, priority: rules.length - i }],

@@ -153,7 +153,8 @@ export const sheetExportFeatures: SheetExportFeature[] = [
   },
   {
     name: "conditional-formatting",
-    write: (ctx) => setConditionalFormatting(ctx.sheet, ctx.worksheet),
+    write: (ctx) =>
+      setConditionalFormatting(ctx.sheet, ctx.worksheet, ctx.post),
   },
   { name: "auto-filter", write: writeSheetFilter },
   { name: "views", write: writeSheetViews },

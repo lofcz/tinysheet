@@ -149,6 +149,45 @@ test("formulas reading what the file does not have become their values", async (
   assert.equal(value("A5").formula, '"Hidden!A1"');
 });
 
+test("rules reading what the file does not have are left out", async () => {
+  const rule = (conditionValue) => ({
+    type: "default",
+    conditionName: "formula",
+    conditionRange: [],
+    conditionValue,
+    cellrange: [{ row: [0, 1], column: [0, 0] }],
+    format: { textColor: "#ff0000" },
+  });
+  const validation = (value1) => ({
+    type: "custom",
+    type2: "",
+    value1,
+    value2: "",
+    prohibitInput: true,
+  });
+  const xml = await zipText(
+    await exportToXlsx([
+      {
+        name: "S",
+        celldata: [cell(0, 0, 1)],
+        luckysheet_conditionformat_save: [
+          rule(["=Missing!A1>1"]),
+          rule(["=S!A1>1"]),
+          rule(["="]),
+        ],
+        dataVerification: {
+          "0_0": validation("=Missing!A1>1"),
+          "1_0": validation("=S!A1>1"),
+        },
+      },
+    ]),
+    SHEET1
+  );
+  assert.doesNotMatch(xml, /Missing/);
+  assert.equal(xml.match(/<cfRule /g).length, 1);
+  assert.equal(xml.match(/<dataValidation /g).length, 1);
+});
+
 test("text constants over 255 characters are written in parts", async () => {
   const long = `${"a".repeat(254)}"${"b".repeat(100)}`;
   const typed = `=LEN("${long.replace(/"/g, '""')}")`;
