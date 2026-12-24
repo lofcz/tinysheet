@@ -523,9 +523,9 @@ function fuzzynum(s: string | number) {
 }
 
 /** Excel shows at most 15 significant digits in the formula bar. */
-function editNumber(v: any) {
+export function editNumber(v: any) {
   if (typeof v === "number" && Number.isFinite(v)) {
-    const n = Number(v.toPrecision(15));
+    const n = String(v).length <= 15 ? v : Number(v.toPrecision(15));
     const { decimal } = SSF.get_separators();
     // the editor shows the locale's decimal separator (no grouping), as Excel does
     return decimal === "." ? n : String(n).replace(".", decimal);

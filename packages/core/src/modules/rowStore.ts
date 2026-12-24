@@ -81,6 +81,12 @@ export function setChunkedRowThreshold(rows: number) {
   chunkedRowThreshold = Math.max(0, rows);
 }
 
+/**
+ * The text a cell has as its value and shows, without decoding the cell: null
+ * for none, undefined when only the cell tells.
+ */
+type TextReader = (r: number, c: number) => string | null | undefined;
+
 class MatrixState {
   chunks: ChunkList;
 
@@ -89,6 +95,7 @@ class MatrixState {
     columns: number;
     extent: { rows: number; columns: number };
     commentRows?: readonly number[];
+    text?: TextReader;
     stats: { decodedCells: number; materializedRows: number };
     read: (r: number, c: number) => Cell | null | undefined;
   };
@@ -283,6 +290,19 @@ function sourceCellReader(st: MatrixState) {
       return peek(peekRow(st, r)?.[c]);
     };
   return st.cellReader;
+}
+
+/** Reads texts of a source without decoding cells; none for edited rows. */
+export function sourceTextReader(data: CellMatrix): TextReader | undefined {
+  const st: MatrixState | undefined = (data as any)?.[MATRIX];
+  const text = st?.source?.text;
+  if (!st || !text) return undefined;
+  const { chunks } = stateOf(st.source!.base);
+  return (r, c) => {
+    const list = peek(currentSession()?.entries.get(st)?.list ?? st.chunks);
+    const ci = r >> ROW_CHUNK_BITS;
+    return peek(list[ci]) === chunks[ci] ? text(r, c) : undefined;
+  };
 }
 
 /* ------------------------------------------------------------------------ */
@@ -811,7 +831,7 @@ export function createSourceMatrix(
   rowCount: number,
   columnCount: number,
   readCell: (r: number, c: number) => Cell | null,
-  metadata: { commentRows?: readonly number[] } = {}
+  metadata: { commentRows?: readonly number[]; text?: TextReader } = {}
 ): CellMatrix {
   if (
     !Number.isSafeInteger(rowCount) ||
@@ -846,6 +866,7 @@ function createSourceView(
   stats: { decodedCells: number; materializedRows: number },
   metadata: {
     commentRows?: readonly number[];
+    text?: TextReader;
     extent?: { rows: number; columns: number };
   }
 ): CellMatrix {
@@ -957,6 +978,7 @@ export function sizeSourceMatrix(
     st.source.stats,
     {
       commentRows: sourceCommentRows(data),
+      text: sourceTextReader(data),
       extent: getSourceMatrixExtent(data) ?? {
         rows: data.length,
         columns: data[0]?.length ?? 0,

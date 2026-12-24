@@ -234,6 +234,47 @@ describe("Find All scope and order", () => {
     expect(matches[149999].cellPosition).toBe("A150000");
     expect(getSourceMatrixStats(data).materializedRows).toBeLessThan(3);
   });
+  test("a source that knows its texts decodes only the cells that match", () => {
+    const host = makeHost();
+    const texts = [["apple", null, undefined]];
+    const cells = [[{ v: "apple" }, { ps: { value: "apple" } }, { v: 7 }]];
+    const data = createSourceMatrix(
+      9000,
+      3,
+      (r, c) => cells[r]?.[c] ?? { v: "pear" },
+      { text: (r, c) => (r in texts ? texts[r][c] : "pear") }
+    );
+    host.act((ctx) => {
+      ctx.luckysheetfile[0].data = data;
+    });
+    const sheet = () => host.ctx.luckysheetfile[0].data;
+    const find = (text, options) => findAllMatches(host.ctx, text, options);
+    expect(find("apple")).toHaveLength(1);
+    expect(find("7")).toHaveLength(1);
+    expect(getSourceMatrixStats(sheet()).decodedCells).toBe(2);
+    // notes are not in the texts
+    expect(find("apple", { lookIn: "notes" })).toHaveLength(1);
+    host.act((ctx) => {
+      ctx.luckysheetfile[0].data[5][1] = { v: "apple", m: "apple" };
+    });
+    expect(where(find("apple"))).toEqual(["Sheet1!A1", "Sheet1!B6"]);
+  });
+  test("dates and numbers are found as the formula bar shows them", () => {
+    const ctx = makeContext({ rows: 4, cols: 1 });
+    const day = (v, m, fa) => ({ v, m, ct: { t: "d", fa } });
+    ctx.luckysheetfile[0].data = [
+      [day(45292, "1-Jan", "d-mmm")],
+      [day(45292, "1-Jan", "d-mmm")],
+      [day(45658, "1-Jan", "d-mmm")],
+      [{ v: 0.1 + 0.2, m: "0.3" }],
+    ];
+    const rows = (text) =>
+      findAllMatches(ctx, text, { lookIn: "formulas" }).map((m) => m.r);
+    expect(rows("1/1/2024")).toEqual([0, 1]);
+    expect(rows("1/1/2025")).toEqual([2]);
+    expect(rows("0.3")).toEqual([3]);
+    expect(rows("00004")).toEqual([]);
+  });
   test("sheet scope, by rows (default)", () => {
     const ctx = workbook();
     expect(where(findAllMatches(ctx, "apple"))).toEqual([

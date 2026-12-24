@@ -36,6 +36,7 @@ import { formulaShifter } from "../common/formulaText";
 import { unqualifyStructuredReferences } from "../common/structuredRefs";
 import { sourceRangeLookup } from "./sourceRanges";
 import { tableFiltersFromXlsx } from "../ToFortuneSheet/tableExtras";
+import { sourceTextReader } from "./sourceText";
 
 /** Transferable source and metadata; contains no decoded ordinary cells. */
 export type ExcelSource = {
@@ -353,12 +354,15 @@ export function bindSourceImport(result: ExcelImportResult): ExcelImportResult {
           columnCount = Math.max(columnCount, Math.min(last + 1, GRID_COLUMNS));
     }
     const formattedRows = Math.floor(MAX_FORMATTED_BLANKS / columnCount);
+    const textAt = sourceTextReader(backing, read);
     const sheet: Sheet = {
       ...metadata,
       row: rowCount,
       column: columnCount,
       config: { ...metadata.config, sourceBorders: true },
       data: createSourceMatrix(rowCount, columnCount, read, {
+        text: (r, c) =>
+          overrides.get(r)?.has(c) || mergeAt(r, c) ? undefined : textAt(r, c),
         commentRows: [
           ...new Set(
             (metadata.celldata ?? [])

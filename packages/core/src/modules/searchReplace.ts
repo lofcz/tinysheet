@@ -14,7 +14,7 @@
 import _ from "lodash";
 import { createWildcardMatcher } from "./wildcard";
 import { getSheetDataCached, peekCell } from "./dependencyGraph";
-import { getSourceMatrixExtent } from "./rowStore";
+import { getSourceMatrixExtent, sourceTextReader } from "./rowStore";
 
 import { Context, getFlowdata } from "../context";
 import { locale } from "../locale";
@@ -22,7 +22,7 @@ import { Cell, CellMatrix, GlobalCache, SearchResult, Sheet } from "../types";
 import { chatatABC, getSheetIndex, isAllowEdit, replaceHtml } from "../utils";
 import { dateEditText, updateCell } from "./cell";
 import { notePlainText } from "./comment";
-import { valueShowEs } from "./format";
+import { editNumber } from "./format";
 import { recalculate } from "./formulaHelper";
 import { openSheet, selectRangesOnSheet } from "./goTo";
 import { isPercentFormat, resolveTypedInput } from "./inputParse";
@@ -144,17 +144,28 @@ function inlineText(cell: Cell) {
 
 /** A number with the separators of the locale, as it can be typed in again. */
 function numberText(v: number) {
-  return String(valueShowEs(0, 0, [[{ v }]]));
+  return String(editNumber(v));
+}
+
+/** The texts of dates, which a column usually has many times. */
+type DateTexts = Map<string, string>;
+
+function dateText(cell: Cell, texts?: DateTexts) {
+  const key = `${cell.v}|${cell.m}|${cell.ct?.fa}`;
+  let text = texts?.get(key);
+  if (text === undefined) {
+    text = dateEditText(cell) ?? String(cell.m);
+    texts?.set(key, text);
+  }
+  return text;
 }
 
 /** Raw value as it would appear in the formula bar. */
-function enteredText(cell: Cell): string | null {
+function enteredText(cell: Cell, dates?: DateTexts): string | null {
   if (cell.f) return cell.f;
   if (cell.ct?.t === "inlineStr") return inlineText(cell);
   if (cell.v == null) return null;
-  if (cell.ct?.t === "d" && cell.m != null) {
-    return dateEditText(cell) ?? String(cell.m);
-  }
+  if (cell.ct?.t === "d" && cell.m != null) return dateText(cell, dates);
   if (typeof cell.v === "boolean") return cell.v ? "TRUE" : "FALSE";
   if (typeof cell.v !== "number") return String(cell.v);
   return numberText(cell.v);
@@ -172,13 +183,15 @@ function displayedText(cell: Cell): string | null {
 /** The text Find looks at for a cell, or null to skip the cell. */
 export function getCellSearchText(
   cell: Cell | null | undefined,
-  lookIn: FindOptions["lookIn"] = "values"
+  lookIn: FindOptions["lookIn"] = "values",
+  dates?: DateTexts
 ): string | null {
   if (!cell) return null;
   if (lookIn === "notes") {
     return cell.ps?.value == null ? null : notePlainText(cell.ps.value);
   }
-  const text = lookIn === "formulas" ? enteredText(cell) : displayedText(cell);
+  const text =
+    lookIn === "formulas" ? enteredText(cell, dates) : displayedText(cell);
   return text == null || text === "" ? null : text;
 }
 
@@ -240,12 +253,19 @@ function cellMatch(
   r: number,
   c: number,
   matcher: Matcher,
-  lookIn: FindOptions["lookIn"]
+  lookIn: FindOptions["lookIn"],
+  dates: DateTexts,
+  textAt?: ReturnType<typeof sourceTextReader>
 ): FindMatch | null {
+  if (textAt && lookIn !== "notes") {
+    const known = textAt(r, c);
+    if (known === null) return null;
+    if (known !== undefined && !matcher.test(known)) return null;
+  }
   const cell = peekCell(data, r, c);
   if (!cell) return null;
   if (cell.mc && (cell.mc.r !== r || cell.mc.c !== c)) return null;
-  const text = getCellSearchText(cell, lookIn);
+  const text = getCellSearchText(cell, lookIn, dates);
   if (text == null || !matcher.test(text)) return null;
   const match: FindMatch = {
     r,
@@ -272,14 +292,17 @@ export function findAllMatches(
   const matcher = createMatcher(searchText, o);
   if (!matcher) return [];
   const out: FindMatch[] = [];
+  const dates: DateTexts = new Map();
   searchScopes(ctx, o).forEach(({ sheet, ranges }) => {
     const data = getSheetDataCached(ctx, sheet.id);
     if (!data || data.length === 0) return;
+    const textAt = sourceTextReader(data);
     const extent = getSourceMatrixExtent(data);
     const rows = Math.min(data.length, extent?.rows ?? data.length);
     const cols = Math.min(data[0]?.length ?? 0, extent?.columns ?? Infinity);
     const areas = ranges ?? [{ row: [0, rows - 1], column: [0, cols - 1] }];
-    const seen = new Set<number>();
+    // (areas of a selection can overlap)
+    const seen = areas.length > 1 ? new Set<number>() : null;
     const found: FindMatch[] = [];
     areas.forEach((rg) => {
       const r1 = Math.max(0, rg.row[0]);
@@ -289,12 +312,20 @@ export function findAllMatches(
       for (let r = r1; r <= r2; r += 1) {
         for (let c = c1; c <= c2; c += 1) {
           const key = r * cols + c;
-          if (!seen.has(key)) {
-            const m = cellMatch(sheet, data, r, c, matcher, o.lookIn);
-            if (m) {
-              seen.add(key);
-              found.push(m);
-            }
+          if (seen?.has(key)) continue;
+          const m = cellMatch(
+            sheet,
+            data,
+            r,
+            c,
+            matcher,
+            o.lookIn,
+            dates,
+            textAt
+          );
+          if (m) {
+            seen?.add(key);
+            found.push(m);
           }
         }
       }
@@ -387,6 +418,7 @@ export function getNextMatch(
   const o = normalizeOptions(options);
   const matcher = createMatcher(searchText, o);
   if (!matcher) return null;
+  const dates: DateTexts = new Map();
   const scopes = searchScopes(ctx, o);
   const current = scopes.findIndex(
     ({ sheet }) => sheet.id === ctx.currentSheetId
@@ -409,6 +441,7 @@ export function getNextMatch(
       const { sheet, ranges } = scopes[si];
       const data = getSheetDataCached(ctx, sheet.id);
       if (!data?.length) continue;
+      const textAt = sourceTextReader(data);
       const extent = getSourceMatrixExtent(data);
       const rows = Math.min(data.length, extent?.rows ?? data.length);
       const cols = Math.min(data[0]?.length ?? 0, extent?.columns ?? Infinity);
@@ -445,7 +478,9 @@ export function getNextMatch(
               byColumns ? q : p,
               byColumns ? p : q,
               matcher,
-              o.lookIn
+              o.lookIn,
+              dates,
+              textAt
             );
             if (candidate) break;
           }
