@@ -271,6 +271,18 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
         }
       }
     }
+    file.sparklineGroups?.forEach(({ sparklines }) =>
+      sparklines.forEach(({ r, c }) => {
+        const [band, at] = vertical ? [c, r] : [r, c];
+        if (band >= b1 && band <= b2 && at >= s1) last = Math.max(last, at);
+      })
+    );
+    file.dataTables?.forEach(({ range: { row, column } }) => {
+      const [band, along] = vertical ? [column, row] : [row, column];
+      if (band[1] >= b1 && band[1] <= b2 && along[1] >= s1) {
+        last = Math.max(last, along[1]);
+      }
+    });
     const size = vertical ? d.length : d[0].length;
     const need = Math.max(last + n + 1, s2 + 1) - size;
     if (need > 0) {
