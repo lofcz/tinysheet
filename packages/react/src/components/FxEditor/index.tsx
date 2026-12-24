@@ -1,12 +1,13 @@
 import {
+  activeCellRange,
+  getCellEditText,
   locale,
   getFlowdata,
   cancelNormalSelected,
   getInlineStringNoStyle,
   isInlineStringCell,
-  moveHighlightCell,
+  scrollToActiveCell,
   handleFormulaInput,
-  valueShowEs,
   isShowHidenCR,
   escapeHtml,
   functionHTMLGenerate,
@@ -134,7 +135,7 @@ const FxEditor: React.FC = () => {
         } else if (cell.f) {
           value = cell.f;
         } else {
-          value = valueShowEs(r, c, d);
+          value = getCellEditText(r, c, d!);
         }
       }
       const isFormula =
@@ -165,7 +166,7 @@ const FxEditor: React.FC = () => {
     if (
       (context.luckysheet_select_save?.length ?? 0) > 0 &&
       !context.luckysheet_cell_selected_move &&
-      isAllowEdit(context, context.luckysheet_select_save)
+      isAllowEdit(context, activeCellRange(context))
     ) {
       setFocused(true);
       setContext((draftCtx) => {
@@ -227,7 +228,7 @@ const FxEditor: React.FC = () => {
           // Point mode across sheets: back to the edited cell's sheet
           returnToEditSheet(draftCtx, refs.fxInput.current);
           cancelNormalSelected(draftCtx);
-          moveHighlightCell(draftCtx, "down", 0, "rangeOfSelect");
+          scrollToActiveCell(draftCtx);
         });
         e.preventDefault();
         e.stopPropagation();
@@ -260,16 +261,11 @@ const FxEditor: React.FC = () => {
           (kcode >= 112 && kcode <= 123) ||
           kcode <= 46 ||
           kcode === 144 ||
-          kcode === 108 ||
-          e.ctrlKey ||
-          e.altKey ||
-          (e.shiftKey &&
-            (kcode === 37 || kcode === 38 || kcode === 39 || kcode === 40))
+          kcode === 108
         ) ||
         kcode === 8 ||
         kcode === 32 ||
-        kcode === 46 ||
-        (e.ctrlKey && kcode === 86)
+        kcode === 46
       ) {
         setContext((draftCtx) => {
           handleFormulaInput(
@@ -296,7 +292,7 @@ const FxEditor: React.FC = () => {
     if (isHidenRC) {
       return false;
     }
-    if (!isAllowEdit(context, context.luckysheet_select_save)) {
+    if (!isAllowEdit(context, activeCellRange(context))) {
       return false;
     }
     return true;
@@ -337,7 +333,7 @@ const FxEditor: React.FC = () => {
       returnToEditSheet(ctx, editor);
       cancelNormalSelected(ctx);
       clearEditMode(ctx);
-      moveHighlightCell(ctx, "down", 0, "rangeOfSelect");
+      scrollToActiveCell(ctx);
     });
     backToGrid();
   }, [activeEditor, backToGrid, setContext]);
@@ -348,8 +344,9 @@ const FxEditor: React.FC = () => {
     if (!editor) return;
     const canvas = refs.canvas.current?.getContext("2d") ?? undefined;
     setContext((ctx) => {
-      if (ctx.luckysheetCellUpdate.length < 2 || !isAllowEdit(ctx)) return;
+      if (ctx.luckysheetCellUpdate.length < 2) return;
       returnToEditSheet(ctx, editor);
+      if (!isAllowEdit(ctx, activeCellRange(ctx))) return;
       const [r, c] = ctx.luckysheetCellUpdate as [number, number];
       finishFormulaEdit(ctx, editor);
       updateCell(ctx, r, c, editor, undefined, canvas);

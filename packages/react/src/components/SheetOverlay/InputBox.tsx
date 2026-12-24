@@ -1,5 +1,8 @@
 import {
+  activeCellRange,
   cancelNormalSelected,
+  checkProtection,
+  getCellEditText,
   getCellValue,
   getInlineStringHTML,
   getStyleByCell,
@@ -7,8 +10,8 @@ import {
   moveToEnd,
   getFlowdata,
   handleFormulaInput,
-  moveHighlightCell,
-  valueShowEs,
+  scrollToActiveCell,
+  setEditMode,
   createRangeHightlight,
   isShowHidenCR,
   escapeHtml,
@@ -141,7 +144,7 @@ const InputBox: React.FC = () => {
             createRangeHightlight(ctx, html);
           });
         } else {
-          html = escapeHtml(valueShowEs(row_index, col_index, flowdata));
+          html = escapeHtml(getCellEditText(row_index, col_index, flowdata));
         }
       }
       refs.globalCache.overwriteCell = false;
@@ -211,7 +214,7 @@ const InputBox: React.FC = () => {
           // Point mode across sheets: back to the edited cell's sheet
           returnToEditSheet(draftCtx, inputRef.current);
           cancelNormalSelected(draftCtx);
-          moveHighlightCell(draftCtx, "down", 0, "rangeOfSelect");
+          scrollToActiveCell(draftCtx);
         });
         e.preventDefault();
       } else if (e.key === "Enter" && context.luckysheetCellUpdate.length > 0) {
@@ -266,29 +269,22 @@ const InputBox: React.FC = () => {
       // leaving the editor changes nothing: its text was handled as it was
       // typed (or written by Point mode / the formula bar)
       if (isBlur) return;
-      const e = lastKeyDownEventRef.current;
-      if (!e) return;
-      const kcode = e.keyCode;
-      if (!kcode) return;
+      const kcode = lastKeyDownEventRef.current?.keyCode ?? 0;
 
       if (
+        !kcode ||
         !(
           (kcode >= 112 && kcode <= 123) ||
           kcode <= 46 ||
           kcode === 144 ||
-          kcode === 108 ||
-          e.ctrlKey ||
-          e.altKey ||
-          (e.shiftKey &&
-            (kcode === 37 || kcode === 38 || kcode === 39 || kcode === 40))
+          kcode === 108
         ) ||
         kcode === 8 ||
         kcode === 32 ||
-        kcode === 46 ||
-        (e.ctrlKey && kcode === 86)
+        kcode === 46
       ) {
         setContext((draftCtx) => {
-          if (!isAllowEdit(draftCtx, draftCtx.luckysheet_select_save)) {
+          if (!isAllowEdit(draftCtx, activeCellRange(draftCtx))) {
             return;
           }
           handleFormulaInput(
@@ -305,6 +301,42 @@ const InputBox: React.FC = () => {
     },
     [refs.cellInput, refs.fxInput, setContext]
   );
+
+  // Text that no key press announced (a character typed with Option on a Mac,
+  // an Alt code, dictation, the emoji picker) starts an edit like typing.
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return undefined;
+    const onBeforeInput = (e: InputEvent) => {
+      const ctx = contextRef.current;
+      if (
+        ctx.luckysheetCellUpdate.length > 0 ||
+        !/^insert(Text|CompositionText|ReplacementText)$/.test(e.inputType)
+      ) {
+        return;
+      }
+      const active = activeCellRange(ctx);
+      if (active.length === 0 || !isAllowEdit(ctx, active)) {
+        e.preventDefault();
+        setContext((draftCtx) => {
+          checkProtection(draftCtx, "editCells", active);
+        });
+        return;
+      }
+      lastKeyDownEventRef.current = null;
+      preText.current = "";
+      setContext((draftCtx) => {
+        if (draftCtx.luckysheetCellUpdate.length > 0) return;
+        const [cell] = activeCellRange(draftCtx);
+        draftCtx.luckysheetCellUpdate = [cell.row[0], cell.column[0]];
+        setEditMode(draftCtx, "enter");
+        // the editor receives the text itself
+        refs.globalCache.ignoreWriteCell = true;
+      });
+    };
+    el.addEventListener("beforeinput", onBeforeInput);
+    return () => el.removeEventListener("beforeinput", onBeforeInput);
+  }, [refs.globalCache, setContext]);
 
   const onPaste = useCallback(
     (e: React.ClipboardEvent<HTMLDivElement>) => {
