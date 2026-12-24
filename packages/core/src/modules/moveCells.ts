@@ -11,7 +11,7 @@ import {
 } from "./location";
 import { hasPartMC } from "./validation";
 import { locale } from "../locale";
-import { getBorderInfoCompute } from "./border";
+import { BORDER_TYPE_EDGES, getBorderInfoCompute } from "./border";
 import { normalizeSelection } from "./selection";
 import { getSheetIndex, isAllowEdit } from "../utils";
 import { Cell, GlobalCache, Sheet } from "../types";
@@ -107,21 +107,101 @@ export function liveSheetConfig(ctx: Context, sheetId: string) {
   return file.config;
 }
 
-/** Remove the borders of `rect` from a border list. */
-export function stripBorders(borderInfo: any[] | undefined, rect: Rect) {
+/**
+ * The borders `entry` draws on the cells of `piece`, a part of `whole` (one
+ * of the entry's ranges): an outline of the whole is no outline of a part.
+ */
+function borderTypesOfPart(borderType: string, whole: Rect, piece: Rect) {
+  const edges = BORDER_TYPE_EDGES[borderType];
+  if (!edges) return [borderType];
+  const { outer, rows, columns } = edges;
+  const [top, bottom, left, right] = [
+    piece.row[0] === whole.row[0] ? outer.includes("t") : rows,
+    piece.row[1] === whole.row[1] ? outer.includes("b") : rows,
+    piece.column[0] === whole.column[0] ? outer.includes("l") : columns,
+    piece.column[1] === whole.column[1] ? outer.includes("r") : columns,
+  ];
+  const outline = top && bottom && left && right;
+  if (outline && rows && columns) return ["border-all"];
+  const types: string[] = [];
+  if (outline) types.push("border-outside");
+  else {
+    if (top) types.push("border-top");
+    if (bottom) types.push("border-bottom");
+    if (left) types.push("border-left");
+    if (right) types.push("border-right");
+  }
+  const horizontal = rows && piece.row[0] < piece.row[1];
+  const vertical = columns && piece.column[0] < piece.column[1];
+  if (horizontal && vertical) types.push("border-inside");
+  else if (horizontal) types.push("border-horizontal");
+  else if (vertical) types.push("border-vertical");
+  return types;
+}
+
+function intersectRects(a: Rect, b: Rect): Rect {
+  return {
+    row: [Math.max(a.row[0], b.row[0]), Math.min(a.row[1], b.row[1])],
+    column: [
+      Math.max(a.column[0], b.column[0]),
+      Math.min(a.column[1], b.column[1]),
+    ],
+  };
+}
+
+/** Remove the borders of `rect`, except in `keep`, from a border list. */
+export function stripBorders(
+  borderInfo: any[] | undefined,
+  rect: Rect,
+  keep: Rect[] = []
+) {
   if (!borderInfo || borderInfo.length === 0) return borderInfo;
+  const kept = (r: number, c: number) => {
+    let low = 0;
+    let high = keep.length - 1;
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      if (r < keep[mid].row[0]) high = mid - 1;
+      else if (r > keep[mid].row[1]) low = mid + 1;
+      else return rectContains(keep[mid], r, c);
+    }
+    return false;
+  };
   const out: any[] = [];
   borderInfo.forEach((b) => {
     if (b.rangeType === "cell") {
-      if (!rectContains(rect, b.value.row_index, b.value.col_index)) {
-        out.push(b);
-      }
+      const { row_index: r, col_index: c } = b.value;
+      if (!rectContains(rect, r, c) || kept(r, c)) out.push(b);
     } else if (b.rangeType === "range") {
-      let ranges: Rect[] = [];
-      (b.range || []).forEach((r: Rect) => {
-        ranges = ranges.concat(subtractRect(r, rect));
+      const ranges: Rect[] = b.range || [];
+      if (!ranges.some((r) => rectsIntersect(r, rect))) {
+        out.push(b);
+        return;
+      }
+      const byType = new Map<string, Rect[]>();
+      const add = (type: string, range: Rect) => {
+        const list = byType.get(type);
+        if (list) list.push(range);
+        else byType.set(type, [range]);
+      };
+      ranges.forEach((range) => {
+        if (!rectsIntersect(range, rect)) {
+          add(b.borderType, range);
+          return;
+        }
+        const pieces = subtractRect(range, rect);
+        keep.forEach((k) => {
+          if (rectsIntersect(range, k)) pieces.push(intersectRects(range, k));
+        });
+        _.sortBy(pieces, ["row.0", "column.0"]).forEach((piece) =>
+          borderTypesOfPart(b.borderType, range, piece).forEach((type) =>
+            add(type, piece)
+          )
+        );
       });
-      if (ranges.length > 0) out.push({ ...b, range: ranges });
+      byType.forEach((range, borderType) =>
+        out.push({ ...b, borderType, range })
+      );
     } else {
       out.push(b);
     }

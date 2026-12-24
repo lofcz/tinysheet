@@ -124,73 +124,56 @@ function fitNumberCell(
   return fitCellToWidth(cell, avail, measure);
 }
 
-function setLineDash(
-  canvasborder: CanvasRenderingContext2D,
-  type: any,
-  hv: string,
-  moveX: number,
-  moveY: number,
+type BorderPen = { width: number; dash: number[]; double?: boolean };
+
+const THIN: BorderPen = { width: 1, dash: [] };
+
+/** Border styles by number (0 is no border, unknown ones are thin). */
+const BORDER_PENS: Record<string, BorderPen> = {
+  "1": THIN,
+  "2": { width: 1, dash: [1, 2] }, // hair
+  "3": { width: 1, dash: [2] }, // dotted
+  "4": { width: 1, dash: [3] }, // dashed
+  "5": { width: 1, dash: [2, 5, 2] }, // dash dot
+  "6": { width: 1, dash: [2, 2, 5, 2, 2] }, // dash dot dot
+  "7": { width: 1, dash: [], double: true },
+  "8": { width: 2, dash: [] }, // medium
+  "9": { width: 2, dash: [3] }, // medium dashed
+  "10": { width: 2, dash: [2, 5, 2] }, // medium dash dot
+  "11": { width: 2, dash: [2, 2, 5, 2, 2] }, // medium dash dot dot
+  "12": { width: 2, dash: [2, 5, 2] }, // slanted dash dot
+  "13": { width: 3, dash: [] }, // thick
+};
+
+function strokeBorder(
+  canvas: CanvasRenderingContext2D,
+  style: unknown,
+  color: string,
+  horizontal: boolean,
+  fromX: number,
+  fromY: number,
   toX: number,
   toY: number
 ) {
-  const borderType: any = {
-    "0": "none",
-    "1": "Thin",
-    "2": "Hair",
-    "3": "Dotted",
-    "4": "Dashed",
-    "5": "DashDot",
-    "6": "DashDotDot",
-    "7": "Double",
-    "8": "Medium",
-    "9": "MediumDashed",
-    "10": "MediumDashDot",
-    "11": "MediumDashDotDot",
-    "12": "SlantedDashDot",
-    "13": "Thick",
-  };
-
-  type = borderType[type.toString()];
-
-  try {
-    if (type === "Hair") {
-      canvasborder.setLineDash([1, 2]);
-    } else if (type.indexOf("DashDotDot") > -1) {
-      canvasborder.setLineDash([2, 2, 5, 2, 2]);
-    } else if (type.indexOf("DashDot") > -1) {
-      canvasborder.setLineDash([2, 5, 2]);
-    } else if (type.indexOf("Dotted") > -1) {
-      canvasborder.setLineDash([2]);
-    } else if (type.indexOf("Dashed") > -1) {
-      canvasborder.setLineDash([3]);
-    } else {
-      canvasborder.setLineDash([0]);
-    }
-  } catch (e) {
-    console.error(e);
-  }
-
-  canvasborder.beginPath();
-
-  if (type.indexOf("Medium") > -1) {
-    if (hv === "h") {
-      canvasborder.moveTo(moveX, moveY - 0.5);
-      canvasborder.lineTo(toX, toY - 0.5);
-    } else {
-      canvasborder.moveTo(moveX - 0.5, moveY);
-      canvasborder.lineTo(toX - 0.5, toY);
-    }
-
-    canvasborder.lineWidth = 2;
-  } else if (type === "Thick") {
-    canvasborder.moveTo(moveX, moveY);
-    canvasborder.lineTo(toX, toY);
-    canvasborder.lineWidth = 3;
-  } else {
-    canvasborder.moveTo(moveX, moveY);
-    canvasborder.lineTo(toX, toY);
-    canvasborder.lineWidth = 1;
-  }
+  if (`${style}` === "0") return;
+  const pen = BORDER_PENS[`${style}`] ?? THIN;
+  canvas.save();
+  canvas.setLineDash(pen.dash);
+  canvas.lineWidth = pen.width;
+  canvas.strokeStyle = color;
+  canvas.beginPath();
+  let shifts = [0];
+  // a double line leaves its middle pixel free, a 2px line is pixel-aligned
+  if (pen.double) shifts = [-1, 1];
+  else if (pen.width === 2) shifts = [-0.5];
+  shifts.forEach((shift) => {
+    const dx = horizontal ? 0 : shift;
+    const dy = horizontal ? shift : 0;
+    canvas.moveTo(fromX + dx, fromY + dy);
+    canvas.lineTo(toX + dx, toY + dy);
+  });
+  canvas.stroke();
+  canvas.restore();
 }
 
 /**
@@ -606,7 +589,7 @@ export class Canvas {
       renderCtx.lineWidth = 1;
       renderCtx.strokeStyle = theme.headerLine;
 
-      if (colhidden && colhidden[c] != null && colhidden[c + 1] != null) {
+      if (colhidden && colhidden[c] == null && colhidden[c + 1] != null) {
         renderCtx.beginPath();
         renderCtx.moveTo(end_c + offsetLeft - 4 + bodrder05, 0);
         renderCtx.lineTo(
@@ -851,8 +834,9 @@ export class Canvas {
       typeof renderCtx.getTransform === "function"
         ? renderCtx.getTransform()
         : null;
-    const needBorderOffset =
-      (this.sheetCtx.config?.borderInfo?.length ?? 0) > 0;
+    const hasBorders =
+      (this.sheetCtx.config?.borderInfo?.length ?? 0) > 0 ||
+      !!this.sheetCtx.config?.sourceBorders;
 
     for (let r = rowStart; r <= rowEnd; r += 1) {
       let startY;
@@ -891,7 +875,7 @@ export class Canvas {
           const value = flowdata[r][c];
 
           if (value?.mc) {
-            if (needBorderOffset) {
+            if (hasBorders) {
               borderOffset[`${r}_${c}`] = {
                 startY,
                 startX,
@@ -943,7 +927,7 @@ export class Canvas {
           endX,
           firstcolumnlen,
         });
-        if (needBorderOffset) {
+        if (hasBorders) {
           borderOffset[`${r}_${c}`] = {
             startY,
             startX,
@@ -1225,7 +1209,7 @@ export class Canvas {
     // default grid lines go under explicit cell borders
     this.flushGridLines(renderCtx);
 
-    if ((this.sheetCtx.config?.borderInfo?.length ?? 0) > 0) {
+    if (hasBorders) {
       type BorderRender = (
         style: any,
         color: string,
@@ -1249,20 +1233,20 @@ export class Canvas {
         _offsetTop,
         canvas
       ) => {
-        const linetype = style;
-
         const moveX = startX - 2 + bodrder05 + _offsetLeft;
         const moveY = startY + _offsetTop;
         const toX = endX - 2 + bodrder05 + _offsetLeft;
         const toY = endY - 2 + bodrder05 + _offsetTop;
-        canvas.save();
-        setLineDash(canvas, linetype, "v", moveX, moveY, toX, toY);
-
-        canvas.strokeStyle = resolveBorderColor(this.sheetCtx, color);
-
-        canvas.stroke();
-        canvas.closePath();
-        canvas.restore();
+        strokeBorder(
+          canvas,
+          style,
+          resolveBorderColor(this.sheetCtx, color),
+          false,
+          moveX,
+          moveY,
+          toX,
+          toY
+        );
       };
 
       const borderLeftRender: BorderRender = (
@@ -1276,20 +1260,20 @@ export class Canvas {
         _offsetTop,
         canvas
       ) => {
-        const linetype = style;
-
         const moveX = startX - 2 + bodrder05 + _offsetLeft;
         const moveY = startY + _offsetTop - 1;
         const toX = startX - 2 + bodrder05 + _offsetLeft;
         const toY = endY - 2 + bodrder05 + _offsetTop;
-        canvas.save();
-        setLineDash(canvas, linetype, "v", moveX, moveY, toX, toY);
-
-        canvas.strokeStyle = resolveBorderColor(this.sheetCtx, color);
-
-        canvas.stroke();
-        canvas.closePath();
-        canvas.restore();
+        strokeBorder(
+          canvas,
+          style,
+          resolveBorderColor(this.sheetCtx, color),
+          false,
+          moveX,
+          moveY,
+          toX,
+          toY
+        );
       };
 
       const borderRightRender: BorderRender = (
@@ -1303,20 +1287,20 @@ export class Canvas {
         _offsetTop,
         canvas
       ) => {
-        const linetype = style;
-
         const moveX = endX - 2 + bodrder05 + _offsetLeft;
         const moveY = startY + _offsetTop - 1;
         const toX = endX - 2 + bodrder05 + _offsetLeft;
         const toY = endY - 2 + bodrder05 + _offsetTop;
-        canvas.save();
-        setLineDash(canvas, linetype, "v", moveX, moveY, toX, toY);
-
-        canvas.strokeStyle = resolveBorderColor(this.sheetCtx, color);
-
-        canvas.stroke();
-        canvas.closePath();
-        canvas.restore();
+        strokeBorder(
+          canvas,
+          style,
+          resolveBorderColor(this.sheetCtx, color),
+          false,
+          moveX,
+          moveY,
+          toX,
+          toY
+        );
       };
 
       const borderBottomRender: BorderRender = (
@@ -1330,20 +1314,20 @@ export class Canvas {
         _offsetTop,
         canvas
       ) => {
-        const linetype = style;
-
         const moveX = startX - 2 + bodrder05 + _offsetLeft;
         const moveY = endY - 2 + bodrder05 + _offsetTop;
         const toX = endX - 2 + bodrder05 + _offsetLeft;
         const toY = endY - 2 + bodrder05 + _offsetTop;
-        canvas.save();
-        setLineDash(canvas, linetype, "h", moveX, moveY, toX, toY);
-
-        canvas.strokeStyle = resolveBorderColor(this.sheetCtx, color);
-
-        canvas.stroke();
-        canvas.closePath();
-        canvas.restore();
+        strokeBorder(
+          canvas,
+          style,
+          resolveBorderColor(this.sheetCtx, color),
+          true,
+          moveX,
+          moveY,
+          toX,
+          toY
+        );
       };
 
       const borderTopRender: BorderRender = (
@@ -1357,20 +1341,20 @@ export class Canvas {
         _offsetTop,
         canvas
       ) => {
-        const linetype = style;
-
         const moveX = startX - 2 + bodrder05 + _offsetLeft;
         const moveY = startY - 1 + bodrder05 + _offsetTop;
         const toX = endX - 2 + bodrder05 + _offsetLeft;
         const toY = startY - 1 + bodrder05 + _offsetTop;
-        canvas.save();
-        setLineDash(canvas, linetype, "h", moveX, moveY, toX, toY);
-
-        canvas.strokeStyle = resolveBorderColor(this.sheetCtx, color);
-
-        canvas.stroke();
-        canvas.closePath();
-        canvas.restore();
+        strokeBorder(
+          canvas,
+          style,
+          resolveBorderColor(this.sheetCtx, color),
+          true,
+          moveX,
+          moveY,
+          toX,
+          toY
+        );
       };
 
       const borderInfoCompute = getBorderInfoComputeRange(
@@ -1405,25 +1389,17 @@ export class Canvas {
             (!cellOverflow_colInObj.colIn ||
               cellOverflow_colInObj.stc === bdCol)
           ) {
-            const mergeMap = this.sheetCtx.config.merge;
-            const mergeCell = mergeMap?.[`${bdRow}_${bdCol}`];
-            let mergeCellEndX;
-            let mergeCellEndY;
-            if (mergeCell) {
-              const mergeCellOffset =
-                borderOffset[
-                  `${bdRow + mergeCell.rs - 1}_${bdCol + mergeCell.cs - 1}`
-                ];
-              mergeCellEndX = mergeCellOffset.endX;
-              mergeCellEndY = mergeCellOffset.endY;
-            }
+            // a merged area has one diagonal, also when it is partly visible
+            const { merge } = borderSlash;
+            const rows = this.sheetCtx.visibledatarow;
+            const cols = this.sheetCtx.visibledatacolumn;
             borderSlashRender(
               borderSlash.style,
               borderSlash.color,
-              startY,
-              startX,
-              mergeCellEndY ?? endY,
-              mergeCellEndX ?? endX,
+              merge ? (rows[merge.r - 1] ?? 0) - scrollHeight - 1 : startY,
+              merge ? (cols[merge.c - 1] ?? 0) - scrollWidth : startX,
+              merge ? rows[merge.r + merge.rs - 1] - scrollHeight : endY,
+              merge ? cols[merge.c + merge.cs - 1] - scrollWidth : endX,
               offsetLeft!,
               offsetTop!,
               renderCtx
@@ -1610,7 +1586,9 @@ export class Canvas {
           });
           let textMetrics = 0;
           if (textMetricsObj) {
-            textMetrics = textMetricsObj.textWidthAll;
+            textMetrics =
+              textMetricsObj.textWidthAll +
+              cellIndent(cell, this.sheetCtx.zoomRatio);
           }
 
           // canvas.measureText(value).width;
@@ -2421,7 +2399,6 @@ export class Canvas {
     offsetTop: number,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     afCompute: any,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     cfCompute: any
   ) {
     let startY;
@@ -2469,15 +2446,18 @@ export class Canvas {
     renderCtx.clip();
     renderCtx.scale(this.sheetCtx.zoomRatio, this.sheetCtx.zoomRatio);
 
+    const checksCF: any = checkCF(r, c, cfCompute);
+
     const textInfo = cell
       ? getCellTextInfo(
-          cell,
+          cfTextCell(cell, checksCF),
           renderCtx,
           this.sheetCtx,
           {
             cellWidth,
             cellHeight,
-            space_width,
+            space_width:
+              space_width + cellIndent(cell, this.sheetCtx.zoomRatio),
             space_height,
             r,
             c,
@@ -2488,9 +2468,6 @@ export class Canvas {
 
     // const checksAF = alternateformat.checksAF(r, c, afCompute);
     const checksAF: any = {};
-
-    // const checksCF = conditionformat.checksCF(r, c, cfCompute);
-    const checksCF: any = checkCF(r, c, cfCompute);
 
     renderCtx.fillStyle = resolveCellTextColor(
       this.sheetCtx,
@@ -2510,6 +2487,15 @@ export class Canvas {
       );
     }
 
+    const formatColor = getCellFormatColor(cell);
+    if (formatColor) {
+      renderCtx.fillStyle = resolveCellTextColor(
+        this.sheetCtx,
+        formatColor,
+        checksCF?.cellColor ?? cell?.bg
+      );
+    }
+
     this.cellTextRender(textInfo, renderCtx, {
       pos_x,
       pos_y,
@@ -2519,6 +2505,11 @@ export class Canvas {
     renderCtx.restore();
   }
 
+  /**
+   * The columns a text of width `textMetrics` runs over from `curC`, seen from
+   * `traceC` on ("forward" is to the left). With `success` the text ends in
+   * column `c`, else column `c` stops it.
+   */
   cellOverflow_trace(
     r: number,
     curC: number,
@@ -2527,104 +2518,38 @@ export class Canvas {
     horizonAlign: string,
     textMetrics: number
   ): any {
-    const flowdata = getFlowdata(this.sheetCtx);
-    if (!flowdata) return {};
-    const data = flowdata;
+    const data = getFlowdata(this.sheetCtx);
+    if (!data) return {};
+    const columns = this.sheetCtx.visibledatacolumn;
+    const leftOf = (c: number) => (c - 1 < 0 ? 0 : columns[c - 1]);
 
-    if (traceDir === "forward" && traceC < 0) {
-      return {
-        success: false,
-        r,
-        c: traceC,
-      };
-    }
-
-    if (traceDir === "backward" && traceC > data[r].length - 1) {
-      return {
-        success: false,
-        r,
-        c: traceC,
-      };
-    }
-
-    const cell = data[r][traceC];
-    if (cell && (cellHasValue(cell) || cell.img || cell.mc)) {
-      return {
-        success: false,
-        r,
-        c: traceC,
-      };
-    }
-
-    let start_curC =
-      curC - 1 < 0 ? 0 : this.sheetCtx.visibledatacolumn[curC - 1];
-    let end_curC = this.sheetCtx.visibledatacolumn[curC];
-
-    const w = textMetrics - (end_curC - start_curC);
-
+    let textStart = leftOf(curC);
+    let textEnd = columns[curC];
+    const w = textMetrics - (textEnd - textStart);
     if (horizonAlign === "0") {
-      start_curC -= w / 2;
-      end_curC += w / 2;
+      textStart -= w / 2;
+      textEnd += w / 2;
     } else if (horizonAlign === "1") {
-      end_curC += w;
+      textEnd += w;
     } else if (horizonAlign === "2") {
-      start_curC -= w;
+      textStart -= w;
     }
 
-    const start_traceC =
-      traceC - 1 < 0 ? 0 : this.sheetCtx.visibledatacolumn[traceC - 1];
-    const end_traceC = this.sheetCtx.visibledatacolumn[traceC];
-
-    if (traceDir === "forward") {
-      if (start_curC < start_traceC) {
-        return this.cellOverflow_trace(
-          r,
-          curC,
-          traceC - 1,
-          traceDir,
-          horizonAlign,
-          textMetrics
-        );
+    const toLeft = traceDir === "forward";
+    const step = toLeft ? -1 : 1;
+    const row = data[r];
+    for (let c = traceC; ; c += step) {
+      if (c < 0 || c > row.length - 1) return { success: false, r, c };
+      const cell = row[c];
+      if (cell && (cellHasValue(cell) || cell.img || cell.mc)) {
+        return { success: false, r, c };
       }
-      if (start_curC < end_traceC) {
-        return {
-          success: true,
-          r,
-          c: traceC,
-        };
+      const passes = toLeft ? textStart < leftOf(c) : textEnd > columns[c];
+      if (!passes) {
+        const reaches = toLeft ? textStart < columns[c] : textEnd > leftOf(c);
+        return { success: reaches, r, c };
       }
-      return {
-        success: false,
-        r,
-        c: traceC,
-      };
     }
-
-    if (traceDir === "backward") {
-      if (end_curC > end_traceC) {
-        return this.cellOverflow_trace(
-          r,
-          curC,
-          traceC + 1,
-          traceDir,
-          horizonAlign,
-          textMetrics
-        );
-      }
-      if (end_curC > start_traceC) {
-        return {
-          success: true,
-          r,
-          c: traceC,
-        };
-      }
-      return {
-        success: false,
-        r,
-        c: traceC,
-      };
-    }
-    return null;
   }
 
   cellOverflow_colIn(
@@ -2737,7 +2662,7 @@ export class Canvas {
           Math.floor((pos_x + c.endX) / this.sheetCtx.zoomRatio) + 0.5,
           Math.floor((pos_y + c.endY) / this.sheetCtx.zoomRatio) + 0.5
         );
-        ctx.lineWidth = Math.floor(c.fs / 9);
+        ctx.lineWidth = Math.max(1, Math.floor(c.fs / 9));
         ctx.strokeStyle = ctx.fillStyle;
         ctx.stroke();
         ctx.closePath();
@@ -2750,13 +2675,13 @@ export class Canvas {
           ctx.beginPath();
           ctx.moveTo(
             Math.floor((pos_x + item.startX) / this.sheetCtx.zoomRatio) + 0.5,
-            Math.floor((pos_y + item.startY) / this.sheetCtx.zoomRatio)
+            Math.floor((pos_y + item.startY) / this.sheetCtx.zoomRatio) + 0.5
           );
           ctx.lineTo(
             Math.floor((pos_x + item.endX) / this.sheetCtx.zoomRatio) + 0.5,
             Math.floor((pos_y + item.endY) / this.sheetCtx.zoomRatio) + 0.5
           );
-          ctx.lineWidth = Math.floor(item.fs / 9);
+          ctx.lineWidth = Math.max(1, Math.floor(item.fs / 9));
           ctx.strokeStyle = ctx.fillStyle;
           ctx.stroke();
           ctx.closePath();
