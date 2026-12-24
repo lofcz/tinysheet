@@ -40,8 +40,10 @@ const addtionalMergeOps = (ops: Op[], id: string) => {
   ops.some((op) => {
     if (
       op.op === "replace" &&
+      op.path.length === 2 &&
       op.path[0] === "config" &&
-      op.path[1] === "merge"
+      op.path[1] === "merge" &&
+      op.id === id
     ) {
       merge_new = op.value;
       return true;
@@ -199,13 +201,14 @@ export function patchToOp(
     });
     ops = [...ops, ...formulaOps];
 
-    const mergeOps = addtionalMergeOps(ops, ctx.currentSheetId);
+    const { id } = options.insertRowColOp;
+    const mergeOps = addtionalMergeOps(ops, id);
     ops = [...ops, ...mergeOps];
 
     if (options?.restoreDeletedCells) {
       // undoing deleted row/col, find out cells to restore
       const restoreCellsOps: Op[] = [];
-      const flowdata = getFlowdata(ctx);
+      const flowdata = getFlowdata(ctx, id);
       if (flowdata) {
         const rowlen = flowdata.length;
         const collen = flowdata[0].length;
@@ -226,7 +229,7 @@ export function patchToOp(
               restoreCellsOps.push({
                 op: "replace",
                 path: ["data", i, j],
-                id: ctx.currentSheetId,
+                id,
                 value: cell,
               });
             }
@@ -251,7 +254,7 @@ export function patchToOp(
     });
     ops = [...ops, ...formulaOps];
 
-    const mergeOps = addtionalMergeOps(ops, ctx.currentSheetId);
+    const mergeOps = addtionalMergeOps(ops, options.deleteRowColOp.id);
     ops = [...ops, ...mergeOps];
   } else if (options?.addSheetOp) {
     const [addSheetOps, otherOps] = _.partition(
@@ -370,7 +373,12 @@ export function opToPatch(ctx: Context, ops: Op[]): [Patch[], Op[]] {
       } else {
         // throw new Error(`sheet id: ${op.id} not found`);
       }
-      if (op.path[0] === "images" && op.id === ctx.currentSheetId) {
+      // (what changes inside the list is read from the sheet)
+      if (
+        op.path[0] === "images" &&
+        op.path.length === 1 &&
+        op.id === ctx.currentSheetId
+      ) {
         additionalPatches.push({ ...patch, path: ["insertedImgs"] });
       }
     }
