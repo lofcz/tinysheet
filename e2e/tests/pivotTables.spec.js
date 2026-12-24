@@ -168,4 +168,58 @@ test.describe("PivotTables", () => {
     await page.getByRole("menuitem", { name: "Show Field List" }).click();
     await expect(page.getByTestId("pivot-fields-pane")).toBeVisible();
   });
+
+  test("a double-click on an outer item collapses and expands it", async ({
+    sheet,
+    page,
+  }) => {
+    const pane = await insertPivot(sheet, page);
+    await pane.getByLabel("Region", { exact: true }).check();
+    await pane.getByLabel("Product", { exact: true }).check();
+    await pane.getByLabel("Sales", { exact: true }).check();
+    await expect
+      .poll(() => values(page, 3, 0, 5, 1))
+      .toEqual([
+        ["East", 30],
+        ["Book", 20],
+        ["Pen", 10],
+      ]);
+    const { x, y } = sheet.point(3, 0);
+    await page.mouse.dblclick(x, y);
+    await expect
+      .poll(() => values(page, 3, 0, 4, 1))
+      .toEqual([
+        ["East", 30],
+        ["West", 70],
+      ]);
+    await page.mouse.dblclick(x, y);
+    await expect.poll(() => values(page, 4, 0, 4, 0)).toEqual([["Book"]]);
+  });
+
+  test("Field Settings group numbers", async ({ sheet, page }) => {
+    const pane = await insertPivot(sheet, page);
+    await pane.getByLabel("Sales", { exact: true }).check();
+    await pane
+      .locator('.fortune-pivot-field[data-field="Sales"]')
+      .dragTo(pane.locator('.fortune-pivot-area[data-area="rows"]'));
+    await expect.poll(() => values(page, 3, 0, 3, 0)).toEqual([[10]]);
+    await pane
+      .locator(
+        '.fortune-pivot-area[data-area="rows"] .fortune-pivot-chip-button'
+      )
+      .click();
+    await page.getByRole("menuitem", { name: "Field Settings…" }).click();
+    const settings = page.getByTestId("pivot-field-settings");
+    await settings.getByLabel("Grouping", { exact: true }).check();
+    await settings.getByLabel("Starting at").fill("10");
+    await settings.getByLabel("By", { exact: true }).fill("20");
+    await settings.getByRole("button", { name: "OK" }).click();
+    await expect
+      .poll(() => values(page, 3, 0, 5, 1))
+      .toEqual([
+        ["10-29", 30],
+        ["30-49", 70],
+        ["Grand Total", 100],
+      ]);
+  });
 });
