@@ -33,6 +33,7 @@ import { updateCell } from "./cell";
 import { checkProtection } from "./protection";
 import { jfrefreshgrid } from "./refresh";
 import { registerCellDecorator } from "./extensions";
+import { mayWriteCells } from "./writeGuard";
 
 export type ErrorRuleKey =
   | "evaluationError"
@@ -410,7 +411,7 @@ function currentCell(ctx: Context, r: number, c: number) {
 }
 
 function canEdit(ctx: Context, r: number, c: number) {
-  return checkProtection(ctx, "editCells", [{ row: [r, r], column: [c, c] }]);
+  return mayWriteCells(ctx, [{ row: [r, r], column: [c, c] }]);
 }
 
 /** Convert to Number: the text becomes a number (current sheet). */

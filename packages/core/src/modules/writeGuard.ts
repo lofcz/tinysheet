@@ -2,7 +2,7 @@ import type { Context } from "../context";
 import { locale } from "../locale";
 import { getSheetIndex, isAllowEdit } from "../utils";
 import { checkEditGuards } from "./extensions";
-import { checkProtection } from "./protection";
+import { canEditCells, checkProtection, isSheetProtected } from "./protection";
 
 type Range = { row: number[]; column: number[] };
 
@@ -33,4 +33,24 @@ export function mayWriteCells(ctx: Context, ranges: Range[]) {
     : checkEditGuards(ctx, ranges, "edit");
   if (refused) ctx.warnDialog = refused;
   return !refused;
+}
+
+/** Tells which cells of a sheet its protection or read-only cells keep. */
+export function keptCells(ctx: Context, sheetId: string) {
+  const index = getSheetIndex(ctx, sheetId);
+  const config = index == null ? undefined : ctx.luckysheetfile[index].config;
+  if (
+    !isSheetProtected(ctx, sheetId) &&
+    !config?.rowReadOnly &&
+    !config?.colReadOnly &&
+    !config?.cellReadOnly
+  ) {
+    return () => false;
+  }
+  return (r: number, c: number) => {
+    const cell = [{ row: [r, r], column: [c, c] }];
+    return (
+      !canEditCells(ctx, cell, sheetId) || holdReadOnlyCells(ctx, cell, sheetId)
+    );
+  };
 }

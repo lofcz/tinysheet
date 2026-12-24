@@ -15,6 +15,7 @@
  */
 import _ from "lodash";
 import { checkProtection, isSheetProtected } from "./protection";
+import { holdReadOnlyCells } from "./writeGuard";
 import type { Context } from "../context";
 import type {
   Cell,
@@ -25,6 +26,8 @@ import type {
   TableSlicer,
   TableTotalFunction,
 } from "../types";
+import { locale } from "../locale";
+import { subtractCFRange } from "./cfManage";
 import { peek } from "./dependencyGraph";
 import { execfunction } from "./formula";
 import {
@@ -1127,6 +1130,7 @@ export function createTable(
   if (!checkProtection(ctx, "protected", null, sheetId)) return {};
   const checked = checkTableRange(ctx, sheetId, range, options);
   if ("error" in checked) return { error: checked.error };
+  if (!mayWriteTable(ctx, sheetId, [checked.span])) return {};
   const { row, column } = checked.span;
   const data = sheetById(ctx, sheetId)!.data!;
   const hasHeaders = options.hasHeaders !== false;
@@ -1312,6 +1316,31 @@ export type TableOptionsPatch = Partial<
 >;
 
 /**
+ * Whether a table command may write these cells: tells the user why not when
+ * the sheet is protected or some of them are read-only.
+ */
+function mayWriteTable(ctx: Context, sheetId: string, ranges: Span[]) {
+  if (!checkProtection(ctx, "protected", null, sheetId)) return false;
+  if (!holdReadOnlyCells(ctx, ranges, sheetId)) return true;
+  ctx.warnDialog = locale(ctx).generalDialog.readOnlyError;
+  return false;
+}
+
+/** The cells a table gives up or takes when its range becomes `next`. */
+function resizedCells({ range, totalRow }: SheetTable, next: Span): Span[] {
+  const cells = [
+    ...subtractCFRange(next, range),
+    ...subtractCFRange(range, next),
+  ] as Span[];
+  if (totalRow) {
+    [range, next].forEach(({ row: [, end], column }) =>
+      cells.push({ row: [end, end], column })
+    );
+  }
+  return cells;
+}
+
+/**
  * Changes table options (Table Design). Turning the total row on uses the
  * row below the table (it must be empty): the first column gets "Total", the
  * last one a SUBTOTAL sum. Renaming rewrites the structured references to
@@ -1343,6 +1372,16 @@ export function setTableOptions(
   const { table } = ref;
   let r1 = table.range.row[0];
   const r2 = table.range.row[1];
+  if (!_.isEmpty(_.omit(patch, "name"))) {
+    const written: Span = {
+      row: [
+        patch.headerRow === true && !table.headerRow ? r1 - 1 : r1,
+        patch.totalRow === true && !table.totalRow ? r2 + 1 : r2,
+      ],
+      column: table.range.column,
+    };
+    if (!mayWriteTable(ctx, sheetId, [written])) return "protected";
+  }
   if (patch.headerRow === true && !table.headerRow) {
     // the header comes back in the row above the data (it must be empty)
     const err = checkHeaderRow(ctx, table.name);
@@ -1424,7 +1463,10 @@ export function setTableTotalFunction(
 ): TableError | null {
   const ref = findTable(ctx, tableName);
   if (!ref) return "notFound";
-  if (!checkProtection(ctx, "protected", null, ref.sheetId)) return "protected";
+  const { row, column } = ref.table.range;
+  const c = column[0] + index;
+  const total: Span = { row: [row[1], row[1]], column: [c, c] };
+  if (!mayWriteTable(ctx, ref.sheetId, [total])) return "protected";
   const columns = ref.table.columns.map((col, i) => {
     if (i !== index) return col;
     const next: SheetTableColumn = { ...col, totalFunction: fn };
@@ -1520,6 +1562,13 @@ export function fillCalculatedColumn(
   if (!data || !isFormulaCell(source) || !table.columns[index]) return false;
   const { dataStart, dataEnd } = tableAreas(table);
   if (fromRow < dataStart || fromRow > dataEnd) return false;
+  if (
+    !mayWriteTable(ctx, sheetId, [
+      { row: [dataStart, dataEnd], column: [c, c] },
+    ])
+  ) {
+    return false;
+  }
   for (let r = dataStart; r <= dataEnd; r += 1) {
     if (r !== fromRow) {
       writeFormula(
@@ -1564,6 +1613,13 @@ export function undoCalculatedColumn(
   if (!data || !col) return false;
   const c = table.range.column[0] + index;
   const { dataStart, dataEnd } = tableAreas(table);
+  if (
+    !mayWriteTable(ctx, sheetId, [
+      { row: [dataStart, dataEnd], column: [c, c] },
+    ])
+  ) {
+    return false;
+  }
   if (col.calculatedFormula) {
     for (let r = dataStart; r <= dataEnd; r += 1) {
       if (
@@ -1619,6 +1675,9 @@ function onTableFormulaEdited(
   }
   const expected = calculatedFormulaAt(table, col, r);
   if (expected === cell.f) return false;
+  // typing a formula says nothing about the read-only cells of its column
+  const cells: Span = { row: [dataStart, dataEnd], column: [c, c] };
+  if (holdReadOnlyCells(ctx, [cells], sheetId)) return false;
   if (others === 0 || empty || (col.calculatedFormula && consistent)) {
     fillCalculatedColumn(ctx, table.name, k, r);
     if (others > 0) {
@@ -1751,6 +1810,9 @@ export function resizeTable(
   const row: [number, number] = [range.row[0], range.row[1]];
   const column: [number, number] = [range.column[0], range.column[1]];
   const span: Span = { row, column };
+  if (!mayWriteTable(ctx, sheetId, resizedCells(table, span))) {
+    return "protected";
+  }
   const oldRange = table.range;
   const oldColumn = (c: number) =>
     c >= oldRange.column[0] && c <= oldRange.column[1]
@@ -2021,7 +2083,12 @@ export function onTableCellEdited(
         c === c2 + 1 &&
         r >= r1 &&
         r <= r2 &&
-        canGrow(table, { row: [r1, r2], column: [c1, c2 + 1] })
+        canGrow(table, { row: [r1, r2], column: [c1, c2 + 1] }) &&
+        !holdReadOnlyCells(
+          ctx,
+          [{ row: [r1, r2], column: [c2 + 1, c2 + 1] }],
+          ref.sheetId
+        )
       ) {
         return (
           resizeTable(ctx, table.name, {

@@ -12,6 +12,7 @@ import type { Cell, CellMatrix, SheetConfig } from "../types";
 import { getSheetIndex } from "../utils";
 import { formatLocaleText } from "../locale/dataTools";
 import { outlineLocale } from "../locale/outline";
+import { locale } from "../locale";
 import { checkPivotReports, checkProtection } from "./protection";
 import { deleteRowCol, insertRowCol } from "./rowcol";
 import { execfunction } from "./formula";
@@ -20,6 +21,7 @@ import { cellText, getSortRegion } from "./sort";
 import { indexToColumn, MAX_ROWS } from "./refAdjust";
 import { MAX_OUTLINE_LEVEL, getCollapsedIndices } from "./outline";
 import { refreshFilterFormulas } from "./filter";
+import { holdReadOnlyCells } from "./writeGuard";
 
 export type SubtotalFunction =
   | "sum"
@@ -548,14 +550,25 @@ function addSubtotals(
 }
 
 /**
- * Whole rows come and go: not on a protected sheet, and none of the list's
- * may cross a PivotTable report. Tells the user why not.
+ * Whole rows come and go: not on a protected sheet, none of the list's may
+ * cross a PivotTable report and none of its cells be read-only. Tells the
+ * user why not.
  */
 function rowsCanChange(ctx: Context, range: SubtotalRange, sheetId: string) {
-  return (
-    checkProtection(ctx, "protected", null, sheetId) &&
-    checkPivotReports(ctx, [{ row: range.row, column: [0, Infinity] }], sheetId)
-  );
+  if (
+    ctx.allowEdit === false ||
+    !checkProtection(ctx, "protected", null, sheetId) ||
+    !checkPivotReports(
+      ctx,
+      [{ row: range.row, column: [0, Infinity] }],
+      sheetId
+    )
+  ) {
+    return false;
+  }
+  if (!holdReadOnlyCells(ctx, [range], sheetId)) return true;
+  ctx.warnDialog = locale(ctx).generalDialog.readOnlyError;
+  return false;
 }
 
 /**

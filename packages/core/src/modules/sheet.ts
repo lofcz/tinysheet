@@ -34,6 +34,7 @@ import {
 } from "./rowStore";
 import { delFunctionGroup } from "./formula";
 import { tokenizeFormula } from "./formulaFunctions";
+import { keptCells } from "./writeGuard";
 
 function storeSheetParam(ctx: Context) {
   const index = getSheetIndex(ctx, ctx.currentSheetId);
@@ -862,11 +863,13 @@ export function clearGroupedSheetsContents(ctx: Context) {
     const { data } = sheet;
     if (!data) return;
     const changed: { r: number; c: number; id: string }[] = [];
+    const isKept = keptCells(ctx, id);
     selection.forEach(({ row, column }) => {
       const r2 = Math.min(row[1] ?? row[0], data.length - 1);
       for (let r = row[0]; r <= r2; r += 1) {
         const c2 = Math.min(column[1] ?? column[0], (data[r]?.length ?? 0) - 1);
         for (let c = column[0]; c <= c2; c += 1) {
+          if (isKept(r, c)) continue;
           const cell = data[r][c];
           if (cell && (cell.v != null || cell.f != null || cell.m != null)) {
             if (cell.f) delFunctionGroup(ctx, r, c, id);
@@ -973,8 +976,9 @@ export function mirrorGroupedSheetEdits(base: Context, draft: Context) {
     const cols = data[0]?.length ?? 0;
     const formulas: [number, number, string][] = [];
     const values: { r: number; c: number; id: string }[] = [];
+    const isKept = keptCells(draft, id);
     changed.forEach(([r, c, cell]) => {
-      if (r >= rows || c >= cols) return;
+      if (r >= rows || c >= cols || isKept(r, c)) return;
       if (cell == null) {
         data[r][c] = null;
         values.push({ r, c, id });

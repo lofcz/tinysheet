@@ -22,11 +22,13 @@ import {
   updateCell,
 } from "..";
 import { Cell, CellMatrix } from "../types";
+import { locale } from "../locale";
 import { dataToolsLocale } from "../locale/dataTools";
 import { execfunction } from "./formula";
 import { setEditMode } from "./editMode";
 // eslint-disable-next-line import/no-cycle
 import { normalizeSelection } from "./selection";
+import { holdReadOnlyCells } from "./writeGuard";
 import { drawCornerMark } from "./cellMarks";
 import { formatValue, genarate } from "./format";
 import { getInputSeparators } from "./inputParse";
@@ -1455,6 +1457,10 @@ export function confirmMessage(
     ctx.warnDialog = generalDialog.noSeletionError;
     return false;
   }
+  if (holdReadOnlyCells(ctx, range)) {
+    ctx.warnDialog = generalDialog.readOnlyError;
+    return false;
+  }
   const d = getFlowdata(ctx);
   if (!d) return false;
   const tools = dataToolsLocale(ctx).dataValidation;
@@ -1564,6 +1570,11 @@ export function confirmDataVerification(
 /** The dialog's Clear All: remove the rules of the dialog's ranges. */
 export function clearDataVerificationDialog(ctx: Context) {
   const regulation = ctx.dataVerification?.dataRegulation;
+  const ranges = toRanges(ctx, `${regulation?.rangeTxt ?? ""}`);
+  if (holdReadOnlyCells(ctx, ranges)) {
+    ctx.warnDialog = locale(ctx).generalDialog.readOnlyError;
+    return;
+  }
   const editing = ctx.dataVerification?.editingRuleId;
   if (editing) {
     deleteDataVerificationRule(ctx, editing);
