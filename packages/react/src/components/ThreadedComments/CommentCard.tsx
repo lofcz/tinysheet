@@ -11,7 +11,11 @@ import {
 import WorkbookContext from "../../context";
 import Avatar, { CommentText } from "./Avatar";
 import MentionInput, { MentionInputHandle } from "./MentionInput";
-import { useNow, useThreadedCommentActions } from "./useThreadedComments";
+import {
+  useCommentDraft,
+  useNow,
+  useThreadedCommentActions,
+} from "./useThreadedComments";
 
 const ICONS: Record<string, string> = {
   check: "M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z",
@@ -185,16 +189,21 @@ const CommentCard = React.forwardRef<HTMLDivElement, CommentCardProps>(
     const closeRef = useRef<HTMLButtonElement>(null);
     const focusCard = () => (input.current ?? closeRef.current)?.focus();
     const [empty, setEmpty] = useState(true);
+    const draft = useCommentDraft(thread?.id ?? `${sheetId}:${r}_${c}`);
     const editable = context.allowEdit !== false;
     const preview = mode === "preview";
     const cellName = threadedCommentCellName(r, c);
 
+    const discard = () => {
+      draft.keep("");
+      input.current?.clear();
+    };
     const submit = (text: string) => {
       if (!text.trim()) return;
       const posted = thread
         ? reply(thread.id, text)
         : post(sheetId, r, c, text);
-      if (posted) input.current?.clear();
+      if (posted) discard();
     };
 
     const stop = (e: React.SyntheticEvent) => e.stopPropagation();
@@ -289,6 +298,8 @@ const CommentCard = React.forwardRef<HTMLDivElement, CommentCardProps>(
           <div className="fortune-thread-reply">
             <MentionInput
               ref={input}
+              initialText={draft.text}
+              onTextChange={draft.keep}
               placeholder={thread ? t.placeholderReply : t.placeholderNew}
               ariaLabel={thread ? t.newReply : t.newComment}
               autoFocus
@@ -302,7 +313,10 @@ const CommentCard = React.forwardRef<HTMLDivElement, CommentCardProps>(
                 <button
                   type="button"
                   className="fortune-thread-button"
-                  onClick={() => (thread ? input.current?.clear() : onClose())}
+                  onClick={() => {
+                    discard();
+                    if (!thread) onClose();
+                  }}
                 >
                   {t.cancel}
                 </button>

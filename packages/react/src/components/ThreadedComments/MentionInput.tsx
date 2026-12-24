@@ -36,6 +36,8 @@ type Props = {
   /** Escape (with the people picker closed) */
   onCancel?: () => void;
   onEmptyChange?: (empty: boolean) => void;
+  /** The stored text after each change. */
+  onTextChange?: (text: string) => void;
 };
 
 type Trigger = { at: number; query: string };
@@ -79,6 +81,7 @@ const MentionInput = React.forwardRef<MentionInputHandle, Props>(
       onSubmit,
       onCancel,
       onEmptyChange,
+      onTextChange,
     },
     ref
   ) => {
@@ -117,6 +120,12 @@ const MentionInput = React.forwardRef<MentionInputHandle, Props>(
     useEffect(() => {
       onEmptyChange?.(text.trim() === "");
     }, [text, onEmptyChange]);
+
+    const onTextChangeRef = useRef(onTextChange);
+    onTextChangeRef.current = onTextChange;
+    useEffect(() => {
+      onTextChangeRef.current?.(stored());
+    }, [stored]);
 
     useEffect(() => {
       if (!autoFocus) return;

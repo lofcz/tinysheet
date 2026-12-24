@@ -278,6 +278,29 @@ export function useThreadedCommentActions() {
   return { user, post, reply, edit, remove, deleteThread, resolve };
 }
 
+const drafts = new WeakMap<object, Map<string, string>>();
+
+/**
+ * Texts of comment cards that were not posted yet: a card closed by a click
+ * elsewhere shows its text when it opens again (Excel keeps such drafts).
+ */
+export function useCommentDraft(key: string) {
+  const { globalCache } = useContext(WorkbookContext).refs;
+  let texts = drafts.get(globalCache);
+  if (!texts) {
+    texts = new Map();
+    drafts.set(globalCache, texts);
+  }
+  const all = texts;
+  return {
+    text: all.get(key),
+    keep: (text: string) => {
+      if (text.trim()) all.set(key, text);
+      else all.delete(key);
+    },
+  };
+}
+
 /** A timestamp that re-renders every 30 seconds (relative times). */
 export function useNow(interval = 30000) {
   const [now, setNow] = useState(() => Date.now());
