@@ -1396,7 +1396,9 @@ test("short dates follow the regional settings after a round trip", async () => 
   const styles = await zipText(bytes, "xl/styles.xml");
   const sheet = await zipText(bytes, "xl/worksheets/sheet1.xml");
   const ids = Array.from(
-    /<cellXfs[^]*?<\/cellXfs>/.exec(styles)[0].matchAll(/<xf numFmtId="(\d+)"/g),
+    /<cellXfs[^]*?<\/cellXfs>/
+      .exec(styles)[0]
+      .matchAll(/<xf numFmtId="(\d+)"/g),
     ([, id]) => Number(id)
   );
   const cells = cellMap((await importXlsx(bytes)).sheets[0]);
@@ -1449,7 +1451,9 @@ test("a preserved workbook keeps its dialog sheets", async () => {
   assert.equal(await zipText(bytes, "xl/dialogsheets/sheet1.xml"), dialog);
   assert.deepEqual(
     Array.from(
-      (await zipText(bytes, "xl/workbook.xml")).matchAll(/<sheet name="(\w+)"/g),
+      (await zipText(bytes, "xl/workbook.xml")).matchAll(
+        /<sheet name="(\w+)"/g
+      ),
       ([, name]) => name
     ),
     ["First", "Dialog", "Last"]
