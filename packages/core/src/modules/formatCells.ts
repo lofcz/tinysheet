@@ -560,7 +560,10 @@ export function applyFormatCells(
     );
   }
 
-  eachCell(ctx, d, ranges, (cell) => {
+  // blank cells are only written for the formats that cells hold
+  const { fa, borders, merge, ...ofCells } = changes;
+  const formatted = _.some(ofCells, (x) => x !== undefined) ? ranges : [];
+  eachCell(ctx, d, formatted, (cell) => {
     if (changes.ht !== undefined) {
       if (changes.ht === "general") delete cell.ht;
       else cell.ht = changes.ht as any;

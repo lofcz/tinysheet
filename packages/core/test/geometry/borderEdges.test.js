@@ -1,7 +1,8 @@
 import { makeContext } from "../formula/helpers";
 import { getBorderInfoCompute } from "../../src/modules/border";
 import { applyFormatCells } from "../../src/modules/formatCells";
-import { deleteRowCol } from "../../src/modules/rowcol";
+import { deleteRowCol, insertRowCol } from "../../src/modules/rowcol";
+import { insertCells } from "../../src/modules/shiftCells";
 
 const line = { style: "1", color: "#f00" };
 const borders = (borderType, row, column) => ({
@@ -75,4 +76,48 @@ describe("an outline without its first or last cells", () => {
     expect(left["1_1"].t).toEqual(line);
     expect(left["2_1"].b).toEqual(line);
   });
+});
+
+describe("cells inserted after one whose borders were removed", () => {
+  const none = (borders) =>
+    ["l", "r", "t", "b"].every((side) => !borders?.[side]);
+  const insertions = {
+    row: (ctx) =>
+      insertRowCol(ctx, {
+        type: "row",
+        index: 3,
+        count: 1,
+        direction: "lefttop",
+        id: "id_1",
+      }),
+    cell: (ctx) => insertCells(ctx, { row: [3, 3], column: [0, 0] }, "down"),
+  };
+  test.each(["row", "cell"])("have none either: %s", (what) => {
+    const ctx = sheet(
+      borders("border-all", [0, 4], [0, 0]),
+      borders("border-none", [2, 2], [0, 0])
+    );
+    insertions[what](ctx);
+    const after = getBorderInfoCompute(ctx);
+    expect(none(after["2_0"])).toBe(true);
+    expect(none(after["3_0"])).toBe(true);
+    expect(after["1_0"].l).toEqual(line);
+    expect(after["4_0"].l).toEqual(line);
+  });
+
+  test("a line drawn later covers the new row", () => {
+    const ctx = sheet(
+      borders("border-none", [2, 2], [0, 0]),
+      borders("border-all", [0, 4], [0, 0])
+    );
+    insertions.row(ctx);
+    expect(getBorderInfoCompute(ctx)["3_0"].l).toEqual(line);
+  });
+});
+
+test("borders leave blank cells blank", () => {
+  const ctx = sheet();
+  ctx.luckysheet_select_save = [{ row: [0, 2], column: [0, 2] }];
+  applyFormatCells(ctx, { borders: { top: line } });
+  expect(ctx.luckysheetfile[0].data[1][1]).toBeNull();
 });

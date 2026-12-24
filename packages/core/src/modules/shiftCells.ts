@@ -279,9 +279,15 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
     for (let b = b1; b <= b2; b += 1) {
       for (let p = s1; p <= s2; p += 1) {
         const [r, c] = vertical ? [p, b] : [b, p];
-        newBorders.push(
-          ...borderEntriesForCell(lines[before(b).join("_")], r, c)
-        );
+        const entries = borderEntriesForCell(lines[before(b).join("_")], r, c);
+        newBorders.push(...entries);
+        // a range that grows over the new cell draws nothing there either
+        if (entries.length === 0) {
+          newBorders.push({
+            rangeType: "cell",
+            value: { row_index: r, col_index: c },
+          });
+        }
       }
     }
   }

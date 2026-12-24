@@ -30,42 +30,58 @@ import { filterOwnedRows } from "./tables";
 type Axis = "row" | "column";
 type AdvancedFilter = NonNullable<Sheet["advancedFilter"]>;
 
-/** The borders new rows or columns at `at` take from the one before them. */
-function inheritedBorders(
+/**
+ * The borders after `count` rows or columns were inserted at `at`. Ranges
+ * around them grow; with `inherits` the new ones take the borders of the one
+ * before them, each right after those it copies: later entries win.
+ */
+function bordersAfterInsertion(
   borderInfo: any[] | undefined,
   axis: Axis,
   at: number,
-  count: number
+  count: number,
+  inherits: boolean
 ) {
-  const out: any[] = [];
+  if (!borderInfo?.length) return borderInfo;
   const index = axis === "row" ? "row_index" : "col_index";
-  borderInfo?.forEach((entry) => {
+  const out: any[] = [];
+  borderInfo.forEach((entry) => {
     if (entry.rangeType === "cell") {
-      if (entry.value[index] !== at - 1) return;
+      const { value } = entry;
+      if (value[index] >= at) value[index] += count;
+      out.push(entry);
+      if (!inherits || value[index] !== at - 1) return;
       for (let i = at; i < at + count; i += 1) {
-        out.push({ ...entry, value: { ...entry.value, [index]: i } });
+        out.push({ ...entry, value: { ...value, [index]: i } });
       }
       return;
     }
-    if (entry.rangeType !== "range" || entry.borderType === "border-none") {
-      return;
-    }
-    // a range that goes on after them grows instead
-    (entry.range ?? []).forEach((range: any) => {
-      if (range[axis][1] !== at - 1) return;
+    if (entry.rangeType !== "range") return;
+    const add = (borderType: string, range: any[]) =>
+      out.push({
+        rangeType: "range",
+        borderType,
+        style: entry.style,
+        color: entry.color,
+        range,
+      });
+    add(
+      entry.borderType,
+      entry.range.map((range: any) => ({
+        row: range.row,
+        column: range.column,
+        [axis]: range[axis].map((i: number) => (i >= at ? i + count : i)),
+      }))
+    );
+    entry.range.forEach((range: any) => {
+      if (!inherits || range[axis][1] !== at - 1) return;
       const whole = { row: range.row, column: range.column };
       const last = { ...whole, [axis]: [at - 1, at - 1] };
       borderTypesOfPart(entry.borderType, whole, last).forEach((borderType) =>
-        out.push({
-          rangeType: "range",
+        add(
           borderType,
-          color: entry.color,
-          style: entry.style,
-          range: _.times(count, (i) => ({
-            ...whole,
-            [axis]: [at + i, at + i],
-          })),
-        })
+          _.times(count, (i) => ({ ...whole, [axis]: [at + i, at + i] }))
+        )
       );
     });
   });
@@ -284,6 +300,9 @@ export function insertRowCol(
     }
   }
 
+  count = Math.floor(count);
+  if (!(count > 0)) return;
+
   if (type === "row" && d.length + count > MAX_ROWS) {
     throw new Error("maxExceeded");
   }
@@ -291,8 +310,6 @@ export function insertRowCol(
   if (type === "column" && d[0] && d[0].length + count > MAX_COLUMNS) {
     throw new Error("maxExceeded");
   }
-
-  count = Math.floor(count);
 
   // the first new row or column; it and the others take the formats of the
   // one before them (Excel), unless they only extend the sheet
@@ -308,9 +325,6 @@ export function insertRowCol(
   const insertion = { sheetId: id, axis: type, index: first };
   const inherits = insertionInherits(ctx, insertion);
   const newSize = inheritedSize(ctx, insertion);
-  const newBorders = inherits
-    ? inheritedBorders(cfg.borderInfo, type, first, count)
-    : [];
   const grow = ([a, b]: [number, number]): [number, number] => [
     a >= first ? a + count : a,
     b >= first ? b + count : b,
@@ -767,76 +781,13 @@ export function insertRowCol(
     const row = _.times(d[0].length, (c) =>
       inherits ? newCellBetween(d[first - 1][c], d[first][c]) : null
     );
-    if (cfg.borderInfo && cfg.borderInfo.length > 0) {
-      const borderInfo = [];
-
-      for (let i = 0; i < cfg.borderInfo.length; i += 1) {
-        const { rangeType } = cfg.borderInfo[i];
-
-        if (rangeType === "range") {
-          const borderRange = cfg.borderInfo[i].range;
-
-          const emptyRange = [];
-
-          for (let j = 0; j < borderRange.length; j += 1) {
-            let bd_r1 = borderRange[j].row[0];
-            let bd_r2 = borderRange[j].row[1];
-
-            if (direction === "lefttop") {
-              if (index <= bd_r1) {
-                bd_r1 += count;
-                bd_r2 += count;
-              } else if (index <= bd_r2) {
-                bd_r2 += count;
-              }
-            } else {
-              if (index < bd_r1) {
-                bd_r1 += count;
-                bd_r2 += count;
-              } else if (index < bd_r2) {
-                bd_r2 += count;
-              }
-            }
-
-            if (bd_r2 >= bd_r1) {
-              emptyRange.push({
-                row: [bd_r1, bd_r2],
-                column: borderRange[j].column,
-              });
-            }
-          }
-
-          if (emptyRange.length > 0) {
-            const bd_obj = {
-              rangeType: "range",
-              borderType: cfg.borderInfo[i].borderType,
-              style: cfg.borderInfo[i].style,
-              color: cfg.borderInfo[i].color,
-              range: emptyRange,
-            };
-
-            borderInfo.push(bd_obj);
-          }
-        } else if (rangeType === "cell") {
-          let { row_index } = cfg.borderInfo[i].value;
-
-          if (direction === "lefttop") {
-            if (index <= row_index) {
-              row_index += count;
-            }
-          } else {
-            if (index < row_index) {
-              row_index += count;
-            }
-          }
-
-          cfg.borderInfo[i].value.row_index = row_index;
-          borderInfo.push(cfg.borderInfo[i]);
-        }
-      }
-
-      cfg.borderInfo = borderInfo;
-    }
+    cfg.borderInfo = bordersAfterInsertion(
+      cfg.borderInfo,
+      type,
+      first,
+      count,
+      inherits
+    );
 
     const newRows: CellMatrix = _.times(count, () => _.cloneDeep(row));
     // an engine takes only so many arguments
@@ -928,76 +879,13 @@ export function insertRowCol(
     const col = d.map((cells) =>
       inherits ? newCellBetween(cells[first - 1], cells[first]) : null
     );
-    if (cfg.borderInfo && cfg.borderInfo.length > 0) {
-      const borderInfo = [];
-
-      for (let i = 0; i < cfg.borderInfo.length; i += 1) {
-        const { rangeType } = cfg.borderInfo[i];
-
-        if (rangeType === "range") {
-          const borderRange = cfg.borderInfo[i].range;
-
-          const emptyRange = [];
-
-          for (let j = 0; j < borderRange.length; j += 1) {
-            let bd_c1 = borderRange[j].column[0];
-            let bd_c2 = borderRange[j].column[1];
-
-            if (direction === "lefttop") {
-              if (index <= bd_c1) {
-                bd_c1 += count;
-                bd_c2 += count;
-              } else if (index <= bd_c2) {
-                bd_c2 += count;
-              }
-            } else {
-              if (index < bd_c1) {
-                bd_c1 += count;
-                bd_c2 += count;
-              } else if (index < bd_c2) {
-                bd_c2 += count;
-              }
-            }
-
-            if (bd_c2 >= bd_c1) {
-              emptyRange.push({
-                row: borderRange[j].row,
-                column: [bd_c1, bd_c2],
-              });
-            }
-          }
-
-          if (emptyRange.length > 0) {
-            const bd_obj = {
-              rangeType: "range",
-              borderType: cfg.borderInfo[i].borderType,
-              style: cfg.borderInfo[i].style,
-              color: cfg.borderInfo[i].color,
-              range: emptyRange,
-            };
-
-            borderInfo.push(bd_obj);
-          }
-        } else if (rangeType === "cell") {
-          let { col_index } = cfg.borderInfo[i].value;
-
-          if (direction === "lefttop") {
-            if (index <= col_index) {
-              col_index += count;
-            }
-          } else {
-            if (index < col_index) {
-              col_index += count;
-            }
-          }
-
-          cfg.borderInfo[i].value.col_index = col_index;
-          borderInfo.push(cfg.borderInfo[i]);
-        }
-      }
-
-      cfg.borderInfo = borderInfo;
-    }
+    cfg.borderInfo = bordersAfterInsertion(
+      cfg.borderInfo,
+      type,
+      first,
+      count,
+      inherits
+    );
 
     for (let r = 0; r < d.length; r += 1) {
       const row = d[r];
@@ -1024,9 +912,6 @@ export function insertRowCol(
         ..._.fromPairs(lines.map((i) => [i, byHand])),
       };
     }
-  }
-  if (newBorders.length > 0) {
-    cfg.borderInfo = [...(cfg.borderInfo ?? []), ...newBorders];
   }
 
   file.data = d;
@@ -1270,32 +1155,9 @@ export function deleteRowCol(
   // spill anchors as they are before the change (see onSpillStructureChange)
   const spillAnchors = spillAnchorsOf(ctx, id);
 
-  if (start < 0) {
-    start = 0;
-  }
-
-  if (end < 0) {
-    end = 0;
-  }
-
-  if (type === "row") {
-    if (start > d.length - 1) {
-      start = d.length - 1;
-    }
-
-    if (end > d.length - 1) {
-      end = d.length - 1;
-    }
-  } else {
-    if (start > d[0].length - 1) {
-      start = d[0].length - 1;
-    }
-
-    if (end > d[0].length - 1) {
-      end = d[0].length - 1;
-    }
-  }
-
+  // (rows and columns that are not there cannot be deleted)
+  start = Math.max(start, 0);
+  end = Math.min(end, (type === "row" ? d.length : d[0].length) - 1);
   if (start > end) {
     return;
   }
