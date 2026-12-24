@@ -1363,3 +1363,23 @@ test("a preserved workbook keeps its default sizes", async () => {
   sheets[0].defaultColWidth = 120;
   assert.deepEqual(await saved(), [120, 26]);
 });
+
+test("a validation is read from the top left cell of all its ranges", async () => {
+  const sheet = await importSheet({
+    sheet:
+      '<sheetData/><dataValidations><dataValidation type="custom" sqref="H62:H68 H26:H27"><formula1>MOD($H26,$F26)=0</formula1></dataValidation><dataValidation type="custom" sqref="B5 D2"><formula1>B2&gt;0</formula1></dataValidation></dataValidations>',
+  });
+  const check = (rules) => {
+    assert.deepEqual(rules["61_7"].anchor, { r: 25, c: 7 });
+    assert.deepEqual(rules["25_7"].anchor, { r: 25, c: 7 });
+    assert.deepEqual(rules["4_1"].anchor, { r: 1, c: 1 });
+  };
+  check(sheet.dataVerification);
+  // the export shifts the formula to the first cell of each range
+  const xml = await zipText(
+    await exportToXlsx([sheet]),
+    "xl/worksheets/sheet1.xml"
+  );
+  assert.match(xml, /sqref="H62:H68"[^>]*><formula1>MOD\(\$H62,\$F62\)=0</);
+  assert.match(xml, /sqref="H26:H27"[^>]*><formula1>MOD\(\$H26,\$F26\)=0</);
+});

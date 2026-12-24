@@ -21,7 +21,11 @@ import {
   IfortunesheetDataVerification,
   IfortunesheetDataVerificationValue,
 } from "./IFortune";
-import { FortuneSheetCelldata, FortuneCellWorkbookInfo } from "./FortuneCell";
+import {
+  decodeCellRef,
+  FortuneSheetCelldata,
+  FortuneCellWorkbookInfo,
+} from "./FortuneCell";
 import { baseColWidthToWidth } from "../common/units";
 import {
   cellAddress,
@@ -145,25 +149,20 @@ const EXCEL_DEFAULT_COLUMN_WIDTH = 9.140625;
 const DV_RANGE_RE =
   /^(?:(?:'[^']+'|[^!'"]+)!)?\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?$/;
 
-/** Top-left cell (0-based) of the first range of a sqref ("B2:C5 E1"). */
+/**
+ * Top-left cell (0-based) of all ranges of a sqref together: the lowest row
+ * and the lowest column, whatever their order ("H62:H68 H26:H27" is H26).
+ */
 function sqrefAnchor(sqref: string | null): { r: number; c: number } | null {
-  const first = String(sqref ?? "")
-    .trim()
-    .split(/\s+/)[0];
-  const m = /^\$?([A-Za-z]{1,3})\$?(\d+)(?::\$?([A-Za-z]{1,3})\$?(\d+))?$/.exec(
-    first
-  );
-  if (!m) return null;
-  const col = (letters: string) =>
-    letters
-      .toUpperCase()
-      .split("")
-      .reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
-  const r1 = parseInt(m[2], 10) - 1;
-  const c1 = col(m[1]);
-  const r2 = m[4] ? parseInt(m[4], 10) - 1 : r1;
-  const c2 = m[3] ? col(m[3]) : c1;
-  return { r: Math.min(r1, r2), c: Math.min(c1, c2) };
+  let anchor: { r: number; c: number } | null = null;
+  for (const ref of String(sqref ?? "").split(/[\s:]+/)) {
+    const cell = decodeCellRef(ref);
+    if (!cell) continue;
+    anchor = anchor
+      ? { r: Math.min(anchor.r, cell.r), c: Math.min(anchor.c, cell.c) }
+      : cell;
+  }
+  return anchor;
 }
 
 /** Excel data-validation operators -> TinySheet `type2`. */
@@ -2405,7 +2404,7 @@ export class FortuneSheet extends FortuneSheetBase {
         getXmlAttibute(attrList, "error", null)
       );
       // Excel reads the rule's relative references from the top-left cell
-      // of its first range: TinySheet keeps that cell as the rule's anchor.
+      // of its ranges: TinySheet keeps that cell as the rule's anchor.
       let _anchor = sqrefAnchor(sqref);
       // a bound written as a formula ("B1", "$C$1*2") stays a formula
       const asBound = (value: string | number) =>
