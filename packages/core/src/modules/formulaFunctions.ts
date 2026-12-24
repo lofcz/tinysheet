@@ -1919,6 +1919,28 @@ function currentGhost(
   return isGhostOf(cell, r, c, ar, ac) ? cell! : null;
 }
 
+/** The anchor a spilled cell belongs to while it has a formula. */
+function anchorOf(data: CellMatrix, cell: SpillCell, r: number, c: number) {
+  const { dr, dc } = cell.spillFrom!;
+  const anchor = peekCell(data, r - dr, c - dc) as SpillCell | null | undefined;
+  return anchor?.f ? { r: r - dr, c: c - dc, spill: anchor.spill } : null;
+}
+
+/** Whether (r, c) is in the way of what an anchor spills. */
+function isInSpill(anchor: ReturnType<typeof anchorOf>, r: number, c: number) {
+  return (
+    !!anchor?.spill &&
+    r >= anchor.r &&
+    r < anchor.r + anchor.spill.rs &&
+    c >= anchor.c &&
+    c < anchor.c + anchor.spill.cs
+  );
+}
+
+/**
+ * Whether (r, c) keeps the formula at (ar, ac) from spilling. The spill of a
+ * formula that (ar, ac) itself lies in does not: it is the one that is blocked.
+ */
 function isBlocking(
   ctx: Context,
   data: CellMatrix,
@@ -1931,7 +1953,8 @@ function isBlocking(
   const g = ctx.formulaCache.getGlobalCell(r, c, id);
   if (g) {
     if (isGhostOf(g, r, c, ar, ac)) return false;
-    return !!g.spillFrom || !isEmptyCell(g);
+    if (g.spillFrom) return !isInSpill(anchorOf(data, g, r, c), ar, ac);
+    return !isEmptyCell(g);
   }
   const cell = data[r]?.[c] as SpillCell | null | undefined;
   if (!cell) return false;
@@ -1939,8 +1962,8 @@ function isBlocking(
   if (isGhostOf(cell, r, c, ar, ac)) return false;
   if (cell.spillFrom) {
     // A ghost whose anchor is gone does not block.
-    const ghostAnchor = data[r - cell.spillFrom.dr]?.[c - cell.spillFrom.dc];
-    return !!ghostAnchor?.f;
+    const anchor = anchorOf(data, cell, r, c);
+    return !!anchor && !isInSpill(anchor, ar, ac);
   }
   return !isEmptyCell(cell);
 }
@@ -1992,6 +2015,22 @@ function clearGhosts(
       }
     }
   }
+}
+
+/** Clears the spill of another formula that holds (r, c), if any. */
+function clearBlockedSpill(
+  ctx: Context,
+  state: EngineState,
+  data: CellMatrix,
+  id: string,
+  r: number,
+  c: number
+) {
+  const cell = (ctx.formulaCache.getGlobalCell(r, c, id) ??
+    peekCell(data, r, c)) as SpillCell | null | undefined;
+  const anchor = cell?.spillFrom && anchorOf(data, cell, r, c);
+  if (!anchor?.spill) return;
+  clearGhosts(ctx, state, data, id, anchor.r, anchor.c, anchor.spill, null);
 }
 
 /** The PivotTable reports of a sheet; their empty cells are taken as well. */
@@ -2112,6 +2151,7 @@ function spillResult(
         r: rr,
         c: cc,
         id,
+      clearBlockedSpill(ctx, state, data, id, rr, cc);
         v,
         spe: { type: "spillCell", r, c },
       });

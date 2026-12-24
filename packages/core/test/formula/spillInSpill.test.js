@@ -1,0 +1,86 @@
+import { cell, input, makeContext, value, values } from "./helpers";
+import {
+  cellAt,
+  makeHost,
+  snapshot,
+  type,
+  val,
+} from "../editing/historyHarness";
+import { fillSelectionFromEdge } from "../../src/modules/dropCell";
+
+// Microsoft, "How to correct a #SPILL! error": the formula whose spill range
+// is not blank shows #SPILL!, here the one entered first.
+test("a formula entered in the spill of another one spills", () => {
+  const ctx = makeContext();
+  input(ctx, "D1", "=SEQUENCE(3,1)");
+  input(ctx, "D2", "=SEQUENCE(3,1,7)");
+  expect(values(ctx, "D1", "D5")).toEqual([
+    ["#SPILL!"],
+    [7],
+    [8],
+    [9],
+    [undefined],
+  ]);
+  expect(cell(ctx, "D3").spillFrom).toEqual({ dr: 1, dc: 0 });
+  // the first one spills again when the second one goes
+  input(ctx, "D2", "");
+  expect(values(ctx, "D1", "D4")).toEqual([[1], [2], [3], [undefined]]);
+});
+
+test("cells that read either spill follow", () => {
+  const ctx = makeContext();
+  input(ctx, "F1", "=SUM(A1:C6)");
+  input(ctx, "G1", "=C2");
+  input(ctx, "A1", "=SEQUENCE(3,3)");
+  expect(value(ctx, "F1")).toBe(45);
+  input(ctx, "B2", "=SEQUENCE(2,1,10)");
+  expect(values(ctx, "A1", "C3")).toEqual([
+    ["#SPILL!", undefined, undefined],
+    [undefined, 10, undefined],
+    [undefined, 11, undefined],
+  ]);
+  expect(value(ctx, "F1")).toBe("#SPILL!");
+  expect(value(ctx, "G1")).toBe(0);
+});
+
+test("a formula beside a spill still cannot write into it", () => {
+  const ctx = makeContext();
+  input(ctx, "B1", "=SEQUENCE(3,1)");
+  input(ctx, "A2", "=SEQUENCE(1,3)");
+  expect(values(ctx, "B1", "B3")).toEqual([[1], [2], [3]]);
+  expect(value(ctx, "A2")).toBe("#SPILL!");
+});
+
+test("undo and redo bring back either state", () => {
+  const host = makeHost();
+  type(host, "B1", "=SEQUENCE(3,1)");
+  const before = snapshot(host.ctx);
+  type(host, "B2", "=SEQUENCE(3,1,7)");
+  const after = snapshot(host.ctx);
+  expect(["B1", "B2", "B3", "B4"].map((a) => val(host.ctx, a))).toEqual([
+    "#SPILL!",
+    7,
+    8,
+    9,
+  ]);
+  host.undo();
+  expect(snapshot(host.ctx)).toEqual(before);
+  host.redo();
+  expect(snapshot(host.ctx)).toEqual(after);
+});
+
+test("values filled from a spill are values of their own at once", () => {
+  const host = makeHost();
+  type(host, "A1", "=SEQUENCE(2,3)");
+  type(host, "F5", "=SUM(C:C)");
+  expect(val(host.ctx, "F5")).toBe(9);
+  host.select("B1", "D2");
+  host.act((d) => fillSelectionFromEdge(d, "right"));
+  expect(cellAt(host.ctx, "C1")).toEqual({
+    v: 2,
+    m: "2",
+    ct: { fa: "General", t: "n" },
+  });
+  expect(val(host.ctx, "A1")).toBe("#SPILL!");
+  expect(val(host.ctx, "F5")).toBe(7);
+});

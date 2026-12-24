@@ -20,6 +20,7 @@ import {
   normalizeSelection,
 } from "./selection";
 import { jfrefreshgrid } from "./refresh";
+import type { SpillCell } from "./formulaFunctions";
 import { reconcileSpills } from "./spill";
 import { classifyFillValue, FillSource, generateFillSeries } from "./autofill";
 import { cellHasValue } from "./navigation";
@@ -457,6 +458,8 @@ export function updateDropCell(ctx: Context): boolean {
       if (cell) {
         delete cell.ps;
         delete cell.hl;
+        // a copy of a spilled value belongs to no formula
+        delete (cell as SpillCell).spillFrom;
       }
       if (note) cell = { ...cell, ps: note };
       if (cell?.f != null) {
