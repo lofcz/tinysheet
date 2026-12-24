@@ -225,6 +225,7 @@ export function mergeCells(
       });
       recalculate(ctx, changed, null);
     } finally {
+      ctx.formulaCache.execFunctionGlobalData = null;
       ctx.currentSheetId = shown;
     }
   }

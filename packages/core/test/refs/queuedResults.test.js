@@ -97,3 +97,28 @@ test.each([
   expect(cellAt(host.ctx, "B6").v).toBe("text");
   expect(val(host.ctx, "A8")).toBe(6);
 });
+
+test.each([
+  [
+    "the same update",
+    (host, steps) => host.act((d) => steps.forEach((s) => s(d))),
+  ],
+  ["the next one", (host, steps) => steps.forEach((s) => host.act(s))],
+])("a sum is not counted twice when rows are inserted in %s", (_when, run) => {
+  const host = makeHost();
+  type(host, "C3", "6");
+  type(host, "C6", "=SUM($A$1:$C$5)");
+  run(host, [
+    (d) => mergeCells(d, id, [{ row: [2, 2], column: [1, 2] }], "merge-all"),
+    (d) =>
+      insertRowCol(d, {
+        type: "row",
+        index: 1,
+        count: 3,
+        direction: "lefttop",
+        id,
+      }),
+  ]);
+  expect(cellAt(host.ctx, "C9").f).toBe("=SUM($A$1:$C$8)");
+  expect(val(host.ctx, "C9")).toBe(6);
+});

@@ -1576,6 +1576,8 @@ export function recalcAfterStructuralChange(ctx: Context) {
   const fc = ctx.formulaCache;
   if (!fc) return;
   fc.formulaCellInfoMap = null;
+  // results of earlier calculations are kept by address: cells have moved
+  fc.execFunctionGlobalData = null;
   if (!workbookHasFormulas(ctx)) return;
   if (!ctx.groupValuesRefreshData) ctx.groupValuesRefreshData = [];
   fc.execFunctionExist = undefined;
