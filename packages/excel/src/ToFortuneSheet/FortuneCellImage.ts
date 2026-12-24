@@ -20,37 +20,17 @@
 import type { SheetImportContext } from "./importFeatures";
 import { partRelationships } from "./importFeatures";
 import { IuploadfileList } from "../common/ICommon";
-import { escapeCharacter, getcellrange } from "../common/method";
+import { getcellrange } from "../common/method";
+import {
+  decodeXmlEntities,
+  scanElements,
+  xmlElements,
+  xmlTag,
+} from "./xmlScan";
 
 type CellPicture = { src: string; alt?: string; sizing?: number };
 
 const cache = new WeakMap<IuploadfileList, (CellPicture | null)[]>();
-
-function attrs(tag: string) {
-  const out: Record<string, string> = {};
-  const re = /([\w:]+)="([^"]*)"/g;
-  let m = re.exec(tag);
-  while (m) {
-    out[m[1]] = escapeCharacter(m[2]);
-    m = re.exec(tag);
-  }
-  return out;
-}
-
-/** Elements `<name ...>...</name>` (or self-closing) of a part, in order. */
-function elements(xml: string, name: string) {
-  const re = new RegExp(
-    `<(?:\\w+:)?${name}\\b([^>]*?)(?:/>|>([\\s\\S]*?)</(?:\\w+:)?${name}>)`,
-    "g"
-  );
-  const out: { attrs: Record<string, string>; body: string }[] = [];
-  let m = re.exec(xml);
-  while (m) {
-    out.push({ attrs: attrs(m[1]), body: m[2] ?? "" });
-    m = re.exec(xml);
-  }
-  return out;
-}
 
 /** The part a workbook relationship of `type` (suffix) points at. */
 function workbookPart(files: IuploadfileList, suffix: RegExp) {
@@ -72,15 +52,17 @@ function pictureTable(files: IuploadfileList): (CellPicture | null)[] {
   const metadata = metaPath ? files[metaPath] : undefined;
   if (!metadata || !/XLRICHVALUE/.test(metadata)) return table;
 
-  const typeNames = elements(metadata, "metadataType").map((t) => t.attrs.name);
+  const typeNames = xmlElements(metadata, "metadataType").map(
+    (t) => t.attrs.name
+  );
   const richType = typeNames.indexOf("XLRICHVALUE") + 1;
-  const future = elements(metadata, "futureMetadata").find(
+  const future = xmlElements(metadata, "futureMetadata").find(
     (f) => f.attrs.name === "XLRICHVALUE"
   );
   const richIndexes = future
-    ? elements(future.body, "bk").map((bk) => {
-        const rvb = /<(?:\w+:)?rvb\b[^>]*\bi="(\d+)"/.exec(bk.body);
-        return rvb ? Number(rvb[1]) : -1;
+    ? xmlElements(future.inner, "bk").map((bk) => {
+        const rvb = xmlTag(bk.inner, "rvb");
+        return rvb?.i ? Number(rvb.i) : -1;
       })
     : [];
 
@@ -95,17 +77,17 @@ function pictureTable(files: IuploadfileList): (CellPicture | null)[] {
     workbookPart(files, /\/rdRichValueWebImage$/) ??
     "xl/richData/rdRichValueWebImage.xml";
 
-  const structures = elements(files[structuresPath] ?? "", "s").map((s) => ({
+  const structures = xmlElements(files[structuresPath] ?? "", "s").map((s) => ({
     type: s.attrs.t,
-    keys: elements(s.body, "k").map((k) => k.attrs.n),
+    keys: xmlElements(s.inner, "k").map((k) => k.attrs.n),
   }));
-  const values = elements(files[valuesPath] ?? "", "rv").map((rv) => ({
+  const values = xmlElements(files[valuesPath] ?? "", "rv").map((rv) => ({
     s: Number(rv.attrs.s),
-    v: elements(rv.body, "v").map((v) => escapeCharacter(v.body)),
+    v: xmlElements(rv.inner, "v").map((v) => decodeXmlEntities(v.inner)),
   }));
 
   // local pictures: richValueRel.xml entries -> media data URLs
-  const relIds = elements(files[relPath] ?? "", "rel").map(
+  const relIds = xmlElements(files[relPath] ?? "", "rel").map(
     (r) => r.attrs["r:id"]
   );
   const relTargets = new Map(
@@ -120,10 +102,10 @@ function pictureTable(files: IuploadfileList): (CellPicture | null)[] {
   const webRels = new Map(
     partRelationships(files, webPath).map((r) => [r.id, r.target])
   );
-  const webSources = elements(files[webPath] ?? "", "webImageSrd").map(
+  const webSources = xmlElements(files[webPath] ?? "", "webImageSrd").map(
     (srd) => {
-      const address = /<(?:\w+:)?address\b[^>]*\br:id="([^"]*)"/.exec(srd.body);
-      const url = address ? webRels.get(address[1]) : undefined;
+      const address = xmlTag(srd.inner, "address");
+      const url = address ? webRels.get(address["r:id"]) : undefined;
       return url && /^https?:\/\//i.test(url) ? url : null;
     }
   );
@@ -151,11 +133,10 @@ function pictureTable(files: IuploadfileList): (CellPicture | null)[] {
     return picture;
   };
 
-  const records = elements(metadata, "valueMetadata")[0];
+  const records = xmlElements(metadata, "valueMetadata")[0];
   if (!records) return table;
-  elements(records.body, "bk").forEach((bk) => {
-    const rc = /<(?:\w+:)?rc\b([^>]*)\/?>/.exec(bk.body);
-    const a = rc ? attrs(rc[1]) : {};
+  xmlElements(records.inner, "bk").forEach((bk) => {
+    const a = xmlTag(bk.inner, "rc") ?? {};
     const index =
       Number(a.t) === richType ? (richIndexes[Number(a.v)] ?? -1) : -1;
     table.push(index >= 0 ? pictureOf(index) : null);
@@ -166,16 +147,14 @@ function pictureTable(files: IuploadfileList): (CellPicture | null)[] {
 /** Picture cells of one sheet (cells with a `vm` pointing at a picture). */
 export function readCellImages(ctx: SheetImportContext) {
   const xml = ctx.files[ctx.sheetFile];
-  if (!xml || xml.indexOf(" vm=") < 0) return;
+  if (!xml || !/\svm\s*=/.test(xml)) return;
   const table = pictureTable(ctx.files);
   if (table.length === 0) return;
   const byKey = new Map<string, any>();
   ctx.sheet.celldata.forEach((cell) => byKey.set(`${cell.r}_${cell.c}`, cell));
-  const re = /<(?:\w+:)?c\b([^>]*\bvm="(\d+)"[^>]*)>/g;
-  let m = re.exec(xml);
-  while (m) {
-    const picture = table[Number(m[2]) - 1];
-    const ref = /\br="([^"]+)"/.exec(m[1])?.[1];
+  scanElements(xml, "c", ({ attrs }) => {
+    const picture = attrs.vm ? table[Number(attrs.vm) - 1] : null;
+    const ref = attrs.r;
     const range = picture && ref ? getcellrange(ref) : null;
     if (picture && range) {
       const r = range.row[0];
@@ -195,6 +174,5 @@ export function readCellImages(ctx: SheetImportContext) {
       const fa = v.ct?.fa && v.ct.t !== "e" ? v.ct.fa : "General";
       v.ct = { fa, t: "g" };
     }
-    m = re.exec(xml);
-  }
+  });
 }

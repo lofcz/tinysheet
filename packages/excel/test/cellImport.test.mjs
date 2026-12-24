@@ -627,3 +627,11 @@ test("a column of calculated checkboxes imports without delay", async () => {
   assert.ok(elapsed < LIMIT_MS, `took ${Math.round(elapsed)} ms`);
   assert.equal(result.sheets[0].data[99999][0].cb, 1);
 });
+
+test("unclosed records of pictures in cells import without delay", () =>
+  quickly({
+    sheet: row('<c r="A1" vm="1"><v>1</v></c>'),
+    parts: {
+      "xl/metadata.xml": `<metadata ${NS}><metadataTypes><metadataType name="XLRICHVALUE"/></metadataTypes>${"<futureMetadata>".repeat(60000)}</metadata>`,
+    },
+  }));
