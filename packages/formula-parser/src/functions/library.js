@@ -46,19 +46,13 @@ function mapErrors(value, convert) {
 
 function toFormulajsArgument(value) {
   return Array.isArray(value)
-    ? deriveShared(value, "formulajs", (array) =>
-        mapErrors(array, toFormulajsError)
-      )
+    ? deriveShared(value, "formulajs", (array) => {
+        const converted = mapErrors(array, toFormulajsError);
+
+        // searched through an index, by the versions of formulajs that can
+        return utils.shareRange?.(converted) ?? converted;
+      })
     : mapErrors(value, toFormulajsError);
-}
-
-// formulajs 5.0 puts zeros into the blanks of the array it is given.
-const CHANGES_ARGUMENTS = new Set(["TRANSPOSE"]);
-
-function copyRows(value) {
-  return Array.isArray(value)
-    ? value.map((row) => (Array.isArray(row) ? row.slice() : row))
-    : value;
 }
 
 function adapt(name, fn) {
@@ -68,12 +62,8 @@ function adapt(name, fn) {
     if (params.length < required) {
       fail(ERROR_VALUE);
     }
-    const args = params.map(toFormulajsArgument);
 
-    return mapErrors(
-      fn(...(CHANGES_ARGUMENTS.has(name) ? args.map(copyRows) : args)),
-      toErrorValue
-    );
+    return mapErrors(fn(...params.map(toFormulajsArgument)), toErrorValue);
   };
 }
 
