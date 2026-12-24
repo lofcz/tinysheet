@@ -129,7 +129,7 @@ test("merges, column widths, row heights and hidden rows/columns", async () => {
   const { wb } = await exportedFile();
   const ws = wb.getWorksheet("Report");
   assert.ok(ws.model.merges.includes("A6:B7"));
-  assert.ok(Math.abs(ws.getColumn(1).width - 18.955) < 0.01);
+  assert.equal(ws.getColumn(1).width, 19); // 133 of Excel's pixels, 7 a digit
   assert.ok(Math.abs(ws.getColumn(3).width - 5.205) < 0.01);
   assert.equal(ws.getRow(1).height, 30);
   assert.equal(ws.getRow(5).height, 18.75);

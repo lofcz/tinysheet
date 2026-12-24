@@ -25,17 +25,18 @@ const defaultWidth = async (sheet, options) => {
 };
 
 test("a sheet's default column width survives a round trip", async () => {
-  // px = (width - 0.83) * 8 + 5, in steps of 1/256 character
+  // 99 px stand for 88 of Excel's: Truncate(88 / 7 * 256) / 256 characters
   const { bytes, width } = await defaultWidth({ defaultColWidth: 99 });
-  assert.ok(Math.abs(width - 12.58) < 1 / 256);
+  assert.equal(width, 12.5703125);
   const [sheet] = (await importXlsx(bytes)).sheets;
   assert.equal(sheet.defaultColWidth, 99);
-  assert.equal(sheet.config.columnlen[0], 99);
+  // the default is the sheet's, not a width of its columns
+  assert.equal(sheet.config.columnlen, undefined);
 });
 
 test("the default column width falls back to 73 px, an option wins", async () => {
   const standard = (await defaultWidth({})).width;
-  assert.ok(Math.abs(standard - 9.33) < 1 / 256);
+  assert.equal(standard, 9.28515625); // 65 of Excel's pixels
   assert.equal((await defaultWidth({ defaultColWidth: 0 })).width, standard);
   assert.equal((await defaultWidth({ defaultColWidth: 9999 })).width, 255);
   const chosen = await defaultWidth(

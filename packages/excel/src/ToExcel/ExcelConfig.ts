@@ -11,6 +11,8 @@ import { cellAddress } from "../common/formulaText";
 const DEFAULT_COLUMN_WIDTH_PX = 73;
 /** 8.43 characters and their padding, as the importer measures them. */
 const EXCEL_COLUMN_WIDTH_PX = excelWidthToPx(9.140625);
+/** 15 points */
+const EXCEL_ROW_HEIGHT_PX = 20;
 
 /** Excel's grid and size limits ("Excel specifications and limits"). */
 const MAX_ROW = 1048576;
@@ -46,6 +48,14 @@ export function writeColumnsAndRows(ctx: SheetExportContext) {
     worksheet.properties.defaultColWidth = clamp(
       pxToExcelWidth(defaultWidth),
       MAX_COLUMN_WIDTH
+    );
+
+  // the editor draws rows without a height at the sheet's own default, too
+  const defaultHeight = Number(sheet.defaultRowHeight);
+  if (defaultHeight > 0 && defaultHeight !== EXCEL_ROW_HEIGHT_PX)
+    worksheet.properties.defaultRowHeight = clamp(
+      pxToPoints(defaultHeight),
+      MAX_ROW_HEIGHT
     );
 
   eachIndex(config.columnlen, MAX_COLUMN, (index, value) => {

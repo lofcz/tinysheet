@@ -22,6 +22,7 @@ import {
   IfortunesheetDataVerificationValue,
 } from "./IFortune";
 import { FortuneSheetCelldata, FortuneCellWorkbookInfo } from "./FortuneCell";
+import { baseColWidthToWidth } from "../common/units";
 import {
   formulaShifter,
   MAX_COL,
@@ -138,10 +139,6 @@ const MAX_RANGE_CELLS = 2 * MAX_ROW;
 /** Excel's default column width for Calibri 11 (8.43 characters + padding). */
 const EXCEL_DEFAULT_COLUMN_WIDTH = 9.140625;
 
-/** TinySheet's own default sizes (px); sheet defaults close to these are not materialised. */
-const TINYSHEET_COLUMN_WIDTH = 73;
-const TINYSHEET_ROW_HEIGHT = 19;
-
 /** `<pane xSplit ySplit state="frozen">` -> TinySheet `frozen`. */
 export function frozenFromPane(panes: Element[] | null) {
   if (panes == null || panes.length == 0) return undefined;
@@ -237,8 +234,6 @@ export class FortuneSheet extends FortuneSheetBase {
   sharedFormulas: string[] = [];
   private formulaRefList: IFormulaSI;
   private workbookInfo: FortuneCellWorkbookInfo;
-  private customDefaultRowHeight: boolean;
-  private customDefaultColWidth: boolean;
   private arrayFormulaCells: FortuneSheetCelldata[] = [];
 
   /** Excel frozen panes, in TinySheet's model. */
@@ -342,9 +337,7 @@ export class FortuneSheet extends FortuneSheetBase {
     );
     // Excel's defaults (Calibri 11): 8.43 characters (+ padding) and 15pt.
     let defaultColWidth = EXCEL_DEFAULT_COLUMN_WIDTH,
-      defaultRowHeight = 15,
-      customDefaultHeight = false,
-      customDefaultWidth = false;
+      defaultRowHeight = 15;
     if (sheetFormatPr.length > 0) {
       let attrList = sheetFormatPr[0].attributeList;
       let width = parseFloat(getXmlAttibute(attrList, "defaultColWidth", null));
@@ -354,21 +347,14 @@ export class FortuneSheet extends FortuneSheetBase {
       );
       if (isFinite(width) && width > 0) {
         defaultColWidth = width;
-        customDefaultWidth = true;
       } else if (isFinite(base) && base > 0) {
-        defaultColWidth = base + (EXCEL_DEFAULT_COLUMN_WIDTH - 8);
-        customDefaultWidth = base != 8;
+        defaultColWidth = baseColWidthToWidth(base);
       }
       if (isFinite(height) && height > 0) defaultRowHeight = height;
-      customDefaultHeight =
-        getXmlAttibute(attrList, "customHeight", "0") == "1" ||
-        getXmlAttibute(attrList, "customHeight", "0") == "true";
     }
 
     this.defaultColWidth = getColumnWidthPixel(defaultColWidth);
     this.defaultRowHeight = getRowHeightPixel(defaultRowHeight);
-    this.customDefaultRowHeight = customDefaultHeight;
-    this.customDefaultColWidth = customDefaultWidth;
 
     this.generateConfigColumnLenAndHidden();
     let cellOtherInfo: IcellOtherInfo =
@@ -473,9 +459,6 @@ export class FortuneSheet extends FortuneSheetBase {
 
     // array / dynamic-array formulas: spill anchors and spilled cells
     this.applyArrayFormulas();
-
-    // sheet default width/height for columns and rows without their own
-    this.applyDefaultSizes();
 
     // conditional formatting
     this.luckysheet_conditionformat_save = readSheetConditionalFormats(
@@ -2179,62 +2162,20 @@ export class FortuneSheet extends FortuneSheetBase {
   }
 
   /**
-   * A sheet default column width (or custom default row height) that differs
-   * from TinySheet's default is materialised on every used column/row that
-   * has no size of its own, since TinySheet has no per-sheet default.
-   */
-  private applyDefaultSizes() {
-    let maxRow = -1,
-      maxCol = -1;
-    for (const cell of this.celldata) {
-      if (cell.r > maxRow) maxRow = cell.r;
-      if (cell.c > maxCol) maxCol = cell.c;
-    }
-    for (const key in this.config.merge || {}) {
-      const m = this.config.merge[key];
-      maxRow = Math.max(maxRow, m.r + m.rs - 1);
-      maxCol = Math.max(maxCol, m.c + m.cs - 1);
-    }
-    if (
-      this.customDefaultColWidth &&
-      Math.abs(this.defaultColWidth - TINYSHEET_COLUMN_WIDTH) > 1
-    ) {
-      const lastCol = Math.max(maxCol, 25);
-      for (let c = 0; c <= lastCol; c++) {
-        if (this.config.columnlen?.[c] != null) continue;
-        if (this.config.colhidden?.[c] != null) continue;
-        if (this.config.columnlen == null) this.config.columnlen = {};
-        this.config.columnlen[c] = this.defaultColWidth;
-      }
-    }
-    if (
-      this.customDefaultRowHeight &&
-      Math.abs(this.defaultRowHeight - TINYSHEET_ROW_HEIGHT) > 1
-    ) {
-      const lastRow = Math.max(maxRow, 0);
-      for (let r = 0; r <= lastRow; r++) {
-        if (this.config.rowlen?.[r] != null) continue;
-        if (this.config.rowhidden?.[r] != null) continue;
-        if (this.config.rowlen == null) this.config.rowlen = {};
-        this.config.rowlen[r] = this.defaultRowHeight;
-      }
-    }
-  }
-
-  /**
    * @desc This will convert cols/col to fortunesheet config of column'width
    */
   private generateConfigColumnLenAndHidden() {
     let cols = this.readXml.getElementsByTagName("cols/col", this.sheetFile);
     // The ranges of <col> elements do not overlap in a valid file. Should
     // they, the last one counts: each column is set once, from the end.
-    // free[m] leads to the next column at or after m that is not set yet.
-    const free = Array.from({ length: MAX_COL + 2 }, (_, m) => m);
+    // A column that is set leads to one after it, closer to the next free one.
+    const taken = new Map<number, number>();
     const nextFree = (m: number) => {
       let next = m;
-      while (free[next] !== next) {
-        free[next] = free[free[next]];
-        next = free[next];
+      while (taken.has(next)) {
+        const after = taken.get(next);
+        taken.set(next, taken.get(after) ?? after);
+        next = after;
       }
       return next;
     };
@@ -2256,7 +2197,7 @@ export class FortuneSheet extends FortuneSheetBase {
         widthNum = parseFloat(width);
 
       for (let m = nextFree(minNum); m <= maxNum; m = nextFree(m + 1)) {
-        free[m] = m + 1;
+        taken.set(m, m + 1);
         if (isFinite(widthNum)) {
           if (this.config.columnlen == null) {
             this.config.columnlen = {};

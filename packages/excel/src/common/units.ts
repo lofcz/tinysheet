@@ -3,8 +3,11 @@
  *
  * Column widths: the importer has always mapped an Excel width `w`
  * (characters) to `round((w - 0.83) * 8 + 5)` pixels, which keeps Calibri
- * layouts readable with TinySheet's wider default font. Export uses the exact
- * inverse so that a width survives export -> import unchanged.
+ * layouts readable with TinySheet's wider default font. Several widths share
+ * a pixel; export writes the one Excel itself stores, a whole number of its
+ * pixels (ECMA-376 col@width: Truncate(px / 7 * 256) / 256), so that Excel's
+ * widths come back as they were. Pixels no such width leads to are written as
+ * the exact inverse.
  *
  * Row heights: points <-> pixels at 96 DPI (1pt = 4/3 px).
  */
@@ -13,8 +16,15 @@ export function excelWidthToPx(width: number) {
   return Math.round((width - 0.83) * 8 + 5);
 }
 
+/** Width of the widest digit of Calibri 11, Excel's default font. */
+const DIGIT_PX = 7;
+
+const excelPxToWidth = (px: number) => Math.floor((px / DIGIT_PX) * 256) / 256;
+
 export function pxToExcelWidth(px: number) {
-  return Math.round(((px - 5) / 8 + 0.83) * 256) / 256;
+  const inverse = (px - 5) / 8 + 0.83;
+  const width = excelPxToWidth(Math.round(inverse * DIGIT_PX));
+  return excelWidthToPx(width) === px ? width : Math.round(inverse * 256) / 256;
 }
 
 export function pointsToPx(pt: number) {
@@ -27,11 +37,11 @@ export function pxToPoints(px: number) {
 
 /**
  * Excel's default column width when a sheet only declares `baseColWidth`
- * (characters of the maximum digit width, 7px for Calibri 11): the width is
- * the character count plus 5px of padding, truncated to 1/256 character.
+ * (characters): the characters and 5px of padding, rounded up to a multiple
+ * of 8px (Microsoft, "How Default Column Widths Are Calculated").
  */
 export function baseColWidthToWidth(baseColWidth: number) {
-  return Math.floor(((baseColWidth * 7 + 5) / 7) * 256) / 256;
+  return excelPxToWidth(Math.ceil((baseColWidth * DIGIT_PX + 5) / 8) * 8);
 }
 
 function clamp255(n: number) {

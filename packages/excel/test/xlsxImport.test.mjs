@@ -299,8 +299,9 @@ test("column widths from default and custom widths, row heights", async () => {
   });
   const sheet = sheetByName(result, "W");
   assert.equal(sheet.config.columnlen[1], 38); // (5 - 0.83) * 8 + 5
-  assert.equal(sheet.config.columnlen[0], 158); // sheet default 20 chars
-  assert.equal(sheet.config.columnlen[2], 158);
+  assert.equal(sheet.defaultColWidth, 158); // sheet default 20 chars
+  assert.equal(sheet.config.columnlen[0], undefined);
+  assert.equal(sheet.config.columnlen[2], undefined);
   assert.equal(sheet.config.rowlen[1], 40);
   // No explicit default: Excel's standard width is left to TinySheet.
   assert.equal(sheetByName(result, "Plain").config.columnlen, undefined);
