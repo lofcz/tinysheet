@@ -5,8 +5,10 @@ import {
   getFrozenHandleLeft,
   groupValuesRefresh,
   setEditMode,
+  switchSheetWhileEditing,
 } from "../../src";
 import {
+  applyRowColShortcutOp,
   getRowColShortcutOp,
   handleGlobalKeyDown,
 } from "../../src/events/keyboard";
@@ -20,7 +22,11 @@ import {
   handleRowHeaderMouseDown,
 } from "../../src/events/mouse";
 import { updateCell } from "../../src/modules/cell";
-import { deleteSelectedCellText } from "../../src/modules/selection";
+import {
+  calcSelectionInfo,
+  deleteSelectedCellText,
+  rangeValueToHtml,
+} from "../../src/modules/selection";
 
 const ROW = 20;
 const COL = 70;
@@ -729,3 +735,130 @@ test("Esc cancels a cut: a later paste moves nothing", () => {
   s.press("Escape");
   expect(s.ctx.luckysheet_paste_iscut).toBe(false);
 });
+
+describe("whole rows on a protected sheet", () => {
+  const rows = { row: [1, 2], column: [0, 7], row_select: true };
+  const sheetWith = (allowed) =>
+    sheet(grid(12, 8), {
+      config: { authority: { sheet: 1, ...allowed } },
+    }).select({ ...rows, row_focus: 1, column_focus: 0 });
+
+  test("Ctrl+9 hides them when Format Rows is allowed", () => {
+    const s = sheetWith({ formatRows: 1 });
+    s.press("9", { ctrlKey: true, code: "Digit9" });
+    expect(s.ctx.config.rowhidden).toEqual({ 1: 0, 2: 0 });
+  });
+
+  test("Ctrl++ inserts when Insert Rows is allowed", () => {
+    const plus = new KeyboardEvent("keydown", { key: "+", ctrlKey: true });
+    const s = sheetWith({ insertRows: 1 });
+    applyRowColShortcutOp(s.ctx, getRowColShortcutOp(s.ctx, plus));
+    expect(s.ctx.luckysheetfile[0].data).toHaveLength(14);
+    const refused = sheetWith({});
+    applyRowColShortcutOp(refused.ctx, getRowColShortcutOp(refused.ctx, plus));
+    expect(refused.ctx.luckysheetfile[0].data).toHaveLength(12);
+    expect(refused.ctx.protectionAlert).toBeDefined();
+  });
+
+  test("Ctrl+- does not delete locked cells", () => {
+    const s = sheetWith({ deleteRows: 1 });
+    applyRowColShortcutOp(s.ctx, getRowColShortcutOp(s.ctx, ctrlMinus()));
+    expect(s.ctx.luckysheetfile[0].data).toHaveLength(12);
+    expect(s.ctx.protectionAlert).toBeDefined();
+  });
+});
+
+test("Shift+Backspace selects only the active cell", () => {
+  const s = sheet().select(
+    range([0, 1], [0, 0]),
+    range([2, 4], [1, 3], { row_focus: 3, column_focus: 2 })
+  );
+  s.press("Backspace", { shiftKey: true, keyCode: 8 });
+  expect(s.ranges()).toEqual([[3, 3, 2, 2]]);
+  expect(s.ctx.luckysheetCellUpdate).toEqual([]);
+});
+
+test("Ctrl+click is a right click on a Mac", () => {
+  const platform = jest
+    .spyOn(window.navigator, "platform", "get")
+    .mockReturnValue("MacIntel");
+  try {
+    const s = sheet().select(range([0, 4], [0, 4]));
+    s.click(2, 2, { ctrlKey: true });
+    expect(s.ranges()).toEqual([[0, 4, 0, 4]]);
+    s.click(6, 6, { ctrlKey: true });
+    expect(s.ranges()).toEqual([[6, 6, 6, 6]]);
+    s.header("row", 8, { ctrlKey: true }).up();
+    expect(s.ranges()).toEqual([[8, 8, 0, 7]]);
+    s.click(1, 1, { metaKey: true });
+    expect(s.ranges()).toHaveLength(2);
+  } finally {
+    platform.mockRestore();
+  }
+});
+
+test("the numbers of a selection are its values, not their display", () => {
+  const data = grid(3, 2);
+  data[0][0] = { v: 1234.5, m: "1,234.50", ct: { fa: "#,##0.00", t: "n" } };
+  data[1][0] = { v: 0.5, m: "50%", ct: { fa: "0%", t: "n" } };
+  data[2][0] = { v: "x", m: "x", ct: { fa: "General", t: "g" } };
+  const s = sheet(data).select(range([0, 2], [0, 0]));
+  expect(calcSelectionInfo(s.ctx)).toMatchObject({
+    numberC: 2,
+    count: 3,
+    sum: "1235.00",
+  });
+});
+
+test("HTML of a merged cell bordered only on a covered row", () => {
+  const data = grid(2, 1);
+  const mc = { r: 0, c: 0, rs: 2, cs: 1 };
+  data[0][0] = { v: "m", m: "m", mc };
+  data[1][0] = { mc: { r: 0, c: 0 } };
+  const side = { style: "1", color: "#000" };
+  const config = {
+    merge: { "0_0": mc },
+    borderInfo: [
+      { rangeType: "cell", value: { row_index: 0, col_index: 0, t: side } },
+      { rangeType: "cell", value: { row_index: 1, col_index: 0, l: side } },
+    ],
+  };
+  const { ctx } = sheet(data, { config });
+  const html = rangeValueToHtml(ctx, "id_1", [range([0, 1], [0, 0])]);
+  expect(html).toContain("border-left");
+});
+
+test("Enter commits a formula while a protected sheet is shown to point at", () => {
+  const s = sheet(grid(4, 3), {
+    config: { merge: {}, rowlen: { 0: 30 } },
+    luckysheet_selection_range: [],
+  });
+  const other = {
+    id: "id_2",
+    name: "Sheet2",
+    order: 1,
+    data: grid(4, 3),
+    config: { authority: { sheet: 1 } },
+  };
+  other.data[1][1] = num(7);
+  s.ctx.luckysheetfile.push(other);
+  s.edit("=");
+  switchSheetWhileEditing(s.ctx, "id_2", s.cell);
+  expect(s.ctx.config).toBe(other.config);
+  s.ctx.luckysheet_select_save = [range([0, 0], [0, 0])];
+  s.down(1, 1);
+  expect(s.cell.textContent).toBe("=Sheet2!B2");
+  s.press("Enter");
+  expect(s.ctx.currentSheetId).toBe("id_1");
+  expect(s.ctx.config.rowlen).toEqual({ 0: 30 });
+  expect(s.data[0][0]).toMatchObject({ f: "=Sheet2!B2", v: 7 });
+});
+
+test.each([{ shiftKey: true }, { ctrlKey: true }])(
+  "a click with %p selects the cell when nothing is selected",
+  (init) => {
+    const s = sheet();
+    s.ctx.luckysheet_select_save = undefined;
+    expect(s.click(2, 2, init).ranges()).toEqual([[2, 2, 2, 2]]);
+  }
+);

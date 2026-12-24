@@ -490,7 +490,7 @@ export function handleWithCtrlOrMetaKey(
       );
     } else if (e.code === "Digit9" || e.code === "Digit0") {
       // Ctrl + Shift + 9 / 0: unhide rows / columns in the selection
-      if (!isAllowEdit(ctx)) return;
+      if (ctx.allowEdit === false) return;
       showSelected(ctx, e.code === "Digit9" ? "row" : "column");
       e.stopPropagation();
     } else if (e.key === "+" || e.code === "Equal") {
@@ -613,7 +613,7 @@ export function handleWithCtrlOrMetaKey(
     );
   } else if (e.code === "Digit9" || e.code === "Digit0") {
     // Ctrl + 9 / Ctrl + 0: hide rows / columns
-    if (!isAllowEdit(ctx)) return;
+    if (ctx.allowEdit === false) return;
     hideSelected(ctx, e.code === "Digit9" ? "row" : "column");
     e.stopPropagation();
   } else if (
@@ -747,7 +747,8 @@ export function getRowColShortcutOp(
   if (sel.row_select && !sel.column_select) type = "row";
   else if (sel.column_select && !sel.row_select) type = "column";
   if (!type) return null;
-  if (!isAllowEdit(ctx)) return null;
+  // what protection allows is checked as the rows or columns change
+  if (ctx.allowEdit === false) return null;
 
   const [start, end] = type === "row" ? sel.row : sel.column;
   if (isMinus) {
@@ -1122,6 +1123,11 @@ export function handleGlobalKeyDown(
       }
 
       jfrefreshgrid(ctx, null, undefined);
+      e.preventDefault();
+    } else if (kstr === "Backspace" && e.shiftKey) {
+      // Shift+Backspace: only the active cell stays selected
+      const active = nav.getActiveCell(ctx);
+      if (active) nav.setActiveCell(ctx, active[0], active[1]);
       e.preventDefault();
     } else if (kstr === "Backspace") {
       // Backspace: clear the active cell and start editing it (Esc restores)

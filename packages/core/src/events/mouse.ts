@@ -372,6 +372,19 @@ export function handleReferenceBoxMouseDown(
   );
 }
 
+/** On a Mac, Ctrl+click is a right click and Cmd adds to the selection. */
+function isMac() {
+  return /Mac/.test(window.navigator.platform);
+}
+
+function isRightButton(e: MouseEvent) {
+  return e.button === 2 || (e.button === 0 && e.ctrlKey && isMac());
+}
+
+function addsToSelection(e: MouseEvent) {
+  return e.metaKey || (e.ctrlKey && !isMac());
+}
+
 /**
  * The rows (columns) from the active one, drawn at `start` with `size`, to
  * the one a pointer is on, which runs from `pre` to `end`.
@@ -540,7 +553,7 @@ export function handleCellAreaMouseDown(
     const [editor, copyTo] = activeEditors(cellInput, fxInput);
     if (
       pointCellWithMouse(ctx, editor, copyTo, [row_index, col_index], {
-        add: e.ctrlKey || e.metaKey,
+        add: addsToSelection(e),
         extend: e.shiftKey,
       })
     ) {
@@ -616,7 +629,7 @@ export function handleCellAreaMouseDown(
 
   scrollIntoView();
 
-  if (e.button === 2) {
+  if (isRightButton(e)) {
     // $("#luckysheet-dataVerification-showHintBox").hide();
 
     const isInSelection = _.some(
@@ -1015,7 +1028,8 @@ export function handleCellAreaMouseDown(
   // }
 
   if (ctx.luckysheet_select_status) {
-    if (e.shiftKey) {
+    ctx.luckysheet_select_save ??= [];
+    if (e.shiftKey && ctx.luckysheet_select_save.length > 0) {
       const last =
         ctx.luckysheet_select_save?.[ctx.luckysheet_select_save.length - 1];
       if (
@@ -1051,7 +1065,7 @@ export function handleCellAreaMouseDown(
         //     }`
         //   );
       }
-    } else if (e.ctrlKey || e.metaKey) {
+    } else if (addsToSelection(e)) {
       globalCache.deselecting = ctx.luckysheet_select_save?.some(
         ({ row: rows, column: columns }) =>
           row_index >= rows[0] &&
@@ -1335,7 +1349,7 @@ export function handleContextMenu(
     const cell = { row, column, row_focus: row[0], column_focus: column[0] };
     ctx.luckysheet_select_save = normalizeSelection(
       ctx,
-      e.metaKey || e.ctrlKey ? [...selection, cell] : [cell]
+      addsToSelection(e) ? [...selection, cell] : [cell]
     );
   } else if (area === "rowHeader") {
     ctx.contextMenu = menu;
@@ -2933,7 +2947,7 @@ export function handleRowHeaderMouseDown(
   // $("#luckysheet-rightclick-menu").hide();
   // $("#luckysheet-sheet-list, #luckysheet-rightclick-sheet-menu").hide();
 
-  if (e.button === 2) {
+  if (isRightButton(e)) {
     const flowdata = getFlowdata(ctx);
     const isInSelection = _.some(
       ctx.luckysheet_select_save,
@@ -2958,7 +2972,7 @@ export function handleRowHeaderMouseDown(
     const [editor, copyTo] = activeEditors(cellInput, fxInput);
     if (
       pointCellWithMouse(ctx, editor, copyTo, [row_index, 0], {
-        add: e.ctrlKey || e.metaKey,
+        add: addsToSelection(e),
         extend: e.shiftKey,
         kind: "row",
       })
@@ -3001,7 +3015,7 @@ export function handleRowHeaderMouseDown(
       last.width_move = col - col_pre - 1;
       last.row_select = true;
       delete last.column_select;
-    } else if (e.ctrlKey || e.metaKey) {
+    } else if (addsToSelection(e)) {
       globalCache.deselecting = ctx.luckysheet_select_save?.some(
         (range) =>
           range.row_select &&
@@ -3097,7 +3111,7 @@ export function handleColumnHeaderMouseDown(
   // $("#luckysheet-sheet-list, #luckysheet-rightclick-sheet-menu").hide();
   // $("#luckysheet-filter-menu, #luckysheet-filter-submenu").hide();
 
-  if (e.button === 2) {
+  if (isRightButton(e)) {
     const flowdata = getFlowdata(ctx);
     const isInSelection = _.some(
       ctx.luckysheet_select_save,
@@ -3122,7 +3136,7 @@ export function handleColumnHeaderMouseDown(
     const [editor, copyTo] = activeEditors(cellInput, fxInput);
     if (
       pointCellWithMouse(ctx, editor, copyTo, [0, col_index], {
-        add: e.ctrlKey || e.metaKey,
+        add: addsToSelection(e),
         extend: e.shiftKey,
         kind: "column",
       })
@@ -3165,7 +3179,7 @@ export function handleColumnHeaderMouseDown(
       last.height_move = row - row_pre - 1;
       last.column_select = true;
       delete last.row_select;
-    } else if (e.ctrlKey || e.metaKey) {
+    } else if (addsToSelection(e)) {
       globalCache.deselecting = ctx.luckysheet_select_save?.some(
         (range) =>
           range.column_select &&

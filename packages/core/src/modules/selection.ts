@@ -1238,8 +1238,8 @@ export function rangeValueToHtml(
   if (idx == null) return "";
   const sheet = ctx.luckysheetfile[idx];
 
-  const rowIndexArr: number[] = [];
-  const colIndexArr: number[] = [];
+  const rowSet = new Set<number>();
+  const colSet = new Set<number>();
 
   for (let s = 0; s < (ranges?.length ?? 0); s += 1) {
     const range = ranges![s];
@@ -1249,18 +1249,11 @@ export function rangeValueToHtml(
     const c1 = range.column[0];
     const c2 = range.column[1];
 
-    for (let copyR = r1; copyR <= r2; copyR += 1) {
-      if (!rowIndexArr.includes(copyR)) {
-        rowIndexArr.push(copyR);
-      }
-
-      for (let copyC = c1; copyC <= c2; copyC += 1) {
-        if (!colIndexArr.includes(copyC)) {
-          colIndexArr.push(copyC);
-        }
-      }
-    }
+    for (let copyR = r1; copyR <= r2; copyR += 1) rowSet.add(copyR);
+    for (let copyC = c1; copyC <= c2; copyC += 1) colSet.add(copyC);
   }
+  const rowIndexArr = [...rowSet];
+  const colIndexArr = [...colSet];
 
   let borderInfoCompute;
   if (sheet.config?.borderInfo && sheet.config.borderInfo.length > 0) {
@@ -1396,7 +1389,8 @@ export function rangeValueToHtml(
                     borderInfoCompute[`${bd_r}_${bd_c}`] &&
                     borderInfoCompute[`${bd_r}_${bd_c}`].l
                   ) {
-                    const linetype = borderInfoCompute[`${r}_${c}`].l.style;
+                    const linetype =
+                      borderInfoCompute[`${bd_r}_${bd_c}`].l.style;
                     const bcolor = borderInfoCompute[`${bd_r}_${bd_c}`].l.color;
 
                     if (_.isNil(bl_obj.style[linetype])) {
@@ -1995,20 +1989,16 @@ export function calcSelectionInfo(ctx: Context, _lang?: string | null) {
       for (let c = 0; c < data[0].length; c += 1) {
         // Clamp the selection to the available data.
         if (r >= data.length || c >= data[0].length) break;
-        const ct = data![r][c]?.ct?.t as string;
-        const value = data![r][c]?.m as string;
+        const cell = data[r][c];
+        const value = cell?.v;
 
-        if (
-          ct === "n" ||
-          (ct === "g" && parseFloat(value).toString() !== "NaN")
-        ) {
-          const valueNumber = parseFloat(value);
+        if (typeof value === "number") {
           count += 1;
-          sum += valueNumber;
-          max = Math.max(valueNumber, max);
-          min = Math.min(valueNumber, min);
+          sum += value;
+          max = Math.max(value, max);
+          min = Math.min(value, min);
           numberC += 1;
-        } else if (value != null) {
+        } else if (value != null || cell?.m != null) {
           count += 1;
         }
       }
