@@ -315,6 +315,15 @@ test("a slicer filters by a field that isn't in the report", async () => {
       core.refreshPivotTable(ctx, report.id, report.pivotTables[0].id).error,
       undefined
     );
+    // Excel would refresh it without the slicer, which only a preserved
+    // workbook has
+    const plain = await partsOf(await exportToXlsx(ctx.luckysheetfile));
+    assert.equal(
+      / refreshOnLoad="1"/.test(
+        plain.parts["xl/pivotCache/pivotCacheDefinition1.xml"]
+      ),
+      slicers.length === 0
+    );
     return report.data.flat().findLast((c) => typeof c?.v === "number").v;
   };
   // Pen, the third product, sold 40 of 65

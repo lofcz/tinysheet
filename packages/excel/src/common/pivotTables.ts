@@ -11,7 +11,8 @@
  * their items, sorting and subtotals, options, style and filters). Number
  * formats of value fields are added to `xl/styles.xml`. The cache is marked
  * `refreshOnLoad`, so Excel rebuilds the report from the definition when
- * the file is opened.
+ * the file is opened (unless slicers, which aren't written, filter it by
+ * fields outside of it).
  *
  * Import: the parts are read back into `sheet.pivotTables`; settings of
  * Excel that TinySheet has no use for are kept in `pivot.xlsx` and written
@@ -1001,9 +1002,19 @@ export function pivotToXlsxParts(
 
   const sheetName =
     sheets.find((sheet) => sheet?.id === src.sheetId)?.name ?? "";
+  // slicers aren't written: without theirs Excel would drop the filters of
+  // fields outside the report
+  const refresh = Object.entries(pivot.fields ?? {}).some(
+    ([id, settings]) =>
+      settings.sliced &&
+      (settings.hiddenItems?.length || settings.dateFilter) &&
+      ![...pivot.rows, ...pivot.columns].includes(id)
+  )
+    ? ""
+    : ' refreshOnLoad="1"';
   const definition =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
-    `<pivotCacheDefinition xmlns="${NS_MAIN}" xmlns:r="${NS_R}" r:id="rId1" refreshOnLoad="1" refreshedBy="TinySheet" createdVersion="6" refreshedVersion="6" minRefreshableVersion="3" recordCount="${records.length}">` +
+    `<pivotCacheDefinition xmlns="${NS_MAIN}" xmlns:r="${NS_R}" r:id="rId1"${refresh} refreshedBy="TinySheet" createdVersion="6" refreshedVersion="6" minRefreshableVersion="3" recordCount="${records.length}">` +
     `<cacheSource type="worksheet"><worksheetSource ${
       pivot.source.table
         ? `name="${esc(pivot.source.table)}"`
