@@ -15670,6 +15670,10 @@ export type NamespacePivotTranslation = {
 	 */
 	sortNone: string
 	/**
+	 * M​a​n​u​a​l​ ​o​r​d​e​r
+	 */
+	sortManual: string
+	/**
 	 * S​o​r​t​ ​b​y​ ​v​a​l​u​e
 	 */
 	sortByValue: string
@@ -15729,6 +15733,22 @@ export type NamespacePivotTranslation = {
 	 * G​r​o​u​p​i​n​g
 	 */
 	groupTitle: string
+	/**
+	 * S​t​a​r​t​i​n​g​ ​a​t
+	 */
+	groupStart: string
+	/**
+	 * E​n​d​i​n​g​ ​a​t
+	 */
+	groupEnd: string
+	/**
+	 * B​y
+	 */
+	groupSize: string
+	/**
+	 * N​u​m​b​e​r​ ​o​f​ ​d​a​y​s
+	 */
+	groupDays: string
 	/**
 	 * R​o​w​ ​L​a​b​e​l​s
 	 */
@@ -15897,6 +15917,42 @@ export type NamespacePivotTranslation = {
 		 * %​ ​D​i​f​f​e​r​e​n​c​e​ ​F​r​o​m
 		 */
 		percentDifference: string
+		/**
+		 * %​ ​O​f
+		 */
+		percentOf: string
+		/**
+		 * R​u​n​n​i​n​g​ ​T​o​t​a​l​ ​I​n
+		 */
+		runningTotal: string
+		/**
+		 * %​ ​R​u​n​n​i​n​g​ ​T​o​t​a​l​ ​I​n
+		 */
+		percentOfRunningTotal: string
+		/**
+		 * %​ ​o​f​ ​P​a​r​e​n​t​ ​R​o​w​ ​T​o​t​a​l
+		 */
+		percentOfParentRow: string
+		/**
+		 * %​ ​o​f​ ​P​a​r​e​n​t​ ​C​o​l​u​m​n​ ​T​o​t​a​l
+		 */
+		percentOfParentColumn: string
+		/**
+		 * %​ ​o​f​ ​P​a​r​e​n​t​ ​T​o​t​a​l
+		 */
+		percentOfParent: string
+		/**
+		 * R​a​n​k​ ​S​m​a​l​l​e​s​t​ ​t​o​ ​L​a​r​g​e​s​t
+		 */
+		rankAscending: string
+		/**
+		 * R​a​n​k​ ​L​a​r​g​e​s​t​ ​t​o​ ​S​m​a​l​l​e​s​t
+		 */
+		rankDescending: string
+		/**
+		 * I​n​d​e​x
+		 */
+		index: string
 	}
 	dateGroups: {
 		/**
@@ -15915,6 +15971,18 @@ export type NamespacePivotTranslation = {
 		 * D​a​y​s
 		 */
 		days: string
+		/**
+		 * H​o​u​r​s
+		 */
+		hours: string
+		/**
+		 * M​i​n​u​t​e​s
+		 */
+		minutes: string
+		/**
+		 * S​e​c​o​n​d​s
+		 */
+		seconds: string
 	}
 	/**
 	 * {​g​r​o​u​p​}​ ​(​{​n​a​m​e​}​)
@@ -15922,6 +15990,14 @@ export type NamespacePivotTranslation = {
 	 * @param {unknown} name
 	 */
 	dateGroupField: RequiredParams<'group' | 'name'>
+	/**
+	 * m​/​d​/​y​y​y​y
+	 */
+	shortDate: string
+	/**
+	 * h​ ​A​M​/​P​M
+	 */
+	hourFormat: string
 	/**
 	 * Q​t​r​{​n​}
 	 * @param {unknown} n
@@ -16014,6 +16090,26 @@ export type NamespacePivotTranslation = {
 		 * B​e​t​w​e​e​n
 		 */
 		between: string
+		/**
+		 * D​o​e​s​ ​N​o​t​ ​B​e​g​i​n​ ​W​i​t​h
+		 */
+		notBeginsWith: string
+		/**
+		 * D​o​e​s​ ​N​o​t​ ​E​n​d​ ​W​i​t​h
+		 */
+		notEndsWith: string
+		/**
+		 * I​s​ ​G​r​e​a​t​e​r​ ​T​h​a​n​ ​O​r​ ​E​q​u​a​l​ ​T​o
+		 */
+		greaterOrEqual: string
+		/**
+		 * I​s​ ​L​e​s​s​ ​T​h​a​n​ ​O​r​ ​E​q​u​a​l​ ​T​o
+		 */
+		lessOrEqual: string
+		/**
+		 * N​o​t​ ​B​e​t​w​e​e​n
+		 */
+		notBetween: string
 	}
 	valueOps: {
 		/**
@@ -16045,6 +16141,10 @@ export type NamespacePivotTranslation = {
 		 */
 		between: string
 		/**
+		 * N​o​t​ ​B​e​t​w​e​e​n
+		 */
+		notBetween: string
+		/**
 		 * T​o​p​ ​N
 		 */
 		top: string
@@ -16052,6 +16152,62 @@ export type NamespacePivotTranslation = {
 		 * B​o​t​t​o​m​ ​N
 		 */
 		bottom: string
+	}
+	/**
+	 * I​t​e​m​s​,​ ​p​e​r​c​e​n​t​ ​o​r​ ​s​u​m
+	 */
+	topUnit: string
+	topUnits: {
+		/**
+		 * I​t​e​m​s
+		 */
+		items: string
+		/**
+		 * P​e​r​c​e​n​t
+		 */
+		percent: string
+		/**
+		 * S​u​m
+		 */
+		sum: string
+	}
+	/**
+	 * D​a​t​e​ ​F​i​l​t​e​r
+	 */
+	dateFilter: string
+	dateOps: {
+		/**
+		 * E​q​u​a​l​s
+		 */
+		equals: string
+		/**
+		 * D​o​e​s​ ​N​o​t​ ​E​q​u​a​l
+		 */
+		notEquals: string
+		/**
+		 * B​e​f​o​r​e
+		 */
+		before: string
+		/**
+		 * B​e​f​o​r​e​ ​O​r​ ​E​q​u​a​l​ ​T​o
+		 */
+		beforeOrEqual: string
+		/**
+		 * A​f​t​e​r
+		 */
+		after: string
+		/**
+		 * A​f​t​e​r​ ​O​r​ ​E​q​u​a​l​ ​T​o
+		 */
+		afterOrEqual: string
+		/**
+		 * B​e​t​w​e​e​n
+		 */
+		between: string
+		/**
+		 * N​o​t​ ​B​e​t​w​e​e​n
+		 */
+		notBetween: string
 	}
 	/**
 	 * a​n​d
@@ -34382,6 +34538,10 @@ export type TranslationFunctions = {
 		 */
 		sortNone: () => LocalizedString
 		/**
+		 * Manual order
+		 */
+		sortManual: () => LocalizedString
+		/**
 		 * Sort by value
 		 */
 		sortByValue: () => LocalizedString
@@ -34441,6 +34601,22 @@ export type TranslationFunctions = {
 		 * Grouping
 		 */
 		groupTitle: () => LocalizedString
+		/**
+		 * Starting at
+		 */
+		groupStart: () => LocalizedString
+		/**
+		 * Ending at
+		 */
+		groupEnd: () => LocalizedString
+		/**
+		 * By
+		 */
+		groupSize: () => LocalizedString
+		/**
+		 * Number of days
+		 */
+		groupDays: () => LocalizedString
 		/**
 		 * Row Labels
 		 */
@@ -34594,6 +34770,42 @@ export type TranslationFunctions = {
 			 * % Difference From
 			 */
 			percentDifference: () => LocalizedString
+			/**
+			 * % Of
+			 */
+			percentOf: () => LocalizedString
+			/**
+			 * Running Total In
+			 */
+			runningTotal: () => LocalizedString
+			/**
+			 * % Running Total In
+			 */
+			percentOfRunningTotal: () => LocalizedString
+			/**
+			 * % of Parent Row Total
+			 */
+			percentOfParentRow: () => LocalizedString
+			/**
+			 * % of Parent Column Total
+			 */
+			percentOfParentColumn: () => LocalizedString
+			/**
+			 * % of Parent Total
+			 */
+			percentOfParent: () => LocalizedString
+			/**
+			 * Rank Smallest to Largest
+			 */
+			rankAscending: () => LocalizedString
+			/**
+			 * Rank Largest to Smallest
+			 */
+			rankDescending: () => LocalizedString
+			/**
+			 * Index
+			 */
+			index: () => LocalizedString
 		}
 		dateGroups: {
 			/**
@@ -34612,11 +34824,31 @@ export type TranslationFunctions = {
 			 * Days
 			 */
 			days: () => LocalizedString
+			/**
+			 * Hours
+			 */
+			hours: () => LocalizedString
+			/**
+			 * Minutes
+			 */
+			minutes: () => LocalizedString
+			/**
+			 * Seconds
+			 */
+			seconds: () => LocalizedString
 		}
 		/**
 		 * {group} ({name})
 		 */
 		dateGroupField: (arg: { group: unknown, name: unknown }) => LocalizedString
+		/**
+		 * m/d/yyyy
+		 */
+		shortDate: () => LocalizedString
+		/**
+		 * h AM/PM
+		 */
+		hourFormat: () => LocalizedString
 		/**
 		 * Qtr{n}
 		 */
@@ -34708,6 +34940,26 @@ export type TranslationFunctions = {
 			 * Between
 			 */
 			between: () => LocalizedString
+			/**
+			 * Does Not Begin With
+			 */
+			notBeginsWith: () => LocalizedString
+			/**
+			 * Does Not End With
+			 */
+			notEndsWith: () => LocalizedString
+			/**
+			 * Is Greater Than Or Equal To
+			 */
+			greaterOrEqual: () => LocalizedString
+			/**
+			 * Is Less Than Or Equal To
+			 */
+			lessOrEqual: () => LocalizedString
+			/**
+			 * Not Between
+			 */
+			notBetween: () => LocalizedString
 		}
 		valueOps: {
 			/**
@@ -34739,6 +34991,10 @@ export type TranslationFunctions = {
 			 */
 			between: () => LocalizedString
 			/**
+			 * Not Between
+			 */
+			notBetween: () => LocalizedString
+			/**
 			 * Top N
 			 */
 			top: () => LocalizedString
@@ -34746,6 +35002,62 @@ export type TranslationFunctions = {
 			 * Bottom N
 			 */
 			bottom: () => LocalizedString
+		}
+		/**
+		 * Items, percent or sum
+		 */
+		topUnit: () => LocalizedString
+		topUnits: {
+			/**
+			 * Items
+			 */
+			items: () => LocalizedString
+			/**
+			 * Percent
+			 */
+			percent: () => LocalizedString
+			/**
+			 * Sum
+			 */
+			sum: () => LocalizedString
+		}
+		/**
+		 * Date Filter
+		 */
+		dateFilter: () => LocalizedString
+		dateOps: {
+			/**
+			 * Equals
+			 */
+			equals: () => LocalizedString
+			/**
+			 * Does Not Equal
+			 */
+			notEquals: () => LocalizedString
+			/**
+			 * Before
+			 */
+			before: () => LocalizedString
+			/**
+			 * Before Or Equal To
+			 */
+			beforeOrEqual: () => LocalizedString
+			/**
+			 * After
+			 */
+			after: () => LocalizedString
+			/**
+			 * After Or Equal To
+			 */
+			afterOrEqual: () => LocalizedString
+			/**
+			 * Between
+			 */
+			between: () => LocalizedString
+			/**
+			 * Not Between
+			 */
+			notBetween: () => LocalizedString
 		}
 		/**
 		 * and
