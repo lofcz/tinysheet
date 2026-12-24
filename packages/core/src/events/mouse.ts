@@ -65,7 +65,8 @@ import {
   pasteHandlerOfPaintModel,
 } from "../modules/selection";
 import { Settings } from "../settings";
-import { GlobalCache } from "../types";
+import { GlobalCache, Selection } from "../types";
+import { subtractRect } from "../modules/moveCells";
 import { getSheetIndex, isAllowEdit } from "../utils";
 import {
   onDropCellSelectEnd,
@@ -1031,6 +1032,13 @@ export function handleCellAreaMouseDown(
         //   );
       }
     } else if (e.ctrlKey || e.metaKey) {
+      globalCache.deselecting = ctx.luckysheet_select_save?.some(
+        ({ row: rows, column: columns }) =>
+          row_index >= rows[0] &&
+          row_index <= rows[1] &&
+          col_index >= columns[0] &&
+          col_index <= columns[1]
+      );
       ctx.luckysheet_select_save?.push({
         left: col_pre,
         width: col - col_pre - 1,
@@ -2599,6 +2607,40 @@ function resizedLength(
   return Math.max(size, Math.ceil(10 / zoom) - 1, 0);
 }
 
+/**
+ * Ctrl+click or Ctrl+drag from a selected cell takes the cells out of the
+ * selection. When nothing would be left, they stay selected.
+ */
+function deselectLastRange(ctx: Context) {
+  const selection = ctx.luckysheet_select_save ?? [];
+  const last = selection[selection.length - 1];
+  if (selection.length < 2) return;
+  const cut = {
+    row: [last.row[0], last.row[1]] as [number, number],
+    column: [last.column[0], last.column[1]] as [number, number],
+  };
+  const left = selection.slice(0, -1).flatMap((range): Selection[] => {
+    const parts = subtractRect(
+      {
+        row: [range.row[0], range.row[1]],
+        column: [range.column[0], range.column[1]],
+      },
+      cut
+    );
+    if (parts.length === 1 && _.isEqual(parts[0].row, range.row)) {
+      if (_.isEqual(parts[0].column, range.column)) return [range];
+    }
+    return parts.map(({ row, column }) => ({
+      row,
+      column,
+      row_focus: row[0],
+      column_focus: column[0],
+    }));
+  });
+  ctx.luckysheet_select_save =
+    left.length > 0 ? normalizeSelection(ctx, left) : [last];
+}
+
 export function handleOverlayMouseUp(
   ctx: Context,
   globalCache: GlobalCache,
@@ -2709,6 +2751,11 @@ export function handleOverlayMouseUp(
   //   );
   //   // }
   // }
+
+  if (globalCache.deselecting) {
+    globalCache.deselecting = false;
+    if (ctx.luckysheet_select_status) deselectLastRange(ctx);
+  }
 
   if (ctx.luckysheet_select_status) {
     // clearTimeout(ctx.countfuncTimeout);

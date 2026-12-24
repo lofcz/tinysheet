@@ -1,8 +1,10 @@
 import { contextFactory, selectionFactory } from "../factories/context";
 import {
   handleCellAreaDoubleClick,
+  handleCellAreaMouseDown,
   handleContextMenu,
   handleOverlayMouseMove,
+  handleOverlayMouseUp,
 } from "../../src/events/mouse";
 
 const rows = 12;
@@ -151,5 +153,52 @@ describe("dragging a selection", () => {
       row: [1, 3],
       column: [0, 5],
     });
+  });
+});
+
+// Microsoft, "Select cell contents in Excel": Ctrl+click or Ctrl+drag over
+// selected cells deselects them.
+describe("Ctrl on a selected cell", () => {
+  const ctrl = (type, x, y) => {
+    const e = at(type, x, y);
+    Object.defineProperty(e, "ctrlKey", { value: true });
+    Object.defineProperty(e, "button", { value: 0 });
+    return e;
+  };
+  const click = (ctx, x, y) => {
+    const cache = { undoList: [], redoList: [] };
+    const input = document.createElement("div");
+    handleCellAreaMouseDown(
+      ctx,
+      cache,
+      ctrl("mousedown", x, y),
+      input,
+      area,
+      input
+    );
+    const up = ctrl("mouseup", x, y);
+    handleOverlayMouseUp(ctx, cache, {}, up, area, area, area, input, input);
+    return ctx.luckysheet_select_save.map((s) => [...s.row, ...s.column]);
+  };
+
+  test("takes the cell out of the selection", () => {
+    const ctx = context();
+    ctx.luckysheet_select_save = [selectionFactory([0, 2], [0, 2], 0, 0)[0]];
+    expect(click(ctx, 80, 30)).toEqual([
+      [0, 0, 0, 2],
+      [2, 2, 0, 2],
+      [1, 1, 0, 0],
+      [1, 1, 2, 2],
+    ]);
+  });
+
+  test("adds a cell outside of it and keeps the only cell", () => {
+    const ctx = context();
+    ctx.luckysheet_select_save = [select(0, 0)];
+    expect(click(ctx, 10, 10)).toEqual([[0, 0, 0, 0]]);
+    expect(click(ctx, 80, 30)).toEqual([
+      [0, 0, 0, 0],
+      [1, 1, 1, 1],
+    ]);
   });
 });

@@ -858,6 +858,8 @@ export type GlobalCache = {
     x: number;
     y: number;
   };
+  /** the pointer went down with Ctrl on a selected cell */
+  deselecting?: boolean;
   touchMoveStatus?: boolean;
   touchHandleStatus?: boolean;
   touchMoveStartPos?: {
