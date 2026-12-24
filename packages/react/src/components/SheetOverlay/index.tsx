@@ -965,6 +965,8 @@ const SheetOverlay: React.FC = () => {
                 const col = context.visibledatacolumn[c2];
                 const col_pre =
                   c1 - 1 === -1 ? 0 : context.visibledatacolumn[c1 - 1];
+                // lines just inserted get their sizes a moment later
+                if (row === undefined || col === undefined) return null;
 
                 return (
                   <div
