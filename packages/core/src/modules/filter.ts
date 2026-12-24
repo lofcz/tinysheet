@@ -34,11 +34,11 @@ import {
   tableFilterScope,
 } from "./tableFilter";
 
-/** Rows the table filters of the current sheet hide (kept by the autofilter). */
-function tableOwnedRows(ctx: Context) {
+/** Rows other filters of the current sheet hide (kept by the autofilter). */
+function rowsOfOtherFilters(ctx: Context) {
   const sheetIndex = getSheetIndex(ctx, ctx.currentSheetId);
   const sheet = sheetIndex == null ? null : ctx.luckysheetfile[sheetIndex];
-  if (!sheet?.tables?.length) return {};
+  if (!sheet) return {};
   return filterOwnedRows({ ...sheet, filter: undefined });
 }
 
@@ -240,7 +240,7 @@ export function clearSheetAutoFilter(ctx: Context) {
   );
   ctx.config.rowhidden = _.assign(
     _.omit(ctx.config.rowhidden, _.keys(hiddenRows)),
-    tableOwnedRows(ctx)
+    rowsOfOtherFilters(ctx)
   );
   ctx.luckysheet_filter_save = undefined;
   ctx.filterOptions = undefined;
@@ -684,12 +684,12 @@ export function saveFilter(
     st_c
   );
   // keep rows hidden by hand; replace what this column's filter hid before
-  // (rows a table filter hides stay hidden)
+  // (rows a table or advanced filter hides stay hidden)
   const rowHiddenAll = _.assign(
     _.omit(ctx.config?.rowhidden || {}, _.keys(prevHiddenRows)),
     otherHiddenRows,
     hiddenRows,
-    tableOwnedRows(ctx)
+    rowsOfOtherFilters(ctx)
   );
 
   let condition = caljs;
@@ -1213,7 +1213,7 @@ export function clearAllFilterConditions(ctx: Context) {
   const cfg = _.assign({}, ctx.config);
   cfg.rowhidden = _.assign(
     _.omit(cfg.rowhidden || {}, _.keys(hiddenRows)),
-    tableOwnedRows(ctx)
+    rowsOfOtherFilters(ctx)
   );
   ctx.config = cfg;
   ctx.filter = {};

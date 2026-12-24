@@ -1736,7 +1736,7 @@ export function tableFilterRows(table: SheetTable): Record<string, number> {
   return out;
 }
 
-/** Rows hidden by the sheet autofilter and by every table filter. */
+/** Rows hidden by the sheet's AutoFilter, advanced filter and table filters. */
 export function filterOwnedRows(sheet: Sheet): Record<string, number> {
   const out: Record<string, number> = {};
   if (sheet.filter) {
@@ -1744,6 +1744,9 @@ export function filterOwnedRows(sheet: Sheet): Record<string, number> {
       Object.assign(out, f?.rowhidden)
     );
   }
+  sheet.advancedFilter?.hidden.forEach((r) => {
+    out[r] = 0;
+  });
   sheet.tables?.forEach((t) => Object.assign(out, tableFilterRows(t)));
   return out;
 }

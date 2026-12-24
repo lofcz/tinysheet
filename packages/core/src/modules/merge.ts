@@ -10,6 +10,7 @@ import { setCellValue } from "./cell";
 import {
   delFunctionGroup,
   execfunction,
+  groupValuesRefresh,
   insertUpdateFunctionGroup,
 } from "./formula";
 import { recalculate, setFormulaCellInfoList } from "./formulaHelper";
@@ -142,6 +143,8 @@ export function mergeCells(
     targets.length > 0 &&
     targets.every((target) => areas.some((area) => sameArea(area, target)));
 
+  // results still to be written belong to the cells as they are now
+  groupValuesRefresh(ctx);
   if (cfg.merge == null) cfg.merge = {};
   const { merge } = cfg;
 

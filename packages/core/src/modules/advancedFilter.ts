@@ -31,6 +31,7 @@ import { rangeCutsMerge } from "./moveCells";
 import { checkPivotReports, checkProtection } from "./protection";
 import { jfrefreshgrid } from "./refresh";
 import { shiftFormula } from "./sort";
+import { filterOwnedRows } from "./tables";
 
 type Range = { row: number[]; column: number[] };
 
@@ -188,8 +189,9 @@ export function clearAdvancedFilter(ctx: Context) {
   state.hidden.forEach((r) => {
     delete rowhidden[r];
   });
-  setRowHidden(ctx, sheet, rowhidden);
   delete (sheet as any).advancedFilter;
+  // other filters can hide the same rows
+  setRowHidden(ctx, sheet, { ...rowhidden, ...filterOwnedRows(sheet) });
   return true;
 }
 
@@ -296,8 +298,10 @@ export function advancedFilter(
     const rowhidden = { ...(ctx.config?.rowhidden || {}) };
     const hidden: number[] = [];
     const keep = new Set(matches);
+    // (rows hidden by hand are not this filter's to show again)
+    const filtered = filterOwnedRows(sheet);
     for (let r = lr1 + 1; r <= lr2; r += 1) {
-      if (!keep.has(r) && rowhidden[r] == null) {
+      if (!keep.has(r) && (rowhidden[r] == null || filtered[r] != null)) {
         rowhidden[r] = 0;
         hidden.push(r);
       }

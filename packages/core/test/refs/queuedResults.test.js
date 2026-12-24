@@ -2,6 +2,7 @@ import { cellAt, makeHost, type, val } from "../editing/historyHarness";
 import { updateCell } from "../../src/modules/cell";
 import { deleteRowCol, insertRowCol } from "../../src/modules/rowcol";
 import { deleteCells, insertCells } from "../../src/modules/shiftCells";
+import { mergeCells } from "../../src/modules/merge";
 import { moveCellRange } from "../../src/modules/moveCells";
 import { removeDuplicates } from "../../src/modules/removeDuplicates";
 import { sortRange } from "../../src/modules/sort";
@@ -58,6 +59,11 @@ test.each([
         { sheetId: id, row: 5, column: 1 }
       ),
     { B5: undefined, B6: 20, B7: "text" },
+  ],
+  [
+    "cells merged",
+    (d) => mergeCells(d, id, [{ row: [4, 5], column: [0, 1] }], "merge-all"),
+    { A5: 20, B5: undefined, B6: undefined },
   ],
   [
     "a list sorted",
