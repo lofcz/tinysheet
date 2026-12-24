@@ -36,6 +36,7 @@ import type { Context } from "../context";
 import type { Sheet } from "../types";
 import { remapDuplicatedCharts, adjustChartsForChange } from "./chart";
 import { adjustDataTablesForChange } from "./dataTableMoves";
+import { peek } from "./dependencyGraph";
 import { adjustImagesForChange } from "./imageAnchor";
 import { adjustNamesForChange } from "./names";
 import { adjustPivotTablesForChange } from "./pivot";
@@ -97,13 +98,13 @@ export function adjustNotesForChange(ctx: Context, change: ReferenceChange) {
     shift = edge(change.start) - edge(change.end + 1);
   }
 
+  const latest = peek(data);
   for (let r = rows[0]; r <= rows[1]; r += 1) {
-    const row = data[r];
+    const row = peek(latest[r]);
     if (!row) continue;
     for (let c = cols[0]; c <= cols[1]; c += 1) {
-      const cell = row[c];
-      const ps = cell?.ps;
-      if (!cell || !ps || (ps.left == null && ps.top == null)) continue;
+      const ps = peek(peek(row[c])?.ps);
+      if (!ps || (ps.left == null && ps.top == null)) continue;
       let dx = 0;
       let dy = 0;
       if (change.type === "insert") {
@@ -126,7 +127,7 @@ export function adjustNotesForChange(ctx: Context, change: ReferenceChange) {
         dx = rightEdge(loc.sheetId, nc) - rightEdge(sheetId, c);
       }
       if (!dx && !dy) continue;
-      cell.ps = {
+      data[r][c]!.ps = {
         ...ps,
         left: ps.left == null ? ps.left : ps.left + dx,
         top: ps.top == null ? ps.top : ps.top + dy,

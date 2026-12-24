@@ -1246,12 +1246,18 @@ export function adjustReferences(ctx: Context, change: ReferenceChange) {
     if (change.type === "deleteSheet" && hostId === change.sheetId) continue;
     if (file.data?.length) {
       const { data } = file;
-      for (let r = 0; r < data.length; r += 1) {
-        const row = data[r];
+      const latest = peek(data);
+      // the caller moves these rows and writes to them afterwards, which an
+      // update allows for drafts only
+      const moves =
+        change.type !== "renameSheet" && changeTouchesSheet(change, hostId);
+      for (let r = 0; r < latest.length; r += 1) {
+        const row = peek(moves ? data[r] : latest[r]);
         if (!row) continue;
         for (let c = 0; c < row.length; c += 1) {
-          const cell = row[c];
-          if (cell && cell.f != null) rewriteCellFormula(cell, hostId, r, c);
+          if (peek(row[c])?.f != null) {
+            rewriteCellFormula(data[r][c], hostId, r, c);
+          }
         }
       }
     } else if (file.celldata) {
@@ -1378,11 +1384,12 @@ export function rewriteWorkbookFormulas(
     };
     if (file.data?.length) {
       const { data } = file;
-      for (let r = 0; r < data.length; r += 1) {
-        const row = data[r];
+      const latest = peek(data);
+      for (let r = 0; r < latest.length; r += 1) {
+        const row = peek(latest[r]);
         if (!row) continue;
         for (let c = 0; c < row.length; c += 1) {
-          if (row[c]?.f != null) visitCell(row[c], r, c);
+          if (peek(row[c])?.f != null) visitCell(data[r][c], r, c);
         }
       }
     } else if (file.celldata) {
@@ -1536,13 +1543,14 @@ export function recalcTabDependents(ctx: Context) {
 export function workbookHasFormulas(ctx: Context) {
   const files = ctx.luckysheetfile || [];
   for (let i = 0; i < files.length; i += 1) {
-    const { data, celldata } = files[i];
-    if (data) {
+    const { data: matrix, celldata } = files[i];
+    if (matrix) {
+      const data = peek(matrix);
       for (let r = 0; r < data.length; r += 1) {
-        const row = data[r];
+        const row = peek(data[r]);
         if (!row) continue;
         for (let c = 0; c < row.length; c += 1) {
-          if (isFormulaString(row[c]?.f)) return true;
+          if (isFormulaString(peek(row[c])?.f)) return true;
         }
       }
     } else if (celldata?.some((d) => isFormulaString((d.v as Cell)?.f))) {
