@@ -2,6 +2,7 @@
  * Cell writers: values, formulas, number formats, fonts, fills, alignment,
  * rich text, hyperlinks and notes.
  */
+import { notePlainText } from "@lofcz/tinysheet-core";
 import type * as Xlsx from "@lofcz/ts-xlsx/core";
 import {
   alignmentConvert,
@@ -391,8 +392,9 @@ export function writeNotes(ctx: SheetExportContext) {
     if (!row) continue;
     for (let c = 0; c < row.length; c += 1) {
       const note = row[c]?.ps;
-      if (note?.value == null || String(note.value) === "") continue;
-      worksheet.getCell(cellAddress(r, c)).note = String(note.value);
+      const text = notePlainText(note?.value);
+      if (text === "") continue;
+      worksheet.getCell(cellAddress(r, c)).note = text;
       if (note.isShow) {
         const shown = (post.visibleNotes ||= {});
         (shown[worksheet.id] ||= []).push({ r, c });
