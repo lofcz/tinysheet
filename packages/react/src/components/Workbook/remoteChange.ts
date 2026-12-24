@@ -141,6 +141,46 @@ function forgetMovedSteps(cache: GlobalCache, sheetIndex: number) {
   cache.redoList = keep(cache.redoList);
 }
 
+const cellAfter = ({ r, c }: { r: number; c: number }, shift: Shift) => {
+  const at = moved(shift.axis === "row" ? r : c, shift);
+  if (at == null) return null;
+  return shift.axis === "row" ? { r: at, c } : { r, c: at };
+};
+
+/** The comment and the link being written stay with their cell. */
+function moveOpenCards(ctx: Context, shift: Shift) {
+  const comment = ctx.threadedCommentCard;
+  if (comment?.sheetId === shift.id) {
+    const cell = cellAfter(comment, shift);
+    ctx.threadedCommentCard = cell ? { ...comment, ...cell } : null;
+  }
+  const link = ctx.linkCard;
+  if (link) {
+    const cell = link.isEditing ? cellAfter(link, shift) : null;
+    // (`rc` names the card: it stays, with what was typed into it)
+    if (cell) Object.assign(link, cell);
+    else ctx.linkCard = undefined;
+  }
+}
+
+/**
+ * Where the cells of a sheet are after the changes of rows and columns in
+ * `ops`, null for those that were deleted.
+ */
+export function cellsAfter(ctx: Context, ops: Op[]) {
+  const shifts = ops
+    .filter(({ op }) => op === "insertRowCol" || op === "deleteRowCol")
+    .map((op) => shiftOf(ctx, op)!);
+  return shifts.length === 0
+    ? null
+    : (sheetId: string, r: number, c: number) =>
+        shifts.reduce<{ r: number; c: number } | null>(
+          (cell, shift) =>
+            cell && shift.id === sheetId ? cellAfter(cell, shift) : cell,
+          { r, c }
+        );
+}
+
 /**
  * Rows or columns inserted or deleted by another editor (`change` makes the
  * change): the selection and the cell being edited stay with their cells.
@@ -164,6 +204,7 @@ export function followRowColChange(
   if (sizeNow === size) return;
 
   forgetMovedSteps(cache, getSheetIndex(ctx, shift.id)!);
+  if (shown) moveOpenCards(ctx, shift);
   if (selections?.length) {
     const next = movedSelection(selections, shift, sizeNow);
     if (shown) ctx.luckysheet_select_save = normalizeSelection(ctx, next);

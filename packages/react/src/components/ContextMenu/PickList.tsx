@@ -1,4 +1,5 @@
 import {
+  activeCellRange,
   Context,
   getFlowdata,
   resolveTypedInput,
@@ -32,7 +33,7 @@ const ROW_HEIGHT = 24;
 const WINDOW_ROWS = 60;
 
 /** What to type into the cell to get the picked text, not a number or formula. */
-function textEntry(ctx: Context, { r, c }: PickListState, text: string) {
+function textEntry(ctx: Context, r: number, c: number, text: string) {
   const format = getFlowdata(ctx)?.[r]?.[c]?.ct?.fa;
   const typed =
     /^[='+@-]/.test(text) || resolveTypedInput(text, format).v !== text;
@@ -98,12 +99,17 @@ const PickList: React.FC<{ state: PickListState; onClose: () => void }> = ({
   const choose = (value: string) => {
     onClose();
     setContext((draftCtx) => {
+      // the active cell: rows of another editor may have moved it
+      const [cell] = activeCellRange(draftCtx);
+      if (!cell) return;
+      const [r] = cell.row;
+      const [c] = cell.column;
       updateCell(
         draftCtx,
-        state.r,
-        state.c,
+        r,
+        c,
         null,
-        textEntry(draftCtx, state, value),
+        textEntry(draftCtx, r, c, value),
         refs.canvas.current?.getContext("2d") ?? undefined
       );
     });

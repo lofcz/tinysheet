@@ -280,6 +280,30 @@ export function useThreadedCommentActions() {
 
 const drafts = new WeakMap<object, Map<string, string>>();
 
+/** Texts of new comments (`sheet:r_c`) follow their cells. */
+export function moveCommentDrafts(
+  globalCache: object,
+  after: (
+    sheetId: string,
+    r: number,
+    c: number
+  ) => { r: number; c: number } | null
+) {
+  const texts = drafts.get(globalCache);
+  if (!texts) return;
+  const entries = [...texts];
+  texts.clear();
+  entries.forEach(([key, text]) => {
+    const [, sheetId, r, c] = /^(.*):(\d+)_(\d+)$/.exec(key) ?? [];
+    if (sheetId == null) {
+      texts.set(key, text);
+      return;
+    }
+    const cell = after(sheetId, Number(r), Number(c));
+    if (cell) texts.set(`${sheetId}:${cell.r}_${cell.c}`, text);
+  });
+}
+
 /**
  * Texts of comment cards that were not posted yet: a card closed by a click
  * elsewhere shows its text when it opens again (Excel keeps such drafts).

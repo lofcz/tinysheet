@@ -10,6 +10,7 @@ import {
   insertRowCol,
   Op,
   opToPatch,
+  removeEditingComment,
   Range,
   Selection,
   Presence,
@@ -35,7 +36,9 @@ import { applyPatches } from "immer";
 import _ from "lodash";
 import { SetContextOptions } from "../../context";
 import { selectionInside } from "./selection";
+import { moveCommentDrafts } from "../ThreadedComments/useThreadedComments";
 import {
+  cellsAfter,
   commitBeforeHide,
   followRowColChange,
   leaveDeletedSheet,
@@ -270,6 +273,14 @@ export function generateAPIs(
       ).forEach((id) => {
         if (id) expandNow({ id });
       });
+      const after = cellsAfter(context, ops);
+      if (after) {
+        moveCommentDrafts(globalCache, after);
+        // the note being written belongs to the cell as it is now; an entry
+        // of this editor, for the others as well
+        if (context.editingCommentBox)
+          setContext((ctx) => removeEditingComment(ctx, globalCache));
+      }
       if (ops.some(({ path }) => path[0] === "hide"))
         setContext((ctx) => commitBeforeHide(ctx, ops));
       setContext(
