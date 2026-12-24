@@ -274,8 +274,9 @@ export function getColor(
           // else
           if (clrAttrList.lastClr != null) {
             bg = "#" + clrAttrList.lastClr;
-          } else if (clrAttrList.val != null) {
-            bg = "#" + clrAttrList.val;
+          } else {
+            // named only, as shapes read it: the window or a text on it
+            bg = clrAttrList.val == "window" ? "#FFFFFF" : "#000000";
           }
         } else if (clr.container.indexOf("srgbClr") > -1) {
           // console.log(clrAttrList.val);

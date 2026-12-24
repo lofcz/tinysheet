@@ -635,3 +635,19 @@ test("unclosed records of pictures in cells import without delay", () =>
       "xl/metadata.xml": `<metadata ${NS}><metadataTypes><metadataType name="XLRICHVALUE"/></metadataTypes>${"<futureMetadata>".repeat(60000)}</metadata>`,
     },
   }));
+
+test("a system colour without its last value is black, the window white", async () => {
+  const sheet = await importSheet({
+    sheet: row('<c r="A1" s="1"><v>1</v></c><c r="B1" s="2"><v>2</v></c>'),
+    theme:
+      '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="O"><a:dk1><a:sysClr val="windowText"/></a:dk1><a:lt1><a:sysClr val="window"/></a:lt1></a:clrScheme></a:themeElements></a:theme>',
+    styles: {
+      fonts:
+        '<font/><font><color theme="1"/></font><font><color theme="0"/></font>',
+      xfs: '<xf/><xf fontId="1"/><xf fontId="2"/>',
+    },
+  });
+  const cells = cellMap(sheet);
+  assert.equal(cells.get("0_0").fc, "#000000");
+  assert.equal(cells.get("0_1").fc, "#FFFFFF");
+});
