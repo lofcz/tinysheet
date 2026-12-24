@@ -2,6 +2,7 @@ import _ from "lodash";
 import { Patch } from "immer";
 import { getSheetIndex } from ".";
 import { Context, getFlowdata } from "../context";
+import { formatsOf } from "../modules/merge";
 import { Op, Sheet } from "../types";
 
 export type ChangedSheet = {
@@ -214,10 +215,17 @@ export function patchToOp(
       if (flowdata) {
         const rowlen = flowdata.length;
         const collen = flowdata[0].length;
+        const { type, index } = options.insertRowColOp;
+        const formatBefore = (r: number, c: number) => {
+          const before =
+            type === "row" ? flowdata[index - 1]?.[c] : flowdata[r][index - 1];
+          return (
+            before && (before.sourceBorder || !_.isEmpty(formatsOf(before)))
+          );
+        };
         for (let i = 0; i < rowlen; i += 1) {
           for (let j = 0; j < collen; j += 1) {
             const cell = flowdata[i][j];
-            if (!cell) continue;
             if (
               (options.insertRowColOp.type === "row" &&
                 i >= options.insertRowColOp.index &&
@@ -228,6 +236,8 @@ export function patchToOp(
                 j >= options.insertRowColOp.index &&
                 j < options.insertRowColOp.index + options.insertRowColOp.count)
             ) {
+              // the insertion gave a blank cell the formats of the one before
+              if (!cell && !formatBefore(i, j)) continue;
               restoreCellsOps.push({
                 op: "replace",
                 path: ["data", i, j],

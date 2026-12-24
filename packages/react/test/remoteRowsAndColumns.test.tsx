@@ -75,6 +75,10 @@ function mountTwo(sheets: () => Sheet[]) {
       );
       send();
     },
+    fills: (who: "mine" | "theirs") =>
+      (who === "mine" ? mine : theirs)
+        .current!.getSheet()
+        .data!.map((row) => row.map((cell) => cell?.bg)),
     mine: (id = "s1") => cells(mine, id),
     theirs: (id = "s1") => cells(theirs, id),
   };
@@ -108,6 +112,27 @@ describe("rows and columns inserted for another editor", () => {
     expect(view.mine()[0]).toHaveLength(4);
     expect(view.theirs()).toEqual(view.mine());
   });
+
+  it.each(["column", "row"] as const)(
+    "blank cells of a %s come back without the fill of the one before",
+    (type) => {
+      const view = mountTwo(() => [
+        {
+          name: "Sheet1",
+          id: "s1",
+          order: 0,
+          status: 1,
+          row: 4,
+          column: 4,
+          celldata: [{ r: 0, c: 0, v: { v: 1, m: "1", bg: "#ff0000" } }],
+        },
+      ]);
+      view.press("-", type, [1, 2]);
+      view.edit((api) => api.handleUndo());
+      expect(view.fills("mine").flat().filter(Boolean)).toHaveLength(1);
+      expect(view.fills("theirs")).toEqual(view.fills("mine"));
+    }
+  );
 
   it("formulas calculate with the cells that came back", () => {
     const sheet = (id: string, order: number): Sheet => ({
