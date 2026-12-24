@@ -64,6 +64,7 @@ import {
   finishFormulaEvaluation,
   onFormulaRemoved,
   prepareFormulaEvaluation,
+  resolveCriterion,
   resolveSpill,
   runSpillPropagation,
   takeSpillChanges,
@@ -302,6 +303,14 @@ export class FormulaCache {
       (first: string, last: string, _options: any, done: any) => {
         const sheets = sheetSpan(that.parser.context as Context, first, last);
         done(sheets && sheets.map((s) => s.name));
+      }
+    );
+    // formulas in the criteria of DSUM and the like
+    this.parser.on(
+      "resolveCriterion",
+      (reference: any, count: number, options: any, done: any) => {
+        const context = that.parser.context as Context;
+        done(resolveCriterion(context, reference, count, options.sheetId));
       }
     );
     // the size of the spill A1# stands for
@@ -1573,10 +1582,9 @@ export function rangeHightlightselected(ctx: Context, $editor: HTMLDivElement) {
 
 let functionHTMLRefCount = 0;
 
+/** The markup of a formula for an editor; other text comes back escaped. */
 export function functionHTMLGenerate(txt: string) {
-  if (txt.length === 0 || txt.substring(0, 1) !== "=") {
-    return txt;
-  }
+  if (!txt.startsWith("=")) return escapeHtml(txt);
 
   const { html, refCount, nextRangeIndex } = formulaTextToHTML(
     txt,
