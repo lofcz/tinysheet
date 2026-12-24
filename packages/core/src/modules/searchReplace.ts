@@ -23,7 +23,7 @@ import { chatatABC, getSheetIndex, isAllowEdit, replaceHtml } from "../utils";
 import { dateEditText, updateCell } from "./cell";
 import { notePlainText } from "./comment";
 import { editNumber } from "./format";
-import { recalculate } from "./formulaHelper";
+import { applyQueuedResults, recalculate } from "./formulaHelper";
 import { openSheet, selectRangesOnSheet } from "./goTo";
 import { isPercentFormat, resolveTypedInput } from "./inputParse";
 import { SimpleRange } from "./navigation";
@@ -565,6 +565,7 @@ function replaceInCell(
         : run
     );
     if (replaced.map((run) => run?.v ?? "").join("") === next) {
+      applyQueuedResults(ctx);
       cell.ct.s = replaced;
       recalculate(ctx, [{ r: match.r, c: match.c, id: match.sheetId }], null);
       return true;

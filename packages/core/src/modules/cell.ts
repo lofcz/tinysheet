@@ -37,7 +37,7 @@ import { sheetPrefix } from "./refAdjust";
 import { isRealNull, isRealNum, valueIsError } from "./validation";
 import { isCellContentHidden } from "./protection";
 import { autoGrowRowAfterEdit } from "./autofit";
-import { setFormulaCellInfo } from "./formulaHelper";
+import { applyQueuedResults, setFormulaCellInfo } from "./formulaHelper";
 import {
   getSheetDataCached,
   getSheetIdByNameCached,
@@ -733,6 +733,7 @@ export function updateCell(
   const inputHtml = $input?.innerHTML;
   const flowdata = getFlowdata(ctx);
   if (!flowdata) return false;
+  applyQueuedResults(ctx);
 
   // if (!_.isNil(rangetosheet) && rangetosheet !== ctx.currentSheetId) {
   //   sheetmanage.changeSheetExec(rangetosheet);
@@ -948,7 +949,7 @@ export function updateCell(
         }
       } else {
         delFunctionGroup(ctx, r, c);
-        execFunctionGroup(ctx, r, c, value);
+        execFunctionGroup(ctx, r, c, value ?? "");
         isRunExecFunction = false;
 
         curv = _.cloneDeep(d?.[r]?.[c] || {});
@@ -1006,7 +1007,7 @@ export function updateCell(
       }
     } else {
       delFunctionGroup(ctx, r, c);
-      execFunctionGroup(ctx, r, c, value);
+      execFunctionGroup(ctx, r, c, value ?? "");
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       isRunExecFunction = false;
     }

@@ -986,6 +986,17 @@ export function recalculate(
   if (done < order.length) deferRecalc(ctx, order.slice(done));
 }
 
+/**
+ * Writes the results a recalculation has queued. An update that enters several
+ * cells does so before each: the next one reads them, and a result queued for
+ * a cell must not replace what is entered there later.
+ */
+export function applyQueuedResults(ctx: Context) {
+  if (!ctx.groupValuesRefreshData?.length) return;
+  groupValuesRefresh(ctx);
+  ctx.formulaCache.execFunctionGlobalData = null;
+}
+
 const KEY_RE = /^r\d+c\d+i(.*)$/s;
 
 /**
