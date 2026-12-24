@@ -4255,6 +4255,11 @@ export type NamespaceExcelIoTranslation = {
 	 * @param {unknown} name
 	 */
 	errorNoWorkbook: RequiredParams<'name'>
+	/**
+	 * {​n​a​m​e​}​ ​i​s​ ​t​o​o​ ​l​a​r​g​e​ ​t​o​ ​o​p​e​n​.
+	 * @param {unknown} name
+	 */
+	errorTooLarge: RequiredParams<'name'>
 }
 
 export type NamespaceFormulaAuditTranslation = {
@@ -23159,6 +23164,10 @@ export type TranslationFunctions = {
 		 * {name} does not contain a workbook.
 		 */
 		errorNoWorkbook: (arg: { name: unknown }) => LocalizedString
+		/**
+		 * {name} is too large to open.
+		 */
+		errorTooLarge: (arg: { name: unknown }) => LocalizedString
 	}
 	formulaAudit: {
 		auditing: {

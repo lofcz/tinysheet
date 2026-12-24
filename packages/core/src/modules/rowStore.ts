@@ -87,6 +87,9 @@ export function setChunkedRowThreshold(rows: number) {
  */
 type TextReader = (r: number, c: number) => string | null | undefined;
 
+/** Calls `fn` for every cell a source has, in any order. */
+type CellLister = (fn: (r: number, c: number) => void) => void;
+
 class MatrixState {
   chunks: ChunkList;
 
@@ -95,6 +98,7 @@ class MatrixState {
     columns: number;
     extent: { rows: number; columns: number };
     commentRows?: readonly number[];
+    cells?: CellLister;
     text?: TextReader;
     stats: { decodedCells: number; materializedRows: number };
     read: (r: number, c: number) => Cell | null | undefined;
@@ -114,6 +118,9 @@ class MatrixState {
   peekView?: CellMatrix;
 
   materialized?: Row[];
+
+  /** see occupiedCells */
+  occupied?: CellMatrix;
 
   /** row count of `chunks` (immutable), computed once */
   length = -1;
@@ -446,10 +453,49 @@ function toIndex(p: string): number {
   return -1;
 }
 
+/** The matrix an array of the rows of a source was made for (hidden). */
+const ROWS_OF = Symbol("tinysheet.rowsOf");
+
+/**
+ * The rows of a source as an array that makes each row when it is read: a row
+ * has an accessor for every column, which for a grid with one cell at its end
+ * are 17 billion.
+ */
+function sourceRows(st: MatrixState): Row[] {
+  const rows: Row[] = new Array(committedLength(st));
+  const forget = () => {
+    delete (rows as any)[ROWS_OF];
+  };
+  Object.defineProperty(rows, ROWS_OF, { value: st, configurable: true });
+  st.chunks.forEach((chunk, ci) => {
+    for (let ri = 0; ri < chunk.length; ri += 1) {
+      const r = (ci << ROW_CHUNK_BITS) + ri;
+      const { get, value } = Object.getOwnPropertyDescriptor(chunk, ri)!;
+      Object.defineProperty(rows, r, {
+        configurable: true,
+        enumerable: true,
+        get: get ?? (() => value),
+        // the array belongs to the caller, who may put other rows in it
+        set(row: Row) {
+          forget();
+          Object.defineProperty(rows, r, {
+            configurable: true,
+            enumerable: true,
+            writable: true,
+            value: row,
+          });
+        },
+      });
+    }
+  });
+  return rows;
+}
+
 /** Latest rows as a real array (rows are shared, not copied). */
 function snapshotRows(st: MatrixState): Row[] {
   const s = currentSession();
   if (!(s && st.adopted && s.entries.get(st))) {
+    if (!st.materialized && st.source) st.materialized = sourceRows(st);
     if (!st.materialized) {
       const rows: Row[] = [];
       for (let ci = 0; ci < st.chunks.length; ci += 1) {
@@ -831,7 +877,11 @@ export function createSourceMatrix(
   rowCount: number,
   columnCount: number,
   readCell: (r: number, c: number) => Cell | null,
-  metadata: { commentRows?: readonly number[]; text?: TextReader } = {}
+  metadata: {
+    commentRows?: readonly number[];
+    cells?: CellLister;
+    text?: TextReader;
+  } = {}
 ): CellMatrix {
   if (
     !Number.isSafeInteger(rowCount) ||
@@ -866,6 +916,7 @@ function createSourceView(
   stats: { decodedCells: number; materializedRows: number },
   metadata: {
     commentRows?: readonly number[];
+    cells?: CellLister;
     text?: TextReader;
     extent?: { rows: number; columns: number };
   }
@@ -979,12 +1030,49 @@ export function sizeSourceMatrix(
     {
       commentRows: sourceCommentRows(data),
       text: sourceTextReader(data),
+      cells: (fn) => {
+        occupiedCells(data).forEach((row, r) =>
+          row?.forEach((_cell, c) => fn(r, c))
+        );
+      },
       extent: getSourceMatrixExtent(data) ?? {
         rows: data.length,
         columns: data[0]?.length ?? 0,
       },
     }
   );
+}
+
+/**
+ * The cells of a matrix without its empty area: rows and columns without cells
+ * are holes. A source lists the cells it has, so that one cell at the end of
+ * the grid does not stand for 17 billion. Other matrices are returned as they
+ * are.
+ */
+export function occupiedCells(data: CellMatrix): CellMatrix {
+  const st: MatrixState | undefined =
+    (data as any)?.[MATRIX] ?? (data as any)?.[ROWS_OF];
+  const list = st?.source?.cells;
+  if (!st || !list || currentSession() || data.length !== committedLength(st))
+    return data;
+  if (st.occupied) return st.occupied;
+  const changed = new Set<number>();
+  if (!forEachChangedRow(st.source!.base, st.view, (r) => changed.add(r)))
+    return data;
+  const read = sourceCellReader(st)!;
+  const rows: CellMatrix = new Array(data.length);
+  list((r, c) => {
+    if (changed.has(r) || r >= data.length) return;
+    const cell = read(r, c);
+    if (cell == null) return;
+    rows[r] ??= [];
+    rows[r][c] = cell;
+  });
+  changed.forEach((r) => {
+    rows[r] = data[r];
+  });
+  st.occupied = rows;
+  return rows;
 }
 
 /** Rows that may contain shown notes, including rows changed since import. */

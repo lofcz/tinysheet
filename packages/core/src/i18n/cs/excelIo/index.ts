@@ -15,6 +15,7 @@ const cs = {
     "Soubor {name} je ve starém formátu .xls nebo je chráněný heslem. Uložte jej jako nechráněný soubor .xlsx a zkuste to znovu.",
   errorNotAZip: "Soubor {name} není ve formátu .xlsx.",
   errorNoWorkbook: "Soubor {name} neobsahuje sešit.",
+  errorTooLarge: "Soubor {name} je na otevření příliš velký.",
 } as const satisfies NamespaceExcelIoTranslation;
 
 export default cs;

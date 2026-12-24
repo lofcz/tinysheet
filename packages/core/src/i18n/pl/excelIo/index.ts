@@ -15,6 +15,7 @@ const pl = {
     "Plik {name} jest w starym formacie .xls lub jest chroniony hasłem. Zapisz go jako niechroniony plik .xlsx i spróbuj ponownie.",
   errorNotAZip: "Plik {name} nie jest plikiem .xlsx.",
   errorNoWorkbook: "Plik {name} nie zawiera skoroszytu.",
+  errorTooLarge: "Plik {name} jest zbyt duży, aby go otworzyć.",
 } as const satisfies NamespaceExcelIoTranslation;
 
 export default pl;

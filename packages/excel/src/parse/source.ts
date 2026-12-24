@@ -36,6 +36,12 @@ import { formulaShifter } from "../common/formulaText";
 import { unqualifyStructuredReferences } from "../common/structuredRefs";
 import { sourceRangeLookup } from "./sourceRanges";
 import { tableFiltersFromXlsx } from "../ToFortuneSheet/tableExtras";
+import {
+  cloneSharingTexts,
+  packTexts,
+  unpackTexts,
+} from "../common/sharedTexts";
+import { checkFormulaTexts, checkPartSizes } from "./sizeLimits";
 import { sourceTextReader } from "./sourceText";
 
 /** Transferable source and metadata; contains no decoded ordinary cells. */
@@ -45,6 +51,8 @@ export type ExcelSource = {
   sheets: Sheet[];
   fileName: string;
   stringOffsets: Uint32Array;
+  /** Long texts of `sheets` while they cross a worker boundary. */
+  texts?: string[];
 };
 
 export function prepareSourceImport(
@@ -80,11 +88,12 @@ export function prepareSourceImport(
     else files[path] = normalizePart(decoder.decode(content));
   }
   resolvePackageParts(files);
+  checkPartSizes(files);
   const stringOffsets = indexSharedStrings(files["xl/sharedStrings.xml"] ?? "");
   const parser = new FortuneFile(files, fileName, true, stringOffsets);
   parser.Parse();
   const sheets = restoreValidationLists(
-    structuredClone(parser.serialize().sheets) as unknown as Sheet[],
+    cloneSharingTexts(parser.serialize().sheets) as unknown as Sheet[],
     (sheet, row) => {
       const backing = worksheets.find((item) => item.name === sheet.name);
       const xml = backing && worksheetSourceCell(backing, row + 1, 1);
@@ -100,6 +109,7 @@ export function prepareSourceImport(
       );
     }
   );
+  checkFormulaTexts(sheets);
   const source: ExcelSource = {
     files,
     worksheets,
@@ -146,6 +156,9 @@ function withHiddenRows({ metadataXml, rows, rowCount }: WorksheetSource) {
  */
 const MAX_FORMATTED_BLANKS = 1000000;
 
+/** The objects a list of all cells may have; more end the memory of a page. */
+const MAX_LISTED_OBJECTS = 30_000_000;
+
 /** The style records of the columns: `[first, last, record]`, 0-based. */
 function columnStyles(metadataXml: string) {
   const styles: [number, number, string][] = [];
@@ -159,8 +172,11 @@ function columnStyles(metadataXml: string) {
 
 /** Attach copy-on-write matrices after a worker transfer, or for a direct import. */
 export function bindSourceImport(result: ExcelImportResult): ExcelImportResult {
-  const source = result.source;
-  if (!source) return result;
+  if (!result.source) return result;
+  const { texts, ...received } = result.source;
+  const source: ExcelSource = texts
+    ? { ...received, sheets: unpackTexts(received.sheets, texts) }
+    : result.source;
   const parser = new FortuneFile(
     source.files,
     source.fileName,
@@ -354,6 +370,56 @@ export function bindSourceImport(result: ExcelImportResult): ExcelImportResult {
           columnCount = Math.max(columnCount, Math.min(last + 1, GRID_COLUMNS));
     }
     const formattedRows = Math.floor(MAX_FORMATTED_BLANKS / columnCount);
+    /** The cells that show something, row by row. */
+    const listCells = (fn: (r: number, c: number) => void) => {
+      // blank cells are listed for a look of their own, not for their font
+      let left = MAX_FORMATTED_BLANKS;
+      const showsBlank = (r: number, c: number) => {
+        const s = blankStyle(r, c);
+        const cell = s && blankCell(s);
+        return !!cell && (cell.bg != null || cell.sourceBorder != null);
+      };
+      const usedRows = new Set(overrides.keys());
+      if (columns.some(([first]) => showsBlank(rowCount - 1, first)))
+        for (let r = 0; r < rowCount; r += 1) usedRows.add(r);
+      for (let i = 0; i < backing.rows.length; i += 3)
+        usedRows.add(backing.rows[i] - 1);
+      for (const table of metadata.tables ?? []) {
+        const width = table.range.column[1] - table.range.column[0] + 1;
+        const last = table.range.row[0] + Math.floor(left / width);
+        for (
+          let r = table.range.row[0];
+          r <= Math.min(table.range.row[1], last);
+          r += 1
+        )
+          usedRows.add(r);
+      }
+      for (const r of [...usedRows].sort((a, b) => a - b)) {
+        const usedColumns = new Set([
+          ...readRow(r).keys(),
+          ...(overrides.get(r)?.keys() ?? []),
+        ]);
+        for (const table of metadata.tables ?? []) {
+          if (r < table.range.row[0] || r > table.range.row[1]) continue;
+          for (
+            let c = table.range.column[0];
+            c <= table.range.column[1] && left > 0;
+            c += 1
+          ) {
+            if (!usedColumns.has(c)) left -= 1;
+            usedColumns.add(c);
+          }
+        }
+        for (let c = 0; c < columnCount && left > 0; c += 1) {
+          if (usedColumns.has(c) || !showsBlank(r, c)) continue;
+          usedColumns.add(c);
+          left -= 1;
+        }
+        for (const c of [...usedColumns].sort((a, b) => a - b)) {
+          fn(r, c);
+        }
+      }
+    };
     const textAt = sourceTextReader(backing, read);
     const sheet: Sheet = {
       ...metadata,
@@ -361,6 +427,7 @@ export function bindSourceImport(result: ExcelImportResult): ExcelImportResult {
       column: columnCount,
       config: { ...metadata.config, sourceBorders: true },
       data: createSourceMatrix(rowCount, columnCount, read, {
+        cells: listCells,
         text: (r, c) =>
           overrides.get(r)?.has(c) || mergeAt(r, c) ? undefined : textAt(r, c),
         commentRows: [
@@ -401,65 +468,21 @@ export function bindSourceImport(result: ExcelImportResult): ExcelImportResult {
       configurable: true,
       get() {
         const cells = [];
+        const budget = { left: MAX_LISTED_OBJECTS };
         const borders: any[] = [];
-        // blank cells are listed for a look of their own, not for their font
-        let left = MAX_FORMATTED_BLANKS;
-        const showsBlank = (r: number, c: number) => {
-          const s = blankStyle(r, c);
-          const cell = s && blankCell(s);
-          return !!cell && (cell.bg != null || cell.sourceBorder != null);
-        };
-        const usedRows = new Set(overrides.keys());
-        if (columns.some(([first]) => showsBlank(rowCount - 1, first)))
-          for (let r = 0; r < rowCount; r += 1) usedRows.add(r);
-        for (let i = 0; i < backing.rows.length; i += 3)
-          usedRows.add(backing.rows[i] - 1);
-        for (const table of metadata.tables ?? []) {
-          const width = table.range.column[1] - table.range.column[0] + 1;
-          const last = table.range.row[0] + Math.floor(left / width);
-          for (
-            let r = table.range.row[0];
-            r <= Math.min(table.range.row[1], last);
-            r += 1
-          )
-            usedRows.add(r);
-        }
-        for (const r of [...usedRows].sort((a, b) => a - b)) {
-          const usedColumns = new Set([
-            ...readRow(r).keys(),
-            ...(overrides.get(r)?.keys() ?? []),
-          ]);
-          for (const table of metadata.tables ?? []) {
-            if (r < table.range.row[0] || r > table.range.row[1]) continue;
-            for (
-              let c = table.range.column[0];
-              c <= table.range.column[1] && left > 0;
-              c += 1
-            ) {
-              if (!usedColumns.has(c)) left -= 1;
-              usedColumns.add(c);
-            }
+        listCells((r, c) => {
+          const v = peekCell(sheet.data, r, c);
+          if (v == null) return;
+          const owned = cloneSharingTexts(v, budget);
+          if (owned.sourceBorder) {
+            borders.push({
+              rangeType: "cell",
+              value: { ...owned.sourceBorder, row_index: r, col_index: c },
+            });
+            delete owned.sourceBorder;
           }
-          for (let c = 0; c < columnCount && left > 0; c += 1) {
-            if (usedColumns.has(c) || !showsBlank(r, c)) continue;
-            usedColumns.add(c);
-            left -= 1;
-          }
-          for (const c of [...usedColumns].sort((a, b) => a - b)) {
-            const v = peekCell(sheet.data, r, c);
-            if (v != null) {
-              const owned = structuredClone(v);
-              if (owned.sourceBorder) {
-                borders.push({
-                  rangeType: "cell",
-                  value: { ...owned.sourceBorder, row_index: r, col_index: c },
-                });
-                delete owned.sourceBorder;
-              }
-              cells.push({ r, c, v: owned });
-            }
-          }
-        }
+          cells.push({ r, c, v: owned });
+        });
         // Requesting the legacy sparse representation explicitly hands ownership
         // to the caller. Subsequent reads reuse it; edits to it remain observable
         // by consumers that expand/export celldata.
@@ -480,7 +503,7 @@ export function bindSourceImport(result: ExcelImportResult): ExcelImportResult {
     });
     return sheet;
   });
-  return { ...result, sheets };
+  return { ...result, source, sheets };
 }
 
 /** Strip live matrix views at the worker boundary; only their backing source crosses it. */
@@ -488,12 +511,13 @@ export function sourceTransferResult(
   result: ExcelImportResult
 ): ExcelImportResult {
   if (!result.source) return result;
-  if (result.sheets === result.source.sheets) return result;
-  const detached = result.sheets.some(
-    (sheet) =>
-      result.source.worksheets.some((item) => item.name === sheet.name) &&
-      Object.getOwnPropertyDescriptor(sheet, "celldata")?.enumerable
-  );
+  const detached =
+    result.sheets !== result.source.sheets &&
+    result.sheets.some(
+      (sheet) =>
+        result.source.worksheets.some((item) => item.name === sheet.name) &&
+        Object.getOwnPropertyDescriptor(sheet, "celldata")?.enumerable
+    );
   if (detached) {
     const sheets = result.sheets.map((sheet) => {
       const celldata = sheet.celldata;
@@ -503,5 +527,6 @@ export function sourceTransferResult(
     const { source, ...plain } = result;
     return { ...plain, sheets };
   }
-  return { ...result, sheets: result.source.sheets };
+  const { value: sheets, texts } = packTexts(result.source.sheets);
+  return { ...result, sheets, source: { ...result.source, sheets, texts } };
 }

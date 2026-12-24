@@ -500,9 +500,24 @@ function cachedStyle(s: string, styles: IStyleCollections): ResolvedStyle {
 // ---------------------------------------------------------------------------
 
 type ParsedRun = { v?: string; own: Record<string, any> | null };
-type ParsedString =
-  | { rich: false; text: string }
-  | { rich: true; runs: ParsedRun[] };
+type ParsedString = {
+  /** Runs with a look of their own, or else the text. */
+  runs?: ParsedRun[];
+  text?: string;
+  /** Whether the text has several lines. */
+  lines?: boolean;
+  /** The runs as cells of a font show them. */
+  lists?: Map<string, any[]>;
+};
+
+/** A text without runs of its own; lines end as the editor has them. */
+function plainString(text: string): ParsedString {
+  const lines = text.includes("\n");
+  return {
+    text: lines ? text.replace(/\r?\n/g, "\r\n") : text,
+    lines,
+  };
+}
 
 const stringCaches = new WeakMap<Element[], ParsedString[]>();
 
@@ -530,7 +545,7 @@ function parseStringItem(
     scanElements(xml, "t", (item) => {
       text += item.inner ?? "";
     });
-    return { rich: false, text: decodeCellText(xmlText(text)) };
+    return plainString(decodeCellText(xmlText(text)));
   }
   const si =
     typeof source === "string" ? new Element(`<is>${source}</is>`) : source;
@@ -548,7 +563,7 @@ function parseStringItem(
         text += tt.value;
       });
     }
-    return { rich: false, text: decodeCellText(xmlText(text)) };
+    return plainString(decodeCellText(xmlText(text)));
   }
   const runs = rFlag.map((r) => {
     const run: ParsedRun = { own: null };
@@ -579,7 +594,7 @@ function parseStringItem(
     }
     return run;
   });
-  return { rich: true, runs };
+  return { runs };
 }
 
 function sharedString(
@@ -601,48 +616,49 @@ function sharedString(
   return parsed;
 }
 
+/**
+ * The runs of a string item in a cell with this font. Cells of one font show
+ * the same runs: they get the same frozen list, not one each.
+ */
+function runsOf(cellValue: any, parsed: ParsedString) {
+  const font = INHERITED_RUN_KEYS.map((key) => cellValue[key] ?? "").join("|");
+  parsed.lists ??= new Map();
+  let list = parsed.lists.get(font);
+  if (!list) {
+    const runs = parsed.runs ?? [{ v: parsed.text, own: null }];
+    list = runs.map(({ v, own }) => {
+      const out: any = {};
+      if (v !== undefined) out.v = v;
+      // a run with properties is complete: what it leaves out is not set
+      for (const key of own ? ["ff", "fs"] : INHERITED_RUN_KEYS) {
+        if (cellValue[key] != null) out[key] = cellValue[key];
+      }
+      for (const key of Object.keys(own ?? {})) {
+        if (own[key] != null) out[key] = own[key];
+      }
+      return Object.freeze(out);
+    });
+    Object.freeze(list);
+    parsed.lists.set(font, list);
+  }
+  return list;
+}
+
 /** Put a (shared or inline) string item into a cell value. */
 function assignParsedString(cellValue: any, parsed: ParsedString) {
   const ct = cellValue.ct ?? ({} as FortuneSheetCellFormat);
   ct.fa = ct.fa ?? "General";
   cellValue.ct = ct;
-  if (!parsed.rich) {
-    const { text } = parsed as { rich: false; text: string };
-    if (text.indexOf("\n") > -1) {
-      const run: any = { v: text.replace(/\r?\n/g, "\r\n") };
-      for (const key of INHERITED_RUN_KEYS) {
-        if (cellValue[key] != null) run[key] = cellValue[key];
-      }
-      ct.t = "inlineStr";
-      ct.s = [run];
-    } else {
-      cellValue.v = text;
-      cellValue.m = text;
-      ct.t = ct.fa === "@" ? "s" : "g";
-      // Keep numeric-looking text as text when edited.
-      cellValue.qp = 1;
-    }
+  if (parsed.runs || parsed.lines) {
+    ct.t = "inlineStr";
+    ct.s = runsOf(cellValue, parsed);
     return;
   }
-  ct.t = "inlineStr";
-  ct.s = (parsed as { runs: ParsedRun[] }).runs.map((run) => {
-    const out: any = {};
-    if (run.v !== undefined) out.v = run.v;
-    if (run.own) {
-      // a run with properties is complete: what it leaves out is not set
-      for (const key of ["ff", "fs"]) {
-        if (cellValue[key] != null) out[key] = cellValue[key];
-      }
-      for (const key of Object.keys(run.own)) {
-        if (run.own[key] != null) out[key] = run.own[key];
-      }
-    } else {
-      for (const key of INHERITED_RUN_KEYS) {
-        if (cellValue[key] != null) out[key] = cellValue[key];
-      }
-    }
-    return out;
-  });
+  cellValue.v = parsed.text;
+  cellValue.m = parsed.text;
+  ct.t = ct.fa === "@" ? "s" : "g";
+  // Keep numeric-looking text as text when edited.
+  cellValue.qp = 1;
 }
 
 /** A `<c>` element as read by the fast sheet scanner. */

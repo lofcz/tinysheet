@@ -48,8 +48,22 @@ export function setBorder(sheet: Sheet, worksheet: Xlsx.Worksheet) {
     (count, row) => Math.max(count, row?.length ?? 0),
     sized ? sheet.column! : DEFAULT_COLUMNS
   );
-  const borderInfo = (config.borderInfo ?? []).filter(
-    (entry: any) => entry && (entry.rangeType !== "cell" || entry.value)
+  /** Borders that imported cells have themselves. */
+  const own: any[] = [];
+  if (config.sourceBorders)
+    data.forEach((row, r) =>
+      row?.forEach((cell: any, c) => {
+        if (cell?.sourceBorder)
+          own.push({
+            rangeType: "cell",
+            value: { ...cell.sourceBorder, row_index: r, col_index: c },
+          });
+      })
+    );
+  const borderInfo = own.concat(
+    (config.borderInfo ?? []).filter(
+      (entry: any) => entry && (entry.rangeType !== "cell" || entry.value)
+    )
   );
   // a hidden row keeps its borders, it only does not show them
   const drawn = {
@@ -58,6 +72,7 @@ export function setBorder(sheet: Sheet, worksheet: Xlsx.Worksheet) {
     config: {
       ...config,
       borderInfo,
+      sourceBorders: undefined,
       rowhidden: undefined,
       colhidden: undefined,
     },

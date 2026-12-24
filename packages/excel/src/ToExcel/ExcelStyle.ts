@@ -72,7 +72,10 @@ function isInlineString(cell: any) {
 }
 
 function inlineText(cell: any) {
-  return (cell.ct.s as any[]).map((run) => run?.v ?? "").join("");
+  const runs = cell.ct.s as any[];
+  return runs.length === 1
+    ? String(runs[0]?.v ?? "")
+    : runs.map((run) => run?.v ?? "").join("");
 }
 
 function toNumber(v: any): number | null {
@@ -271,6 +274,30 @@ function readsAsOther(text: string) {
   return type !== "g" && type !== "s";
 }
 
+/** The value of a cell with runs; cells sharing their runs share it too. */
+function inlineValue(ctx: SheetExportContext, cell: any): Xlsx.CellValue {
+  const features = (ctx.post.features ||= {});
+  const { byRuns, byText } = (features["inline-values"] ||= {
+    byRuns: new WeakMap<object, Xlsx.CellValue>(),
+    byText: new Map<string, string>(),
+  });
+  let value = byRuns.get(cell.ct.s);
+  if (value === undefined) {
+    const rich = richText(cell);
+    if (rich) value = { richText: clampRuns(rich) };
+    else {
+      const text = inlineText(cell);
+      value = byText.get(text);
+      if (value === undefined) {
+        value = clampText(text.replace(/\r\n/g, "\n"));
+        byText.set(text, value);
+      }
+    }
+    byRuns.set(cell.ct.s, value);
+  }
+  return value;
+}
+
 function writeCell(ctx: SheetExportContext, cell: any, r: number, c: number) {
   const { worksheet, sheet } = ctx;
   const target = worksheet.getCell(cellAddress(r, c));
@@ -309,10 +336,7 @@ function writeCell(ctx: SheetExportContext, cell: any, r: number, c: number) {
   }
 
   if (isInlineString(cell)) {
-    const rich = richText(cell);
-    target.value = rich
-      ? ({ richText: clampRuns(rich) } as Xlsx.RichTextValue)
-      : clampText(inlineText(cell).replace(/\r\n/g, "\n"));
+    target.value = inlineValue(ctx, cell);
     return;
   }
 

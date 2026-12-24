@@ -91,10 +91,17 @@ function power(a, b) {
   return checkNumber(Math.pow(x, y));
 }
 
-function concat(a, b) {
-  const left = toText(a);
+// The characters a cell can contain in Excel; a longer result is #VALUE!
+const MAX_TEXT_LENGTH = 32767;
 
-  return left + toText(b);
+function concat(a, b) {
+  const text = toText(a) + toText(b);
+
+  if (text.length > MAX_TEXT_LENGTH) {
+    fail("VALUE");
+  }
+
+  return text;
 }
 
 const SCALAR_OPERATORS = {

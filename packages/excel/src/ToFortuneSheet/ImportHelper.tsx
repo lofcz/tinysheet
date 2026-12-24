@@ -17,6 +17,7 @@ export function importErrorMessage(
       return fill(t.errorUnsupportedFormat, fileName);
     if (error.code === "not-a-zip") return fill(t.errorNotAZip, fileName);
     if (error.code === "no-workbook") return fill(t.errorNoWorkbook, fileName);
+    if (error.code === "too-large") return fill(t.errorTooLarge, fileName);
   }
   return fill(t.importFailed, fileName);
 }

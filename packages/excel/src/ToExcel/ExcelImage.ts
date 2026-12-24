@@ -38,6 +38,34 @@ export function decodeImageDataUrl(
   };
 }
 
+type Picture = {
+  buffer: Uint8Array;
+  extension: string;
+  /** The picture's id once it is part of the workbook. */
+  id?: ReturnType<Xlsx.Workbook["addImage"]>;
+};
+
+const pictures = new WeakMap<Xlsx.Workbook, Map<string, Picture | null>>();
+
+/** The picture of a data URL, decoded once however many places show it. */
+export function pictureOf(workbook: Xlsx.Workbook, src: unknown) {
+  let known = pictures.get(workbook);
+  if (!known) {
+    known = new Map();
+    pictures.set(workbook, known);
+  }
+  const key = String(src ?? "");
+  let picture = known.get(key);
+  if (picture === undefined) {
+    picture = decodeImageDataUrl(key);
+    known.set(key, picture);
+  }
+  return picture;
+}
+
+export const pictureId = (workbook: Xlsx.Workbook, picture: Picture) =>
+  (picture.id ??= workbook.addImage(picture));
+
 /** Kinds Excel shows as pictures; SVG needs a PNG next to it. */
 const PICTURE_KINDS = new Set(["png", "jpeg", "gif", "bmp", "webp", "tiff"]);
 
@@ -110,12 +138,11 @@ export function setImages(
   Object.values<any>(sheet.images).forEach((item) => {
     // charts (chartSpec) are exported by the chart feature
     if (!item || item.chartSpec) return;
-    const image = decodeImageDataUrl(item.src);
+    const image = pictureOf(workbook, item.src);
     const svg = image?.extension === "svg" && post ? image.buffer : null;
     if (!image || !(svg || PICTURE_KINDS.has(image.extension))) return;
     const size = { width: px(item.width), height: px(item.height) };
     // a fixed size keeps the aspect ratio whatever the cells below measure
-    const picture = svg ? placeholderPicture() : image;
     const placement =
       Object.values(PLACEMENTS).find((kind) => kind === item.placement) ??
       PLACEMENTS[item.type] ??
@@ -128,7 +155,9 @@ export function setImages(
       svg && post
         ? { description: registerSvgPicture(post, { svg, ...size }) }
         : undefined;
-    const id = workbook.addImage(picture);
+    const id = svg
+      ? workbook.addImage(placeholderPicture())
+      : pictureId(workbook, image);
     if (placement === "oneCell") {
       worksheet.addImage(id, { tl, ext: size }, properties);
     } else {

@@ -10,7 +10,7 @@
  * Import: `parseCsv(file)` (async, bytes/Blob/string) or `csvToSheet(text)`.
  * Export: `sheetToCsv(sheet)` / `exportCsv(sheet)` (Blob).
  */
-import { formatValue, genarate } from "@lofcz/tinysheet-core";
+import { formatValue, genarate, occupiedCells } from "@lofcz/tinysheet-core";
 import { MAX_COL, MAX_ROW } from "../common/formulaText";
 
 export type CsvDelimiter = "," | ";" | "\t" | "|";
@@ -491,7 +491,7 @@ const isIndex = (value: unknown, count: number) =>
   Number.isInteger(value) && Number(value) >= 0 && Number(value) < count;
 
 function cellMatrix(sheet: any): any[][] {
-  if (Array.isArray(sheet?.data) && sheet.data.length > 0) return sheet.data;
+  if (sheet?.data?.length > 0) return occupiedCells(sheet.data);
   const matrix: any[][] = [];
   (sheet?.celldata || []).forEach((cell: any) => {
     if (!isIndex(cell?.r, MAX_ROW) || !isIndex(cell.c, MAX_COL)) return;
@@ -541,6 +541,9 @@ function quoteField(text: string, delimiter: string) {
   return text;
 }
 
+/** The longest text a browser can make is a little longer (V8: 2^29 - 24). */
+const MAX_CSV_TEXT = 500_000_000;
+
 /** Serialise a sheet (data or celldata) as CSV text (no BOM). */
 export function sheetToCsv(sheet: any, options: CsvExportOptions = {}): string {
   const delimiter = options.delimiter ?? ",";
@@ -550,6 +553,7 @@ export function sheetToCsv(sheet: any, options: CsvExportOptions = {}): string {
     cell?.mc && (cell.mc.r !== r || cell.mc.c !== c);
   const lines: string[] = [];
   let lastRow = -1;
+  let length = 0;
   const rowTexts: string[][] = [];
   for (let r = 0; r < data.length; r += 1) {
     const row = data[r] || [];
@@ -561,6 +565,10 @@ export function sheetToCsv(sheet: any, options: CsvExportOptions = {}): string {
         ? ""
         : cellCsvText(cell, options);
       texts.push(text);
+      length += text.length;
+      // cells share a long text in memory, a file has it for each of them
+      if (length > MAX_CSV_TEXT)
+        throw new RangeError("The sheet is too large for a CSV file");
       if (text !== "") last = c;
     }
     rowTexts.push(texts.slice(0, last + 1));

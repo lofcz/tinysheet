@@ -946,7 +946,7 @@ const listXml = (name: string, children: string[]) =>
 function modelOf(sheets: any[]): Context {
   return {
     luckysheetfile: sheets.map((sheet) => {
-      if (Array.isArray(sheet?.data) && sheet.data.length) return sheet;
+      if (sheet?.data?.length) return sheet;
       const data: any[][] = [];
       (sheet?.celldata ?? []).forEach((c: any) => {
         (data[c.r] ??= [])[c.c] = c.v;

@@ -15,6 +15,7 @@ const en = {
     "{name} is a legacy .xls file or a password-protected workbook. Save it as an unprotected .xlsx file and try again.",
   errorNotAZip: "{name} is not an .xlsx file.",
   errorNoWorkbook: "{name} does not contain a workbook.",
+  errorTooLarge: "{name} is too large to open.",
 } as const satisfies BaseTranslation;
 
 export default en;

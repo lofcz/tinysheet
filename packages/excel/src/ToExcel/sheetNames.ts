@@ -5,6 +5,7 @@
 import {
   adjustReferences,
   FormulaCache,
+  occupiedCells,
   type Context,
   type Sheet,
 } from "@lofcz/tinysheet-core";
@@ -50,14 +51,16 @@ function copyDeep(value: any): any {
 /** The sheet with cells and settings of its own, to rewrite references in. */
 function copySheet(sheet: any, index: number) {
   const { data, ...rest } = sheet;
-  const loaded = Array.isArray(data) && data.length > 0;
+  const loaded = data?.length > 0;
   const { celldata, ...settings } = loaded
     ? { ...rest, celldata: undefined }
     : { ...rest, celldata: sheet.celldata };
   return {
     ...copyDeep(settings),
     id: sheet.id ?? `sheet-${index}`,
-    ...(loaded ? { data: data.map((row: any) => row?.map(copyCell)) } : {}),
+    ...(loaded
+      ? { data: occupiedCells(data).map((row: any) => row?.map(copyCell)) }
+      : {}),
     ...(celldata
       ? { celldata: celldata.map((d: any) => ({ ...d, v: copyCell(d.v) })) }
       : {}),

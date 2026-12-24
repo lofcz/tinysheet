@@ -4,17 +4,9 @@ import { workBookFile } from "../common/constant";
 import { encodeWorkbookBytes } from "../preservation";
 import { prepareSourceImport, bindSourceImport } from "./source";
 import { repairPackage } from "./repairPackage";
+import { ExcelImportError, isTooLarge } from "./importError";
 
-/** Why a file could not be imported (`code`), with a readable message. */
-export class ExcelImportError extends Error {
-  code: "unsupported-format" | "not-a-zip" | "no-workbook";
-
-  constructor(code: ExcelImportError["code"], message: string) {
-    super(message);
-    this.name = "ExcelImportError";
-    this.code = code;
-  }
-}
+export { ExcelImportError };
 
 export type ParseExcelOptions = {
   /** Keep the original package for loss-aware export. Defaults to true. */
@@ -116,7 +108,7 @@ export async function parseExcelDocument(
     try {
       result = prepareSourceImport(new Uint8Array(buffer), name);
     } catch (e) {
-      if (head[0] !== 0x50) throw e;
+      if (head[0] !== 0x50 || isTooLarge(e)) throw e;
       const repaired = await repairPackage(new Uint8Array(buffer)).catch(
         () => null
       );
@@ -125,6 +117,12 @@ export async function parseExcelDocument(
       result = prepareSourceImport(repaired, name);
     }
   } catch (e) {
+    if (e instanceof ExcelImportError) throw e;
+    if (isTooLarge(e))
+      throw new ExcelImportError(
+        "too-large",
+        `The workbook is too large to open (${(e as Error).message})`
+      );
     if (
       head[0] === 0x50 &&
       head[1] === 0x4b &&

@@ -89,6 +89,21 @@ const readZipText = async (zip: JSZip, path: string) =>
 async function addSvgs(zip: JSZip, pictures: SvgPicture[]) {
   const byToken = new Map(pictures.map((item) => [item.token, item]));
   const parts = zip.file(/^xl\/drawings\/drawing[^/]*\.xml$/);
+  /** Part names by content and size: a picture is stored and drawn once. */
+  const names = new Map<unknown, Map<string, string | null>>();
+  const stored = async (
+    picture: SvgPicture,
+    key: string,
+    make: () => Promise<string | null>
+  ) => {
+    let known = names.get(picture.svg);
+    if (!known) {
+      known = new Map();
+      names.set(picture.svg, known);
+    }
+    if (!known.has(key)) known.set(key, await make());
+    return known.get(key);
+  };
   /* eslint-disable no-await-in-loop */
   for (const part of parts) {
     let xml = await part.async("string");
@@ -106,18 +121,32 @@ async function addSvgs(zip: JSZip, pictures: SvgPicture[]) {
       );
       if (!blip) continue;
       let embed = tagAttr(blip[0], "r:embed") ?? "";
-      const add = (name: string, data: Uint8Array | string) => {
-        const id = nextRid(rels ?? "");
+      const store = (name: string, data: Uint8Array | string) => {
         zip.file(`xl/media/${name}`, data, {
           base64: typeof data === "string",
           date: part.date,
         });
+        return name;
+      };
+      const relate = (name: string) => {
+        const id = nextRid(rels ?? "");
         rels = addRel(rels, id, REL_IMAGE, `../media/${name}`);
         return id;
       };
-      const png = await rasterize(picture.svg, picture);
-      if (png) embed = add(`${token}.png`, png);
-      const svg = add(`${token}.svg`, picture.svg);
+      const drawn = await stored(
+        picture,
+        `${picture.width}x${picture.height}`,
+        async () => {
+          const png = await rasterize(picture.svg, picture);
+          return png && store(`${token}.png`, png);
+        }
+      );
+      if (drawn) embed = relate(drawn);
+      const svg = relate(
+        await stored(picture, "svg", async () =>
+          store(`${token}.svg`, picture.svg)
+        )
+      );
       const start = at + blip.index;
       xml =
         xml.slice(0, at).replace(/\s$/, "") +

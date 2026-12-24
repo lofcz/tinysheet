@@ -3,6 +3,7 @@ import type { Sheet } from "@lofcz/tinysheet-core";
 import type { ExcelImportResult } from "./parse/types";
 import { exportToXlsx } from "./ToExcel/buildWorkbook";
 import JSZip from "jszip";
+import { cloneSharingTexts } from "./common/sharedTexts";
 import { withoutUnchangedNames } from "./common/unchangedNames";
 import { mergePivotTables } from "./common/preservedPivots";
 import {
@@ -133,8 +134,8 @@ export function captureExcelWorkbook(api: {
     | XlsxPreservation
     | undefined;
   return {
-    sheets: structuredClone(api.getAllSheets()),
+    sheets: cloneSharingTexts(api.getAllSheets()),
     sizing: [],
-    ...(preservation ? { preservation: structuredClone(preservation) } : {}),
+    ...(preservation ? { preservation: cloneSharingTexts(preservation) } : {}),
   };
 }

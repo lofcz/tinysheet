@@ -8,6 +8,7 @@ import { makeHost, type, val, sheetOf } from "../editing/historyHarness";
 import {
   createChunkedMatrix,
   createSourceMatrix,
+  occupiedCells,
   getSourceMatrixStats,
   sourceCommentRows,
   sizeSourceMatrix,
@@ -403,4 +404,65 @@ describe("per-edit cost at 1M rows", () => {
     // < 5 ms in practice; generous for slow CI machines
     expect(median).toBeLessThan(25);
   }, 60000);
+});
+
+describe("the occupied cells of a source", () => {
+  const cells = { "0_0": 1, "3_2": 2, "2000_40": 3 };
+  const source = () =>
+    createSourceMatrix(
+      3000,
+      50,
+      (r, c) => (cells[`${r}_${c}`] ? { v: cells[`${r}_${c}`] } : null),
+      {
+        cells: (fn) =>
+          Object.keys(cells).forEach((key) => {
+            const [r, c] = key.split("_").map(Number);
+            fn(r, c);
+          }),
+      }
+    );
+  const list = (data) => {
+    const out = {};
+    data.forEach((row, r) =>
+      row?.forEach((cell, c) => {
+        if (cell != null) out[`${r}_${c}`] = cell.v;
+      })
+    );
+    return out;
+  };
+
+  it("are read without the empty grid", () => {
+    const data = source();
+    const occupied = occupiedCells(data);
+    expect(occupied.length).toBe(3000);
+    expect(list(occupied)).toEqual(cells);
+    expect(getSourceMatrixStats(data).materializedRows).toBe(0);
+    // a larger grid shows the same cells
+    expect(list(occupiedCells(sizeSourceMatrix(data, 4000, 80)))).toEqual(
+      cells
+    );
+    const plain = [[{ v: 1 }]];
+    expect(occupiedCells(plain)).toBe(plain);
+  });
+
+  it("follow edits, also in the array a caller gets", () => {
+    const host = makeHost({ rows: 2, cols: 2 });
+    const data = source();
+    host.ctx = produceContext(host.ctx, (d) => {
+      d.luckysheetfile[0].data = data;
+    });
+    host.ctx = produceContext(host.ctx, (d) => {
+      d.luckysheetfile[0].data[3][2] = null;
+      d.luckysheetfile[0].data[4][4] = { v: 5 };
+    });
+    const edited = { "0_0": 1, "4_4": 5, "2000_40": 3 };
+    const view = sheetOf(host.ctx).data;
+    expect(list(occupiedCells(view))).toEqual(edited);
+    const rows = materializeMatrix(view);
+    expect(Array.isArray(rows)).toBe(true);
+    expect(rows[2000][40].v).toBe(3);
+    expect(list(occupiedCells(rows))).toEqual(edited);
+    rows[7] = [{ v: 7 }];
+    expect(list(occupiedCells(rows))).toEqual({ ...edited, "7_0": 7 });
+  });
 });

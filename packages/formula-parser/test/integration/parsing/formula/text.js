@@ -10,6 +10,17 @@ describe(".parse() text formulas", () => {
     parser = null;
   });
 
+  it("a joined text longer than a cell may have is #VALUE!", () => {
+    expect(parser.parse('LEN(REPT("a",32766)&"b")')).toMatchObject({
+      error: null,
+      result: 32767,
+    });
+    expect(parser.parse('REPT("a",32767)&"b"')).toMatchObject({
+      error: "#VALUE!",
+      result: null,
+    });
+  });
+
   it("CHAR", () => {
     expect(parser.parse("CHAR()")).toMatchObject({
       error: "#VALUE!",

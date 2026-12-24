@@ -4,7 +4,7 @@ import {
   textLiteral,
   toExcelFormula,
 } from "../common/formulaText";
-import { decodeImageDataUrl } from "./ExcelImage";
+import { pictureId, pictureOf } from "./ExcelImage";
 import { drawCellSvgs } from "./svgPictures";
 import { isWritableFormula } from "./writableFormula";
 import { xmlText } from "./xlsxParts";
@@ -28,11 +28,11 @@ export function writeCellImages(ctx: SheetExportContext) {
       const alt = img.alt == null ? "" : xmlText(String(img.alt));
       const target = worksheet.getCell(cellAddress(r, c));
       if (/^data:/i.test(img.src)) {
-        const image = decodeImageDataUrl(img.src);
+        const image = pictureOf(ctx.workbook, img.src);
         if (!image) continue;
         if (image.extension === "svg") drawCellSvgs(ctx.post);
         worksheet.addCellImage(
-          ctx.workbook.addImage(image),
+          pictureId(ctx.workbook, image),
           cellAddress(r, c),
           alt
         );

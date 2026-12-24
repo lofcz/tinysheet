@@ -15,6 +15,7 @@
  * -> merges ->
  * borders -> images -> data validation -> views.
  */
+import { occupiedCells } from "@lofcz/tinysheet-core";
 import * as Xlsx from "@lofcz/ts-xlsx/core";
 import { writeXlsx } from "@lofcz/ts-xlsx/xlsx";
 import { writeCharts } from "./ExcelChart";
@@ -57,6 +58,7 @@ import { setConditionalFormatting } from "./ExcelConditionFormat";
 import { writeSparklines } from "./ExcelSparkline";
 import { collectCheckboxes } from "./ExcelCheckbox";
 import { shapesToAnchorsXml } from "../shapes/exportXlsx";
+import { isTooLarge } from "../parse/importError";
 import {
   preserveWorkbookEdits,
   type XlsxPreservation,
@@ -213,7 +215,8 @@ const isGridCell = (r: unknown, c: unknown) =>
 
 /** The sheet's cells as a matrix, whether it is loaded (data) or not (celldata). */
 export function sheetCellMatrix(sheet: any): ExportCellMatrix {
-  if (Array.isArray(sheet?.data) && sheet.data.length > 0) return sheet.data;
+  if (sheet?.data?.length > 0)
+    return occupiedCells(sheet.data) as ExportCellMatrix;
   const matrix: ExportCellMatrix = [];
   const celldata: any[] = sheet?.celldata || [];
   celldata.forEach((cell) => {
@@ -230,7 +233,10 @@ export function sheetCellMatrix(sheet: any): ExportCellMatrix {
  */
 function representableSheet(sheet: any) {
   if (sheet == null) return sheet;
-  const { data, celldata, calcChain, ...rest } = sheet;
+  // the cells of an imported sheet are not listed (celldata) for this
+  const { data, celldata, calcChain, ...rest } = sheet.data?.length
+    ? { ...sheet }
+    : sheet;
   const clean = xmlTextDeep(rest);
   return clean === rest
     ? sheet
@@ -385,8 +391,24 @@ export async function exportToXlsx(
   sheets: any[],
   options: XlsxExportOptions = {}
 ): Promise<Uint8Array> {
+  try {
+    return await writeWorkbook(sheets, options);
+  } catch (error) {
+    if (isTooLarge(error))
+      throw new RangeError("The workbook is too large for an .xlsx file", {
+        cause: error,
+      });
+    throw error;
+  }
+}
+
+async function writeWorkbook(
+  sheets: any[],
+  options: XlsxExportOptions
+): Promise<Uint8Array> {
   const built = buildExcelWorkbookWithInfo(sheets, options);
-  const buffer = writeXlsx(built.workbook);
+  // as Excel: a text many cells have is in the file once
+  const buffer = writeXlsx(built.workbook, { useSharedStrings: true });
   // Registered post-processors handle the remaining editor-specific extensions.
   const bytes = await runXlsxPostProcessors(buffer, {
     sheets: built.sheets,
