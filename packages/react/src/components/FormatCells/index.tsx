@@ -13,6 +13,7 @@ import {
   describeFormat,
   getFormatCellsState,
   isValidFormatCode,
+  normalizeFormatCode,
 } from "@lofcz/tinysheet-core";
 import type {
   BorderChanges,
@@ -143,7 +144,9 @@ const FormatCells: React.FC = () => {
       close();
       return;
     }
-    const code = numberStateCode(numberState);
+    const typed = numberStateCode(numberState);
+    const code =
+      numberState.category === "custom" ? normalizeFormatCode(typed) : typed;
     if (numberState.category === "custom" && !isValidFormatCode(code)) {
       setInvalid(true);
       setTab("number");

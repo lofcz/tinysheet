@@ -4,7 +4,7 @@ import { addHighlightRule, locale, readCFInput } from "@lofcz/tinysheet-core";
 import type { CFRule, CFStyle } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../context";
 import { useDialog } from "../../hooks/useDialog";
-import FormatEditor, { FORMAT_PRESETS } from "./FormatEditor";
+import FormatEditor, { FORMAT_PRESETS, readRuleFormat } from "./FormatEditor";
 import { CFText, DATE_PERIODS, datePeriodText } from "./previews";
 import { Button, DialogShell } from "../ui";
 
@@ -54,6 +54,7 @@ const ConditionRules: React.FC<{ type: string }> = ({ type }) => {
   const loc = locale(context);
   const text = loc.conditionformat as unknown as CFText;
   const { button } = loc;
+  const { invalidFormat } = loc.formatCells;
   const id = useId();
   const [values, setValues] = useState<string[]>(() => initialValues(type));
   const [preset, setPreset] = useState("presetLightRed");
@@ -85,8 +86,12 @@ const ConditionRules: React.FC<{ type: string }> = ({ type }) => {
     }
     const style =
       preset === "custom"
-        ? custom
+        ? readRuleFormat(custom)
         : FORMAT_PRESETS.find((p) => p.key === preset)!.style;
+    if (!style) {
+      setError(invalidFormat);
+      return;
+    }
     setContext((ctx) => {
       addHighlightRule(
         ctx,
@@ -96,7 +101,16 @@ const ConditionRules: React.FC<{ type: string }> = ({ type }) => {
       );
     });
     hideDialog();
-  }, [custom, hideDialog, preset, setContext, text, type, values]);
+  }, [
+    custom,
+    hideDialog,
+    invalidFormat,
+    preset,
+    setContext,
+    text,
+    type,
+    values,
+  ]);
 
   const rank = type.startsWith("top10") || type.startsWith("last10");
 

@@ -7,6 +7,7 @@
  * Everything here is a pure function of its input (unit tested in
  * `packages/core/test/format/numberFormat.test.js`).
  */
+import { utils } from "@lofcz/formulajs";
 // @ts-ignore
 import SSF from "./ssf";
 import { formatHasDate, isGeneralFormat, isPercentFormat } from "./inputParse";
@@ -326,7 +327,7 @@ function lexSection(section: string): FmtToken[] {
 /** Split a code into its `;` sections (quotes and escapes respected). */
 export function splitFormatSections(fa: string): string[] {
   try {
-    return SSF._split(fa);
+    return SSF.split(fa);
   } catch (e) {
     return [fa];
   }
@@ -417,7 +418,7 @@ function adjustSectionDecimals(section: string, delta: number): string | null {
 
 /** Decimal places Excel's General format shows for a number. */
 function generalDecimals(v: number) {
-  const shown: string = SSF._general(v);
+  const shown: string = utils.numberFormat.formatGeneral(v);
   const m = /\.(\d+)/.exec(shown.split("E")[0]);
   return {
     decimals: m ? m[1].length : 0,
@@ -635,21 +636,39 @@ export function customFormatList(extra: string[] = [], symbol = "$") {
 }
 
 /**
+ * A typed code as Excel stores it: words with letters that mean nothing in a
+ * number format are quoted, "0 Kč" becomes '0 "Kč"'.
+ */
+export function normalizeFormatCode(typed: string): string {
+  if (isValidFormatCode(typed)) return typed;
+  const code = splitFormatSections(typed)
+    .map((section) => {
+      let out = "";
+      let word = "";
+      const endWord = () => {
+        out += word && !SSF.isValid(`0${word}`) ? `"${word}"` : word;
+        word = "";
+      };
+      lexSection(section).forEach(({ kind, text }) => {
+        if (kind === "other" && /[\p{L}\p{M}\ud800-\udfff]/u.test(text))
+          word += text;
+        else {
+          endWord();
+          out += text;
+        }
+      });
+      endWord();
+      return out;
+    })
+    .join(";");
+  return isValidFormatCode(code) ? code : typed;
+}
+
+/**
  * Check a custom code the way the dialog does before applying it: returns
  * false for codes the formatter cannot parse (e.g. an unterminated quote or
- * more than four sections).
+ * more than four sections) and for letters without quotes ("0 Kč").
  */
 export function isValidFormatCode(code: string) {
-  if (!code || !code.trim()) return false;
-  try {
-    const sections = SSF._split(code);
-    if (sections.length > 4) return false;
-    SSF.format(code, 1234.5);
-    SSF.format(code, -1234.5);
-    SSF.format(code, 0);
-    SSF.format(code, "text");
-    return true;
-  } catch (e) {
-    return false;
-  }
+  return !!code?.trim() && SSF.isValid(code);
 }

@@ -16,7 +16,6 @@
 import _ from "lodash";
 // @ts-ignore
 import SSF from "./ssf";
-import { describeDateSection, parseSection } from "./numberFormatSection";
 
 export type ParsedInput =
   | { type: "number"; v: number; fa: string }
@@ -670,14 +669,14 @@ export function parseInput(
 /* Format-code helpers                                                 */
 /* ------------------------------------------------------------------ */
 
-/** The first section of a format code; null when the code is not valid. */
-function firstSection(fa: string | null | undefined) {
-  if (!fa) return null;
-  try {
-    return parseSection(SSF._split(fa)[0]);
-  } catch (e) {
-    return null;
-  }
+/** What the first section of a format code shows. */
+function describe(fa: string | null | undefined): {
+  date: boolean;
+  time: boolean;
+  percent: boolean;
+  dayFirst?: boolean;
+} {
+  return SSF.describe(fa || GENERAL);
 }
 
 export function isGeneralFormat(fa: string | null | undefined) {
@@ -689,28 +688,27 @@ export function isTextFormat(fa: string | null | undefined) {
 }
 
 export function isPercentFormat(fa: string | null | undefined) {
-  const section = firstSection(fa);
-  return !!section && section.tokens.some((x) => x.t === "percent");
+  return describe(fa).percent;
 }
 
 /** Whether the first section of a format shows date parts (y, d, m-as-month). */
 export function formatHasDate(fa: string | null | undefined) {
-  const section = firstSection(fa);
-  return !!section && describeDateSection(section).date;
+  return describe(fa).date;
 }
 
 /** Whether the first section of a format shows time parts. */
 export function formatHasTime(fa: string | null | undefined) {
-  const section = firstSection(fa);
-  return !!section && describeDateSection(section).time;
+  return describe(fa).time;
 }
 
 /** How a cell with a format shows dates, as far as the format tells it. */
 function formatDateStyle(fa: string | null | undefined): ParseOptions {
-  const section = firstSection(fa);
-  if (!section) return {};
-  const { dayFirst: first } = describeDateSection(section);
-  const points = section.tokens.some((x) => x.t === "lit" && x.v[0] === ".");
+  const { dayFirst: first } = describe(fa);
+  const points =
+    first &&
+    SSF.firstSection(fa)?.tokens.some(
+      (x: { t: string; v?: string }) => x.t === "lit" && x.v?.[0] === "."
+    );
   return first && points
     ? { dayFirst: first, datePoints: true }
     : { dayFirst: first };

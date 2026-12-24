@@ -6,9 +6,8 @@
  * - DOLLAR(number, [decimals])
  * - FIXED(number, [decimals], [no_commas])
  *
- * formulajs ships simplified versions of these (TEXT only understands a few
- * patterns, DOLLAR writes negatives as "$(1.00)", FIXED rounds 1.005 to
- * "1.00"), so they are overridden here.
+ * formulajs has them on the same engine; here their arguments and results
+ * follow the separators and names set for the workbook.
  */
 // @ts-ignore
 import SSF from "./ssf";
@@ -26,8 +25,6 @@ const ERROR_CODES = [
   "#CALC!",
   "#GETTING_DATA",
 ];
-
-const MAX_SERIAL = 2958465; // 9999-12-31
 
 /** Throw an error the formula parser maps to an Excel error value. */
 function fail(code: "VALUE" | "N/A" | "NUM"): never {
@@ -125,16 +122,14 @@ export function TEXT(...args: any[]): string {
     if (parsed.type === "number" || parsed.type === "date") value = parsed.v;
   }
 
-  let out: string;
+  let out: string | null;
   try {
-    out = SSF.format(fmt, value);
+    out = SSF.text(fmt, value);
   } catch (e) {
     return fail("VALUE");
   }
-  if (typeof value === "number" && SSF.is_date(fmt)) {
-    if (value < 0 || value >= MAX_SERIAL + 1) fail("VALUE");
-  }
-  return `${out}`;
+  // a date the calendar does not have
+  return out === null ? fail("VALUE") : `${out}`;
 }
 
 /** DOLLAR(number, [decimals]) → "$1,234.57", "($1,200)" */

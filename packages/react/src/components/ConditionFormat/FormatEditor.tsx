@@ -1,5 +1,11 @@
-import React, { useId } from "react";
+import React, { useContext, useId } from "react";
+import {
+  isValidFormatCode,
+  locale,
+  normalizeFormatCode,
+} from "@lofcz/tinysheet-core";
 import type { CFStyle } from "@lofcz/tinysheet-core";
+import WorkbookContext from "../../context";
 import { CFText, RuleFormatPreview } from "./previews";
 
 /** Excel's ready-made highlight formats. */
@@ -46,6 +52,13 @@ function toHexColor(c: string | null | undefined, fallback: string) {
   return fallback;
 }
 
+/** The number format as it is stored; null when it is not valid. */
+export function readRuleFormat(style: CFStyle): CFStyle | null {
+  if (!style.numberFormat) return style;
+  const numberFormat = normalizeFormatCode(style.numberFormat);
+  return isValidFormatCode(numberFormat) ? { ...style, numberFormat } : null;
+}
+
 /** The "Format..." part of a highlight rule: colours, font, border, number format. */
 const FormatEditor: React.FC<{
   value: CFStyle;
@@ -53,6 +66,8 @@ const FormatEditor: React.FC<{
   text: CFText;
 }> = ({ value, onChange, text }) => {
   const id = useId();
+  const { context } = useContext(WorkbookContext);
+  const invalid = readRuleFormat(value) === null;
   const set = (patch: Partial<CFStyle>) => {
     const next: any = { ...value, ...patch };
     Object.keys(next).forEach((k) => {
@@ -127,6 +142,10 @@ const FormatEditor: React.FC<{
             className="fortune-cf-input"
             type="text"
             placeholder="0.00"
+            aria-invalid={invalid || undefined}
+            title={
+              invalid ? locale(context).formatCells.invalidFormat : undefined
+            }
             value={value.numberFormat ?? ""}
             onChange={(e) => set({ numberFormat: e.target.value || null })}
           />

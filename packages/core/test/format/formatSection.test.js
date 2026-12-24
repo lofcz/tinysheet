@@ -62,7 +62,8 @@ describe("percent, thousands and scientific", () => {
     ["##0.00E+00", 1234567, "1.23E+06"],
     ["##0.00E+00", 12345, "12.35E+03"],
     ["####0.0E+0", 1234567.89, "12.3E+5"],
-    ["0.00e+00", 12345, "1.23E+04"],
+    // as recorded in a workbook of Apache POI: "#,##0.00e+00" of 3.14159 is 3.14e+00
+    ["0.00e+00", 12345, "1.23e+04"],
     ["0.00E+000", 12345, "1.23E+004"],
     ["0.0E+00;0.0E+00", -5, "5.0E+00"],
   ]);
@@ -161,7 +162,7 @@ test("which codes are dates and which are valid", () => {
   expect(isValidFormatCode("0 Kč")).toBe(false); // needs quotes
   expect(isValidFormatCode("0 zł")).toBe(true);
   expect(isValidFormatCode("[h")).toBe(false);
-  expect(isValidFormatCode("hhh:mm")).toBe(false);
+  expect(isValidFormatCode("hhh:mm")).toBe(true); // read as hh:mm
 });
 
 test("many fractions and long codes are formatted in linear time", () => {

@@ -1,8 +1,15 @@
-import React, { useCallback, useId, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useContext,
+  useId,
+  useMemo,
+  useState,
+} from "react";
 import {
   CF_ICON_SET_GROUPS,
   cfInputText,
   readCFInput,
+  locale,
   makeDataBar,
   makeIconSet,
   normalizeRule,
@@ -21,8 +28,9 @@ import type {
   CFStyle,
 } from "@lofcz/tinysheet-core";
 import _ from "lodash";
+import WorkbookContext from "../../context";
 import { Button, DialogShell } from "../ui";
-import FormatEditor from "./FormatEditor";
+import FormatEditor, { readRuleFormat } from "./FormatEditor";
 import { CFText, DATE_PERIODS, IconCanvas, datePeriodText } from "./previews";
 
 type Kind =
@@ -658,6 +666,9 @@ const RuleEditor: React.FC<{
   onCancel: () => void;
 }> = ({ rule: initial, isNew, text, buttons, onOk, onCancel }) => {
   const id = useId();
+  const { invalidFormat } = locale(
+    useContext(WorkbookContext).context
+  ).formatCells;
   const [rule, setRule] = useState<CFRule>(() =>
     mapOperands(_.cloneDeep(normalizeRule(initial)), storedOperand)
   );
@@ -761,6 +772,12 @@ const RuleEditor: React.FC<{
     }
     const out: CFRule = { ...read, cellrange: parseSqref(range)! };
     if (out.type === "default") {
+      const format = readRuleFormat((out.format as CFStyle) ?? {});
+      if (!format) {
+        setError(invalidFormat);
+        return;
+      }
+      out.format = format;
       delete out.dataBar;
       delete out.colorScale;
       delete out.iconSet;

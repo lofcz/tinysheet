@@ -1,6 +1,11 @@
 import { fireEvent, render } from "@testing-library/react";
 import React from "react";
-import { setNumberSeparators, type CFRule } from "@lofcz/tinysheet-core";
+import {
+  defaultContext,
+  setNumberSeparators,
+  type CFRule,
+} from "@lofcz/tinysheet-core";
+import WorkbookContext from "../src/context";
 import RuleEditor from "../src/components/ConditionFormat/RuleEditor";
 import { describeRule } from "../src/components/ConditionFormat/previews";
 
@@ -25,14 +30,18 @@ const cellrange = [{ row: [0, 4], column: [0, 0] }] as any;
 function edit(rule: CFRule) {
   const onOk = jest.fn();
   const view = render(
-    <RuleEditor
-      rule={rule}
-      isNew={false}
-      text={text}
-      buttons={{ confirm: "OK", cancel: "Cancel" }}
-      onOk={onOk}
-      onCancel={() => {}}
-    />
+    <WorkbookContext.Provider
+      value={{ context: { ...defaultContext({} as any), lang: "en" } } as any}
+    >
+      <RuleEditor
+        rule={rule}
+        isNew={false}
+        text={text}
+        buttons={{ confirm: "OK", cancel: "Cancel" }}
+        onOk={onOk}
+        onCancel={() => {}}
+      />
+    </WorkbookContext.Provider>
   );
   const type = (input: HTMLElement, value: string) =>
     fireEvent.change(input, { target: { value } });
@@ -95,4 +104,16 @@ test("thresholds can be typed with decimals and must be numbers", () => {
   expect(
     view.onOk.mock.calls[0][0].iconSet.thresholds.map((t: any) => t.value)
   ).toContain(0.5);
+});
+
+test("the number format of a rule is quoted as in Excel, or refused", () => {
+  const view = edit(between([1, 2]));
+  const code = view.getByLabelText("numberFormatLabel");
+  view.type(code, "0 [h");
+  view.ok();
+  expect(view.onOk).not.toHaveBeenCalled();
+  view.getByText("This number format is not valid.");
+  view.type(code, "0 Kč");
+  view.ok();
+  expect(view.onOk.mock.calls[0][0].format.numberFormat).toBe('0 "Kč"');
 });

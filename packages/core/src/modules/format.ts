@@ -362,9 +362,6 @@ const COLOR_PALETTE = [
   "#333333",
 ];
 
-const COLOR_RE =
-  /\[(black|blue|cyan|green|magenta|red|white|yellow|color\s*(\d{1,2}))\]/i;
-
 /**
  * The font colour a number format assigns to a value, e.g. "#FF0000" for
  * -5 with "0.00;[Red]-0.00", or null when the chosen section has none.
@@ -374,20 +371,17 @@ export function getFormatColor(
   v: any
 ): string | null {
   if (!fmt || fmt.indexOf("[") === -1 || _.isNil(v) || v === "") return null;
-  let section: string;
+  let color: string | null;
   try {
-    [, section] = SSF._choose(fmt, typeof v === "boolean" ? `${v}` : v);
+    color = SSF.sectionFor(fmt, v)?.color ?? null;
   } catch (e) {
     return null;
   }
-  if (!section) return null;
-  // Ignore brackets inside quoted literals.
-  const m = COLOR_RE.exec(section.replace(/"[^"]*"/g, ""));
-  if (!m) return null;
-  if (m[2] !== undefined) {
-    return COLOR_PALETTE[parseInt(m[2], 10) - 1] || null;
-  }
-  return NAMED_COLORS[m[1].toLowerCase()];
+  if (!color) return null;
+  const index = /\d+/.exec(color);
+  return index
+    ? COLOR_PALETTE[Number(index[0]) - 1]
+    : NAMED_COLORS[color.toLowerCase()];
 }
 
 /** Format colour for a cell's current value (see getFormatColor). */
@@ -406,8 +400,14 @@ export function setFormatLocale(names: {
   months?: [string, string][];
   /** 7 entries (Sunday first) of [short, long]. */
   days?: [string, string][];
+  /**
+   * BCP 47 tag of the workbook, for the system formats [$-F800] and [$-F400]
+   * and the digits of [DBNum1].
+   */
+  locale?: string;
 }) {
   SSF.set_names({
+    locale: names.locale,
     months: names.months?.map(([short, long]) => [
       long.charAt(0).toUpperCase(),
       short,
