@@ -180,11 +180,11 @@ describe(".parse() financial formulas", () => {
 
   it("EFFECT", () => {
     expect(parser.parse("EFFECT()")).toMatchObject({
-      error: "#NUM!",
+      error: "#N/A",
       result: null,
     });
     expect(parser.parse("EFFECT(1.1)")).toMatchObject({
-      error: "#NUM!",
+      error: "#N/A",
       result: null,
     });
     expect(parser.parse("EFFECT(1.1, 4)")).toBeMatchCloseTo({
@@ -298,11 +298,11 @@ describe(".parse() financial formulas", () => {
 
   it("NOMINAL", () => {
     expect(parser.parse("NOMINAL()")).toMatchObject({
-      error: "#NUM!",
+      error: "#N/A",
       result: null,
     });
     expect(parser.parse("NOMINAL(1.1)")).toMatchObject({
-      error: "#NUM!",
+      error: "#N/A",
       result: null,
     });
     expect(parser.parse("NOMINAL(1.1, 2)")).toBeMatchCloseTo({

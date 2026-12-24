@@ -110,6 +110,9 @@ import {
 // formula that ends in it is 0.
 const OMITTED = Symbol("omitted");
 const NOT_FOUND = Symbol("notFound");
+// Where the size of the array begins among the arguments.
+const SIZE_ARGUMENTS = { SEQUENCE: 0, RANDARRAY: 0, MUNIT: 0, EXPAND: 1 };
+const MAX_INDEXES = [MAX_ROW_INDEX, MAX_COLUMN_INDEX];
 // For an array of references these are about the array, not about each one.
 const TAKES_ARRAY = new Set(["ROWS", "COLUMNS", "ISREF"]);
 const FALLBACK = Symbol("fallback");
@@ -1140,9 +1143,6 @@ export default class Evaluator {
       }
     }
 
-    return this.finishCall(node, params, hasRefs ? refs : []);
-  }
-
     if (
       !custom &&
       hasRefs &&
@@ -1152,9 +1152,9 @@ export default class Evaluator {
       this.computeCriteria(params, values[2].areas[0]);
     }
 
-  /**
-   * A call with arrays of references among its arguments: see
-   * `ReferenceArray`.
+    return this.finishCall(node, params, hasRefs ? refs : []);
+  }
+
   /**
    * Criteria that are formulas, under a label that is no field of the
    * database (`=C7>AVERAGE($C$7:$C$20)`, written for the first record), are
@@ -1207,6 +1207,9 @@ export default class Evaluator {
     );
   }
 
+  /**
+   * A call with arrays of references among its arguments: see
+   * `ReferenceArray`.
    */
   callWithReferenceArrays(node, values, custom, byReference) {
     const { key } = node;
@@ -1812,6 +1815,7 @@ export default class Evaluator {
           args[positions[p]] = value;
         }
         if (element === null) {
+          givesFirstElement(node.key, args);
           try {
             const value = this.yy.callFunction(
               node.name,
@@ -2140,10 +2144,6 @@ function integerArg(value, fallback) {
   return Math.trunc(toNumber(value));
 }
 
-/**
- * Whether the single value a function gives is an array of one: INDEX for a
- * row or column of an array (INDEX({1;2},1)), lookups of an array of one.
- */
 function isTrue(value) {
   const element = firstElement(value);
 
@@ -2175,6 +2175,10 @@ function givesFirstElement(key, args) {
   });
 }
 
+/**
+ * Whether the single value a function gives is an array of one: INDEX for a
+ * row or column of an array (INDEX({1;2},1)), lookups of an array of one.
+ */
 function givesArray(key, params) {
   const [array, row, column] = params;
 

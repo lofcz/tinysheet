@@ -26,6 +26,12 @@ describe("functions given oversized input", () => {
     expect(evaluate("MMULT(SEQUENCE(20000),SEQUENCE(1,16000))")).toBe("#NUM!");
   });
 
+  it("does not build an array for every element of a lifted size", () => {
+    expect(evaluate("SUM(SEQUENCE(SEQUENCE(20000)))")).toBe(20000);
+    expect(evaluate("SUM(EXPAND(1,SEQUENCE(20000)))")).toBe(20000);
+    expect(evaluate("SUM(MUNIT(SEQUENCE(16000)))")).toBe(16000);
+  });
+
   it("SUBSTITUTE refuses a result over the cell limit before building it", () => {
     expect(evaluate('SUBSTITUTE(REPT("a",32000),"a",REPT("b",16000))')).toBe(
       "#VALUE!"
