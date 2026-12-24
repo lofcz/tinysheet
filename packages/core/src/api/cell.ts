@@ -288,7 +288,7 @@ export function setCellFormat(
   targetSheetData[row][column] = cellData;
 
   sheet.config = cfg;
-  ctx.config = cfg;
+  if (sheet.id === ctx.currentSheetId) ctx.config = cfg;
 }
 
 export function autoFillCell(
@@ -314,5 +314,6 @@ export function autoFillCell(
   } else {
     dropCellCache.applyType = "1";
   }
+  dropCellCache.ctrlKey = false;
   updateDropCell(ctx);
 }
