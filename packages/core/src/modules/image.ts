@@ -125,6 +125,16 @@ export function insertImage(ctx: Context, image: HTMLImageElement) {
   }
 }
 
+/** Moves the active picture by (dx, dy) sheet px (the arrow keys, Excel). */
+export function nudgeActiveImage(ctx: Context, dx: number, dy: number) {
+  const img = _.find(ctx.insertedImgs, (v) => v.id === ctx.activeImg);
+  if (!img || ctx.allowEdit === false) return;
+  if (!checkProtection(ctx, "editObjects")) return;
+  img.left = Math.max(0, img.left + dx);
+  img.top = Math.max(0, img.top + dy);
+  saveImage(ctx);
+}
+
 /** The active picture's box in screen px (zoomed), from its data. */
 function activeImageRect(ctx: Context, id = ctx.activeImg) {
   const img = _.find(ctx.insertedImgs, (v) => v.id === id);

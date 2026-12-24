@@ -338,3 +338,142 @@ it("the menu of a picture stays closed in a read-only workbook", async () => {
   });
   expect(menu).toEqual({});
 });
+
+describe("notes and pictures of a scrolled sheet with frozen panes", () => {
+  const picture = (id: string, left: number, top: number, more: any = {}) => ({
+    id,
+    src: "data:image/png;base64,",
+    left,
+    top,
+    width: 20,
+    height: 10,
+    ...more,
+  });
+  // where an element is in the cell area, its wrappers included
+  const place = (el: HTMLElement) => {
+    let left = 0;
+    let top = 0;
+    for (
+      let e: HTMLElement | null = el;
+      e && !e.classList.contains("fortune-cell-area");
+      e = e.parentElement
+    ) {
+      left += parseFloat(e.style.left) || 0;
+      top += parseFloat(e.style.top) || 0;
+    }
+    return [left, top];
+  };
+
+  it("a note of a frozen cell is shown at it", async () => {
+    const view = await mount({
+      celldata: [
+        {
+          r: 0,
+          c: 0,
+          v: {
+            v: "x",
+            m: "x",
+            ps: {
+              left: 90,
+              top: 4,
+              width: 100,
+              height: 60,
+              value: "note",
+              isShow: true,
+            },
+          },
+        },
+      ],
+    });
+    await waitFor(() => expect(view.one("#comment-box-0_0")).not.toBeNull());
+    expect(place(view.one("#comment-box-0_0"))).toEqual([290, 304]);
+  });
+
+  it("a picture over frozen cells stays with them, others scroll", async () => {
+    const view = await mount({
+      images: [picture("frozen", 5, 5), picture("free", 400, 500)],
+    });
+    expect(place(view.one("#frozen"))).toEqual([205, 305]);
+    expect(place(view.one("#free"))).toEqual([400, 500]);
+    fireEvent.click(view.one("#frozen"));
+    const active = view.one("#luckysheet-modal-dialog-activeImage");
+    expect(place(active)).toEqual([205, 305]);
+    expect(at(active)).toEqual(["5px", "5px"]);
+  });
+
+  it("a picture is worked with on the keyboard", async () => {
+    const view = await mount({
+      images: [picture("a", 400, 500), picture("b", 450, 500)],
+      // the active cell being read-only does not matter
+      config: { rowReadOnly: { 0: 1 } },
+      frozen: undefined,
+    });
+    const editor = view.one("#luckysheet-rich-text-editor");
+    const press = (key: string, init: any = {}) =>
+      fireEvent.keyDown(document.activeElement!, { key, ...init });
+    const active = () => view.one("#luckysheet-modal-dialog-activeImage");
+    act(() =>
+      view.ref.current!.setSelection([{ row: [0, 0], column: [0, 0] }])
+    );
+    act(() => view.one("#a").focus());
+    press("Enter");
+    expect(at(active())).toEqual(["400px", "500px"]);
+    expect(document.activeElement).toBe(editor);
+    press("ArrowRight");
+    press("ArrowUp", { shiftKey: true });
+    expect(at(active())).toEqual(["401px", "490px"]);
+    expect(view.ref.current!.getSelection()).toEqual([
+      { row: [0, 0], column: [0, 0] },
+    ]);
+    act(() => view.ref.current!.handleUndo());
+    expect(at(active())).toEqual(["401px", "500px"]);
+    press("Escape");
+    expect(active()).toBeNull();
+    fireEvent.click(view.one("#a"));
+    editor.focus();
+    press("Delete");
+    expect(view.ref.current!.getSheet().images!.map((i) => i.id)).toEqual([
+      "b",
+    ]);
+  });
+
+  it("keys change no picture of a read-only workbook", async () => {
+    const view = await mount(
+      { images: [picture("a", 400, 500)], frozen: undefined },
+      { allowEdit: false }
+    );
+    fireEvent.click(view.one("#a"));
+    const editor = view.one("#luckysheet-rich-text-editor");
+    act(() => editor.focus());
+    fireEvent.keyDown(editor, { key: "ArrowRight" });
+    fireEvent.keyDown(editor, { key: "Delete" });
+    expect(view.ref.current!.getSheet().images).toEqual([
+      expect.objectContaining({ id: "a", left: 400 }),
+    ]);
+  });
+
+  it("only the left button drags a note", async () => {
+    const view = await mount({
+      frozen: undefined,
+      celldata: [
+        {
+          r: 20,
+          c: 4,
+          v: { ps: { left: 400, top: 420, value: "n", isShow: true } },
+        },
+      ],
+    });
+    await waitFor(() => expect(view.one("#comment-box-20_4")).not.toBeNull());
+    const moving = () => {
+      let id;
+      view.change((ctx) => {
+        id = ctx.getRefs().globalCache.commentBox?.movingId;
+      });
+      return id;
+    };
+    fireEvent.mouseDown(view.one("#comment-box-20_4"), { button: 2 });
+    expect(moving()).toBeUndefined();
+    fireEvent.mouseDown(view.one("#comment-box-20_4"), { button: 0 });
+    expect(moving()).toBe("comment-box-20_4");
+  });
+});

@@ -15,6 +15,7 @@ import {
 } from "@lofcz/tinysheet-core";
 import _ from "lodash";
 import ContentEditable from "../SheetOverlay/ContentEditable";
+import { frozenOffset } from "../SheetOverlay/frozenOffset";
 import WorkbookContext from "../../context";
 import "./index.css";
 
@@ -104,7 +105,18 @@ const NotationBoxes: React.FC = () => {
         const isEditing = context.editingCommentBox?.rc === rc;
         const commentId = `comment-box-${rc}`;
         return (
-          <div key={rc}>
+          <div
+            key={rc}
+            style={{
+              position: "absolute",
+              ...frozenOffset(
+                context,
+                refs.globalCache.freezen?.[context.currentSheetId],
+                r,
+                c
+              ),
+            }}
+          >
             <canvas
               id={`arrowCanvas-${rc}`}
               className="arrowCanvas"
@@ -131,6 +143,10 @@ const NotationBoxes: React.FC = () => {
                 zIndex: isEditing ? 200 : 100,
               }}
               onMouseDown={(e) => {
+                if (e.button !== 0) {
+                  e.stopPropagation();
+                  return;
+                }
                 const { nativeEvent } = e;
                 // a move from the border: no text selection, no native
                 // drag of a selection (which would swallow the moves and
@@ -173,6 +189,7 @@ const NotationBoxes: React.FC = () => {
                       className={`luckysheet-postil-dialog-resize-item luckysheet-postil-dialog-resize-item-${v}`}
                       data-type={v}
                       onMouseDown={(e) => {
+                        if (e.button !== 0) return;
                         const { nativeEvent } = e;
                         e.preventDefault();
                         onCommentBoxResizeStart(
