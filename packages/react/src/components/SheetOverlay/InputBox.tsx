@@ -8,6 +8,7 @@ import {
   getStyleByCell,
   isInlineStringCell,
   moveToEnd,
+  objectSelected,
   getFlowdata,
   handleFormulaInput,
   scrollToActiveCell,
@@ -45,6 +46,7 @@ import usePrevious from "../../hooks/usePrevious";
 import { mirrorText } from "../FxEditor/mirrorText";
 import {
   insertEditorLineBreak,
+  startEditorHistory,
   useFormulaEditorKeys,
 } from "./FormulaSearch/useFormulaEditorKeys";
 
@@ -150,7 +152,10 @@ const InputBox: React.FC = () => {
         }
       }
       refs.globalCache.overwriteCell = false;
-      if (!refs.globalCache.ignoreWriteCell) inputRef.current!.innerHTML = html;
+      if (!refs.globalCache.ignoreWriteCell) {
+        inputRef.current!.innerHTML = html;
+        startEditorHistory(refs.globalCache, inputRef.current!);
+      }
       refs.globalCache.ignoreWriteCell = false;
       if (!refs.globalCache.doNotFocus) {
         setTimeout(() => {
@@ -297,6 +302,11 @@ const InputBox: React.FC = () => {
         ctx.luckysheetCellUpdate.length > 0 ||
         !/^insert(Text|CompositionText|ReplacementText)$/.test(e.inputType)
       ) {
+        return;
+      }
+      // the keyboard is the selected picture's
+      if (objectSelected(ctx)) {
+        e.preventDefault();
         return;
       }
       const active = activeCellRange(ctx);

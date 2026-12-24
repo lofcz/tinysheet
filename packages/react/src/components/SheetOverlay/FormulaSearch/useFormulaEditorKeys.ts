@@ -14,9 +14,33 @@ import {
   redoEditorState,
   refreshFormulaEditorState,
   selectCallArgument,
+  setCaretOffset,
   undoEditorState,
 } from "@lofcz/tinysheet-core";
+import type { GlobalCache } from "@lofcz/tinysheet-core";
 import WorkbookContext from "../../../context";
+import { mirrorText } from "../../FxEditor/mirrorText";
+
+/** The markup of rich text in an undo step, by its text. */
+const richSteps = new WeakMap<EditorHistory, Map<string, string>>();
+
+function recordStep(history: EditorHistory, el: HTMLElement) {
+  recordEditorState(history, el);
+  const text = el.textContent ?? "";
+  if (!el.innerHTML.startsWith("<span") || text.startsWith("=")) return;
+  let steps = richSteps.get(history);
+  if (!steps) {
+    steps = new Map();
+    richSteps.set(history, steps);
+  }
+  steps.set(text, el.innerHTML);
+}
+
+/** The text an edit begins with: undoing the typing ends there. */
+export function startEditorHistory(cache: GlobalCache, el: HTMLElement) {
+  cache.editorHistory = { undo: [], redo: [] };
+  recordStep(cache.editorHistory, el);
+}
 
 /**
  * Alt+Enter in the cell editor or the formula bar: a line break. In a
@@ -129,20 +153,30 @@ export function useFormulaEditorKeys(
         // sheet (the markup is regenerated as it is typed, so the browser's
         // own undo cannot)
         const before = el.textContent ?? "";
+        const steps = history();
+        recordStep(steps, el);
         const changed =
           key === "y" || e.shiftKey
-            ? redoEditorState(history(), el)
-            : undoEditorState(history(), el);
+            ? redoEditorState(steps, el)
+            : undoEditorState(steps, el);
         if (changed) {
+          const rich = richSteps.get(steps)?.get(el.textContent ?? "");
+          if (rich) {
+            const caret = getCaretOffset(el);
+            el.innerHTML = rich;
+            if (caret != null) setCaretOffset(el, caret);
+          }
           setContext((ctx) => {
-            handleFormulaInput(ctx, getCopyTo(), el, 0, before);
+            const other = getCopyTo();
+            handleFormulaInput(ctx, other, el, 0, before);
+            if (other) mirrorText(el, other);
           });
         }
         return consume();
       }
-      // the text before this key: an undo step
-      recordEditorState(history(), el);
       if (!editing) return false;
+      // the text before this key: an undo step
+      recordStep(history(), el);
 
       if (candidates.length > 0 && !e.ctrlKey && !e.metaKey && !e.altKey) {
         if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -223,7 +257,7 @@ export function useFormulaEditorKeys(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
       const el = getEditor();
       // the text after typing: an undo step
-      if (el && editing) recordEditorState(history(), el);
+      if (el && editing) recordStep(history(), el);
       if (CARET_KEYS.has(e.key) && candidates.length === 0) onCaretMove();
     },
     [candidates.length, editing, getEditor, history, onCaretMove]

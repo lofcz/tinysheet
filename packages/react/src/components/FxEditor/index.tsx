@@ -159,8 +159,46 @@ const FxEditor: React.FC = () => {
     context.luckysheetCellUpdate.length > 0,
   ]);
 
-  const onFocus = useCallback(() => {
+  const editing = context.luckysheetCellUpdate.length > 0;
+  const allowEdit = useMemo(() => {
     if (context.allowEdit === false) {
+      return false;
+    }
+    // Point mode shows another sheet: the formula goes into its own cell
+    if (editing && context.formulaEditOrigin) {
+      return true;
+    }
+    // a chart sheet has no cells (only a selected series' formula)
+    if (onChartSheet(context) || objectSelected(context)) {
+      return false;
+    }
+    if (isHidenRC) {
+      return false;
+    }
+    if (!isAllowEdit(context, activeCellRange(context))) {
+      return false;
+    }
+    return true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    context.allowEdit,
+    context.config,
+    context.formulaEditOrigin,
+    context.luckysheet_select_save,
+    context.luckysheetfile,
+    context.currentSheetId,
+    editing,
+    isHidenRC,
+    objectSelected(context),
+  ]);
+
+  const onFocus = useCallback(() => {
+    if (!allowEdit) return;
+    if (editing) {
+      // the edit begun in the cell goes on in the bar
+      recentText.current = refs.fxInput.current!.innerText;
+      setFocused(true);
+      setContext((draftCtx) => setEditMode(draftCtx, "edit"));
       return;
     }
     // the anchor's formula is not this cell's: start from an empty cell
@@ -168,8 +206,7 @@ const FxEditor: React.FC = () => {
     recentText.current = refs.fxInput.current!.innerText;
     if (
       (context.luckysheet_select_save?.length ?? 0) > 0 &&
-      !context.luckysheet_cell_selected_move &&
-      isAllowEdit(context, activeCellRange(context))
+      !context.luckysheet_cell_selected_move
     ) {
       setFocused(true);
       setContext((draftCtx) => {
@@ -188,13 +225,12 @@ const FxEditor: React.FC = () => {
         // formula.rangeResizeTo = $("#luckysheet-functionbox-cell");
       });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    context.allowEdit,
-    context.config,
+    allowEdit,
+    context.luckysheet_cell_selected_move,
     context.luckysheet_select_save,
-    context.luckysheetfile,
-    context.currentSheetId,
+    editing,
+    refs.fxInput,
     refs.globalCache,
     setContext,
     spilledFormula,
@@ -268,34 +304,7 @@ const FxEditor: React.FC = () => {
     [refs.cellInput, refs.fxInput, setContext]
   );
 
-  const allowEdit = useMemo(() => {
-    if (context.allowEdit === false) {
-      return false;
-    }
-    // a chart sheet has no cells (only a selected series' formula)
-    if (onChartSheet(context) || objectSelected(context)) {
-      return false;
-    }
-    if (isHidenRC) {
-      return false;
-    }
-    if (!isAllowEdit(context, activeCellRange(context))) {
-      return false;
-    }
-    return true;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    context.allowEdit,
-    context.config,
-    context.luckysheet_select_save,
-    context.luckysheetfile,
-    context.currentSheetId,
-    isHidenRC,
-    objectSelected(context),
-  ]);
-
   const { showModal, hideModal } = useContext(ModalContext);
-  const editing = context.luckysheetCellUpdate.length > 0;
 
   /** The editor holding the text being edited: the bar or the cell. */
   const activeEditor = useCallback((): HTMLDivElement | null => {
