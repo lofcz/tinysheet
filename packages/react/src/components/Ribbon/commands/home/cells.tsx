@@ -381,15 +381,7 @@ export const FormatCommand: React.FC<RibbonCommandProps> = ({ size }) => {
   };
   const hide = (type: "row" | "column", on: boolean) => () =>
     home.run((ctx) => {
-      // the core commands take one range at a time
-      const all = ctx.luckysheet_select_save ?? [];
-      all.forEach((s) => {
-        ctx.luckysheet_select_save = [
-          { ...s, row: [...s.row], column: [...s.column] },
-        ];
-        (on ? hideSelected : showSelected)(ctx, type);
-      });
-      if (all.length > 1) ctx.luckysheet_select_save = all;
+      (on ? hideSelected : showSelected)(ctx, type);
     });
   const rename = () => {
     if (!sheet?.id) return;
