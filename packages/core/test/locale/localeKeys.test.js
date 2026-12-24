@@ -84,6 +84,7 @@ describe("typesafe-i18n catalogs", () => {
         ]),
         pl: new Set([
           "Symbol",
+          "Minimum",
           "Minus",
           "Zero",
           "Operator",

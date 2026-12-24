@@ -242,13 +242,16 @@ test("how shapes follow their cells is kept", async () => {
     to: at(4, 2, 32, 0),
     ...(i ? { placement, box } : {}),
   }));
-  const { bytes, result } = await roundTrip([sheet({ shapes: placed })]);
+  const { bytes, result } = await roundTrip([
+    // the anchors are in cells: their sizes have to come back as well
+    sheet({ shapes: placed, defaultRowHeight: 19, defaultColWidth: 73 }),
+  ]);
   const drawing = await zipText(bytes, "xl/drawings/drawing1.xml");
   assert.deepEqual(
     Array.from(drawing.matchAll(/<xdr:twoCellAnchor([^>]*)>/g)).map(
-      (m) => m[1]
+      (m) => /editAs="(\w+)"/.exec(m[1])?.[1]
     ),
-    ["", ' editAs="oneCell"', ' editAs="absolute"']
+    [undefined, "oneCell", "absolute"]
   );
   const back = result.sheets[0].shapes;
   assert.deepEqual(
