@@ -5,7 +5,7 @@ import { locale } from "../locale";
 import { Cell, CellMatrix } from "../types";
 import { getSheetIndex, isAllowEdit } from "../utils";
 import { checkEditGuards } from "./extensions";
-import { delFunctionGroup, execfunction } from "./formula";
+import { delFunctionGroup, execfunction, groupValuesRefresh } from "./formula";
 import { update } from "./format";
 import { peek, peekCell } from "./dependencyGraph";
 import { getLastUsedCell } from "./navigation";
@@ -134,7 +134,9 @@ export function removeDuplicates(
       }
     }
   }
-  const { start, keep, removed } = analyzeDuplicates(read, options);
+  // results still to be written belong to the cells before those move
+  groupValuesRefresh(ctx);
+  const { start, keep, removed } = analyzeDuplicates(peek(data), options);
   if (start > r2 || removed === 0) return { removed: 0, unique: keep.length };
   const refused = checkEditGuards(ctx, [range], "edit");
   if (refused) return { removed: 0, unique: 0, error: refused };

@@ -12,6 +12,7 @@ import {
 } from "./location";
 import { hasPartMC } from "./validation";
 import { locale } from "../locale";
+import { groupValuesRefresh } from "./formula";
 import { BORDER_TYPE_EDGES, getBorderInfoCompute } from "./border";
 import { normalizeSelection } from "./selection";
 import { getSheetIndex, isAllowEdit } from "../utils";
@@ -553,6 +554,8 @@ export function moveCellRange(
     toColumn: target.column,
   };
   if (!checkDataTables(ctx, change)) return false;
+  // results still to be written go to the cells before those move
+  groupValuesRefresh(ctx);
 
   const srcCfg = liveSheetConfig(ctx, source.sheetId);
   const dstCfg = sameSheet ? srcCfg : liveSheetConfig(ctx, target.sheetId);

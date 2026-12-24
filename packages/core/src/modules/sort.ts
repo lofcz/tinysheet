@@ -1,6 +1,6 @@
 import _ from "lodash";
 import { checkProtection } from "./protection";
-import { execfunction, functionCopy, update } from ".";
+import { execfunction, functionCopy, groupValuesRefresh, update } from ".";
 import { Cell, CellMatrix, Context, getFlowdata, isRealNull } from "..";
 import { locale } from "../locale";
 import { getSheetIndex, rgbToHex } from "../utils";
@@ -469,6 +469,8 @@ export function sortRange(ctx: Context, options: SortOptions): string | null {
   const [r1, r2] = options.range.row;
   const [c1, c2] = options.range.column;
   if (hasMergeInRange(data, r1, r2, c1, c2)) return sortLocale.mergeError;
+  // results still to be written belong to the cells before those move
+  groupValuesRefresh(ctx);
   const levels = options.levels.filter((l) => l != null && l.index != null);
   if (levels.length === 0) return null;
 

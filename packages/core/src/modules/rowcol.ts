@@ -29,6 +29,7 @@ import { inheritedSize, insertionInherits } from "./sheetGeometry";
 import { borderTypesOfPart, syncLiveFilter } from "./moveCells";
 import { filterOwnedRows } from "./tables";
 import { keepCFFormulas } from "./cfManage";
+import { groupValuesRefresh } from "./formula";
 import { latestRow, replaceRow } from "./rowWrites";
 import {
   deletionOf,
@@ -429,6 +430,8 @@ function insertLines(
   insertion: LineInsertion,
   options: { applied?: boolean; inherits?: boolean } = {}
 ) {
+  // results still to be written go to the cells before those move
+  groupValuesRefresh(ctx);
   const file = ctx.luckysheetfile[getSheetIndex(ctx, id)!];
   const d = file.data!;
   // spill anchors as they are before the change (see onSpillStructureChange)
@@ -784,6 +787,7 @@ function deleteLines(
   deletion: LineDeletion,
   applied = false
 ) {
+  groupValuesRefresh(ctx);
   const file = ctx.luckysheetfile[getSheetIndex(ctx, id)!];
   const d = file.data!;
   const cfg = file.config || {};

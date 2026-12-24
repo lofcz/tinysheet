@@ -18,7 +18,7 @@ import { locale } from "../locale";
 import type { Cell, Sheet } from "../types";
 import { getSheetIndex } from "../utils";
 import { keepCFFormulas } from "./cfManage";
-import { delFunctionGroup } from "./formula";
+import { delFunctionGroup, groupValuesRefresh } from "./formula";
 import { formatsOf } from "./merge";
 import {
   borderEntriesForCell,
@@ -252,6 +252,8 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
         shift: vertical ? "up" : "left",
       };
   if (!checkDataTables(ctx, change)) return false;
+  // results still to be written go to the cells before those move
+  groupValuesRefresh(ctx);
 
   const [b1, b2] = vertical ? range.column : range.row;
   const [s1, s2] = vertical ? range.row : range.column;
