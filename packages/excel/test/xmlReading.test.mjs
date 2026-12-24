@@ -485,6 +485,33 @@ test("the drawings of a sheet and of a chart are found by an escaped target", as
   assert.equal(sheets[0].charts[0].shapes?.length, 1);
 });
 
+for (const [target, path] of [
+  ["../drawings/a&amp;b.xml", "xl/drawings/a&b.xml"],
+  ["../pictures/d.xml", "xl/pictures/d.xml"],
+]) {
+  test(`the chart and the picture of the drawing ${path} are read`, async () => {
+    const anchor = (content) =>
+      `<xdr:twoCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>9</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>${content}<xdr:clientData/></xdr:twoCellAnchor>`;
+    const relsPath = path.replace(/([^/]+)$/, "_rels/$1.rels");
+    const { sheets } = await importBook({
+      sheet: '<drawing r:id="rId1"/>',
+      rels: [["rId1", `${REL}/drawing`, target]],
+      parts: {
+        [path]: `<xdr:wsDr xmlns:r="${REL}">${anchor('<xdr:graphicFrame><a:graphic><a:graphicData><c:chart r:id="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame>')}${anchor('<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="3" name="P"/><xdr:cNvPicPr/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:prstGeom prst="rect"/></xdr:spPr></xdr:pic>')}</xdr:wsDr>`,
+        [relsPath]: relationships([
+          ["rId1", `${REL}/chart`, "../charts/chart1.xml"],
+          ["rId2", `${REL}/image`, "../media/image1.png"],
+        ]),
+        "xl/charts/chart1.xml":
+          '<c:chartSpace><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numRef><c:f>S!$A$1</c:f></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>',
+        "xl/media/image1.png": "png",
+      },
+    });
+    assert.equal(sheets[0].charts?.length, 1);
+    assert.equal(sheets[0].images?.length, 1);
+  });
+}
+
 test("partRelationships decodes targets once and keeps external ones", () => {
   const rels = partRelationships(
     {

@@ -40,6 +40,7 @@ import {
 } from "../common/definedNames";
 import { FortuneSheetCelldata } from "./FortuneCell";
 import type { ScannedElement } from "./xmlScan";
+import { internalRelationships, relsPathFor } from "../common/relationships";
 import { sourceRangeLookup } from "../parse/sourceRanges";
 import { indexSharedStrings } from "@lofcz/ts-xlsx/xlsx";
 
@@ -319,7 +320,7 @@ export class FortuneFile {
         if (rid != null) {
           drawingFile = this.getDrawingFile(rid, sheetFile);
           drawingRelsFile =
-            drawingFile != null ? this.getDrawingRelsFile(drawingFile) : null;
+            drawingFile != null ? relsPathFor(drawingFile) : null;
         }
       }
 
@@ -542,44 +543,12 @@ export class FortuneFile {
     //console.log(this.columnWidthSet, this.rowHeightSet);
   }
 
-  /**
-   * @return drawing file string
-   */
-  private getDrawingFile(rid: string, sheetFile: string): string {
-    let slash = sheetFile.lastIndexOf("/") + 1;
-    let sheetRelsPath = sheetFile.slice(0, slash) + "_rels/";
-    let sheetRelsName = sheetFile.slice(slash);
-
-    let sheetRelsFile = sheetRelsPath + sheetRelsName + ".rels";
-
-    let drawing = this.readXml.getElementsByTagName(
-      "Relationships/Relationship",
-      sheetRelsFile
+  /** Zip path of the drawing part a sheet refers to. */
+  private getDrawingFile(rid: string, sheetFile: string): string | null {
+    const drawing = internalRelationships(this.files, sheetFile).find(
+      (rel) => rel.id === rid
     );
-    if (drawing.length > 0) {
-      for (let i = 0; i < drawing.length; i++) {
-        let relationship = drawing[i];
-        let attrList = relationship.attributeList;
-        let relationshipId = getXmlAttibute(attrList, "Id", null);
-        if (relationshipId == rid) {
-          let target = getXmlAttibute(attrList, "Target", null);
-          if (target != null) {
-            return target.replace(/\.\.\//g, "").replace(/^\//, "");
-          }
-        }
-      }
-    }
-
-    return null;
-  }
-  private getDrawingRelsFile(drawingFile: string): string {
-    let drawingRelsPath = "xl/drawings/_rels/";
-    let drawingFileArr = drawingFile.split("/");
-    let drawingRelsName = drawingFileArr[drawingFileArr.length - 1];
-
-    let drawingRelsFile = drawingRelsPath + drawingRelsName + ".rels";
-
-    return drawingRelsFile;
+    return drawing?.target ?? null;
   }
 
   /**
