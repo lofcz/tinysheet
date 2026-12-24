@@ -169,7 +169,16 @@ export function compileCFFormula(formula: string): CFFormulaTemplate {
   return tpl;
 }
 
-/** The formula as written for a cell `dr` rows and `dc` columns away. */
+/** A row or column beyond the sheet goes on at its other end. */
+function wrap(index: number, last: number) {
+  const size = last + 1;
+  return ((index % size) + size) % size;
+}
+
+/**
+ * The formula as written for a cell `dr` rows and `dc` columns away. The row
+ * above the first one is the last one ([MS-XLSB] 2.5.98.92, RgceLocRel).
+ */
 export function shiftCFFormula(
   tpl: CFFormulaTemplate | string,
   dr: number,
@@ -182,33 +191,21 @@ export function shiftCFFormula(
     if (typeof p === "string") {
       out += p;
     } else if (p.kind === "cell") {
-      const col = p.colAbs ? p.col : p.col + dc;
-      const row = p.rowAbs ? p.row : p.row + dr;
-      if (col < 0 || row < 0 || col > CF_MAX_COL || row > CF_MAX_ROW) {
-        out += "#REF!";
-      } else {
-        out += `${p.colAbs ? "$" : ""}${cfIndexToColumn(col)}${
-          p.rowAbs ? "$" : ""
-        }${row + 1}`;
-      }
+      const col = p.colAbs ? p.col : wrap(p.col + dc, CF_MAX_COL);
+      const row = p.rowAbs ? p.row : wrap(p.row + dr, CF_MAX_ROW);
+      out += `${p.colAbs ? "$" : ""}${cfIndexToColumn(col)}${
+        p.rowAbs ? "$" : ""
+      }${row + 1}`;
     } else if (p.kind === "cols") {
-      const c1 = p.abs1 ? p.c1 : p.c1 + dc;
-      const c2 = p.abs2 ? p.c2 : p.c2 + dc;
-      if (c1 < 0 || c2 < 0 || c1 > CF_MAX_COL || c2 > CF_MAX_COL) {
-        out += "#REF!";
-      } else {
-        out += `${p.abs1 ? "$" : ""}${cfIndexToColumn(c1)}:${
-          p.abs2 ? "$" : ""
-        }${cfIndexToColumn(c2)}`;
-      }
+      const c1 = p.abs1 ? p.c1 : wrap(p.c1 + dc, CF_MAX_COL);
+      const c2 = p.abs2 ? p.c2 : wrap(p.c2 + dc, CF_MAX_COL);
+      out += `${p.abs1 ? "$" : ""}${cfIndexToColumn(c1)}:${
+        p.abs2 ? "$" : ""
+      }${cfIndexToColumn(c2)}`;
     } else {
-      const r1 = p.abs1 ? p.r1 : p.r1 + dr;
-      const r2 = p.abs2 ? p.r2 : p.r2 + dr;
-      if (r1 < 0 || r2 < 0 || r1 > CF_MAX_ROW || r2 > CF_MAX_ROW) {
-        out += "#REF!";
-      } else {
-        out += `${p.abs1 ? "$" : ""}${r1 + 1}:${p.abs2 ? "$" : ""}${r2 + 1}`;
-      }
+      const r1 = p.abs1 ? p.r1 : wrap(p.r1 + dr, CF_MAX_ROW);
+      const r2 = p.abs2 ? p.r2 : wrap(p.r2 + dr, CF_MAX_ROW);
+      out += `${p.abs1 ? "$" : ""}${r1 + 1}:${p.abs2 ? "$" : ""}${r2 + 1}`;
     }
   }
   return out;

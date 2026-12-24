@@ -507,6 +507,20 @@ export function formatSqref(
   return (ranges ?? []).map(formatCFRange).join(sep);
 }
 
+/**
+ * The cell the formulas of a rule are written for: the top left one of all its
+ * ranges together, in whatever order they are.
+ */
+export function cfFormulaCell(ranges: SingleRange[]) {
+  let r = Infinity;
+  let c = Infinity;
+  ranges.forEach(({ row, column }) => {
+    r = Math.min(r, row[0]);
+    c = Math.min(c, column[0]);
+  });
+  return ranges.length > 0 ? { r, c } : { r: 0, c: 0 };
+}
+
 export function cfRangesIntersect(a: SingleRange, b: SingleRange) {
   return (
     a.row[0] <= b.row[1] &&

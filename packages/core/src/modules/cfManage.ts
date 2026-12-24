@@ -9,9 +9,9 @@ import type {
   CFRule,
   CFStyle,
 } from "./cfTypes";
-import { cleanCFRanges, cfRangesIntersect } from "./cfRules";
+import { cfFormulaCell, cleanCFRanges, cfRangesIntersect } from "./cfRules";
 import { checkProtectionFormatCells } from "./protection";
-import { offsetFormula } from "./refAdjust";
+import { shiftCFFormula } from "./cfFormula";
 
 /*
  * Editing conditional-formatting rules. Every function mutates `ctx` and is
@@ -139,22 +139,22 @@ export function cfRulesInRanges(
 }
 
 /**
- * `rule` applied to other ranges. Its formulas are written for the first
- * cell of the rule, so they are rewritten for the new first cell.
+ * `rule` applied to other ranges, with its formulas rewritten for the top left
+ * cell of those.
  */
 export function moveCFRuleTo(rule: CFRule, cellrange: SingleRange[]): CFRule {
-  const from = rule.cellrange?.[0];
-  const to = cellrange[0];
-  const dr = from && to ? to.row[0] - from.row[0] : 0;
-  const dc = from && to ? to.column[0] - from.column[0] : 0;
+  const known = !!rule.cellrange?.length && cellrange.length > 0;
+  const from = cfFormulaCell(rule.cellrange ?? []);
+  const to = cfFormulaCell(cellrange);
+  const dr = known ? to.r - from.r : 0;
+  const dc = known ? to.c - from.c : 0;
   if ((dr === 0 && dc === 0) || !rule.conditionValue) {
     return { ...rule, cellrange };
   }
   const conditionValue = rule.conditionValue.map((value) => {
     if (typeof value !== "string") return value;
-    if (value.trim().startsWith("=")) return offsetFormula(value, dr, dc);
-    return rule.conditionName === "formula"
-      ? offsetFormula(`=${value}`, dr, dc)
+    return value.trim().startsWith("=") || rule.conditionName === "formula"
+      ? shiftCFFormula(value, dr, dc)
       : value;
   });
   return { ...rule, cellrange, conditionValue };

@@ -9,7 +9,12 @@ import type {
   CFStyle,
   CFValueObject,
 } from "./cfTypes";
-import { normalizeRule, CF_ICON_SETS, iconSetSize } from "./cfRules";
+import {
+  cfFormulaCell,
+  normalizeRule,
+  CF_ICON_SETS,
+  iconSetSize,
+} from "./cfRules";
 import {
   compileCFFormula,
   evaluateCFFormula,
@@ -301,13 +306,8 @@ function collectNumbers(env: EvalEnv, ranges: SingleRange[]) {
   return values;
 }
 
-function topLeft(ranges: SingleRange[]) {
-  const first = ranges[0];
-  return first ? { r: first.row[0], c: first.column[0] } : { r: 0, c: 0 };
-}
-
 function evalFormulaNumber(env: EvalEnv, formula: any, ranges: SingleRange[]) {
-  const tl = topLeft(ranges);
+  const tl = cfFormulaCell(ranges);
   const v = evaluateCFFormula(env.ctx, `${formula}`, tl.r, tl.c, env.sheetId);
   const n = Number(v);
   return typeof v === "boolean" || Number.isNaN(n) ? NaN : n;
@@ -534,7 +534,7 @@ function evalHighlight(env: EvalEnv, rule: CFRule, emit: Emit) {
   const ranges = rule.cellrange;
   const style = styleOf(rule.format);
   const values = rule.conditionValue ?? [];
-  const tl = topLeft(ranges);
+  const tl = cfFormulaCell(ranges);
   const mark = (r: number, c: number) => emit(r, c, style);
 
   // operand i for cell (r, c): formulas shift relative to the top-left cell

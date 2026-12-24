@@ -30,7 +30,7 @@ import { normalizeSelection } from "./selection";
 import { drawCornerMark } from "./cellMarks";
 import { formatValue, genarate } from "./format";
 import { getInputSeparators } from "./inputParse";
-import { shiftFormula } from "./sort";
+import { offsetRelativeReferences } from "./names";
 import { registerReferenceAdjuster, ReferenceAdjuster } from "./refAdjust";
 
 export { dataToolsLocale, formatLocaleText } from "../locale/dataTools";
@@ -190,7 +190,7 @@ export function evaluateDataVerificationFormula(
   if (!f.startsWith("=")) f = `=${f}`;
   try {
     if (anchor && (r !== anchor.r || c !== anchor.c)) {
-      f = shiftFormula(ctx, f, r - anchor.r, c - anchor.c);
+      f = offsetRelativeReferences(f, r - anchor.r, c - anchor.c);
     }
     const evalCtx = Object.isFrozen(ctx) ? ({ ...ctx } as Context) : ctx;
     const res = execfunction(
@@ -260,7 +260,11 @@ export function getDataVerificationListSource(
       c != null &&
       (r !== anchor.r || c !== anchor.c)
     ) {
-      refText = shiftFormula(ctx, `=${refText}`, r - anchor.r, c - anchor.c)
+      refText = offsetRelativeReferences(
+        `=${refText}`,
+        r - anchor.r,
+        c - anchor.c
+      )
         .slice(1)
         .trim();
     }

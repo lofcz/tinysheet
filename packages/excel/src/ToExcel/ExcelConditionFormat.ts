@@ -1,5 +1,6 @@
 import { toExcelFormula } from "../common/formulaText";
 import {
+  cfFormulaCell,
   formatSqref,
   normalizeRule,
   parseCFColor,
@@ -63,11 +64,8 @@ export function cfStyleToDxf(format: CFStyle | undefined) {
 }
 
 function topLeftA1(ranges: SingleRange[]) {
-  const first = ranges[0];
-  return formatCFRange({
-    row: [first.row[0], first.row[0]],
-    column: [first.column[0], first.column[0]],
-  });
+  const { r, c } = cfFormulaCell(ranges);
+  return formatCFRange({ row: [r, r], column: [c, c] });
 }
 
 function absRange(range: SingleRange) {

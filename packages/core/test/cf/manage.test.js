@@ -88,7 +88,7 @@ describe("formula shifting", () => {
     expect(shiftCFFormula("LOG10(A1)+ATAN2(A1,B1)", 1, 0)).toBe(
       "LOG10(A2)+ATAN2(A2,B2)"
     );
-    expect(shiftCFFormula("A1", -1, 0)).toBe("#REF!");
+    expect(shiftCFFormula("A1", -1, 0)).toBe("A1048576");
     expect(compileCFFormula("$A$1>0").relative).toBe(false);
     expect(compileCFFormula("ROW()=1").positional).toBe(true);
   });
