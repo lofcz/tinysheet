@@ -177,7 +177,8 @@ const sk = {
   errorOverlapPivot:
     "Zostava kontingenčnej tabuľky sa nemôže prekrývať s inou zostavou kontingenčnej tabuľky.",
   errorOverlapTable: "Zostava kontingenčnej tabuľky nemôže prekrývať tabuľku.",
-  errorName: "Na tomto hárku už zostava kontingenčnej tabuľky s týmto názvom je.",
+  errorName:
+    "Na tomto hárku už zostava kontingenčnej tabuľky s týmto názvom je.",
   confirmReplace: "V cieľovom rozsahu už sú údaje. Chcete ich nahradiť?",
   drillDownNothing: "Za touto hodnotou nie sú žiadne riadky.",
   refreshError: "Kontingenčnú tabuľku nebolo možné obnoviť: {error}",

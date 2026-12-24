@@ -177,7 +177,8 @@ const cs = {
   errorOverlapPivot:
     "Sestava kontingenční tabulky se nemůže překrývat s jinou sestavou kontingenční tabulky.",
   errorOverlapTable: "Sestava kontingenční tabulky nemůže překrývat tabulku.",
-  errorName: "Na tomto listu už sestava kontingenční tabulky s tímto názvem je.",
+  errorName:
+    "Na tomto listu už sestava kontingenční tabulky s tímto názvem je.",
   confirmReplace: "V cílové oblasti již jsou data. Chcete je nahradit?",
   drillDownNothing: "Za touto hodnotou nejsou žádné řádky.",
   refreshError: "Kontingenční tabulku nelze obnovit: {error}",
