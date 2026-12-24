@@ -170,7 +170,7 @@ export function spillAnchorsOf(ctx: Context, id: string): SpillAnchor[] {
 /** Where rows (or columns) [lo, hi] are after `change`; null if all gone. */
 function mapSpan(lo: number, hi: number, change: SpillStructureChange) {
   return spanAfter(
-    change.insert
+    change.insert === true
       ? { ...change, type: "insert" }
       : { ...change, type: "delete" },
     [lo, hi]

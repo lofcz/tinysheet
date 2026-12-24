@@ -5,7 +5,7 @@
  * cells that changed only (publicDataPatches in rowStore.ts).
  */
 import { freeze, isDraft } from "immer";
-import type { Cell, CellMatrix } from "../types";
+import type { CellMatrix } from "../types";
 import { peek } from "./dependencyGraph";
 import { isChunkedMatrix } from "./rowStore";
 import { movableRow } from "./cellCopies";

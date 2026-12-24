@@ -288,8 +288,11 @@ function peekRow(st: MatrixState, r: number): Row | undefined {
   return chunk === undefined ? undefined : peek(chunk[r & MASK]);
 }
 
-function sourceCellReader(st: MatrixState) {
-  if (!st.source) return undefined;
+function cellReader(st: MatrixState) {
+  if (!st.source) {
+    st.cellReader ??= (r, c) =>
+      r >= 0 ? peek(peekRow(st, r)?.[c]) : undefined;
+  }
   if (!st.cellReader)
     st.cellReader = (r, c) => {
       if (r < 0 || r >= lengthOf(st) || c < 0) return undefined;
@@ -694,7 +697,7 @@ const viewHandler: ProxyHandler<MatrixTarget> = {
       return (Array.prototype as any)[prop];
     }
     if (prop === MATRIX) return st;
-    if (prop === READ_CELL) return sourceCellReader(st);
+    if (prop === READ_CELL) return cellReader(st);
     // eslint-disable-next-line no-use-before-define
     if (prop === PEEK_VIEW) return peekViewOf(st);
     if (prop === Symbol.iterator) return iterateRows;
@@ -788,7 +791,7 @@ const peekHandler: ProxyHandler<MatrixTarget> = {
       return (Array.prototype as any)[prop];
     }
     if (prop === MATRIX) return st;
-    if (prop === READ_CELL) return sourceCellReader(st);
+    if (prop === READ_CELL) return cellReader(st);
     // eslint-disable-next-line no-use-before-define
     if (prop === PEEK_VIEW) return peekViewOf(st);
     if (prop === Symbol.iterator) {
@@ -877,6 +880,17 @@ function makeState(
 /* ------------------------------------------------------------------------ */
 /* Public helpers                                                            */
 /* ------------------------------------------------------------------------ */
+
+/**
+ * What stands for the cells of a matrix as long as none changes: frozen when
+ * none can, as in a committed state.
+ */
+export function committedRows(data: CellMatrix | null | undefined) {
+  const st: MatrixState | undefined = (data as any)?.[MATRIX];
+  if (!st) return peek(data);
+  const entry = st.adopted && currentSession()?.entries.get(st);
+  return entry ? entry.list : st.chunks;
+}
 
 /** Whether `value` is a chunked matrix view. */
 export function isChunkedMatrix(value: any): boolean {
@@ -1049,7 +1063,7 @@ export function sizeSourceMatrix(
   const rowCount = Math.max(data.length, rows);
   const columnCount = Math.max(data[0]?.length ?? 0, columns);
   if (rowCount === data.length && columnCount === data[0]?.length) return data;
-  const read = sourceCellReader(st)!;
+  const read = cellReader(st)!;
   // Grid padding is a view of the same source and must share its cell cache.
   return createSourceView(
     rowCount,
@@ -1088,7 +1102,7 @@ export function occupiedCells(data: CellMatrix): CellMatrix {
   const changed = new Set<number>();
   if (!forEachChangedRow(st.source!.base, st.view, (r) => changed.add(r)))
     return data;
-  const read = sourceCellReader(st)!;
+  const read = cellReader(st)!;
   const rows: CellMatrix = new Array(data.length);
   list((r, c) => {
     if (changed.has(r) || r >= data.length) return;

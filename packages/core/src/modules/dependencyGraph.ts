@@ -91,9 +91,9 @@ export function peek<T>(value: T): T {
 /** Read-only cell lookup that does not create immer drafts. */
 const READ_CELL = Symbol.for("tinysheet.readCell");
 export function peekCell(data: any, r: number, c: number) {
-  const matrix = peek(data);
-  const read = matrix?.[READ_CELL];
-  return read ? read(r, c) : peek(peek(matrix?.[r])?.[c]);
+  // (chunked matrices, rowStore.ts, are no drafts and read cells themselves)
+  const read = data?.[READ_CELL];
+  return read ? read(r, c) : peek(peek(peek(data)?.[r])?.[c]);
 }
 
 /* Draft-free, memoised sheet lookups */
