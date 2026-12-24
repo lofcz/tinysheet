@@ -204,20 +204,17 @@ function formatLookup(
 }
 
 /**
- * Store a formula's computed value and its display text on the cell. A
- * General cell takes the format Excel infers from the formula: =A1+7 over
- * a date is a date, =SUM(B1:B9) over currency is currency (see
- * formatInference.ts for the rule table). Text stays text, also when it looks
- * like a number (="007").
+ * Store a formula's computed value and its display text on the cell. When
+ * the formula is `entered`, a General cell takes the format Excel infers from
+ * it: =A1+7 over a date is a date, =SUM(B1:B9) over currency is currency (see
+ * formatInference.ts for the rule table); a recalculation leaves it alone.
+ * Text stays text, also when it looks like a number (="007").
  */
-function setFormulaResult(cell: Cell, value: any, lookup?: FormatLookup) {
+function setFormulaResult(cell: Cell, value: any, entered?: FormatLookup) {
   let fa = cell.ct?.fa || "General";
   const isNumber = typeof value === "number";
-  if (cell.f && fa === "General" && isNumber) {
-    fa =
-      (lookup
-        ? inferFormulaFormat(cell.f, lookup)
-        : formulaResultFormat(cell.f)) || fa;
+  if (entered && cell.f && fa === "General") {
+    fa = inferFormulaFormat(cell.f, entered) || fa;
   }
   if (_.isBoolean(value)) {
     cell.v = value;
@@ -272,6 +269,8 @@ export function setCellValue(
 
   // let cell = $.extend(true, {}, d[r][c]);
   let cell = d[r][c];
+  const formulaBefore = cell?.f;
+  const calculated = !!cell?.ct?.fa || !isRealNull(cell?.v);
 
   let vupdate;
 
@@ -342,7 +341,9 @@ export function setCellValue(
 
   if (!_.isNil(cell.f)) {
     // Formula result: not re-interpreted as typed input (="1/2" stays text).
-    setFormulaResult(cell, vupdate, formatLookup(ctx, d));
+    // (some commands put the formula into the cell before its first result)
+    const entered = cell.f !== formulaBefore || !calculated;
+    setFormulaResult(cell, vupdate, entered ? formatLookup(ctx, d) : undefined);
   } else if (vupdateStr.substr(0, 1) === "'") {
     cell.m = vupdateStr.substr(1);
     cell.ct = { fa: "@", t: "s" };

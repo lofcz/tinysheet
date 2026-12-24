@@ -2,6 +2,7 @@ import { noteEntries } from "../modules/groupEntries";
 import _ from "lodash";
 import { checkProtection } from "../modules/protection";
 import { Context, getFlowdata } from "../context";
+import { setCellValue } from "../modules/cell";
 import { locale } from "../locale";
 import { delFunctionGroup, execfunction } from "../modules/formula";
 import { update } from "../modules/format";
@@ -317,6 +318,8 @@ function pasteTextHandler(ctx: Context, rows: string[][]) {
       const fa = cell.ct?.fa;
       if (raw.length > 1 && raw[0] === "=" && fa !== "@") {
         cell.f = raw;
+        // entered: a General cell takes the format the formula gives
+        if (fa === "General") delete cell.ct;
         formulas.push({ r: R, c: C });
       } else if (raw !== "") {
         let text = raw;
@@ -348,11 +351,16 @@ function pasteTextHandler(ctx: Context, rows: string[][]) {
   }
 
   formulas.forEach(({ r, c }) => {
-    const cell = d[r][c]!;
-    const res = execfunction(ctx, cell.f!, r, c, undefined, undefined, true);
-    [, cell.v, cell.f] = res;
-    const cfa = cell.ct?.fa ?? "General";
-    cell.m = cell.v == null ? "" : update(cfa, cell.v);
+    const [, v, f] = execfunction(
+      ctx,
+      d[r][c]!.f!,
+      r,
+      c,
+      undefined,
+      undefined,
+      true
+    );
+    setCellValue(ctx, r, c, d, { v, f });
   });
 
   selectPasted(ctx, selection);
