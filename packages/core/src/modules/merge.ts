@@ -1,10 +1,57 @@
 import _ from "lodash";
 import { checkPivotReports, checkProtection } from "./protection";
 import { Context } from "../context";
-import { Range } from "../types";
+import type { Cell, Range } from "../types";
 import { getSheetIndex } from "../utils";
+import { delFunctionGroup, insertUpdateFunctionGroup } from "./formula";
+import { recalculate, setFormulaCellInfoList } from "./formulaHelper";
 import { isInlineStringCT } from "./inline-string";
+import { STYLE_KEYS } from "./pasteSpecial";
 
+type Area = { r: number; c: number; rs: number; cs: number };
+
+function hasContent(cell: Cell | null | undefined) {
+  if (!cell) return false;
+  return (
+    cell.f != null ||
+    cell.img != null ||
+    isInlineStringCT(cell.ct) ||
+    (cell.v != null && cell.v !== "")
+  );
+}
+
+/** What the cells of a split area keep of its formats. */
+function formatsOf(anchor: Cell): Cell {
+  const next: Cell = _.pick(anchor, STYLE_KEYS);
+  const { ct } = anchor;
+  if (ct?.fa && ct.fa !== "General" && ct.t !== "inlineStr") {
+    next.ct = { fa: ct.fa, t: ct.t };
+  }
+  return next;
+}
+
+/** The areas a merge command makes of one selected range. */
+function targetAreas(area: Area, type: string): Area[] {
+  const { r, c, rs, cs } = area;
+  if (rs * cs <= 1) return [];
+  if (type === "merge-all") return [area];
+  if (type === "merge-vertical") {
+    return _.times(cs, (i) => ({ r, c: c + i, rs, cs: 1 }));
+  }
+  if (type === "merge-horizontal") {
+    return _.times(rs, (i) => ({ r: r + i, c, rs: 1, cs }));
+  }
+  return [];
+}
+
+const sameArea = (a: Area, b: Area) =>
+  a.r === b.r && a.c === b.c && a.rs === b.rs && a.cs === b.cs;
+
+/**
+ * Merges ranges ("merge-all", "merge-vertical", "merge-horizontal") or splits
+ * the merged areas in them ("merge-cancel"). Areas inside a range that is
+ * merged become part of it; merging what is merged already splits it.
+ */
 export function mergeCells(
   ctx: Context,
   sheetId: string,
@@ -13,247 +60,100 @@ export function mergeCells(
 ) {
   if (!checkProtection(ctx, "protected", null, sheetId)) return;
   if (!checkPivotReports(ctx, ranges, sheetId)) return;
-  // if (!checkIsAllowEdit()) {
-  //   tooltip.info("", locale().pivotTable.errorNotAllowEdit);
-  //   return;
-  // }
   const idx = getSheetIndex(ctx, sheetId);
   if (idx == null) return;
 
   const sheet = ctx.luckysheetfile[idx];
-
+  const d = sheet.data;
+  if (!d) return;
   const cfg = sheet.config || {};
-  if (cfg.merge == null) {
-    cfg.merge = {};
-  }
+  if (cfg.merge == null) cfg.merge = {};
+  const { merge } = cfg;
 
-  const d = sheet.data!;
-
-  // if (!checkProtectionNotEnable(ctx.currentSheetId)) {
-  //   return;
-  // }
-  if (type === "merge-cancel") {
-    for (let i = 0; i < ranges.length; i += 1) {
-      const range = ranges[i];
-      const r1 = range.row[0];
-      const r2 = range.row[1];
-      const c1 = range.column[0];
-      const c2 = range.column[1];
-
-      if (r1 === r2 && c1 === c2) {
-        continue;
-      }
-
-      const fv: any = {};
-
-      for (let r = r1; r <= r2; r += 1) {
-        for (let c = c1; c <= c2; c += 1) {
-          const cell = d[r][c];
-
-          if (cell != null && cell.mc != null) {
-            const mc_r = cell.mc.r;
-            const mc_c = cell.mc.c;
-
-            if ("rs" in cell.mc) {
-              delete cell.mc;
-              delete cfg.merge[`${mc_r}_${mc_c}`];
-
-              fv[`${mc_r}_${mc_c}`] = _.cloneDeep(cell) || {};
-            } else {
-              // let cell_clone = fv[mc_r + "_" + mc_c];
-              const cell_clone = _.cloneDeep(fv[`${mc_r}_${mc_c}`]);
-
-              delete cell_clone.v;
-              delete cell_clone.m;
-              delete cell_clone.ct;
-              delete cell_clone.f;
-
-              d[r][c] = cell_clone;
-            }
-          }
-        }
+  const merged = new Map<string, Area>();
+  const selected: Area[] = [];
+  ranges.forEach(({ row, column }) => {
+    const r2 = Math.min(row[1], d.length - 1);
+    const c2 = Math.min(column[1], (d[0]?.length ?? 0) - 1);
+    for (let r = row[0]; r <= r2; r += 1) {
+      for (let c = column[0]; c <= c2; c += 1) {
+        const mc = d[r]?.[c]?.mc;
+        if (!mc) continue;
+        const key = `${mc.r}_${mc.c}`;
+        if (merged.has(key)) continue;
+        const { rs, cs } = d[mc.r]?.[mc.c]?.mc ?? merge[key] ?? {};
+        merged.set(key, { r: mc.r, c: mc.c, rs: rs ?? 1, cs: cs ?? 1 });
       }
     }
-  } else {
-    let isHasMc = false;
+    selected.push({
+      r: row[0],
+      c: column[0],
+      rs: r2 - row[0] + 1,
+      cs: c2 - column[0] + 1,
+    });
+  });
 
-    for (let i = 0; i < ranges.length; i += 1) {
-      const range = ranges[i];
-      const r1 = range.row[0];
-      const r2 = range.row[1];
-      const c1 = range.column[0];
-      const c2 = range.column[1];
+  const targets = selected.flatMap((area) => targetAreas(area, type));
+  const areas = Array.from(merged.values());
+  const undo =
+    targets.length > 0 &&
+    targets.every((target) => areas.some((area) => sameArea(area, target)));
 
-      for (let r = r1; r <= r2; r += 1) {
-        for (let c = c1; c <= c2; c += 1) {
-          const cell = d[r][c];
-
-          if (cell?.mc) {
-            isHasMc = true;
-            break;
-          }
-        }
+  areas.forEach(({ r, c, rs, cs }) => {
+    delete merge[`${r}_${c}`];
+    const anchor = d[r]?.[c];
+    if (anchor) delete anchor.mc;
+    const formats = formatsOf(anchor ?? {});
+    for (let i = r; i < Math.min(r + rs, d.length); i += 1) {
+      for (let j = c; j < Math.min(c + cs, d[i].length); j += 1) {
+        if (i !== r || j !== c) d[i][j] = _.cloneDeep(formats);
       }
     }
+  });
 
-    if (isHasMc) {
-      for (let i = 0; i < ranges.length; i += 1) {
-        const range = ranges[i];
-        const r1 = range.row[0];
-        const r2 = range.row[1];
-        const c1 = range.column[0];
-        const c2 = range.column[1];
-
-        if (r1 === r2 && c1 === c2) {
-          continue;
-        }
-
-        const fv: any = {};
-
-        for (let r = r1; r <= r2; r += 1) {
-          for (let c = c1; c <= c2; c += 1) {
-            const cell = d[r][c];
-
-            if (cell != null && cell.mc != null) {
-              const mc_r = cell.mc.r;
-              const mc_c = cell.mc.c;
-
-              if ("rs" in cell.mc) {
-                delete cell.mc;
-                delete cfg.merge[`${mc_r}_${mc_c}`];
-
-                fv[`${mc_r}_${mc_c}`] = _.cloneDeep(cell) || {};
-              } else {
-                // let cell_clone = fv[mc_r + "_" + mc_c];
-                const cell_clone = _.cloneDeep(fv[`${mc_r}_${mc_c}`]);
-
-                delete cell_clone.v;
-                delete cell_clone.m;
-                delete cell_clone.ct;
-                delete cell_clone.f;
-
-                d[r][c] = cell_clone;
-              }
-            }
-          }
-        }
-      }
-    } else {
-      for (let i = 0; i < ranges.length; i += 1) {
-        const range = ranges[i];
-        const r1 = range.row[0];
-        const r2 = range.row[1];
-        const c1 = range.column[0];
-        const c2 = range.column[1];
-
-        if (r1 === r2 && c1 === c2) {
-          continue;
-        }
-
-        if (type === "merge-all") {
-          let fv = {};
-          let isfirst = false;
-
-          for (let r = r1; r <= r2; r += 1) {
-            for (let c = c1; c <= c2; c += 1) {
-              const cell = d[r][c];
-
-              if (
-                cell != null &&
-                (isInlineStringCT(cell.ct) ||
-                  !_.isEmpty(cell.v) ||
-                  cell.f != null) &&
-                !isfirst
-              ) {
-                fv = _.cloneDeep(cell) || {};
-                isfirst = true;
-              }
-
-              d[r][c] = { mc: { r: r1, c: c1 } };
-            }
-          }
-
-          d[r1][c1] = fv;
-          const a = d[r1][c1];
-          if (!a) return;
-          a.mc = { r: r1, c: c1, rs: r2 - r1 + 1, cs: c2 - c1 + 1 };
-
-          cfg.merge[`${r1}_${c1}`] = {
-            r: r1,
-            c: c1,
-            rs: r2 - r1 + 1,
-            cs: c2 - c1 + 1,
-          };
-        } else if (type === "merge-vertical") {
-          for (let c = c1; c <= c2; c += 1) {
-            let fv = {};
-            let isfirst = false;
-
-            for (let r = r1; r <= r2; r += 1) {
-              const cell = d[r][c];
-
-              if (
-                cell != null &&
-                (!_.isEmpty(cell.v) || cell.f != null) &&
-                !isfirst
-              ) {
-                fv = _.cloneDeep(cell) || {};
-                isfirst = true;
-              }
-
-              d[r][c] = { mc: { r: r1, c } };
-            }
-
-            d[r1][c] = fv;
-            const a = d[r1][c];
-            if (!a) return;
-            a.mc = { r: r1, c, rs: r2 - r1 + 1, cs: 1 };
-
-            cfg.merge[`${r1}_${c}`] = {
-              r: r1,
-              c,
-              rs: r2 - r1 + 1,
-              cs: 1,
-            };
-          }
-        } else if (type === "merge-horizontal") {
-          for (let r = r1; r <= r2; r += 1) {
-            let fv = {};
-            let isfirst = false;
-
-            for (let c = c1; c <= c2; c += 1) {
-              const cell = d[r][c];
-
-              if (
-                cell != null &&
-                (!_.isEmpty(cell.v) || cell.f != null) &&
-                !isfirst
-              ) {
-                fv = _.cloneDeep(cell) || {};
-                isfirst = true;
-              }
-
-              d[r][c] = { mc: { r, c: c1 } };
-            }
-
-            d[r][c1] = fv;
-            const a = d[r][c1];
-            if (!a) return;
-            a.mc = { r, c: c1, rs: 1, cs: c2 - c1 + 1 };
-
-            cfg.merge[`${r}_${c1}`] = {
-              r,
-              c: c1,
-              rs: 1,
-              cs: c2 - c1 + 1,
-            };
-          }
-        }
+  const changed: { r: number; c: number; id: string }[] = [];
+  const movedFormulas: { r: number; c: number; id: string }[] = [];
+  (undo ? [] : targets).forEach(({ r, c, rs, cs }) => {
+    // Excel keeps one value: the first one, by rows
+    let from: { r: number; c: number } | undefined;
+    for (let i = r; i < r + rs && !from; i += 1) {
+      for (let j = c; j < c + cs && !from; j += 1) {
+        if (hasContent(d[i][j])) from = { r: i, c: j };
       }
     }
-  }
+    const stays = !from || (from.r === r && from.c === c);
+    const kept: Cell = _.cloneDeep(d[from?.r ?? r][from?.c ?? c]) ?? {};
+    for (let i = r; i < r + rs; i += 1) {
+      for (let j = c; j < c + cs; j += 1) {
+        const cell = d[i][j];
+        const first = i === r && j === c;
+        if (hasContent(cell) && !(first && stays)) {
+          if (cell!.f) delFunctionGroup(ctx, i, j, sheetId);
+          changed.push({ r: i, c: j, id: sheetId });
+        }
+        d[i][j] = first ? kept : { mc: { r, c } };
+      }
+    }
+    kept.mc = { r, c, rs, cs };
+    merge[`${r}_${c}`] = { r, c, rs, cs };
+    if (!stays) {
+      changed.push({ r, c, id: sheetId });
+      if (kept.f) {
+        insertUpdateFunctionGroup(ctx, r, c, sheetId);
+        movedFormulas.push({ r, c, id: sheetId });
+      }
+    }
+  });
+
   sheet.config = cfg;
-  if (sheet.id === ctx.currentSheetId) {
-    ctx.config = cfg;
+  if (sheet.id === ctx.currentSheetId) ctx.config = cfg;
+  if (changed.length === 0 || !ctx.formulaCache) return;
+  const shown = ctx.currentSheetId;
+  ctx.currentSheetId = sheetId;
+  try {
+    setFormulaCellInfoList(ctx, movedFormulas, d);
+    recalculate(ctx, changed, null);
+  } finally {
+    ctx.currentSheetId = shown;
   }
 }

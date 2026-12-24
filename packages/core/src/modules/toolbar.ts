@@ -8,7 +8,8 @@ import { getSheetIndex, isAllowEdit } from "../utils";
 import { getRangetxt, isAllSelectedCellsInStatus, setCellValue } from "./cell";
 import { clearRangeFormats } from "./clearFormat";
 import { referenceColors as colors } from "./color";
-import { rowsHiddenByFilter } from "./filteredRows";
+import { rowsHiddenByFilter, skippedRanges } from "./filteredRows";
+import { BORDER_TYPE_EDGES } from "./border";
 import { adjustDecimals, buildFormatCode, is_date, update } from "./format";
 import {
   execfunction,
@@ -84,11 +85,15 @@ export function updateFormatCell(
           value = cell;
         }
 
-        if (foucsStatus !== "@" && isRealNum(value)) {
+        // a text of digits stays a text until it is entered again
+        const text =
+          cell?.ct?.t === "s" && typeof value === "string" && !cell.f;
+        if (foucsStatus !== "@" && !text && isRealNum(value)) {
           value = Number(value!);
         }
 
-        const mask = update(foucsStatus, value);
+        const mask =
+          text && isRealNum(value) ? value : update(foucsStatus, value);
         let type = "n";
 
         if (
@@ -116,6 +121,8 @@ export function updateFormatCell(
           // text under a number format stays text
           type = cell?.ct?.t === "s" ? "s" : "g";
         }
+
+        if (text) type = "s";
 
         if (cell && _.isPlainObject(cell)) {
           cell.m = `${mask}`;
@@ -1022,7 +1029,7 @@ function changeDecimals(
   delta: number
 ) {
   const flowdata = getFlowdata(ctx);
-  const sel = ctx.luckysheet_select_save?.[0];
+  const sel = _.last(ctx.luckysheet_select_save);
   if (!flowdata || !sel) return;
   const r = sel.row_focus ?? sel.row[0];
   const c = sel.column_focus ?? sel.column[0];
@@ -1278,19 +1285,58 @@ export function handleBorder(
     cfg.borderInfo = [];
   }
 
+  const hidden = rowsHiddenByFilter(ctx);
   if (type !== "border-slash") {
-    const borderInfo = {
-      rangeType: "range",
-      borderType: type,
-      color,
-      style,
-      range: _.cloneDeep(ctx.luckysheet_select_save) || [],
-    };
-    cfg.borderInfo.push(borderInfo);
+    const push = (borderType: string, range: any[]) =>
+      cfg.borderInfo!.push({
+        rangeType: "range",
+        borderType,
+        color,
+        style,
+        range: _.cloneDeep(range),
+      });
+    const whole: any[] = [];
+    ctx.luckysheet_select_save?.forEach((selection) => {
+      const parts = skippedRanges(
+        {
+          row: [selection.row[0], selection.row[1]],
+          column: [selection.column[0], selection.column[1]],
+        },
+        (r) => !hidden(r)
+      );
+      if (
+        parts.length === 1 &&
+        parts[0].row[0] === selection.row[0] &&
+        parts[0].row[1] === selection.row[1]
+      ) {
+        whole.push(selection);
+        return;
+      }
+      const edges = BORDER_TYPE_EDGES[type];
+      parts.forEach((part, i) => {
+        if (!edges) {
+          push(type, [part]);
+          return;
+        }
+        // the edges at a gap are inside the selection
+        const { outer, rows, columns } = edges;
+        const last = i === parts.length - 1;
+        if (i === 0 ? outer.includes("t") : rows) push("border-top", [part]);
+        if (last ? outer.includes("b") : rows) push("border-bottom", [part]);
+        if (outer.includes("l")) push("border-left", [part]);
+        if (outer.includes("r")) push("border-right", [part]);
+        if (rows) push("border-horizontal", [part]);
+        if (columns) push("border-vertical", [part]);
+      });
+    });
+    if (whole.length > 0 || !ctx.luckysheet_select_save?.length) {
+      push(type, whole);
+    }
   } else {
     const done = new Set<string>();
     _.forEach(ctx.luckysheet_select_save, (selection) => {
       for (let r = selection.row[0]; r <= selection.row[1]; r += 1) {
+        if (hidden(r)) continue;
         for (let c = selection.column[0]; c <= selection.column[1]; c += 1) {
           const range = `${r}_${c}`;
           if (done.has(range)) continue;
@@ -1403,10 +1449,10 @@ export function handleFreeze(
     return "ok";
   }
 
-  const firstSelection = ctx.luckysheet_select_save?.[0];
-  if (!firstSelection) return "noop";
+  const activeSelection = _.last(ctx.luckysheet_select_save);
+  if (!activeSelection) return "noop";
 
-  let { row_focus, column_focus } = firstSelection;
+  let { row_focus, column_focus } = activeSelection;
   if (row_focus == null || column_focus == null) return "noop";
 
   const m = ctx.config.merge?.[`${row_focus}_${column_focus}`];
@@ -1446,10 +1492,15 @@ export function handleLink(ctx: Context) {
   if (!checkProtection(ctx, "insertHyperlinks")) return;
   const allowEdit = isAllowEdit(ctx, undefined, true);
   if (!allowEdit) return;
-  const selection = ctx.luckysheet_select_save?.[0];
+  const selection = _.last(ctx.luckysheet_select_save);
   const flowdata = getFlowdata(ctx);
   if (flowdata != null && selection != null) {
-    showLinkCard(ctx, selection.row[0], selection.column[0], true);
+    showLinkCard(
+      ctx,
+      selection.row_focus ?? selection.row[0],
+      selection.column_focus ?? selection.column[0],
+      true
+    );
   }
 }
 
@@ -1459,7 +1510,7 @@ const handlerMap: Record<string, ToolbarItemClickHandler> = {
   "number-decrease": handleNumberDecrease,
   "number-increase": handleNumberIncrease,
   "sort-cell": (ctx: Context) => handleSort(ctx, true),
-  "merge-all": (ctx: Context) => handleMerge(ctx, "mergeAll"),
+  "merge-all": (ctx: Context) => handleMerge(ctx, "merge-all"),
   "border-all": (ctx: Context) => handleBorder(ctx, "border-all"),
   bold: handleBold,
   italic: handleItalic,
