@@ -23,7 +23,9 @@ import type { Context } from "../context";
 import { getFlowdata } from "../context";
 import type { Cell, CellMatrix, Sheet } from "../types";
 import { getSheetIndex } from "../utils";
+import { checkEditGuards } from "./extensions";
 import { execfunction } from "./formula";
+import { checkProtection } from "./protection";
 import { jfrefreshgrid } from "./refresh";
 import { shiftFormula } from "./sort";
 
@@ -178,6 +180,7 @@ export function clearAdvancedFilter(ctx: Context) {
     | AdvancedFilterState
     | undefined;
   if (!sheet || !state) return false;
+  if (ctx.allowEdit === false || !checkProtection(ctx, "filter")) return false;
   const rowhidden = { ...(ctx.config?.rowhidden || {}) };
   state.hidden.forEach((r) => {
     delete rowhidden[r];
@@ -215,7 +218,7 @@ export function advancedFilter(
   const data = getFlowdata(ctx);
   const sheet = sheetOf(ctx);
   const { list } = options;
-  if (ctx.allowEdit === false)
+  if (ctx.allowEdit === false || !checkProtection(ctx, "protected"))
     return { matched: 0, total: 0, error: "readOnly" };
   if (
     !data ||
@@ -313,6 +316,31 @@ export function advancedFilter(
   if (neededRows > data.length || d.c + width > (data[0]?.length ?? 0)) {
     return { matched: 0, total, error: "invalidCopyTo" };
   }
+  const extract: Range = {
+    row: [d.r, neededRows - 1],
+    column: [d.c, d.c + width - 1],
+  };
+  if (overlaps(extract, list)) {
+    return { matched: 0, total, error: "copyOverlapsList" };
+  }
+  if (options.criteria && overlaps(extract, options.criteria)) {
+    return { matched: 0, total, error: "invalidCopyTo" };
+  }
+  // an older extract below goes away, down to the list or the criteria
+  let clearedTo = data.length - 1;
+  [list, options.criteria].forEach((source) => {
+    const below = { row: [neededRows, clearedTo], column: extract.column };
+    if (source && overlaps(below, source)) clearedTo = source.row[0] - 1;
+  });
+  const refused = checkEditGuards(
+    ctx,
+    [{ row: [startRow, clearedTo], column: extract.column }],
+    "edit"
+  );
+  if (refused) {
+    ctx.warnDialog = refused;
+    return { matched: 0, total, error: "readOnly" };
+  }
   const copyCell = (cell: Cell | null | undefined): Cell | null => {
     if (cell == null) return null;
     const out: any = { ...cell };
@@ -321,7 +349,7 @@ export function advancedFilter(
     delete out.mc;
     return out;
   };
-  for (let r = d.r + 1; r < data.length; r += 1) {
+  for (let r = d.r + 1; r <= clearedTo; r += 1) {
     for (let i = 0; i < width; i += 1) {
       const prev = data[r][d.c + i];
       if (prev && (prev.v != null || prev.f)) {
@@ -344,8 +372,8 @@ export function advancedFilter(
   });
   jfrefreshgrid(ctx, data, [
     {
-      row: [d.r, Math.max(d.r, data.length - 1)],
-      column: [d.c, d.c + width - 1],
+      row: [d.r, clearedTo],
+      column: extract.column,
     },
   ]);
   return { matched: matches.length, total };
@@ -357,6 +385,8 @@ export function runAdvancedFilterCommand(
   options: AdvancedFilterOptions
 ) {
   const res = advancedFilter(ctx, options);
+  // (refused: the sheet's protection has told why)
+  if (res.error === "readOnly") return res;
   ctx.cellToolsNotice = {
     id: (ctx.cellToolsNotice?.id ?? 0) + 1,
     kind: "advancedFilter",
