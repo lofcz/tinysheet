@@ -26,6 +26,17 @@ const DEFAULT_SEPARATORS = { decimal: ".", group: "," };
 /** Replaced and not changed, so that a formula parser can keep it. */
 let settings = { separators: DEFAULT_SEPARATORS };
 
+/**
+ * What Excel stores as formats 14 and 22 is the short date of the system,
+ * whatever its code says; null shows the American code.
+ */
+let shortDate = null;
+
+const codeOf = (code) =>
+  shortDate && /^m\/d\/yyyy(?: h:mm)?$/i.test(code)
+    ? shortDate + code.slice("m/d/yyyy".length)
+    : code;
+
 function serialOf(date, date1904) {
   const day = Date.UTC(
     date.getFullYear(),
@@ -71,7 +82,7 @@ const isPlainGeneral = (section) =>
 function text(code, value, options = {}) {
   if (isWanFormat(code)) return formatWan(code, value);
   let v = value;
-  let fmt = code;
+  let fmt = codeOf(code);
   if (v instanceof Date) {
     v = serialOf(v, options.date1904);
     if (/^general$/i.test(code)) fmt = "m/d/yy";
@@ -91,7 +102,7 @@ function text(code, value, options = {}) {
 /** The first section of a code; null when it is not valid. */
 function firstSection(code) {
   try {
-    return parseSection(splitSections(code)[0]);
+    return parseSection(splitSections(codeOf(code))[0]);
   } catch {
     return null;
   }
@@ -99,7 +110,7 @@ function firstSection(code) {
 
 /** The section that shows a value; null when no condition is met. */
 function sectionFor(code, value) {
-  const read = readFormat(code);
+  const read = readFormat(codeOf(code));
   const n = typeof value === "string" ? numberIn(read, value) : value;
   return typeof n === "number"
     ? (chooseSection(read.numbers, n)?.section ?? null)
@@ -111,7 +122,7 @@ export default {
   format: (code, value, options) => text(code, value, options) ?? NO_DATE,
   firstSection,
   sectionFor,
-  describe: describeFormat,
+  describe: (code) => describeFormat(codeOf(code)),
   isValid: utils.numberFormat.isValid,
   split: splitSections,
   general: (value) => formatGeneral(value, { separators: settings.separators }),
@@ -139,6 +150,9 @@ export default {
         group: separators?.group ?? DEFAULT_SEPARATORS.group,
       },
     };
+  },
+  set_short_date(code) {
+    shortDate = code;
   },
   get_separators: () => ({ ...settings.separators }),
   settings: () => settings,

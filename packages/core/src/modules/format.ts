@@ -10,6 +10,7 @@ import {
   readsLikeUnitedStates,
   setInputMonthNames,
   setInputSeparators,
+  shortDateFormat,
 } from "./inputParse";
 
 export {
@@ -418,6 +419,7 @@ export function setFormatLocale(names: {
     days: names.days,
   });
   setInputMonthNames(names.months);
+  SSF.set_short_date(shortDateFormat(SSF.settings().locale));
 }
 
 /**
@@ -432,6 +434,7 @@ export function setNumberSeparators(seps?: Partial<InputSeparators>) {
   const next = { decimal: seps?.decimal || ".", group: seps?.group ?? "," };
   SSF.set_separators(next);
   setInputSeparators({ ...next, date: seps?.date, dayFirst: seps?.dayFirst });
+  SSF.set_short_date(shortDateFormat(SSF.settings().locale));
 }
 
 let formulaLocale: { of: unknown; locale: FormulaLocale } | null = null;

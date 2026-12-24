@@ -71,7 +71,7 @@ describe("typing in a decimal-comma locale (cs, sk, pl)", () => {
   });
 
   test("a month-first cell is read as it is shown", () => {
-    expect(resolveTypedInput("3/4/2026", "m/d/yyyy", { now }).v).toBe(46085);
+    expect(resolveTypedInput("3/4/2026", "mm/dd/yyyy", { now }).v).toBe(46085);
   });
 });
 

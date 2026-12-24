@@ -136,6 +136,27 @@ export function readsLikeUnitedStates() {
   return decimal === "." && group === "," && !dayFirst() && !pointsInDates();
 }
 
+/** The short date of the settings as a format code, null for m/d/yyyy. */
+export function shortDateFormat(locale?: string): string | null {
+  const separator = separators.date ?? (pointsInDates() ? "." : "/");
+  let order = dayFirst() ? ["day", "month", "year"] : ["month", "day", "year"];
+  let between = separator;
+  if (locale) {
+    const parts = new Intl.DateTimeFormat(locale, {
+      calendar: "gregory",
+      numberingSystem: "latn",
+    }).formatToParts(new Date(2026, 11, 24));
+    order = parts.map((p) => p.type as string).filter((p) => p !== "literal");
+    between = parts.find((p) => p.type === "literal")?.value.trim() || "/";
+  }
+  const codes: Record<string, string> =
+    order[0] === "year"
+      ? { day: "dd", month: "mm", year: "yyyy" }
+      : { day: "d", month: "m", year: "yyyy" };
+  const code = order.map((part) => codes[part]).join(between);
+  return code === "m/d/yyyy" ? null : code;
+}
+
 function dayFirst() {
   return separators.dayFirst ?? separators.decimal === ",";
 }
