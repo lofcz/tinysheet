@@ -226,6 +226,7 @@ export function normalizePageSetup(setup: PageSetup): PageSetup {
 
 /** Replace a sheet's Page Setup. */
 export function setPageSetup(ctx: Context, setup: PageSetup, sheetId?: string) {
+  if (ctx.allowEdit === false) return;
   const i = getSheetIndex(ctx, sheetId ?? ctx.currentSheetId);
   if (i == null) return;
   const next = normalizePageSetup(setup);
@@ -258,6 +259,12 @@ function selectionRanges(ctx: Context): PrintRange[] {
         Math.min(s.column[0], s.column[1]),
         Math.max(s.column[0], s.column[1]),
       ] as [number, number],
+      wholeRows: s.row_select,
+      wholeColumns: s.column_select,
+    }))
+    .map(({ row, column, wholeRows, wholeColumns }) => ({
+      row: wholeColumns ? [0, MAX_ROW] : row,
+      column: wholeRows ? [0, MAX_COL] : column,
     }));
 }
 
@@ -461,6 +468,9 @@ export function requestPrintPreview(ctx: Context) {
 const MAX_ROW = 1048575;
 const MAX_COL = 16383;
 
+const isWhole = ([first, last]: [number, number], max: number) =>
+  first === 0 && last >= max;
+
 /** "A1:D20" (absolute) text of a range, whole rows/columns as "$1:$2". */
 export function printRangeToText(range: PrintRange, absolute = true) {
   const d = absolute ? "$" : "";
@@ -612,6 +622,15 @@ export function printCellMatrix(sheet: Sheet): CellMatrix {
   return out;
 }
 
+/** Rows / columns up to the last one with a size of its own. */
+function sizedCount(sizes: Record<string, unknown> | undefined) {
+  let count = 0;
+  Object.keys(sizes ?? {}).forEach((k) => {
+    count = Math.max(count, Number(k) + 1);
+  });
+  return count;
+}
+
 export function sheetPrintGeometry(
   ctx: Context,
   sheet: Sheet,
@@ -625,13 +644,13 @@ export function sheetPrintGeometry(
     data.length,
     sheet.row ?? 0,
     minRows,
-    ...Object.keys(config.rowlen ?? {}).map((k) => Number(k) + 1)
+    sizedCount(config.rowlen)
   );
   const colCount = Math.max(
     data[0]?.length ?? 0,
     sheet.column ?? 0,
     minCols,
-    ...Object.keys(config.columnlen ?? {}).map((k) => Number(k) + 1)
+    sizedCount(config.columnlen)
   );
   const rowEnds = computeAxisPositions(
     rowCount,
@@ -907,6 +926,33 @@ function layoutAt(
   });
 }
 
+/** Whole columns and rows print only as far as the sheet is used. */
+function trimWholeRanges(
+  ranges: PrintRange[],
+  usedRange: () => PrintRange | null,
+  lastRow: number,
+  lastCol: number
+): PrintRange[] {
+  if (
+    !ranges.some((r) => isWhole(r.row, lastRow) || isWhole(r.column, lastCol))
+  ) {
+    return ranges;
+  }
+  const used = usedRange();
+  return ranges.flatMap((r) => {
+    const rows = isWhole(r.row, lastRow);
+    const cols = isWhole(r.column, lastCol);
+    if (!rows && !cols) return [r];
+    if (!used) return [];
+    return [
+      {
+        row: rows ? ([0, used.row[1]] as [number, number]) : r.row,
+        column: cols ? ([0, used.column[1]] as [number, number]) : r.column,
+      },
+    ];
+  });
+}
+
 /** The ranges a sheet prints: explicit ranges, its print area or its used range. */
 export function getSheetPrintRanges(
   ctx: Context,
@@ -914,12 +960,17 @@ export function getSheetPrintRanges(
   options: LayoutOptions,
   geometry?: PrintGeometry
 ): PrintRange[] {
-  if (options.ranges) return options.ranges;
+  const usedRange = () => getPrintUsedRange(ctx, sheet, geometry);
+  if (options.ranges) {
+    // (a selection ends with the sheet's last row and column)
+    const { rows, cols } = flowdataSize(ctx, sheet);
+    return trimWholeRanges(options.ranges, usedRange, rows - 1, cols - 1);
+  }
   const setup = sheet.pageSetup;
   if (!options.ignorePrintArea && setup?.printArea?.length) {
-    return setup.printArea;
+    return trimWholeRanges(setup.printArea, usedRange, MAX_ROW, MAX_COL);
   }
-  const used = getPrintUsedRange(ctx, sheet, geometry);
+  const used = usedRange();
   return used ? [used] : [];
 }
 
@@ -1121,7 +1172,15 @@ export function adjustPageSetupForChange(
     let changed = false;
     if (setup.printArea?.length) {
       const areas = setup.printArea
-        .map((r) => api.adjustRange(r, sheet.id!))
+        .map((r) => {
+          const next = api.adjustRange(r, sheet.id!);
+          return (
+            next && {
+              row: isWhole(r.row, MAX_ROW) ? r.row : next.row,
+              column: isWhole(r.column, MAX_COL) ? r.column : next.column,
+            }
+          );
+        })
         .filter((r): r is PrintRange => r != null);
       if (!_.isEqual(areas, setup.printArea)) {
         next.printArea = areas;

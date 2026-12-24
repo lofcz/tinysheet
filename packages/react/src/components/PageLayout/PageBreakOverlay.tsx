@@ -57,6 +57,8 @@ const PageBreaks: React.FC<{ preview: boolean; pageView?: boolean }> = ({
   );
   const rows = useWorkbookSelector((c) => c.visibledatarow);
   const zoom = useWorkbookSelector((c) => c.zoomRatio || 1);
+  const draggable =
+    useWorkbookSelector((c) => c.allowEdit !== false) && preview;
   const cols = useWorkbookSelector((c) => c.visibledatacolumn);
   const view = useWorkbookSelector(
     (c) => ({
@@ -161,6 +163,12 @@ const PageBreaks: React.FC<{ preview: boolean; pageView?: boolean }> = ({
   const firstNumber = layout.setup.firstPageNumber ?? 1;
   const lines: React.ReactNode[] = [];
 
+  /** In view, or not known to be out of it (nothing is measured yet). */
+  const inView = (x: number, y: number, w: number, h: number) =>
+    vw <= 0 ||
+    vh <= 0 ||
+    (x < vx + vw && x + w > vx && y < vy + vh && y + h > vy);
+
   layout.areas.forEach((area, ai) => {
     const r = areaRects[ai];
     const breakLine = (
@@ -168,6 +176,12 @@ const PageBreaks: React.FC<{ preview: boolean; pageView?: boolean }> = ({
       line: { index: number; manual: boolean }
     ) => {
       const pos = axis === "column" ? X(line.index) : Y(line.index);
+      const seen =
+        axis === "column"
+          ? inView(pos - 3, r.y, 6, r.h)
+          : inView(r.x, pos - 3, r.w, 6);
+      // (a line being dragged holds the pointer)
+      if (!seen && drag?.from !== line.index) return;
       const style: React.CSSProperties =
         axis === "column"
           ? { left: pos - 1, top: r.y, height: r.h }
@@ -178,10 +192,10 @@ const PageBreaks: React.FC<{ preview: boolean; pageView?: boolean }> = ({
           className={`fortune-page-break fortune-page-break-${axis}${
             line.manual ? " manual" : ""
           }${preview ? " preview" : ""}`}
-          style={style}
+          style={draggable ? style : { ...style, cursor: "default" }}
           data-index={line.index}
           onMouseDown={
-            preview
+            draggable
               ? (e) =>
                   startDrag(e, {
                     axis,
@@ -197,7 +211,7 @@ const PageBreaks: React.FC<{ preview: boolean; pageView?: boolean }> = ({
     };
     area.colBreaks.forEach((b) => breakLine("column", b));
     area.rowBreaks.forEach((b) => breakLine("row", b));
-    if (preview) {
+    if (draggable) {
       const edges: [Axis, 0 | 1, React.CSSProperties][] = [
         ["row", 0, { left: r.x, top: r.y - 2, width: r.w }],
         ["row", 1, { left: r.x, top: r.y + r.h - 2, width: r.w }],
@@ -253,21 +267,14 @@ const PageBreaks: React.FC<{ preview: boolean; pageView?: boolean }> = ({
     const pageH = (layout.printable.height / scale) * zoom;
     pageFrames = layout.pages.map((p, i) => {
       const rr = rectOf({ row: p.rows, column: p.cols });
-      const hasRight = layout.pages.some(
-        (q) =>
-          q.area === p.area && q.rows[0] === p.rows[0] && q.cols[0] > p.cols[1]
-      );
-      const hasBelow = layout.pages.some(
-        (q) =>
-          q.area === p.area && q.cols[0] === p.cols[0] && q.rows[0] > p.rows[1]
-      );
+      const { range } = layout.areas[p.area];
+      const hasRight = p.cols[1] < range.column[1];
+      const hasBelow = p.rows[1] < range.row[1];
       const w = hasRight ? rr.w : Math.max(rr.w, pageW - p.headingWidth * zoom);
       const h = hasBelow
         ? rr.h
         : Math.max(rr.h, pageH - p.headingHeight * zoom);
-      const visible =
-        rr.x < vx + vw && rr.x + w > vx && rr.y < vy + vh && rr.y + h > vy;
-      if (!visible) return null;
+      if (!inView(rr.x, rr.y, w, h)) return null;
       return (
         <div
           // eslint-disable-next-line react/no-array-index-key
@@ -291,12 +298,7 @@ const PageBreaks: React.FC<{ preview: boolean; pageView?: boolean }> = ({
     const marks = layout.pages
       .map((p, i) => {
         const rr = rectOf({ row: p.rows, column: p.cols });
-        const visible =
-          rr.x < vx + vw &&
-          rr.x + rr.w > vx &&
-          rr.y < vy + vh &&
-          rr.y + rr.h > vy;
-        if (!visible) return null;
+        if (!inView(rr.x, rr.y, rr.w, rr.h)) return null;
         const size = _.clamp(Math.min(rr.w, rr.h) / 4, 16, 96);
         return (
           <text

@@ -1,4 +1,5 @@
 import React, {
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -8,6 +9,7 @@ import React, {
   useState,
 } from "react";
 import {
+  Context,
   MARGIN_PRESETS,
   PAPER_SIZES,
   PageSetup,
@@ -24,7 +26,12 @@ import _ from "lodash";
 import WorkbookContext from "../../context";
 import { ChevronLeft, ChevronRight, Printer } from "lucide-react";
 import { Button, DialogShell, IconButton } from "../ui";
-import { formatText, usePageLayoutText, useRawContext } from "./shared";
+import {
+  formatText,
+  NumberField,
+  usePageLayoutText,
+  useRawContext,
+} from "./shared";
 
 type Scaling = "none" | "fitSheet" | "fitColumns" | "fitRows" | "custom";
 
@@ -65,11 +72,28 @@ type Props = {
  */
 const PrintPreview: React.FC<Props> = ({ onClose, onPageSetup, fileName }) => {
   const { context, setContext, settings } = useContext(WorkbookContext);
-  const raw = useRawContext();
+  const workbook = useRawContext();
   const t = usePageLayoutText();
   const uid = useId();
   const [scope, setScope] = useState<PrintScope>("sheet");
   const [ignoreArea, setIgnoreArea] = useState(false);
+  // a read-only workbook prints with settings of its own, kept only here
+  const readOnly = context.allowEdit === false;
+  const [ownSetup, setOwnSetup] = useState<{
+    sheetId: string;
+    setup: PageSetup;
+  } | null>(null);
+  const own = ownSetup?.sheetId === context.currentSheetId ? ownSetup : null;
+  const raw = useCallback((): Context => {
+    const ctx = workbook();
+    if (!own) return ctx;
+    return {
+      ...ctx,
+      luckysheetfile: ctx.luckysheetfile.map((s) =>
+        s.id === own.sheetId ? { ...s, pageSetup: own.setup } : s
+      ),
+    };
+  }, [own, workbook]);
   const [index, setIndex] = useState(0);
   const [fit, setFit] = useState(true);
   const [stage, setStage] = useState({ width: 0, height: 0 });
@@ -88,13 +112,13 @@ const PrintPreview: React.FC<Props> = ({ onClose, onPageSetup, fileName }) => {
         fileName,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sheets, sheetId, selection, scope, ignoreArea, fileName]
+    [sheets, sheetId, selection, scope, ignoreArea, fileName, own]
   );
   const count = job.pages.length;
   const current = Math.min(index, Math.max(0, count - 1));
   const page = job.pages[current];
   const paper = page?.layout.paper ?? { width: 816, height: 1056 };
-  const setup = getPageSetup(context);
+  const setup = own?.setup ?? getPageSetup(context);
   const r = resolvePageSetup(setup);
 
   useEffect(() => {
@@ -145,8 +169,10 @@ const PrintPreview: React.FC<Props> = ({ onClose, onPageSetup, fileName }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job, current, Math.round(zoom * 4)]);
 
-  const update = (patch: Partial<PageSetup>) =>
-    setContext((ctx) => updatePageSetup(ctx, patch));
+  const update = (patch: Partial<PageSetup>) => {
+    if (readOnly) setOwnSetup({ sheetId, setup: { ...setup, ...patch } });
+    else setContext((ctx) => updatePageSetup(ctx, patch));
+  };
 
   const print = () => {
     const ctx = raw();
@@ -267,7 +293,7 @@ const PrintPreview: React.FC<Props> = ({ onClose, onPageSetup, fileName }) => {
               <option value="fitSheet">{t.fitSheet}</option>
               <option value="fitColumns">{t.fitColumns}</option>
               <option value="fitRows">{t.fitRows}</option>
-              <option value="custom">
+              <option value="custom" disabled={readOnly}>
                 {scaling === "custom" && !r.fitToPage
                   ? `${t.customScaling} (${r.scale}%)`
                   : t.customScaling}
@@ -276,6 +302,7 @@ const PrintPreview: React.FC<Props> = ({ onClose, onPageSetup, fileName }) => {
             <button
               type="button"
               className="fortune-pp-link"
+              disabled={readOnly}
               onClick={onPageSetup}
             >
               {t.pageSetup}
@@ -316,13 +343,12 @@ const PrintPreview: React.FC<Props> = ({ onClose, onPageSetup, fileName }) => {
                 onClick={() => go(current - 1)}
               />
               <label className="fortune-pp-page-of" htmlFor={`${uid}-page`}>
-                <input
+                <NumberField
                   id={`${uid}-page`}
-                  type="number"
                   min={1}
                   max={Math.max(1, count)}
                   value={count === 0 ? 0 : current + 1}
-                  onChange={(e) => go(Number(e.target.value) - 1)}
+                  onChange={(v) => go(Math.floor(v) - 1)}
                 />
                 <span>
                   {formatText(t.pageOf, { page: "", pages: count }).trim()}

@@ -22,7 +22,7 @@ import {
 import WorkbookContext from "../../context";
 import { Printer } from "lucide-react";
 import { Button, DialogShell, Tabs } from "../ui";
-import { formatText, usePageLayoutText } from "./shared";
+import { formatText, NumberField, usePageLayoutText } from "./shared";
 
 export type PageSetupTab = "page" | "margins" | "headerFooter" | "sheet";
 
@@ -74,6 +74,7 @@ const PageSetupDialog: React.FC<Props> = ({
 }) => {
   const { context, setContext } = useContext(WorkbookContext);
   const t = usePageLayoutText();
+  const editable = context.allowEdit !== false;
 
   const uid = useId();
   const [tab, setTab] = useState<PageSetupTab>(initialTab);
@@ -152,21 +153,21 @@ const PageSetupDialog: React.FC<Props> = ({
     label: string,
     value: number,
     onChange: (v: number) => void,
-    opts: { min?: number; max?: number; step?: number } = {}
+    opts: {
+      min?: number;
+      max?: number;
+      step?: number;
+      onEmpty?: () => void;
+    } = {}
   ) => (
     <label className="fortune-ps-field" htmlFor={`${uid}-${id}`}>
       <span>{label}</span>
-      <input
+      <NumberField
         id={`${uid}-${id}`}
-        type="number"
         value={Number.isFinite(value) ? value : ""}
-        min={opts.min}
-        max={opts.max}
-        step={opts.step ?? 1}
-        onChange={(e) => {
-          const v = parseFloat(e.target.value);
-          if (Number.isFinite(v)) onChange(v);
-        }}
+        step={1}
+        {...opts}
+        onChange={onChange}
       />
     </label>
   );
@@ -254,7 +255,10 @@ const PageSetupDialog: React.FC<Props> = ({
               "",
               r.fitToWidth,
               (v) => set({ fitToWidth: Math.max(0, v), fitToPage: true }),
-              { min: 0 }
+              {
+                min: 0,
+                onEmpty: () => set({ fitToWidth: 0, fitToPage: true }),
+              }
             )}
             <span>{t.pagesWide}</span>
             {number(
@@ -262,7 +266,10 @@ const PageSetupDialog: React.FC<Props> = ({
               "",
               r.fitToHeight,
               (v) => set({ fitToHeight: Math.max(0, v), fitToPage: true }),
-              { min: 0 }
+              {
+                min: 0,
+                onEmpty: () => set({ fitToHeight: 0, fitToPage: true }),
+              }
             )}
             <span>{t.tall}</span>
             <span className="fortune-ps-muted">{t.fitAuto}</span>
@@ -305,15 +312,13 @@ const PageSetupDialog: React.FC<Props> = ({
         </label>
         <label className="fortune-ps-field" htmlFor={`${uid}-first`}>
           <span>{t.firstPageNumber}</span>
-          <input
+          <NumberField
             id={`${uid}-first`}
             type="text"
             value={draft.firstPageNumber ?? t.auto}
             onFocus={(e) => e.target.select()}
-            onChange={(e) => {
-              const v = parseInt(e.target.value, 10);
-              set({ firstPageNumber: Number.isFinite(v) ? v : undefined });
-            }}
+            onChange={(v) => set({ firstPageNumber: Math.trunc(v) })}
+            onEmpty={() => set({ firstPageNumber: undefined })}
           />
         </label>
       </>
@@ -681,7 +686,7 @@ const PageSetupDialog: React.FC<Props> = ({
   }
 
   const ok = () => {
-    if (apply()) onClose();
+    if (editable && apply()) onClose();
   };
 
   return (
@@ -709,7 +714,7 @@ const PageSetupDialog: React.FC<Props> = ({
           <Button variant="secondary" onClick={onClose}>
             {t.cancel}
           </Button>
-          <Button variant="primary" onClick={ok}>
+          <Button variant="primary" disabled={!editable} onClick={ok}>
             {t.ok}
           </Button>
         </>
