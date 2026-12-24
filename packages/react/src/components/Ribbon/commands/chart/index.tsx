@@ -361,7 +361,7 @@ const ChartStylesCommand: React.FC<RibbonCommandProps> = ({ size }) => {
         <button
           type="button"
           className="ts-chart-style-strip-arrow"
-          aria-label="▲"
+          aria-label={t.design.previousStyles}
           disabled={offset === 0}
           onClick={() => setOffset(Math.max(0, offset - visible))}
         >
@@ -370,7 +370,7 @@ const ChartStylesCommand: React.FC<RibbonCommandProps> = ({ size }) => {
         <button
           type="button"
           className="ts-chart-style-strip-arrow"
-          aria-label="▼"
+          aria-label={t.design.nextStyles}
           disabled={offset + visible >= CHART_STYLES.length}
           onClick={() =>
             setOffset(Math.min(CHART_STYLES.length - visible, offset + visible))

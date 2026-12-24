@@ -176,6 +176,8 @@ const sk = {
     chartStylesTip: "Zmeňte celkový vizuálny štýl grafu.",
     style: "Štýl {n}",
     moreStyles: "Viac",
+    previousStyles: "Predchádzajúce štýly",
+    nextStyles: "Ďalšie štýly",
     switchRowColumn: "Zameniť riadok a stĺpec",
     switchRowColumnTip:
       "Vymeňte dáta cez os. Údaje zobrazené na osi X sa presunú na os Y a naopak.",

@@ -24,6 +24,7 @@ import type {
   ChartType,
   ChartSecondaryCategoryAxis,
   ChartTickLabelPosition,
+  ChartTitleKey,
   ChartValueAxisOptions,
 } from "@lofcz/tinysheet-core";
 import { chartGroupKey, defaultTickLabelPosition } from "@lofcz/tinysheet-core";
@@ -432,8 +433,19 @@ function readSeries(
   return series;
 }
 
-function axisTitle(axis: XmlNode | undefined) {
-  return richText(child(axis, "title"));
+/** The text of a c:title, and the cells it shows. */
+function readTitle(
+  node: XmlNode | undefined,
+  opts: Pick<ReadOptions, "blanks" | "resolveRange">
+) {
+  const text = richText(child(node, "tx"));
+  if (text) return { text };
+  const linked = child(node, "tx", "strRef");
+  const f = child(linked, "f")?.text.trim();
+  return {
+    text: cachePoints(child(linked, "strCache"), opts.blanks).join(" "),
+    ref: (f && opts.resolveRange(f)) || undefined,
+  };
 }
 
 function legendPosition(chart: XmlNode): ChartLegendPosition {
@@ -555,7 +567,8 @@ function secondaryCategory(
   axis: XmlNode | undefined,
   valueAxis: XmlNode | undefined,
   primary: ChartCategoryAxisOptions,
-  between: string
+  between: string,
+  title: string
 ): ChartSecondaryCategoryAxis | undefined {
   if (!axis) return undefined;
   const visible = !flag(axis, "delete", false);
@@ -569,7 +582,6 @@ function secondaryCategory(
   // zero is no category: the axis crosses at the first
   const at = crossesAt == null ? (crosses ?? "min") : undefined;
   const crossBetween = val(valueAxis, "crossBetween");
-  const title = axisTitle(axis);
   const out: ChartSecondaryCategoryAxis = {
     ...(visible ? { visible } : {}),
     ...(title ? { title } : {}),
@@ -663,8 +675,7 @@ export function importChartXml(
   if (!chart || !plot) return null;
   const allGroups = plot.children.filter((c) => c.name.endsWith("Chart"));
   if (allGroups.length === 0 || !SUPPORTED[allGroups[0].name]) return null;
-  const groups = allGroups.filter((c) => SUPPORTED[c.name]);
-  const first = groups[0];
+  const first = allGroups[0];
   let type = SUPPORTED[first.name];
   const horizontal =
     (first.name === "barChart" || first.name === "bar3DChart") &&
@@ -680,10 +691,24 @@ export function importChartXml(
     return ids.length > 0 && !ids.every((id) => primaryAxisIds.includes(id));
   };
   // the prices of a stock chart with volume are lines over its columns
+  // and points of a scatter group stand over the categories
+  const xyOver = (g: XmlNode) =>
+    g.name === "scatterChart" && !!COMBINABLE[first.name];
   const kindOf = (g: XmlNode): ChartSeriesType | undefined =>
-    g.name === "stockChart" && first.name === "barChart"
+    xyOver(g) || (g.name === "stockChart" && first.name === "barChart")
       ? "line"
       : COMBINABLE[g.name];
+  // unless they have an X axis of their own, which cannot be drawn
+  const ownX = (g: XmlNode) =>
+    xyOver(g) &&
+    isSecondary(g) &&
+    valAxes.some(
+      (a) =>
+        /^[bt]$/.test(val(a, "axPos") ?? "") &&
+        !flag(a, "delete", false) &&
+        children(g, "axId").some((id) => id.attrs.val === val(a, "axId"))
+    );
+  const groups = allGroups.filter((g) => SUPPORTED[g.name] && !ownX(g));
   const kinds = new Set(groups.map(kindOf).filter(Boolean));
   const combinable = groups.every(kindOf) && !horizontal;
   const combo = combinable && kinds.size > 1;
@@ -707,6 +732,7 @@ export function importChartXml(
     if (combinable) {
       const first = chartGroupKey(kindOf(groups[0])!, false);
       groups.forEach((g) => {
+        if (xyOver(g)) return;
         const key = chartGroupKey(kindOf(g)!, isSecondary(g));
         if (key !== first && groupingOf(g) !== out.grouping)
           groupings[key] ??= groupingOf(g);
@@ -735,6 +761,7 @@ export function importChartXml(
         opts
       );
       if (combo) s.type = kindOf(g);
+      if (combo && xyOver(g)) s.scatter = true;
       if (secondary) s.secondary = true;
       if (hidden) s.filtered = true;
       const order = parseInt(val(ser, "order") ?? "", 10);
@@ -861,11 +888,13 @@ export function importChartXml(
 
   // Titles
   const titleNode = child(chart, "title");
-  let title = richText(child(titleNode, "tx"));
-  if (!title && titleNode) {
-    const ref = child(titleNode, "tx", "strRef");
-    title = cachePoints(child(ref, "strCache"), opts.blanks).join(" ");
-  }
+  const links: NonNullable<Chart["titleLinks"]> = {};
+  const readLinked = (key: ChartTitleKey, node: XmlNode | undefined) => {
+    const { text, ref } = readTitle(node, opts);
+    if (ref) links[key] = { ref, text: text || " " };
+    return ref ? text || " " : text;
+  };
+  let title = readLinked("title", titleNode);
   if (
     !title &&
     all.length === 1 &&
@@ -889,8 +918,11 @@ export function importChartXml(
       valAxes[0];
     valueAxis = valAxes.find((a) => a !== categoryAxis) ?? valAxes[1];
   }
-  const catTitle = axisTitle(categoryAxis);
-  const valTitle = axisTitle(valueAxis);
+  const catTitle = readLinked(
+    "categoryAxisTitle",
+    child(categoryAxis, "title")
+  );
+  const valTitle = readLinked("valueAxisTitle", child(valueAxis, "title"));
   if (catTitle) out.categoryAxisTitle = catTitle;
   if (valTitle) out.valueAxisTitle = valTitle;
   const catFormat = axisNumberFormat(categoryAxis);
@@ -930,10 +962,17 @@ export function importChartXml(
     out.gridlines = false;
   }
   if (all.some((s) => s.secondary)) {
+    // (a scatter group has one more, its hidden X axis)
     const secondaryAxis = valAxes.find(
-      (a) => a !== valueAxis && !primaryAxisIds.includes(val(a, "axId"))
+      (a) =>
+        a !== valueAxis &&
+        !primaryAxisIds.includes(val(a, "axId")) &&
+        !(groups.some(xyOver) && /^[bt]$/.test(val(a, "axPos") ?? ""))
     );
-    const secTitle = axisTitle(secondaryAxis);
+    const secTitle = readLinked(
+      "secondaryValueAxisTitle",
+      child(secondaryAxis, "title")
+    );
     if (secTitle) out.secondaryValueAxisTitle = secTitle;
     if (child(secondaryAxis, "majorGridlines")) out.secondaryGridlines = true;
     if (child(secondaryAxis, "minorGridlines"))
@@ -952,11 +991,13 @@ export function importChartXml(
       across,
       secondaryAxis,
       primary,
-      primary.crossBetween ?? (type === "area" ? "midCat" : "between")
+      primary.crossBetween ?? (type === "area" ? "midCat" : "between"),
+      readLinked("secondaryCategoryAxisTitle", child(across, "title"))
     );
     if (second) out.secondaryCategoryAxis = second;
     secondAxes = [across, secondaryAxis];
   }
+  if (Object.keys(links).length) out.titleLinks = links;
   out.legend = legendPosition(chart);
   readLegendEntries(out, child(chart, "legend"));
   readElements(out, chart, plot, used, {

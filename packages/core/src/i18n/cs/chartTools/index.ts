@@ -176,6 +176,8 @@ const cs = {
     chartStylesTip: "Změnit celkový vizuální styl grafu.",
     style: "Styl {n}",
     moreStyles: "Více",
+    previousStyles: "Předchozí styly",
+    nextStyles: "Další styly",
     switchRowColumn: "Zaměnit řádek a sloupec",
     switchRowColumnTip:
       "Prohodit data přes osu. Data vykreslená na ose X se přesunou na osu Y a naopak.",

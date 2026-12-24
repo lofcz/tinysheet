@@ -12,6 +12,9 @@ import {
   Chart,
   chartColor,
   chartRangeToText,
+  chartTitleLink,
+  chartTitleText,
+  ChartTitleKey,
   ChartDataLabelPosition,
   ChartRange,
   ChartRenderModel,
@@ -70,8 +73,15 @@ export function richTitle(
     color?: string;
     format?: ChartElementFormat;
     spPr?: string;
+    /** The cells it shows. */
+    link?: string;
   } = {}
 ) {
+  const end = `<c:overlay val="${o.overlay ? 1 : 0}"/>${o.spPr ?? ""}`;
+  if (o.link)
+    return `<c:title><c:tx><c:strRef><c:f>${esc(o.link)}</c:f><c:strCache>${strCache(
+      [text]
+    )}</c:strCache></c:strRef></c:tx>${end}${textProps(o.format)}</c:title>`;
   // text fill, outline and effects (WordArt Styles) of the run
   const props = textRunProps({
     ...o.format,
@@ -81,9 +91,7 @@ export function richTitle(
     `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${size}" b="0"/></a:pPr>` +
     `<a:r><a:rPr lang="en-US" sz="${size}" b="0"${
       props ? `>${props}</a:rPr>` : "/>"
-    }<a:t>${esc(text)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="${
-      o.overlay ? 1 : 0
-    }"/>${o.spPr ?? ""}</c:title>`
+    }<a:t>${esc(text)}</a:t></a:r></a:p></c:rich></c:tx>${end}</c:title>`
   );
 }
 
@@ -476,7 +484,8 @@ function seriesXml(
   }
   const lineLike =
     (kind === "line" && s.lines !== false) ||
-    (kind === "scatter" && (s.lines ?? chart.scatterLines)) ||
+    (kind === "scatter" &&
+      (s.lines ?? (chart.type === "combo" || chart.scatterLines))) ||
     (kind === "radar" && chart.radarStyle !== "filled");
   const effects = effectsXml(
     s.effects ?? (s.shadow ? legacyShadowEffects() : undefined)
@@ -575,7 +584,7 @@ function seriesXml(
   if (kind === "scatter" || kind === "bubble") {
     const xs = m.xValues ?? m.values.map((_, p) => p + 1);
     x += `<c:xVal>${
-      o.catNumeric || !s.categories
+      o.catNumeric || !s.categories || (s.scatter && m.xValues)
         ? numSource(ctx, s.categories, xs, hidden)
         : strSource(ctx, s.categories, categories, hidden)
     }</c:xVal>`;
@@ -625,7 +634,9 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
   const pie = type === "pie" || type === "doughnut";
   const xy = type === "scatter" || type === "bubble";
   const vary = pie || !!chart.varyColors;
-  const catRange = chart.series.find((s) => s.categories)?.categories;
+  const catRange = chart.series.find(
+    (s) => s.categories && !s.scatter
+  )?.categories;
   const catNumeric =
     !!catRange && readChartRange(ctx, catRange).every((c) => !c.text);
   const hidden = chart.hiddenCategories?.length
@@ -648,8 +659,13 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
     secondary
       ? `<c:axId val="${AX.cat2}"/><c:axId val="${AX.val2}"/>`
       : `<c:axId val="${AX.cat}"/><c:axId val="${AX.val}"/>`;
-  const groupingOf = (kind: "bar" | "line" | "area", secondary: boolean) =>
-    chart.groupings?.[chartGroupKey(kind, secondary)] ?? grouping;
+  const groupingOf = (
+    kind: "bar" | "line" | "area" | "scatter",
+    secondary: boolean
+  ) =>
+    kind === "scatter"
+      ? "clustered"
+      : (chart.groupings?.[chartGroupKey(kind, secondary)] ?? grouping);
   /** 0–100%: nothing but 100% stacks stand on the axis. */
   const percentAxis = { primary: false, secondary: false };
 
@@ -664,7 +680,7 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
   ) {
     // one chart group per (series type, axis), primary groups first
     type Group = {
-      kind: "bar" | "line" | "area";
+      kind: "bar" | "line" | "area" | "scatter";
       secondary: boolean;
       members: number[];
     };
@@ -674,6 +690,7 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
       if (type === "line" || type === "area") kind = type;
       if (type === "combo")
         kind = s.type === "line" || s.type === "area" ? s.type : "bar";
+      if (type === "combo" && kind === "line" && s.scatter) kind = "scatter";
       const secondary = !!s.secondary && type !== "bar";
       let g = keys.find((k) => k.kind === kind && k.secondary === secondary);
       if (!g) {
@@ -716,6 +733,10 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
               ? ""
               : `<c:overlap val="${percent(overlap, -100, 100)}"/>`
           }${axIds(g.secondary)}${ext}</c:barChart>`;
+      } else if (g.kind === "scatter") {
+        groups += `<c:scatterChart><c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>${series}${dLbls}${axIds(
+          g.secondary
+        )}${ext}</c:scatterChart>`;
       } else if (g.kind === "line") {
         groups += `<c:lineChart><c:grouping val="${standard}"/><c:varyColors val="0"/>${series}${dLbls}${lines(
           "line"
@@ -831,6 +852,10 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
     !!chart.categoryGridlines,
     !!chart.minorCategoryGridlines
   );
+  const linkOf = (key: ChartTitleKey) => {
+    const ref = chartTitleLink(chart, key);
+    return ref && chartRangeToText(ctx, ref);
+  };
   const axisTitle = (
     t: string | undefined,
     key:
@@ -838,8 +863,15 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
       | "valueAxisTitle"
       | "secondaryCategoryAxisTitle"
       | "secondaryValueAxisTitle"
-  ) =>
-    t && t.trim() ? richTitle(t.trim(), 1000, { format: formats[key] }) : "";
+  ) => {
+    const link = linkOf(key);
+    const text = link
+      ? (chartTitleText(ctx, chart, key) ?? "")
+      : (t?.trim() ?? "");
+    return text || link
+      ? richTitle(text, 1000, { format: formats[key], link })
+      : "";
+  };
   const scaling = (
     bounds?: Chart["valueAxis"],
     reversed = bounds?.reversed
@@ -1078,7 +1110,10 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
         }"/>${legendEntriesXml(chart)}<c:overlay val="0"/>${shapeProps(formats.legend ?? {})}${textProps(
           formats.legend
         )}</c:legend>`;
-  const title = chart.title?.trim();
+  const titleLink = linkOf("title");
+  const title = titleLink
+    ? chartTitleText(ctx, chart, "title")
+    : chart.title?.trim();
   const blanks = { gap: "gap", zero: "zero", span: "span" }[
     chart.displayBlanksAs ?? "gap"
   ];
@@ -1090,15 +1125,16 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
     `<c:chartSpace xmlns:c="${NS_C}" xmlns:a="${NS_A}" xmlns:r="${NS_R}">` +
     `<c:roundedCorners val="0"/><c:chart>${
-      title
-        ? richTitle(title, 1400, {
+      title || titleLink
+        ? richTitle(title ?? "", 1400, {
+            link: titleLink,
             overlay: !!chart.titleOverlay,
             format: formats.title,
             spPr: shapeProps(formats.title ?? {}),
           })
         : ""
     }<c:autoTitleDeleted val="${
-      title ? 0 : 1
+      title || titleLink ? 0 : 1
     }"/><c:plotArea><c:layout/>${groups}${axes}${dataTable}${shapeProps(
       formats.plotArea ?? {}
     )}</c:plotArea>${legend}<c:plotVisOnly val="${

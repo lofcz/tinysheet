@@ -177,6 +177,8 @@ const pl = {
     chartStylesTip: "Zmień ogólny styl wizualny wykresu.",
     style: "Styl {n}",
     moreStyles: "Więcej",
+    previousStyles: "Poprzednie style",
+    nextStyles: "Następne style",
     switchRowColumn: "Przełącz wiersz i kolumnę",
     switchRowColumnTip:
       "Zamień dane na osi. Dane wykreślone na osi X przesuną się na oś Y i odwrotnie.",

@@ -11,6 +11,9 @@ import {
   chartColor,
   ChartElementFormat,
   chartRangeToText,
+  chartTitleLink,
+  chartTitleText,
+  ChartTitleKey,
   ChartHistogramBinning,
   ChartLegendPosition,
   ChartRange,
@@ -163,12 +166,19 @@ export function chartExToXml(ctx: SheetsCtx, chart: Chart): string {
   let axes = "";
   const formats = chart.formats ?? {};
   const second = !!formats.secondaryValueAxis;
-  const axisTitle = (t: string | undefined, format?: ChartElementFormat) =>
-    t?.trim()
-      ? `<cx:title><cx:tx><cx:txData><cx:v>${esc(
-          t.trim()
-        )}</cx:v></cx:txData></cx:tx>${textProps(format, "cx")}</cx:title>`
-      : "";
+  /** The text of a title, and the cells it is linked to. */
+  const titleData = (key: ChartTitleKey) => {
+    const ref = chartTitleLink(chart, key);
+    const text = chartTitleText(ctx, chart, key)?.trim();
+    if (!text && !ref) return "";
+    return `<cx:tx><cx:txData>${
+      ref ? `<cx:f>${esc(chartRangeToText(ctx, ref))}</cx:f>` : ""
+    }<cx:v>${esc(text ?? "")}</cx:v></cx:txData></cx:tx>`;
+  };
+  const axisTitle = (key: ChartTitleKey, format?: ChartElementFormat) => {
+    const tx = titleData(key);
+    return tx ? `<cx:title>${tx}${textProps(format, "cx")}</cx:title>` : "";
+  };
   const lines = (name: "major" | "minor", on: boolean | undefined) =>
     on
       ? `<cx:${name}Gridlines>${shapeProps(
@@ -203,7 +213,7 @@ export function chartExToXml(ctx: SheetsCtx, chart: Chart): string {
       chart.gapWidth != null
         ? Math.min(500, Math.max(0, chart.gapWidth)) / 100
         : gap
-    }"/>${axisTitle(chart.categoryAxisTitle, formats.categoryAxisTitle)}${lines(
+    }"/>${axisTitle("categoryAxisTitle", formats.categoryAxisTitle)}${lines(
       "major",
       chart.categoryGridlines
     )}${lines("minor", chart.minorCategoryGridlines)}${looks(
@@ -222,7 +232,7 @@ export function chartExToXml(ctx: SheetsCtx, chart: Chart): string {
       .join("")}/>`;
   const valAxis = (hidden = chart.axes?.value === false) =>
     `<cx:axis id="1"${hiddenAttr(hidden)}>${scaling(chart.valueAxis)}${axisTitle(
-      chart.valueAxisTitle,
+      "valueAxisTitle",
       formats.valueAxisTitle
     )}${lines("major", chart.gridlines !== false)}${lines(
       "minor",
@@ -291,7 +301,7 @@ export function chartExToXml(ctx: SheetsCtx, chart: Chart): string {
       axes += `<cx:axis id="2"${hiddenAttr(
         chart.axes?.secondaryValue === false
       )}>${scaling(chart.secondaryValueAxis, { max: 1, min: 0 })}${axisTitle(
-        chart.secondaryValueAxisTitle,
+        "secondaryValueAxisTitle",
         formats.secondaryValueAxisTitle
       )}<cx:units unit="percentage"/>${lines(
         "major",
@@ -311,10 +321,9 @@ export function chartExToXml(ctx: SheetsCtx, chart: Chart): string {
           "cx"
         )}</cx:legend>`
       : "";
-  const title = chart.title?.trim()
-    ? `<cx:title pos="t" align="ctr" overlay="${Number(!!chart.titleOverlay)}"><cx:tx><cx:txData><cx:v>${esc(
-        chart.title.trim()
-      )}</cx:v></cx:txData></cx:tx>${shapeProps(formats.title, "cx")}${textProps(
+  const titleTx = titleData("title");
+  const title = titleTx
+    ? `<cx:title pos="t" align="ctr" overlay="${Number(!!chart.titleOverlay)}">${titleTx}${shapeProps(formats.title, "cx")}${textProps(
         formats.title,
         "cx"
       )}</cx:title>`
@@ -425,7 +434,16 @@ export function importChartExXml(
   if (color && type !== "waterfall") series.color = color;
 
   const out: ImportedChart = { type, series: [series] };
-  const title = textOf(child(chartNode, "title"));
+  const links: NonNullable<Chart["titleLinks"]> = {};
+  const readTitle = (key: ChartTitleKey, node: XmlNode | undefined) => {
+    const text = textOf(node);
+    const f = child(node, "tx", "txData", "f")?.text.trim();
+    const ref = f ? opts.resolveRange(f) : null;
+    if (!ref) return text;
+    links[key] = { ref, text: text || " " };
+    return text || " ";
+  };
+  const title = readTitle("title", child(chartNode, "title"));
   if (title) out.title = title;
   if (/^(1|true)$/.test(child(chartNode, "title")?.attrs.overlay ?? ""))
     out.titleOverlay = true;
@@ -493,13 +511,17 @@ export function importChartExXml(
   const usual = { waterfall: 50, funnel: 6 }[type as string] ?? 0;
   if (gapWidth != null && gapWidth !== usual)
     out.gapWidth = Math.min(500, gapWidth);
-  const catTitle = textOf(child(catAxis, "title"));
-  const valTitle = textOf(child(valAxis, "title"));
+  const catTitle = readTitle("categoryAxisTitle", child(catAxis, "title"));
+  const valTitle = readTitle("valueAxisTitle", child(valAxis, "title"));
   if (catTitle) out.categoryAxisTitle = catTitle;
   if (valTitle) out.valueAxisTitle = valTitle;
   out.gridlines = !!child(valAxis, "majorGridlines");
-  const secTitle = textOf(child(secondAxis, "title"));
+  const secTitle = readTitle(
+    "secondaryValueAxisTitle",
+    child(secondAxis, "title")
+  );
   if (secTitle) out.secondaryValueAxisTitle = secTitle;
+  if (Object.keys(links).length) out.titleLinks = links;
 
   readAxes(out, { catAxis, valAxis, secondAxis }, theme);
   const legend = child(chartNode, "legend");

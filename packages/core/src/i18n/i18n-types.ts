@@ -1503,6 +1503,14 @@ export type NamespaceChartToolsTranslation = {
 		 */
 		moreStyles: string
 		/**
+		 * P​r​e​v​i​o​u​s​ ​s​t​y​l​e​s
+		 */
+		previousStyles: string
+		/**
+		 * N​e​x​t​ ​s​t​y​l​e​s
+		 */
+		nextStyles: string
+		/**
 		 * S​w​i​t​c​h​ ​R​o​w​/​C​o​l​u​m​n
 		 */
 		switchRowColumn: string
@@ -20216,6 +20224,14 @@ export type TranslationFunctions = {
 			 * More
 			 */
 			moreStyles: () => LocalizedString
+			/**
+			 * Previous styles
+			 */
+			previousStyles: () => LocalizedString
+			/**
+			 * Next styles
+			 */
+			nextStyles: () => LocalizedString
 			/**
 			 * Switch Row/Column
 			 */

@@ -361,7 +361,10 @@ export type ChartRenderSeries = {
   values: (number | null)[];
   /** Display text of each value (cell text), used for data labels. */
   labels?: string[];
-  /** X values for scatter charts. */
+  /**
+   * X values of scatter charts, and of the scatter series of a combination,
+   * which stand over its categories: 1 is the first one.
+   */
   xValues?: (number | null)[];
   /** Per-point colours (pie slices, varied column colours). */
   pointColors?: string[];

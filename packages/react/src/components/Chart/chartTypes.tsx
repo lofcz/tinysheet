@@ -210,6 +210,7 @@ export function applyChartTypeOption(chart: Chart, option: ChartTypeOption) {
       if (option.combo === "columnLineSecondary")
         s.secondary = i === chart.series.length - 1 && i > 0;
       else delete s.secondary;
+      delete s.scatter;
     });
   }
 }
@@ -227,6 +228,7 @@ export function isCustomCombo(chart: Chart) {
     (s, i) =>
       (s.type ?? "column") !== plain.series[i].type ||
       !!s.secondary !== !!plain.series[i].secondary ||
+      s.scatter ||
       chartSeriesGrouping(chart, i) !== "clustered"
   );
 }

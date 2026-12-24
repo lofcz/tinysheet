@@ -1028,7 +1028,7 @@ export function chartSeriesGrouping(
   index: number
 ): ChartGrouping {
   const s = chart.series[index];
-  if (!s || !chartHasGrouping(chart.type)) return "clustered";
+  if (!s || s.scatter || !chartHasGrouping(chart.type)) return "clustered";
   return (
     chart.groupings?.[seriesGroupKey(chart, s)] ?? chart.grouping ?? "clustered"
   );
@@ -1062,10 +1062,12 @@ export function setChartSeriesType(
   const s = chart.series[index];
   if (!s || chart.type !== "combo") return;
   s.type = type;
+  delete s.scatter;
   // what each group had, but the one that is set
   const all: NonNullable<Chart["groupings"]> = {};
   chart.series.forEach((x, i) => {
-    all[seriesGroupKey(chart, x)] = chartSeriesGrouping(chart, i);
+    if (!x.scatter)
+      all[seriesGroupKey(chart, x)] = chartSeriesGrouping(chart, i);
   });
   all[seriesGroupKey(chart, s)] = grouping;
   const [first] = Object.values(all);

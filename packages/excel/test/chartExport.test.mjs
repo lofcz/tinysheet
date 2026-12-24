@@ -643,3 +643,67 @@ test("a stock chart with volume has its prices", () => {
   );
   assert.equal(back.hiLowLines, true);
 });
+
+test("linked titles keep their cells", () => {
+  const ref = { sheetId: "1", row: [1, 1], column: [1, 1] };
+  const resolveRange = (f) => (f === "S!$B$2" ? ref : null);
+  const titled = {
+    title: "2",
+    valueAxisTitle: "2",
+    titleLinks: {
+      title: { ref, text: "2" },
+      valueAxisTitle: { ref, text: "2" },
+    },
+  };
+  const xml = xmlOf(titled);
+  assert.match(
+    xml,
+    /<c:title><c:tx><c:strRef><c:f>S!\$B\$2<\/c:f><c:strCache><c:ptCount val="1"\/><c:pt idx="0"><c:v>2</
+  );
+  const back = importChartXml(xml, { resolveRange });
+  assert.equal(back.title, "2");
+  assert.equal(back.valueAxisTitle, "2");
+  assert.deepEqual(back.titleLinks, titled.titleLinks);
+  const ex = importChartExXml(
+    chartExToXml(
+      { luckysheetfile: [sheet] },
+      chart({ type: "waterfall", ...titled })
+    ),
+    { resolveRange }
+  );
+  assert.deepEqual(ex.titleLinks, titled.titleLinks);
+  // a range that is not there leaves the text
+  const lost = read(xml);
+  assert.equal(lost.valueAxisTitle, "2");
+  assert.equal(lost.titleLinks, undefined);
+});
+
+test("points over columns are kept, on either axis", () => {
+  [false, true].forEach((secondary) => {
+    const xml = xmlOf({
+      type: "combo",
+      series: [
+        { name: "s", type: "column", categories: range(0), values: range(1) },
+        {
+          name: "p",
+          type: "line",
+          scatter: true,
+          lines: false,
+          categories: range(1),
+          values: range(1),
+          ...(secondary ? { secondary } : {}),
+        },
+      ],
+    });
+    assert.match(xml, /<c:scatterChart>.*<c:xVal>.*<c:yVal>/);
+    const back = read(xml);
+    assert.equal(back.type, "combo");
+    assert.deepEqual(
+      back.series.map((s) => [s.type, !!s.scatter, !!s.secondary, s.lines]),
+      [
+        ["column", false, false, undefined],
+        ["line", true, secondary, false],
+      ]
+    );
+  });
+});

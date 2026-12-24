@@ -14,6 +14,9 @@ import {
   chartLegendEntries,
   chartSeriesGrouping,
   chartSeriesIsLine,
+  chartTitleLink,
+  ChartTitleKey,
+  setChartTitle,
   setChartSeriesType,
   setLegendEntry,
   chartColor,
@@ -67,11 +70,6 @@ import {
   SelectField,
   SeriesAnalysis,
 } from "./ChartEditorParts";
-
-type AxisTitleField =
-  | "categoryAxisTitle"
-  | "valueAxisTitle"
-  | "secondaryValueAxisTitle";
 
 /** The types and groupings a series of a combination can have (Excel). */
 const COMBO_TYPES = CHART_TYPE_OPTIONS.filter(
@@ -182,7 +180,9 @@ const ChartEditor: React.FC = () => {
   };
 
   const source = chart.source ?? inferChartSource(chart);
-  const categoriesRef = chart.series.find((s) => s.categories)?.categories;
+  const categoriesRef = chart.series.find(
+    (s) => s.categories && !s.scatter
+  )?.categories;
   const labelOpts = chart.dataLabelOptions ?? {};
   const positions = labelPositions(chart);
   const hasSecondary = chart.series.some((s) => s.secondary);
@@ -302,6 +302,30 @@ const ChartEditor: React.FC = () => {
     );
   };
 
+  /** A title: its text, or the cell it shows (=Sheet1!$A$1). */
+  const titleField = (key: ChartTitleKey, label: string) => {
+    const link = chartTitleLink(chart, key);
+    const text =
+      key === "secondaryCategoryAxisTitle"
+        ? chart.secondaryCategoryAxis?.title
+        : chart[key];
+    return (
+      <CommitField
+        label={label}
+        value={link ? `=${chartRangeToText(context, link)}` : (text ?? "")}
+        disabled={readonly}
+        onCommit={(next) => {
+          const range = next.startsWith("=") ? parseRange(next) : null;
+          if (range === "invalid") return t.invalidRange;
+          update((ctx, c) =>
+            setChartTitle(ctx, c, key, next, range ?? undefined)
+          );
+          return undefined;
+        }}
+      />
+    );
+  };
+
   /** The options of the selected element (not the chart area). */
   const elementPane = () => {
     if (seriesMatch) {
@@ -357,17 +381,7 @@ const ChartEditor: React.FC = () => {
         {element === "title" && (
           <section className="fortune-chart-editor-section">
             <h3>{tt.names.options.replace("{element}", elementName)}</h3>
-            <CommitField
-              label={tt.names.titleText}
-              value={chart.title ?? ""}
-              disabled={readonly}
-              onCommit={(text) => {
-                update((_ctx, c) => {
-                  c.title = text;
-                });
-                return undefined;
-              }}
-            />
+            {titleField("title", tt.names.titleText)}
             <CheckField
               label={tt.elements.centeredOverlay}
               checked={!!chart.titleOverlay}
@@ -460,25 +474,7 @@ const ChartEditor: React.FC = () => {
         {element.endsWith("AxisTitle") && (
           <section className="fortune-chart-editor-section">
             <h3>{tt.names.options.replace("{element}", elementName)}</h3>
-            <CommitField
-              label={tt.names.titleText}
-              value={
-                (element === "secondaryCategoryAxisTitle"
-                  ? chart.secondaryCategoryAxis?.title
-                  : chart[element as AxisTitleField]) ?? ""
-              }
-              disabled={readonly}
-              onCommit={(text) => {
-                update((_ctx, c) => {
-                  if (element === "secondaryCategoryAxisTitle")
-                    patchAxis(c, "secondaryCategoryAxis", {
-                      title: text || undefined,
-                    });
-                  else c[element as AxisTitleField] = text;
-                });
-                return undefined;
-              }}
-            />
+            {titleField(element as ChartTitleKey, tt.names.titleText)}
           </section>
         )}
         {formatSection(element)}
@@ -580,18 +576,25 @@ const ChartEditor: React.FC = () => {
           <SelectField
             label={t.seriesType}
             value={
-              COMBO_TYPES.find(
-                (o) =>
-                  o.type === (s.type ?? "column") &&
-                  o.grouping === chartSeriesGrouping(chart, i)
-              )?.key ?? ""
+              s.scatter
+                ? "scatter"
+                : (COMBO_TYPES.find(
+                    (o) =>
+                      o.type === (s.type ?? "column") &&
+                      o.grouping === chartSeriesGrouping(chart, i)
+                  )?.key ?? "")
             }
             disabled={readonly}
-            options={COMBO_TYPES.map((o) => ({
-              value: o.key,
-              label: t[o.key],
-            }))}
+            options={[
+              ...COMBO_TYPES.map((o) => ({ value: o.key, label: t[o.key] })),
+              { value: "scatter", label: t.scatter },
+            ]}
             onChange={(key) => {
+              if (key === "scatter")
+                upd((x) => {
+                  x.type = "line";
+                  x.scatter = true;
+                });
               const next = COMBO_TYPES.find((o) => o.key === key);
               if (!next) return;
               update((_ctx, c) =>
@@ -779,6 +782,7 @@ const ChartEditor: React.FC = () => {
                     if (range === "invalid") return t.invalidRange;
                     update((_ctx, c) => {
                       c.series.forEach((s) => {
+                        if (s.scatter) return;
                         if (range) s.categories = range;
                         else delete s.categories;
                       });
@@ -813,54 +817,16 @@ const ChartEditor: React.FC = () => {
 
               <section className="fortune-chart-editor-section">
                 <h3>{t.titles}</h3>
-                <CommitField
-                  label={t.chartTitle}
-                  value={chart.title ?? ""}
-                  disabled={readonly}
-                  onCommit={(text) => {
-                    update((_ctx, c) => {
-                      c.title = text;
-                    });
-                    return undefined;
-                  }}
-                />
+                {titleField("title", t.chartTitle)}
                 {axes && chart.type !== "radar" && (
                   <>
-                    <CommitField
-                      label={t.categoryAxisTitle}
-                      value={chart.categoryAxisTitle ?? ""}
-                      disabled={readonly}
-                      onCommit={(text) => {
-                        update((_ctx, c) => {
-                          c.categoryAxisTitle = text;
-                        });
-                        return undefined;
-                      }}
-                    />
-                    <CommitField
-                      label={t.valueAxisTitle}
-                      value={chart.valueAxisTitle ?? ""}
-                      disabled={readonly}
-                      onCommit={(text) => {
-                        update((_ctx, c) => {
-                          c.valueAxisTitle = text;
-                        });
-                        return undefined;
-                      }}
-                    />
-                    {(hasSecondary || chart.type === "pareto") && (
-                      <CommitField
-                        label={t.secondaryAxisTitle}
-                        value={chart.secondaryValueAxisTitle ?? ""}
-                        disabled={readonly}
-                        onCommit={(text) => {
-                          update((_ctx, c) => {
-                            c.secondaryValueAxisTitle = text;
-                          });
-                          return undefined;
-                        }}
-                      />
-                    )}
+                    {titleField("categoryAxisTitle", t.categoryAxisTitle)}
+                    {titleField("valueAxisTitle", t.valueAxisTitle)}
+                    {(hasSecondary || chart.type === "pareto") &&
+                      titleField(
+                        "secondaryValueAxisTitle",
+                        t.secondaryAxisTitle
+                      )}
                   </>
                 )}
               </section>

@@ -597,11 +597,17 @@ function layoutLegend(
 // Category charts: column, bar, line, area, combo
 // ---------------------------------------------------------------------------
 
+/** A scatter series over the categories of a combination. */
+const isScattered = (model: ChartRenderModel, s: ChartRenderSeries) =>
+  model.type === "combo" && s.type === "line" && !!s.xValues;
+
 type Spans = ([number, number] | null)[];
 
 type Group = {
   kind: Kind;
   secondary: boolean;
+  /** Scatter series: every point has its own place. */
+  scattered: boolean;
   grouping: ChartGrouping;
   /** Series indices in the group. */
   members: number[];
@@ -694,11 +700,19 @@ function renderCategory(
   model.series.forEach((s, si) => {
     const kind = seriesKind(model, s);
     const secondary = onSecondary(model, s);
-    const key = `${kind}:${secondary ? 1 : 0}`;
+    const scattered = isScattered(model, s);
+    const key = `${kind}:${secondary ? 1 : 0}:${scattered}`;
     let g = groupMap.get(key);
     if (!g) {
-      const own = groupingOf(model, kind, secondary);
-      g = { kind, secondary, grouping: own, members: [], spans: new Map() };
+      const own = scattered ? "clustered" : groupingOf(model, kind, secondary);
+      g = {
+        kind,
+        secondary,
+        scattered,
+        grouping: own,
+        members: [],
+        spans: new Map(),
+      };
       groupMap.set(key, g);
     }
     g.members.push(si);
@@ -718,7 +732,11 @@ function renderCategory(
     if (second && onSecondary(model, s))
       secondCount = Math.max(secondCount, s.values.length);
   });
-  const countOf = (g: Group) => (g.secondary && second ? secondCount : count);
+  const countOf = (g: Group) => {
+    if (g.scattered)
+      return Math.max(...g.members.map((i) => model.series[i].values.length));
+    return g.secondary && second ? secondCount : count;
+  };
   groups.forEach((g) => stackGroup(model, g, countOf(g), track));
   // error bars extend the value axis
   model.series.forEach((s) => {
@@ -973,7 +991,8 @@ function renderCategory(
     g.members.forEach((si, member) => {
       const s = model.series[si];
       const spans = g.spans.get(si)!;
-      const xAt = (i: number) => cats.catCoord(i);
+      const xAt = (i: number) =>
+        g.scattered ? cats.slotCoord(s.xValues![i]! - 1) : cats.catCoord(i);
       const marks: string[] = [];
       if (isArea) {
         const top: string[] = [];
@@ -1023,7 +1042,7 @@ function renderCategory(
             }"${dash}/>`
           );
         }
-        if (model.dropLines && !stacked) {
+        if (model.dropLines && !stacked && !g.scattered) {
           for (let i = 0; i < points; i += 1) {
             const span = spans[i];
             if (!span || !finite(s.values[i])) continue;
@@ -1073,7 +1092,7 @@ function renderCategory(
         drawTrendlines(
           overlays,
           s,
-          s.values.map((_, i) => cats.slot(i) + 1),
+          g.scattered ? s.xValues! : s.values.map((_, i) => cats.slot(i) + 1),
           s.values,
           (x, y) => [cats.slotCoord(x - 1), vPos(y)],
           tc
@@ -1087,7 +1106,9 @@ function renderCategory(
   const linesOn = (secondary: boolean) =>
     model.series.filter(
       (s) =>
-        seriesKind(model, s) === "line" && onSecondary(model, s) === secondary
+        seriesKind(model, s) === "line" &&
+        !isScattered(model, s) &&
+        onSecondary(model, s) === secondary
     );
   const onPrimary = linesOn(false);
   const across = onPrimary.length === 0;
@@ -1604,7 +1625,8 @@ function pickPoints(
       ?.map((i) => newIndex[i])
       .filter((i) => i != null),
     series: model.series.map((s) =>
-      axis && (axis === "secondary") !== onOwnCategories(model, s)
+      (axis && (axis === "secondary") !== onOwnCategories(model, s)) ||
+      isScattered(model, s)
         ? s
         : {
             ...s,

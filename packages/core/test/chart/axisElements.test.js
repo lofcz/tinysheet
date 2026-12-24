@@ -1,11 +1,15 @@
 import {
+  adjustChartsForChange,
   applyChartElement,
+  chartTitleLink,
   chartElementToggles,
   chartLegendEntries,
   chartSelectableElements,
   chartSeriesGrouping,
   deleteChartElement,
   renderChartSvg,
+  resolveChartModel,
+  setChartTitle,
   setChartSeriesType,
   setLegendEntry,
 } from "../../src";
@@ -298,4 +302,89 @@ test("high-low lines join the lines of the secondary axis when only it has some"
     });
   const lines = (s) => s.match(/<line /g).length;
   expect(lines(svg(true))).toBe(lines(svg(false)) + 2);
+});
+
+const text = (v) => ({ v, m: String(v) });
+const num = (v) => ({ v, m: String(v), ct: { fa: "General", t: "n" } });
+
+test("a linked title shows its cell until it is written over", () => {
+  const sheet = { id: "1", name: "S", config: {}, data: [[text("Sales")]] };
+  const c = chart();
+  sheet.charts = [c];
+  const ctx = { luckysheetfile: [sheet] };
+  const ref = { sheetId: "1", row: [0, 0], column: [0, 0] };
+  const shown = () => resolveChartModel(ctx, c).title;
+  setChartTitle(ctx, c, "title", "", ref);
+  expect(shown()).toBe("Sales");
+  sheet.data[0][0] = text("Costs");
+  expect(shown()).toBe("Costs");
+  // rows above move the cell
+  adjustChartsForChange(ctx, {
+    type: "insert",
+    sheetId: "1",
+    axis: "row",
+    index: 0,
+    count: 2,
+  });
+  expect(chartTitleLink(c, "title").row).toEqual([2, 2]);
+  c.title = "Own";
+  expect(shown()).toBe("Own");
+  expect(chartTitleLink(c, "title")).toBeUndefined();
+  setChartTitle(ctx, c, "title", "Other");
+  expect(c.titleLinks).toBeUndefined();
+});
+
+test("a scatter series of a combination stands at its X values", () => {
+  const range = (column) => ({
+    sheetId: "1",
+    row: [0, 2],
+    column: [column, column],
+  });
+  const data = [
+    [text("a"), num(4), num(1), num(5)],
+    [text("b"), num(6), num(2.5), num(6)],
+    [text("c"), num(8), num(3), num(7)],
+  ];
+  const ctx = { luckysheetfile: [{ id: "1", name: "S", config: {}, data }] };
+  const c = chart({
+    type: "combo",
+    legend: "none",
+    series: [
+      {
+        name: "p",
+        type: "line",
+        scatter: true,
+        color: "#000002",
+        categories: range(2),
+        values: range(3),
+      },
+      {
+        name: "s",
+        type: "column",
+        color: "#000001",
+        categories: range(0),
+        values: range(1),
+      },
+    ],
+  });
+  const model = resolveChartModel(ctx, c);
+  expect(model.categories).toEqual(["a", "b", "c"]);
+  const svg = renderChartSvg(model, 400, 300);
+  const bars = Array.from(
+    svg.matchAll(/<rect x="([^"]*)" y="[^"]*" width="([^"]*)"[^>]*#000001"/g)
+  ).map((m) => +m[1] + +m[2] / 2);
+  const dots = Array.from(
+    svg.matchAll(/<circle cx="([^"]*)"[^>]*fill="#000002"/g)
+  ).map((m) => +m[1]);
+  expect(dots).toHaveLength(3);
+  expect(dots[0]).toBeCloseTo(bars[0], 0);
+  expect(dots[1]).toBeCloseTo((bars[1] + bars[2]) / 2, 0);
+  expect(dots[2]).toBeCloseTo(bars[2], 0);
+  // more points than categories add none
+  c.series[0].values = null;
+  c.series[0].categories = null;
+  c.series[0].cache = { values: [1, 2, 3, 4, 5] };
+  const again = renderChartSvg(resolveChartModel(ctx, c), 400, 300);
+  expect(texts(group(again, "categoryAxis"))).toEqual(["a", "b", "c"]);
+  expect(resolveChartModel(ctx, c).series[0].xValues).toEqual([1, 2, 3, 4, 5]);
 });

@@ -147,6 +147,11 @@ export type ChartSeries = ChartSeriesLine & {
   type?: ChartSeriesType;
   /** Plot on the secondary value axis (combo, column, line, area). */
   secondary?: boolean;
+  /**
+   * Combo charts: a scatter series (of type line). Its X values, which are
+   * its `categories`, are places over the categories of the chart, 1 the first.
+   */
+  scatter?: boolean;
   /** Line and scatter charts: Format Data Series › Smoothed line. */
   smooth?: boolean;
   /** Its legend entry was deleted (c:legendEntry). */
@@ -170,6 +175,13 @@ export type ChartSeries = ChartSeriesLine & {
     sizes?: (number | null)[];
   };
 };
+
+export type ChartTitleKey =
+  | "title"
+  | "categoryAxisTitle"
+  | "valueAxisTitle"
+  | "secondaryCategoryAxisTitle"
+  | "secondaryValueAxisTitle";
 
 export type Chart = {
   id: string;
@@ -240,6 +252,13 @@ export type Chart = {
    * the category cells' formats by default.
    */
   categoryAxisFormat?: ChartAxisNumberFormat;
+  /**
+   * Titles that show a cell (=Sheet1!$A$1). `text` is the title that came
+   * with the link: a title that is changed since is not linked.
+   */
+  titleLinks?: Partial<
+    Record<ChartTitleKey, { ref: ChartRange; text: string }>
+  >;
   /** Chart Title › Centered Overlay: the title does not shrink the plot. */
   titleOverlay?: boolean;
   /** Add Chart Element › Axes: `false` hides an axis (c:delete). */
@@ -1246,6 +1265,7 @@ export function keepSeriesFormat(series: ChartSeries, old: ChartSeries) {
   keep("pointOutlines");
   keep("type");
   keep("secondary");
+  keep("scatter");
   keep("smooth");
   keep("lines");
   keep("markers");
@@ -1358,6 +1378,7 @@ export function setChartType(
     chart.gridlines = true;
   if (type !== "combo") {
     chart.series.forEach((s) => {
+      delete s.scatter;
       delete s.type;
     });
   }
@@ -1502,6 +1523,55 @@ export function chartCategoryDates(
 }
 
 /** Resolve a chart's references into the renderer's model. */
+const staticTitle = (chart: Chart, key: ChartTitleKey) =>
+  key === "secondaryCategoryAxisTitle"
+    ? chart.secondaryCategoryAxis?.title
+    : chart[key];
+
+/** The cells a title shows, when it is linked. */
+export function chartTitleLink(chart: Chart, key: ChartTitleKey) {
+  const link = chart.titleLinks?.[key];
+  return link && link.text === staticTitle(chart, key) ? link.ref : undefined;
+}
+
+/** A title as it is shown: its own text, or that of its cells. */
+export function chartTitleText(
+  ctx: Pick<Context, "luckysheetfile">,
+  chart: Chart,
+  key: ChartTitleKey
+): string | undefined {
+  const ref = chartTitleLink(chart, key);
+  const text = staticTitle(chart, key);
+  if (!ref || !ctx.luckysheetfile.some((s) => s.id === ref.sheetId))
+    return text;
+  return readChartRange(ctx, ref)
+    .map((c) => c.display)
+    .join(" ");
+}
+
+/** Writes a title, or links it to cells (`ref`). */
+export function setChartTitle(
+  ctx: Pick<Context, "luckysheetfile">,
+  chart: Chart,
+  key: ChartTitleKey,
+  text: string,
+  ref?: ChartRange
+) {
+  const { [key]: _old, ...others } = chart.titleLinks ?? {};
+  const shown = ref
+    ? readChartRange(ctx, ref)
+        .map((c) => c.display)
+        .join(" ") || " "
+    : text;
+  if (key === "secondaryCategoryAxisTitle") {
+    const { title, ...axis } = chart.secondaryCategoryAxis ?? {};
+    chart.secondaryCategoryAxis = shown ? { ...axis, title: shown } : axis;
+  } else chart[key] = shown;
+  const links = ref ? { ...others, [key]: { ref, text: shown } } : others;
+  if (Object.keys(links).length) chart.titleLinks = links;
+  else delete chart.titleLinks;
+}
+
 export function resolveChartModel(
   ctx: Pick<Context, "luckysheetfile"> & {
     theme?: string;
@@ -1510,7 +1580,11 @@ export function resolveChartModel(
   chart: Chart
 ): ChartRenderModel {
   let categories: string[] = [];
-  const categorySource = chart.series.find((s) => s.categories)?.categories;
+  // the X values of a scatter series are not the categories
+  const listed = (s: ChartSeries) => !(s.scatter && chart.type === "combo");
+  const categorySource = chart.series.find(
+    (s) => s.categories && listed(s)
+  )?.categories;
   const catFormat = chart.categoryAxisFormat;
   const catCode =
     catFormat?.sourceLinked === false ? catFormat.numberFormat : undefined;
@@ -1526,8 +1600,8 @@ export function resolveChartModel(
         : c.display
     );
   } else {
-    const cached = chart.series.find((s) => s.cache?.categories)?.cache
-      ?.categories;
+    const cached = chart.series.find((s) => s.cache?.categories && listed(s))
+      ?.cache?.categories;
     if (cached) categories = cached.slice();
   }
   let categoryDates: ChartRenderModel["categoryDates"];
@@ -1545,7 +1619,7 @@ export function resolveChartModel(
   let secondaryCategoryDates: ChartRenderModel["categoryDates"];
   if (chart.secondaryCategoryAxis?.visible) {
     const own = chart.series.find(
-      (s) => s.secondary && (s.categories || s.cache?.categories)
+      (s) => s.secondary && listed(s) && (s.categories || s.cache?.categories)
     );
     const cells = own?.categories && readChartRange(ctx, own.categories);
     const code = effectiveAxisFormat(chart.secondaryCategoryAxis, undefined);
@@ -1598,7 +1672,7 @@ export function resolveChartModel(
       values = s.cache.values.slice();
     }
     let xValues: (number | null)[] | undefined;
-    if (isXYType(chart.type)) {
+    if (isXYType(chart.type) || !listed(s)) {
       if (s.categories) {
         const xs = readChartRange(ctx, s.categories);
         xValues = xs.some((c) => c.numeric != null)
@@ -1610,6 +1684,11 @@ export function resolveChartModel(
           return c !== "" && Number.isFinite(v) ? v : null;
         });
         xValues = parsed.some((v) => v != null) ? parsed : undefined;
+      }
+      if (!listed(s)) {
+        // without numbers the points are counted, as in a scatter chart
+        xValues ??= values.map((_, p) => p + 1);
+        values = values.map((v, p) => (xValues![p] == null ? null : v));
       }
     }
     const color = s.color || pick(i);
@@ -1707,9 +1786,9 @@ export function resolveChartModel(
     ...(chart.hiddenLegendPoints?.length
       ? { hiddenLegendPoints: chart.hiddenLegendPoints }
       : {}),
-    title: chart.title,
-    categoryAxisTitle: chart.categoryAxisTitle,
-    valueAxisTitle: chart.valueAxisTitle,
+    title: chartTitleText(ctx, chart, "title"),
+    categoryAxisTitle: chartTitleText(ctx, chart, "categoryAxisTitle"),
+    valueAxisTitle: chartTitleText(ctx, chart, "valueAxisTitle"),
     legend: chart.legend,
     dataLabels: chart.dataLabels,
     gridlines: chart.gridlines,
@@ -1724,13 +1803,22 @@ export function resolveChartModel(
       ? { categoryAxisOptions: chart.categoryAxisOptions }
       : {}),
     ...(chart.secondaryCategoryAxis
-      ? { secondaryCategoryAxis: chart.secondaryCategoryAxis }
+      ? {
+          secondaryCategoryAxis: {
+            ...chart.secondaryCategoryAxis,
+            title: chartTitleText(ctx, chart, "secondaryCategoryAxisTitle"),
+          },
+        }
       : {}),
     ...(secondaryCategories ? { secondaryCategories } : {}),
     ...(categoryDates ? { categoryDates } : {}),
     ...(secondaryCategoryDates ? { secondaryCategoryDates } : {}),
     secondaryValueAxis: chart.secondaryValueAxis,
-    secondaryValueAxisTitle: chart.secondaryValueAxisTitle,
+    secondaryValueAxisTitle: chartTitleText(
+      ctx,
+      chart,
+      "secondaryValueAxisTitle"
+    ),
     dataLabelOptions: chart.dataLabelOptions,
     binning: chart.binning,
     radarStyle: chart.radarStyle,
@@ -1935,6 +2023,11 @@ function forEachChartRange(
   ctx.luckysheetfile.forEach((sheet) => {
     sheet.charts?.forEach((chart) => {
       if (chart.source) chart.source = fn(chart.source);
+      Object.entries(chart.titleLinks ?? {}).forEach(([key, link]) => {
+        const ref = fn(link.ref);
+        if (ref) link.ref = ref;
+        else delete chart.titleLinks![key as ChartTitleKey];
+      });
       chart.series.forEach((s) => {
         if (s.values) s.values = fn(s.values);
         if (s.nameRef) s.nameRef = fn(s.nameRef);

@@ -173,6 +173,8 @@ const en = {
     chartStylesTip: "Change the overall visual style of the chart.",
     style: "Style {n}",
     moreStyles: "More",
+    previousStyles: "Previous styles",
+    nextStyles: "Next styles",
     switchRowColumn: "Switch Row/Column",
     switchRowColumnTip:
       "Swap the data over the axis. Data being charted on the X axis will move to the Y axis and vice versa.",

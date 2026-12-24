@@ -215,6 +215,8 @@ export function finite(v: number | null | undefined): v is number {
 export function categoryCount(model: ChartRenderModel) {
   let count = model.categories.length;
   model.series.forEach((s) => {
+    // the points of a scatter series are no categories
+    if (model.type === "combo" && s.xValues) return;
     count = Math.max(count, s.values.length);
   });
   return count;
