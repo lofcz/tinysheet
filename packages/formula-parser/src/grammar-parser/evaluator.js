@@ -218,22 +218,6 @@ function cellLabel(sheetName, row, column) {
   return quoteSheet(sheetName) + toLabel({ index: row }, { index: column });
 }
 
-function sameSheet(a, b) {
-  if (a == null || b == null) {
-    return a == null && b == null;
-  }
-
-  return String(a).toUpperCase() === String(b).toUpperCase();
-}
-
-function checkSameSheet(areas) {
-  for (let i = 1; i < areas.length; i++) {
-    if (!sameSheet(areas[0].sheetName, areas[i].sheetName)) {
-      fail("VALUE");
-    }
-  }
-}
-
 /**
  * Plain description of a reference: 0-based inclusive indexes, -1 marks a
  * whole row/column span (as in the callRangeValue contract).
@@ -558,6 +542,15 @@ export default class Evaluator {
     }
   }
 
+  // The operands of a reference operator lie on one sheet.
+  checkSameSheet(areas) {
+    for (let i = 1; i < areas.length; i++) {
+      if (!this.yy.sameSheet(areas[0].sheetName, areas[i].sheetName)) {
+        fail("VALUE");
+      }
+    }
+  }
+
   /**
    * Evaluate a node that must be a reference.
    *
@@ -572,9 +565,7 @@ export default class Evaluator {
 
         left.areas.forEach((a) => {
           right.areas.forEach((b) => {
-            if (!sameSheet(a.sheetName, b.sheetName)) {
-              fail("VALUE");
-            }
+            this.checkSameSheet([a, b]);
             const rect = intersectRects(a, b);
 
             if (rect) {
@@ -594,7 +585,7 @@ export default class Evaluator {
         node.items.forEach((item) => {
           areas.push(...this.evaluateRef(item, scope).areas);
         });
-        checkSameSheet(areas);
+        this.checkSameSheet(areas);
 
         return new Reference(areas);
       }
@@ -603,7 +594,7 @@ export default class Evaluator {
           this.evaluateRef(node.right, scope).areas
         );
 
-        checkSameSheet(areas);
+        this.checkSameSheet(areas);
 
         return new Reference([boundingRect(areas)]);
       }
@@ -1375,9 +1366,6 @@ function pickNumber(...values) {
 }
 
 function intersectRects(a, b) {
-  if (!sameSheet(a.sheetName, b.sheetName)) {
-    return null;
-  }
   const rect = {
     sheetName: a.sheetName,
     r1: Math.max(a.r1, b.r1),

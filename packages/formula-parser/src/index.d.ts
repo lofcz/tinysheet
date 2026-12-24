@@ -39,10 +39,13 @@ export type ParseResult = {
 /**
  * Options passed to `Parser#parse` and forwarded to the cell/range events.
  * `row`/`column` (0-based) of the formula cell enable `@` implicit
- * intersection over multi-cell references.
+ * intersection over multi-cell references. `sheetName` is the name of the
+ * sheet the formula is on: with it `(Sheet1!A1,A2)` and `A1:Sheet1!B2` are on
+ * one sheet when they are written on Sheet1.
  */
 export type ParseOptions = {
   sheetId?: string;
+  sheetName?: string;
   row?: number;
   column?: number;
   [key: string]: unknown;

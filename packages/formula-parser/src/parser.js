@@ -53,6 +53,7 @@ class Parser extends Emitter {
       hasFunction: (name) => this.getFunction(name) !== void 0,
       getFunction: (name) => this.getFunction(name),
       resolveReference: (value) => this._resolveReference(value),
+      sameSheet: (a, b) => this._isSameSheet(a, b),
       sheetSpan: (first, last) => this._resolveSheetSpan(first, last),
       getLambdaVariable: (name) => this._getLambdaVariable(name),
       getOptions: () => this.options,
@@ -287,6 +288,23 @@ class Parser extends Emitter {
   }
 
   /**
+   * Whether two sheet names of references are the same sheet: in any case,
+   * and a reference without one is on the sheet of the formula
+   * (`options.sheetName`).
+   *
+   * @param {String|null} a
+   * @param {String|null} b
+   * @returns {Boolean}
+   * @private
+   */
+  _isSameSheet(a, b) {
+    const own = this.options?.sheetName;
+    const nameOf = (name) => String(name ?? own ?? "").toUpperCase();
+
+    return nameOf(a) === nameOf(b);
+  }
+
+  /**
    * The sheets of a 3-D reference (`Jan:Mar!A1`), through the
    * `resolveSheetSpan` event: `(firstName, lastName, options, done(names))`.
    * The host answers with the names of every sheet from one to the other in
@@ -379,8 +397,10 @@ class Parser extends Emitter {
   _callRangeValue(startLabel, endLabel) {
     const [startRow, startColumn, startSheetName] = extractLabel(startLabel);
     const [endRow, endColumn, endSheetName] = extractLabel(endLabel);
-    // oxlint-disable-next-line eqeqeq -- null and undefined sheet names are equal
-    if (endSheetName != null && startSheetName != endSheetName) {
+    if (
+      endSheetName !== null &&
+      !this._isSameSheet(startSheetName, endSheetName)
+    ) {
       throw Error(ERROR_VALUE);
     }
     const startCell = {};

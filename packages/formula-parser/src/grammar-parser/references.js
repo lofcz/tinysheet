@@ -4,18 +4,26 @@
 import { bindingName } from "./ast";
 import { referenceInfo } from "./evaluator";
 
+// A reference without a sheet is on the sheet of the formula. Its operator
+// has a value only when the other operand is on that sheet too, so the two
+// count as one sheet here.
 function sameSheet(a, b) {
-  if (a == null || b == null) {
-    return a == null && b == null;
-  }
-
-  return String(a).toUpperCase() === String(b).toUpperCase();
+  return (
+    a == null ||
+    b == null ||
+    String(a).toUpperCase() === String(b).toUpperCase()
+  );
 }
 
 // Bounding box of reference descriptors on one sheet (-1 = whole span).
 function boundingInfo(infos) {
   const first = infos[0];
   const box = { ...first };
+  const named = infos.find((info) => info.sheetName != null);
+
+  if (named) {
+    box.sheetName = named.sheetName;
+  }
 
   for (let i = 1; i < infos.length; i++) {
     const info = infos[i];
@@ -23,7 +31,7 @@ function boundingInfo(infos) {
     if (
       first.endSheetName ||
       info.endSheetName ||
-      !sameSheet(first.sheetName, info.sheetName)
+      !sameSheet(box.sheetName, info.sheetName)
     ) {
       return null;
     }
