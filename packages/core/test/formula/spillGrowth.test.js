@@ -1,4 +1,5 @@
-import { input, makeContext, values } from "./helpers";
+import { cell, input, makeContext, values } from "./helpers";
+import { calculateNow, setCalcSettings } from "../../src/modules/calculation";
 
 // The sheet has 12 rows: it grows for the array, whose cells show #SPILL!
 // until then.
@@ -24,4 +25,57 @@ test.each([
   expect(values(ctx, "D1", "D2")).toEqual([[1], [2]]);
   expect(values(ctx, "D30", "D31")).toEqual([[n], [undefined]]);
   expect(values(ctx, "F1", "F1")).toEqual([[465]]);
+});
+
+test("everything that reads the entered cell follows, too", () => {
+  const ctx = makeContext();
+  input(ctx, "A1", "2");
+  input(ctx, "B1", "=A1*2");
+  input(ctx, "D1", "=SEQUENCE(A1)");
+  input(ctx, "A1", "30");
+  expect(values(ctx, "A1", "B1")).toEqual([[30, 60]]);
+});
+
+test("an array replaces a formula when the sheet grows for it", () => {
+  const ctx = makeContext();
+  input(ctx, "C1", "8");
+  input(ctx, "D1", "=C1*2");
+  input(ctx, "E1", "=D1");
+  input(ctx, "D1", "=SEQUENCE(30,1,C1)");
+  expect(cell(ctx, "D1").f).toBe("=SEQUENCE(30,1,C1)");
+  expect(values(ctx, "D1", "D2")).toEqual([[8], [9]]);
+  expect(values(ctx, "D30", "D30")).toEqual([[37]]);
+  expect(values(ctx, "E1", "E1")).toEqual([[8]]);
+  input(ctx, "C1", "10");
+  expect(values(ctx, "D1", "E1")).toEqual([[10, 10]]);
+  expect(values(ctx, "D30", "D30")).toEqual([[39]]);
+});
+
+test("a formula that makes an array grow the sheet stays a formula", () => {
+  const ctx = makeContext();
+  input(ctx, "B1", "2");
+  input(ctx, "A1", "=B1");
+  input(ctx, "D1", "=SEQUENCE(A1)");
+  input(ctx, "A1", "=B1*15");
+  expect(cell(ctx, "A1")).toMatchObject({ f: "=B1*15", v: 30, m: "30" });
+  input(ctx, "B1", "1");
+  expect(values(ctx, "A1", "A1")).toEqual([[15]]);
+  expect(values(ctx, "D15", "D16")).toEqual([[15], [undefined]]);
+});
+
+test("F9 grows the sheet and reaches what reads an array", () => {
+  const ctx = makeContext();
+  input(ctx, "A1", "2");
+  input(ctx, "D1", "=SEQUENCE(A1)");
+  input(ctx, "F1", "=D4");
+  input(ctx, "G1", "=SUM(D:D)");
+  setCalcSettings(ctx, { mode: "manual" });
+  input(ctx, "A1", "5");
+  expect(values(ctx, "F1", "G1")).toEqual([[0, 3]]);
+  calculateNow(ctx);
+  expect(values(ctx, "F1", "G1")).toEqual([[4, 15]]);
+  input(ctx, "A1", "30");
+  calculateNow(ctx);
+  expect(values(ctx, "D30", "D30")).toEqual([[30]]);
+  expect(values(ctx, "F1", "G1")).toEqual([[4, 465]]);
 });

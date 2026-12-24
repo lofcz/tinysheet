@@ -1102,6 +1102,21 @@ export function recalculateOnce<T>(ctx: Context, enter: () => T): T {
   }
 }
 
+/**
+ * What the results of a recalculation set off: cells that read a changed
+ * spilled value, spills past the sheet edge.
+ */
+export function followSpills(ctx: Context) {
+  const spillChanges = takeSpillChanges(ctx);
+  if (spillChanges) {
+    runSpillPropagation(ctx, () => {
+      ctx.formulaCache.execFunctionExist = spillChanges;
+      execFunctionGroup(ctx, null as any, null as any, null);
+    });
+  }
+  settleSpillGrowth(ctx);
+}
+
 const KEY_RE = /^r\d+c\d+i(.*)$/s;
 
 /**
@@ -1143,15 +1158,7 @@ export function runRecalcSlice(ctx: Context, unlimited = false) {
     )
   );
   advanceRecalc(ctx, reached - queue.from);
-  // cells whose spilled value changed, spills past the sheet edge
-  const spillChanges = takeSpillChanges(ctx);
-  if (spillChanges) {
-    runSpillPropagation(ctx, () => {
-      fc.execFunctionExist = spillChanges;
-      execFunctionGroup(ctx, null as any, null as any, null);
-    });
-  }
-  settleSpillGrowth(ctx);
+  followSpills(ctx);
   fc.execFunctionGlobalData = null;
 }
 

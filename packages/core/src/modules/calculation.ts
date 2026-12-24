@@ -26,6 +26,7 @@ import { peek } from "./dependencyGraph";
 import { groupValuesRefresh } from "./formula";
 import {
   ChangedCell,
+  followSpills,
   getDependencyGraph,
   invalidateDependencyGraph,
   recalculate,
@@ -154,6 +155,7 @@ function runForced(ctx: Context, fn: () => void) {
   fc.execFunctionGlobalData = {};
   try {
     fn();
+    followSpills(ctx);
   } finally {
     forcing -= 1;
   }

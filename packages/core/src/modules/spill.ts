@@ -579,6 +579,25 @@ function growSheet(
 }
 
 /**
+ * Puts the value entered into a cell there and takes its old formula away. The
+ * editor writes the new formula later: growing would rewrite its references.
+ */
+function putEntry(
+  ctx: Context,
+  { r, c, id }: { r: number; c: number; id: string }
+) {
+  const entry = ctx.formulaCache.getGlobalCell(r, c, id);
+  const row = getFlowdata(ctx, id)?.[r];
+  if (!entry || !row) return;
+  const cell: SpillCell = row[c] ?? {};
+  // (a paste has written the new one already)
+  if (cell.f != null && cell.f === entry.f) return;
+  cell.v = entry.v;
+  delete cell.f;
+  row[c] = cell;
+}
+
+/**
  * Called when a top-level recalculation ends: grows sheets for spills that
  * ran past their edge (up to Excel's 1,048,576 rows and 16,384 columns, in
  * chunks, through insertRowCol) and evaluates those anchors again. When a
@@ -594,8 +613,7 @@ export function settleSpillGrowth(
   if (!requests) return;
   // growing starts from the sheets, not from results still to be written
   groupValuesRefresh(ctx);
-  const fc = ctx.formulaCache;
-  const entry = entered && fc.getGlobalCell(entered.r, entered.c, entered.id);
+  if (entered) putEntry(ctx, entered);
   withoutSpillGrowth(ctx, () => {
     _.forEach(_.groupBy(requests, "id"), (all, id) => {
       const data = getFlowdata(ctx, id);
@@ -617,7 +635,6 @@ export function settleSpillGrowth(
         ok = growSheet(ctx, id, "column", cols, needCols);
       }
       if (!ok) return;
-      if (entry) fc.setGlobalCell(entered.r, entered.c, entered.id, entry);
       _.uniqBy(reqs, (q) => `${q.r}_${q.c}`).forEach((q) => {
         const cell = getFlowdata(ctx, id)?.[q.r]?.[q.c] as SpillCell | null;
         // the anchor may still be on its way into the cell (cell editor)
