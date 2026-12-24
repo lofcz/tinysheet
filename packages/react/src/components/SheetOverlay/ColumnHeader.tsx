@@ -6,7 +6,6 @@ import {
   handleContextMenu,
   checkProtection,
   isAllowEdit,
-  getFlowdata,
   fixColumnStyleOverflowInFreeze,
   handleColFreezeHandleMouseDown,
   getSheetIndex,
@@ -49,6 +48,12 @@ const ColumnHeader: React.FC = () => {
     { col: number; col_pre: number; c1: number; c2: number }[]
   >([]);
   const allowEditRef = useRef<boolean>(true);
+  const editableColumns = useRef<{
+    sheet?: unknown;
+    config?: unknown;
+    allowEdit?: boolean;
+    columns: Map<number, boolean>;
+  }>({ columns: new Map() });
   const freezeHandleLeft = getFrozenHandleLeft(context);
 
   const onMouseMove = useCallback(
@@ -72,16 +77,34 @@ const ColumnHeader: React.FC = () => {
       if (index !== border.index || inVerticalFreeze !== border.inFreeze) {
         setBorder({ index, inFreeze: inVerticalFreeze });
       }
-      const flowdata = getFlowdata(context);
-      if (!_.isNil(flowdata))
-        allowEditRef.current =
-          isAllowEdit(context) &&
+      // reads the whole column of a protected sheet: once, until it changes
+      const sheet = _.find(context.luckysheetfile, {
+        id: context.currentSheetId,
+      });
+      if (!sheet?.data) return;
+      const known = editableColumns.current;
+      if (
+        known.sheet !== sheet ||
+        known.config !== context.config ||
+        known.allowEdit !== context.allowEdit
+      ) {
+        known.sheet = sheet;
+        known.config = context.config;
+        known.allowEdit = context.allowEdit;
+        known.columns.clear();
+      }
+      if (!known.columns.has(col_index)) {
+        known.columns.set(
+          col_index,
           isAllowEdit(context, [
             {
-              row: [0, flowdata.length - 1],
+              row: [0, sheet.data.length - 1],
               column: [col_index, col_index],
             },
-          ]);
+          ])
+        );
+      }
+      allowEditRef.current = known.columns.get(col_index)!;
     },
     [
       context,
