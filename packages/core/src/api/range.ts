@@ -118,6 +118,11 @@ export function setCellValuesByRange(
     throw new Error("data size does not match range");
   }
 
+  const matrix = getSheet(ctx, options).data;
+  if (matrix?.[range.row[0]] == null || matrix[range.row[1]] == null) {
+    throw INVALID_PARAMS;
+  }
+
   for (let i = 0; i < rowCount; i += 1) {
     for (let j = 0; j < columnCount; j += 1) {
       const row = range.row[0] + i;
@@ -139,6 +144,13 @@ export function setCellFormatByRange(
   }
 
   if (!_.isArray(range)) {
+    throw INVALID_PARAMS;
+  }
+
+  const matrix = getSheet(ctx, options).data;
+  if (
+    range.some(({ row }) => matrix?.[row[0]] == null || matrix[row[1]] == null)
+  ) {
     throw INVALID_PARAMS;
   }
 

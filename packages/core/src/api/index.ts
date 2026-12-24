@@ -13,3 +13,4 @@ export * from "./range";
 export * from "./merge";
 export * from "./sheet";
 export * from "./workbook";
+export { INVALID_PARAMS, SHEET_NOT_FOUND } from "./errors";

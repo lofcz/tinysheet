@@ -14,6 +14,8 @@ import {
   Settings,
   SingleRange,
   createFilterOptions,
+  expandCellData,
+  setFormulaCellInfoMap,
   getSheetIndex,
   Sheet,
   CellMatrix,
@@ -23,6 +25,7 @@ import {
   isValidFormatCode,
   execFunctionGroup,
   groupValuesRefresh,
+  syncContextAfterHistory,
 } from "@lofcz/tinysheet-core";
 import { applyPatches } from "immer";
 import _ from "lodash";
@@ -30,7 +33,7 @@ import { SetContextOptions } from "../../context";
 
 export function generateAPIs(
   context: Context,
-  setContext: (
+  applyChange: (
     recipe: (ctx: Context) => void,
     options?: SetContextOptions
   ) => void,
@@ -75,6 +78,67 @@ export function generateAPIs(
   };
   // Validate before scheduling React's state recipe: throwing from a deferred
   // recipe escapes the API caller and unmounts the workbook's error boundary.
+  // What only the recipe can tell (the sheet was deleted meanwhile, a cell
+  // past its end) is found before it changes anything: it is reported and the
+  // workbook stays as it is.
+  const attempt = (change: () => void) => {
+    try {
+      change();
+    } catch (e) {
+      if (e !== api.SHEET_NOT_FOUND && e !== api.INVALID_PARAMS) throw e;
+      console.error(e);
+    }
+  };
+  const setContext: typeof applyChange = (recipe, options) =>
+    applyChange((ctx) => attempt(() => recipe(ctx)), options);
+  // Sheets not shown yet hold their cells as `celldata` until the browser is
+  // idle (see the Workbook); a change needs the matrix now.
+  const targetIndex = (ctx: Context, options: api.CommonOptions) =>
+    options.index ?? getSheetIndex(ctx, options.id || ctx.currentSheetId);
+  const expandPending = (
+    ctx: Context,
+    options: api.CommonOptions,
+    mutable: boolean
+  ) => {
+    const index = targetIndex(ctx, options);
+    const sheet = index == null ? undefined : ctx.luckysheetfile[index];
+    if (!sheet || !_.isEmpty(sheet.data)) return;
+    sheet.data = expandCellData(
+      sheet,
+      ctx.defaultrowNum,
+      ctx.defaultcolumnNum,
+      { mutable }
+    );
+    delete sheet.celldata;
+    setFormulaCellInfoMap(ctx, sheet.calcChain, sheet.data);
+  };
+  const expandNow = (options: api.CommonOptions) => {
+    const index = targetIndex(context, options);
+    if (index == null || _.isEmpty(context.luckysheetfile[index]?.data)) {
+      applyChange((ctx) => expandPending(ctx, options, false), {
+        noHistory: true,
+      });
+    }
+  };
+  const changeSheetCells = (
+    options: api.CommonOptions,
+    recipe: (ctx: Context) => void
+  ) => {
+    expandNow(options);
+    setContext(recipe);
+  };
+  const validateCell = (row: number, column: number) => {
+    if (!_.isNumber(row) || !_.isNumber(column))
+      throw new Error("row or column cannot be null or undefined");
+  };
+  const validateValues = (data: any[][], range: SingleRange) => {
+    if (data == null || !_.isPlainObject(range)) throw api.INVALID_PARAMS;
+    if (
+      data.length !== range.row[1] - range.row[0] + 1 ||
+      data[0].length !== range.column[1] - range.column[0] + 1
+    )
+      throw new Error("data size does not match range");
+  };
   const validateFormat = (attr: keyof Cell, value: any) => {
     if (
       attr === "ct" &&
@@ -91,12 +155,77 @@ export function generateAPIs(
     name: string;
     args: any[];
   };
+
+  const setCellValue = (
+    ctx: Context,
+    row: number,
+    column: number,
+    value: any,
+    options: api.CommonOptions & { type?: keyof Cell } = {}
+  ) =>
+    mutateValues(
+      ctx,
+      options,
+      { row: [row, row], column: [column, column] },
+      () => api.setCellValue(ctx, row, column, value, cellInput, options)
+    );
+  const clearCell = (
+    ctx: Context,
+    row: number,
+    column: number,
+    options: api.CommonOptions = {}
+  ) =>
+    mutateValues(
+      ctx,
+      options,
+      { row: [row, row], column: [column, column] },
+      () => api.clearCell(ctx, row, column, options)
+    );
+  const setCellValuesByRange = (
+    ctx: Context,
+    data: any[][],
+    range: SingleRange,
+    options: api.CommonOptions = {}
+  ) =>
+    mutateValues(ctx, options, range, () =>
+      api.setCellValuesByRange(ctx, data, range, cellInput, options)
+    );
+  const targetOf = (args: any[]): api.CommonOptions | undefined =>
+    _.findLast(
+      args,
+      (arg) => _.isPlainObject(arg) && ("id" in arg || "index" in arg)
+    );
+  // The core functions take a cell input before the options and settings
+  // before the id of a new sheet; the methods do not. A batched call may pass
+  // either list.
+  const batched: Record<string, (ctx: Context, ...args: any[]) => void> = {
+    setCellValue: (ctx, row, column, value, a, b) =>
+      setCellValue(ctx, row, column, value, b ?? a ?? {}),
+    clearCell,
+    setCellValuesByRange: (ctx, data, range, a, b) =>
+      setCellValuesByRange(ctx, data, range, b ?? a ?? {}),
+    addSheet: (ctx, a, b, ...rest) =>
+      _.isPlainObject(a)
+        ? api.addSheet(ctx, a, b, ...rest)
+        : api.addSheet(ctx, settings, a ?? b, ...rest),
+  };
+  const validateCall = ({ name, args }: ApiCall) => {
+    if (["setCellValue", "clearCell", "setCellFormat"].includes(name))
+      validateCell(args[0], args[1]);
+    if (name === "setCellFormat") validateFormat(args[2], args[3]);
+    if (name === "setCellFormatByRange") validateFormat(args[0], args[1]);
+    if (name === "setCellValuesByRange") validateValues(args[0], args[1]);
+  };
   return {
     applyOp: (ops: Op[]) => {
       setContext(
         (ctx_) => {
-          const [patches, specialOps] = opToPatch(ctx_, ops);
+          const [opPatches, specialOps] = opToPatch(ctx_, ops);
+          let patches = opPatches;
           if (specialOps.length > 0) {
+            // the change was made where it was allowed
+            const { allowEdit } = ctx_;
+            ctx_.allowEdit = true;
             const [specialOp] = specialOps;
             if (specialOp.op === "insertRowCol") {
               try {
@@ -107,7 +236,7 @@ export function generateAPIs(
             } else if (specialOp.op === "deleteRowCol") {
               deleteRowCol(ctx_, specialOp.value);
             } else if (specialOp.op === "addSheet") {
-              const name = patches.filter(
+              const name = opPatches.filter(
                 (path) => path.path[0] === "name"
               )?.[0]?.value;
               if (specialOp.value?.id) {
@@ -128,9 +257,15 @@ export function generateAPIs(
               api.initSheetData(ctx_, fileIndex, specialOp.value);
             } else if (specialOp.op === "deleteSheet") {
               deleteSheet(ctx_, specialOp.value.id);
-              patches.length = 0;
+              patches = [];
             }
+            ctx_.allowEdit = allowEdit;
           }
+          // ops of a sheet that is not (or no longer) here have no place
+          patches = patches.filter(
+            ({ path }) =>
+              path[0] === "luckysheetfile" || path[0] === "insertedImgs"
+          );
           if (ops[0]?.path?.[0] === "filter_select") {
             if (ops[0].id === ctx_.currentSheetId)
               ctx_.luckysheet_filter_save = ops[0].value;
@@ -186,6 +321,7 @@ export function generateAPIs(
 
           try {
             applyPatches(ctx_, validPatches);
+            syncContextAfterHistory(ctx_, validPatches);
             // cells may now hold spill anchors the anchor index does not know
             invalidateSpillAnchors(ctx_);
           } catch (e) {
@@ -215,26 +351,23 @@ export function generateAPIs(
       column: number,
       value: any,
       options: api.CommonOptions & { type?: keyof Cell } = {}
-    ) =>
-      setContext((draftCtx) =>
-        mutateValues(
-          draftCtx,
-          options,
-          { row: [row, row], column: [column, column] },
-          () =>
-            api.setCellValue(draftCtx, row, column, value, cellInput, options)
-        )
-      ),
+    ) => {
+      validateCell(row, column);
+      changeSheetCells(options, (draftCtx) =>
+        setCellValue(draftCtx, row, column, value, options)
+      );
+    },
 
-    clearCell: (row: number, column: number, options: api.CommonOptions = {}) =>
-      setContext((draftCtx) =>
-        mutateValues(
-          draftCtx,
-          options,
-          { row: [row, row], column: [column, column] },
-          () => api.clearCell(draftCtx, row, column, options)
-        )
-      ),
+    clearCell: (
+      row: number,
+      column: number,
+      options: api.CommonOptions = {}
+    ) => {
+      validateCell(row, column);
+      changeSheetCells(options, (draftCtx) =>
+        clearCell(draftCtx, row, column, options)
+      );
+    },
 
     setCellFormat: (
       row: number,
@@ -243,8 +376,9 @@ export function generateAPIs(
       value: any,
       options: api.CommonOptions = {}
     ) => {
+      validateCell(row, column);
       validateFormat(attr, value);
-      setContext((draftCtx) =>
+      changeSheetCells(options, (draftCtx) =>
         api.setCellFormat(draftCtx, row, column, attr, value, options)
       );
     },
@@ -271,7 +405,7 @@ export function generateAPIs(
       direction: "lefttop" | "rightbottom" = "rightbottom",
       options: api.CommonOptions = {}
     ) =>
-      setContext((draftCtx) =>
+      changeSheetCells(options, (draftCtx) =>
         api.insertRowOrColumn(draftCtx, type, index, count, direction, options)
       ),
 
@@ -281,7 +415,7 @@ export function generateAPIs(
       end: number,
       options: api.CommonOptions = {}
     ) =>
-      setContext((draftCtx) =>
+      changeSheetCells(options, (draftCtx) =>
         api.deleteRowOrColumn(draftCtx, type, start, end, options)
       ),
 
@@ -341,12 +475,12 @@ export function generateAPIs(
       data: any[][],
       range: SingleRange,
       options: api.CommonOptions = {}
-    ) =>
-      setContext((draftCtx) =>
-        mutateValues(draftCtx, options, range, () =>
-          api.setCellValuesByRange(draftCtx, data, range, cellInput, options)
-        )
-      ),
+    ) => {
+      validateValues(data, range);
+      changeSheetCells(options, (draftCtx) =>
+        setCellValuesByRange(draftCtx, data, range, options)
+      );
+    },
 
     setCellFormatByRange: (
       attr: keyof Cell,
@@ -355,7 +489,7 @@ export function generateAPIs(
       options: api.CommonOptions = {}
     ) => {
       validateFormat(attr, value);
-      setContext((draftCtx) =>
+      changeSheetCells(options, (draftCtx) =>
         api.setCellFormatByRange(draftCtx, attr, value, range, options)
       );
     },
@@ -365,10 +499,14 @@ export function generateAPIs(
       type: string,
       options: api.CommonOptions = {}
     ) =>
-      setContext((draftCtx) => api.mergeCells(draftCtx, ranges, type, options)),
+      changeSheetCells(options, (draftCtx) =>
+        api.mergeCells(draftCtx, ranges, type, options)
+      ),
 
     cancelMerge: (ranges: Range, options: api.CommonOptions = {}) =>
-      setContext((draftCtx) => api.cancelMerge(draftCtx, ranges, options)),
+      changeSheetCells(options, (draftCtx) =>
+        api.cancelMerge(draftCtx, ranges, options)
+      ),
 
     getAllSheets: () => api.getAllSheets(context),
     getWorkbookMetadata: () => structuredClone(context.workbookMetadata ?? {}),
@@ -454,7 +592,7 @@ export function generateAPIs(
       recipe: (ctx: Context) => void,
       options?: SetContextOptions
     ) => {
-      setContext(recipe, options);
+      applyChange(recipe, options);
     },
 
     dataToCelldata: (data: CellMatrix | undefined) => {
@@ -470,11 +608,19 @@ export function generateAPIs(
     },
 
     batchCallApis: (apiCalls: ApiCall[]) => {
+      apiCalls.forEach(validateCall);
+      apiCalls.forEach(({ args }) => {
+        const target = targetOf(args);
+        if (target) expandNow(target);
+      });
       setContext((draftCtx) => {
         apiCalls.forEach((apiCall) => {
           const { name, args } = apiCall;
-          if (typeof (api as any)[name] === "function") {
-            (api as any)[name](draftCtx, ...args);
+          const target = targetOf(args);
+          expandPending(draftCtx, target ?? {}, true);
+          const call = batched[name] ?? (api as any)[name];
+          if (typeof call === "function") {
+            attempt(() => call(draftCtx, ...args));
           } else {
             console.warn(`API ${name} does not exist`);
           }

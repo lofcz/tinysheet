@@ -811,6 +811,7 @@ const Sheet: React.FC<Props> = ({ sheet }) => {
     context.zoomRatio,
     context.defaultrowlen,
     context.defaultcollen,
+    context.scrollPastEnd,
     setContext,
   ]);
   useEffect(() => {

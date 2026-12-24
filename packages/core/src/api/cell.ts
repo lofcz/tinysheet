@@ -12,7 +12,7 @@ import {
 } from "../modules";
 import { Cell, CellStyle, Sheet, SingleRange } from "../types";
 import { CommonOptions, getSheet } from "./common";
-import { SHEET_NOT_FOUND } from "./errors";
+import { INVALID_PARAMS, SHEET_NOT_FOUND } from "./errors";
 // @ts-ignore
 import SSF from "../modules/ssf";
 
@@ -28,10 +28,13 @@ export function getCellValue(
   const sheet = getSheet(ctx, options);
   const { type = "v" } = options;
   const targetSheetData = sheet.data;
-  if (!targetSheetData) {
+  // a sheet not shown yet may still hold its cells as celldata
+  if (!targetSheetData && !sheet.celldata) {
     throw SHEET_NOT_FOUND;
   }
-  const cellData = targetSheetData[row][column];
+  const cellData = targetSheetData
+    ? targetSheetData[row]?.[column]
+    : sheet.celldata!.find(({ r, c }) => r === row && c === column)?.v;
   let ret;
 
   if (cellData && _.isPlainObject(cellData)) {
@@ -87,6 +90,7 @@ export function setCellValue(
   }
 
   const sheet = getSheet(ctx, options);
+  if (sheet.data?.[row] == null) throw INVALID_PARAMS;
 
   const activeSheetId = ctx.currentSheetId;
   ctx.currentSheetId = sheet.id!;
@@ -245,6 +249,7 @@ export function setCellFormat(
   const sheet = getSheet(ctx, options);
 
   const targetSheetData = sheet.data!;
+  if (targetSheetData?.[row] == null) throw INVALID_PARAMS;
   // if (targetSheetData.length === 0) {
   //   targetSheetData = sheetmanage.buildGridData(sheet);
   // }

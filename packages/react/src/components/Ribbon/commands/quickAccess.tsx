@@ -16,7 +16,9 @@ export const UndoCommand: React.FC<RibbonCommandProps> = () => {
       icon={Undo2}
       label={locale(context).toolbar.undo}
       shortcut={shortcutText("Ctrl+Z")}
-      disabled={refs.globalCache.undoList.length === 0}
+      disabled={
+        context.allowEdit === false || refs.globalCache.undoList.length === 0
+      }
       onClick={() => handleUndo()}
     />
   );
@@ -29,7 +31,9 @@ export const RedoCommand: React.FC<RibbonCommandProps> = () => {
       icon={Redo2}
       label={locale(context).toolbar.redo}
       shortcut={shortcutText("Ctrl+Y")}
-      disabled={refs.globalCache.redoList.length === 0}
+      disabled={
+        context.allowEdit === false || refs.globalCache.redoList.length === 0
+      }
       onClick={() => handleRedo()}
     />
   );

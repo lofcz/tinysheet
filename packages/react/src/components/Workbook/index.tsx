@@ -258,6 +258,13 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
       []
     );
 
+    // On refs: a host usually passes new functions with each render, which
+    // must neither start the workbook's effects nor report anything again.
+    const onOpRef = useRef(onOp);
+    onOpRef.current = onOp;
+    const onChangeRef = useRef(onChange);
+    onChangeRef.current = onChange;
+
     const emitOp = useCallback(
       (
         ctx: Context,
@@ -265,11 +272,9 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
         options?: SetContextOptions,
         undo: boolean = false
       ) => {
-        if (onOp) {
-          onOp(patchToOp(ctx, patches, options, undo));
-        }
+        onOpRef.current?.(patchToOp(ctx, patches, options, undo));
       },
-      [onOp]
+      []
     );
 
     const setContextWithProduce = useCallback(
@@ -417,11 +422,19 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
       });
     }, [emitOp]);
 
+    // the user's undo and redo (the host's go through the API)
+    const undoByUser = useCallback(() => {
+      if (latestContext.current.allowEdit !== false) handleUndo();
+    }, [handleUndo]);
+    const redoByUser = useCallback(() => {
+      if (latestContext.current.allowEdit !== false) handleRedo();
+    }, [handleRedo]);
+
     useEffect(() => {
       if (context.luckysheet_select_save != null) {
         hooksRef.current?.afterSelectionChange?.(
           context.currentSheetId,
-          context.luckysheet_select_save[0]
+          _.last(context.luckysheet_select_save)!
         );
       }
     }, [context.currentSheetId, context.luckysheet_select_save]);
@@ -441,14 +454,14 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
       () => ({
         setContext: setContextWithProduce,
         settings: mergedSettings,
-        handleUndo,
-        handleRedo,
+        handleUndo: undoByUser,
+        handleRedo: redoByUser,
         setTheme,
         refs,
       }),
       [
-        handleRedo,
-        handleUndo,
+        redoByUser,
+        undoByUser,
         mergedSettings,
         refs,
         setContextWithProduce,
@@ -475,9 +488,9 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
 
     useEffect(() => {
       if (!_.isEmpty(context.luckysheetfile)) {
-        onChange?.(context.luckysheetfile);
+        onChangeRef.current?.(context.luckysheetfile);
       }
-    }, [context.luckysheetfile, onChange]);
+    }, [context.luckysheetfile]);
 
     useEffect(() => {
       setContextWithProduce(
@@ -661,6 +674,7 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
       mergedSettings.columnHeaderHeight,
       mergedSettings.addRows,
       mergedSettings.currency,
+      mergedSettings.scrollPastEnd,
     ]);
 
     // Sheets other than the one shown are expanded from celldata after the
@@ -716,15 +730,16 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
         const letter = shortcutLetter(nativeEvent);
         if (!editing && (e.ctrlKey || e.metaKey) && letter === "z") {
           if (e.shiftKey) {
-            handleRedo();
+            redoByUser();
           } else {
-            handleUndo();
+            undoByUser();
           }
           e.stopPropagation();
+          e.preventDefault();
           return;
         }
         if (!editing && (e.ctrlKey || e.metaKey) && letter === "y") {
-          handleRedo();
+          redoByUser();
           e.stopPropagation();
           e.preventDefault();
           return;
@@ -752,13 +767,13 @@ const Workbook = React.forwardRef<WorkbookInstance, Settings & AdditionalProps>(
             fxInput.current!,
             nativeEvent,
             globalCache.current!,
-            handleUndo, // still passing handleUndo and handleRedo here to satisfy API
-            handleRedo,
+            undoByUser, // still passing them here to satisfy API
+            redoByUser,
             canvas.current!.getContext("2d")!
           );
         });
       },
-      [context, handleRedo, handleUndo, setContextWithProduce]
+      [context, redoByUser, undoByUser, setContextWithProduce]
     );
 
     const onPaste = useCallback(
