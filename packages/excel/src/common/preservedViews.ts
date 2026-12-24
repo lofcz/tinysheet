@@ -17,6 +17,12 @@ import {
   tagAttr,
 } from "../ToExcel/xlsxParts";
 import { decodeXmlEntities, xmlTags } from "../ToFortuneSheet/xmlScan";
+import {
+  addDifferentialFormats,
+  adoptFilterFormats,
+  differentialFormats,
+  filterWithFormats,
+} from "./colorFilter";
 import { mergeNoteShapes } from "./noteBoxes";
 import {
   internalRelationships,
@@ -93,17 +99,31 @@ export async function openPackage(zip: JSZip): Promise<Package> {
   return { zip, sheets, tables };
 }
 
+/** Differential formats, which colour filters name by their index. */
+type FilterFormats = {
+  baseline: string[];
+  edited: string[];
+  /** Those of the result; the formats of edited filters are added. */
+  result: string[];
+};
+
 /** The element of the source when the edit left it alone, else the edited. */
 function mergedElement(
   name: string,
   source: string | null,
   baseline: string | null,
-  edited: string
+  edited: string,
+  formats: FilterFormats
 ) {
   const find = (xml: string) => findElement(xml, name)?.text ?? "";
   const next = find(edited);
-  if (source == null || baseline == null || find(baseline) !== next)
-    return next;
+  if (
+    source == null ||
+    baseline == null ||
+    filterWithFormats(find(baseline), formats.baseline) !==
+      filterWithFormats(next, formats.edited)
+  )
+    return adoptFilterFormats(next, formats.edited, formats.result);
   const original = find(source);
   // names of other parts and namespaces of the source mean nothing here
   return /[<\s][\w.-]+:/.test(original) ? null : original;
@@ -270,6 +290,18 @@ export async function mergeViewsAndFilters(
     result.zip.file(path, next, { date: result.zip.file(path)?.date });
   };
 
+  const styles = "xl/styles.xml";
+  const [baselineFormats, editedFormats, resultFormats] = (
+    await Promise.all(
+      [before, after, result].map(({ zip }) => text(zip, styles))
+    )
+  ).map(differentialFormats);
+  const formats: FilterFormats = {
+    baseline: baselineFormats,
+    edited: editedFormats,
+    result: [...resultFormats],
+  };
+
   for (const { name, originalName, baselineName } of mapping) {
     const path = result.sheets.get(name.toLowerCase());
     /* eslint-disable no-await-in-loop */
@@ -291,7 +323,7 @@ export async function mergeViewsAndFilters(
     ["sheetViews", "autoFilter", "ignoredErrors"].forEach((element) => {
       // written with a prefix, it is not where it is looked for here
       if (new RegExp(`<[\\w.-]+:${element}\\b`).test(xml)) return;
-      const chosen = mergedElement(element, original, base, next);
+      const chosen = mergedElement(element, original, base, next, formats);
       if (chosen != null)
         out = replaceElement(out, element, chosen, (part) =>
           insertWorksheetElement(part, element, chosen)
@@ -322,7 +354,8 @@ export async function mergeViewsAndFilters(
       "autoFilter",
       await text(from.zip, from.tables.get(name)),
       await text(before.zip, before.tables.get(name)),
-      next
+      next,
+      formats
     );
     /* eslint-enable no-await-in-loop */
     if (chosen == null) continue;
@@ -334,6 +367,9 @@ export async function mergeViewsAndFilters(
       )
     );
   }
+  const added = formats.result.slice(resultFormats.length);
+  const xml = added.length ? await text(result.zip, styles) : null;
+  if (xml) save(styles, xml, addDifferentialFormats(xml, added));
   await repairDrawings(from.zip, result.zip, save);
   await repairStyles(from.zip, result.zip, save);
   return changed

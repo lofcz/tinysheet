@@ -30,6 +30,7 @@ test("built-in post-processors run in a documented order", () => {
     [
       "internal-hyperlinks",
       "visible-notes",
+      "filter-formats",
       "sheet-xml-fixups",
       "worksheet-exts",
       "protection",

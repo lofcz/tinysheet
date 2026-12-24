@@ -4,7 +4,7 @@
  *
  * - the table's filter state: `<autoFilter>` with one `<filterColumn>` per
  *   filtered column (value lists, custom criteria, top 10, above/below
- *   average and date periods; colour filters are not written), or no
+ *   average, date periods, icons and colours, see colorFilter.ts), or no
  *   `<autoFilter>` when the filter buttons are off;
  * - calculated columns (`<calculatedColumnFormula>`) and custom total
  *   formulas (`<totalsRowFormula>`);
@@ -20,6 +20,7 @@
  */
 import { CF_ICON_SETS, type CFIconSetName } from "@lofcz/tinysheet-core";
 import type JSZip from "jszip";
+import { withFilterFormats } from "../common/colorFilter";
 import { qualifyStructuredReferences } from "../common/structuredRefs";
 import { toExcelFormula } from "../common/formulaText";
 import { pixelToCell } from "../chart/exportXlsx";
@@ -162,8 +163,8 @@ function oneIcon({ icons }: any) {
 
 /**
  * Whether a filter is written as the list of the values it leaves: value
- * lists, colours, of which Excel takes one only and as a format record, and
- * icons, of which it takes one only.
+ * lists, and colours and icons Excel has no filter for: it takes one only.
+ * Colours it takes are written by colorFilter.ts.
  */
 export const isWrittenAsValues = (condition: any) =>
   !condition?.type ||
@@ -678,7 +679,7 @@ export async function writeTableExtras(zip: JSZip, info: XlsxPostProcessInfo) {
     const part = await findTablePart(zip, t.name);
     if (!part) continue;
     let { xml } = part;
-    xml = patchAutoFilter(xml, t);
+    xml = withFilterFormats(info, patchAutoFilter(xml, t));
     xml = patchTableColumns(xml, t.calculated, t.totals);
     zip.file(part.path, xml);
     const open = /<table\b[^>]*>/.exec(xml)?.[0] ?? "";

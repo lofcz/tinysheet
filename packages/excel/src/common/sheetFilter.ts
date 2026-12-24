@@ -28,6 +28,7 @@ import {
   xmlElement,
   xmlElements,
 } from "../ToFortuneSheet/xmlScan";
+import { colorFilterColumnXml, withFilterFormats } from "./colorFilter";
 import { cellAddress } from "./formulaText";
 import { getcellrange } from "./method";
 
@@ -64,16 +65,25 @@ export function writeSheetFilter(ctx: SheetExportContext) {
       const rowhidden = state.rowhidden ?? {};
       let condition = state.caljs;
       const cells = [];
+      const shown: any[] = [];
       const hidden: string[] = [];
       for (let r = r1 + 1; r <= last; r += 1) {
-        const cell = filterCell(data[r]?.[c1 + offset]);
+        const source = data[r]?.[c1 + offset];
+        const cell = filterCell(source);
         cells.push(cell);
         if (rowhidden[r] != null) hidden.push(cell.text);
+        else shown.push(source);
       }
       // rows below the data are blank
       if (last < r2) {
         cells.push(filterCell(null));
         if (rowhidden[r2] != null) hidden.push("");
+        else shown.push(null);
+      }
+      const colored = colorFilterColumnXml(ctx, offset, condition, () => shown);
+      if (colored) {
+        columns.set(offset, colored);
+        return;
       }
       if (isWrittenAsValues(condition)) condition = { type: "values", hidden };
       const xml = filterColumnXml(offset, condition, cells);
@@ -91,7 +101,10 @@ export function writeSheetFilter(ctx: SheetExportContext) {
     const out = insertWorksheetElement(
       xml,
       "autoFilter",
-      `<autoFilter ref="${ref}">${elements.join("")}</autoFilter>`
+      withFilterFormats(
+        ctx.post,
+        `<autoFilter ref="${ref}">${elements.join("")}</autoFilter>`
+      )
     );
     if (columns.size === 0) return out;
     const sheetPr = /<sheetPr\b[^>]*>/.exec(out)?.[0];

@@ -587,9 +587,10 @@ const colorResolver =
   };
 
 /**
- * The colour of a colour filter: the fill or the font of its differential
- * format, lower case. Other than in conditional formats, the colour of a solid
- * fill is its foreground, as in cells.
+ * The colour of a colour filter, lower case. Excel keeps it as the solid fill
+ * of a differential format, also that of a font (see common/colorFilter.ts);
+ * others keep that as a font. Other than in conditional formats, the colour
+ * of a solid fill is its foreground, as in cells.
  */
 export function readFilterColor(
   files: Record<string, string>,
@@ -603,12 +604,16 @@ export function readFilterColor(
   const root = parseXmlTree(xml.slice(content.from, content.until));
   const dxf = kids(root, "dxf")[dxfId];
   const resolve = colorResolver(styles);
-  if (!ofCell)
-    return colorOf(kid(kid(dxf, "font"), "color"), resolve)?.toLowerCase();
   const pattern = kid(kid(dxf, "fill"), "patternFill");
+  const foreground = kid(pattern, "fgColor");
+  if (!ofCell) {
+    const color = kid(kid(dxf, "font"), "color") ?? foreground;
+    if (bool(color?.attrs.auto, false)) return "#000000";
+    return colorOf(color, resolve)?.toLowerCase();
+  }
+  if (pattern?.attrs.patternType === "none") return "#ffffff";
   return (
-    colorOf(kid(pattern, "fgColor"), resolve) ??
-    colorOf(kid(pattern, "bgColor"), resolve)
+    colorOf(foreground, resolve) ?? colorOf(kid(pattern, "bgColor"), resolve)
   )?.toLowerCase();
 }
 

@@ -4,6 +4,7 @@
  * Filters, slicers and richer table metadata are applied by ExcelTableZip.ts.
  */
 import type * as Xlsx from "@lofcz/ts-xlsx/core";
+import { colorFilterColumnXml } from "../common/colorFilter";
 import { cellAddress } from "../common/formulaText";
 import { qualifyStructuredReferences } from "../common/structuredRefs";
 import type { SheetExportContext } from "./buildWorkbook";
@@ -211,13 +212,25 @@ export function writeTables(ctx: SheetExportContext) {
         // rows without a cell are blank
         if (rows.length <= dataEnd - dataStart) cells.push(filterCell(null));
         let { condition } = filter;
+        const rowhidden = filter.rowhidden ?? {};
+        const shown = () => {
+          const left = rows
+            .filter((_, i) => !(rowNumbers[i] in rowhidden))
+            .map((row) => row[c1 + j]);
+          const blank = dataEnd - dataStart + 1 - rows.length;
+          const hiddenBlank = Object.keys(rowhidden).filter(
+            (r) => !ctx.data[Number(r)]
+          ).length;
+          return blank > hiddenBlank ? [...left, null] : left;
+        };
+        const colored = colorFilterColumnXml(ctx, j, condition, shown);
         if (isWrittenAsValues(condition) && !condition.hidden) {
           const hidden = rowNumbers.flatMap((r, i) =>
-            r in (filter.rowhidden ?? {}) ? [cells[i].text] : []
+            r in rowhidden ? [cells[i].text] : []
           );
           condition = { type: "values", hidden };
         }
-        const xml = filterColumnXml(j, condition, cells);
+        const xml = colored ?? filterColumnXml(j, condition, cells);
         if (xml) filterColumns.set(j, xml);
       }
       if (buttons && col?.hiddenButton) hiddenButtons.push(j);

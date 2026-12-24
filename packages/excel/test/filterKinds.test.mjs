@@ -198,8 +198,12 @@ test("odd filter columns are read as far as they mean something", async () => {
 test("a colour filter is read with its colour", async () => {
   const bytes = await exportToXlsx(sheets({ type: "top10", count: 2 }));
   const dxfs =
-    '<dxfs count="2"><dxf><fill><patternFill patternType="solid"><fgColor rgb="FFFFC000"/><bgColor rgb="FF000000"/></patternFill></fill></dxf>' +
-    '<dxf><font><color rgb="FFFF0000"/></font></dxf></dxfs>';
+    '<dxfs count="5"><dxf><fill><patternFill patternType="solid"><fgColor rgb="FFFFC000"/><bgColor rgb="FF000000"/></patternFill></fill></dxf>' +
+    '<dxf><font><color rgb="FFFF0000"/></font></dxf>' +
+    // as Excel writes them: a colour of a font, no fill, the automatic colour
+    '<dxf><fill><patternFill patternType="solid"><fgColor rgb="FF156082"/><bgColor rgb="FFFFFFFF"/></patternFill></fill></dxf>' +
+    '<dxf><fill><patternFill patternType="none"><fgColor indexed="64"/><bgColor indexed="65"/></patternFill></fill></dxf>' +
+    '<dxf><fill><patternFill patternType="solid"><fgColor auto="1"/><bgColor indexed="65"/></patternFill></fill></dxf></dxfs>';
   const read = async (element) => {
     const filter = (xml) => xml.replace(/<top10[^>]*>/, element);
     const patched = await patchZip(bytes, {
@@ -218,8 +222,11 @@ test("a colour filter is read with its colour", async () => {
     type: "cellColor",
     colors: ["#ffc000"],
   });
-  assert.deepEqual(await read('<colorFilter dxfId="1" cellColor="0"/>'), {
-    type: "fontColor",
-    colors: ["#ff0000"],
-  });
+  for (const [element, type, color] of [
+    ['<colorFilter dxfId="1" cellColor="0"/>', "fontColor", "#ff0000"],
+    ['<colorFilter dxfId="2" cellColor="0"/>', "fontColor", "#156082"],
+    ['<colorFilter dxfId="3"/>', "cellColor", "#ffffff"],
+    ['<colorFilter dxfId="4" cellColor="0"/>', "fontColor", "#000000"],
+  ])
+    assert.deepEqual(await read(element), { type, colors: [color] });
 });

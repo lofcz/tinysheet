@@ -23,7 +23,7 @@
  * - Order is registration order unless `before` / `after` names another
  *   processor. Built-ins run as: conditional-formatting, dynamic-arrays,
  *   cell-images, internal-hyperlinks, visible-notes, threaded-comments,
- *   sheet-xml-fixups, worksheet-exts, protection, cell-hyperlinks, data-validation,
+ *   filter-formats, sheet-xml-fixups, worksheet-exts, protection, cell-hyperlinks, data-validation,
  *   tables, table-extras, charts, shapes, pivot-tables, checkboxes,
  *   feature-fixups.
  * - Share data from a sheet writer (SheetExportFeature) with its
@@ -42,6 +42,7 @@ import {
   fixInternalHyperlinks,
   showNotes,
 } from "./postProcess";
+import { writeFilterFormats } from "../common/colorFilter";
 import { placeNotes } from "../common/noteBoxes";
 import { addPivotTablesToZip } from "../common/pivotTables";
 import {
@@ -117,6 +118,8 @@ export const xlsxPostProcessors: XlsxPostProcessor[] = [
       await placeNotes(ctx);
     },
   },
+  // formats of colour filters, before the filters of sheets and tables
+  { name: "filter-formats", process: writeFilterFormats },
   {
     name: "sheet-xml-fixups",
     process: (ctx) => applySheetXmlFixups(ctx.zip, ctx.post),
