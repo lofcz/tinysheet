@@ -533,6 +533,19 @@ function editNumber(v: any) {
   return v;
 }
 
+const decimalsOf = (text: string) => {
+  const { decimal } = SSF.get_separators();
+  const at = text.lastIndexOf(decimal);
+  return at < 0 ? 0 : (/^\d*/.exec(text.slice(at + 1))?.[0].length ?? 0);
+};
+
+/** A percentage as the editor shows it: with all decimals of the value. */
+function editPercent(shown: string, v: unknown) {
+  if (typeof v !== "number") return shown;
+  const full = `${editNumber(v * 100)}%`;
+  return decimalsOf(full) > decimalsOf(shown) ? full : shown;
+}
+
 export function valueShowEs(r: number, c: number, d: CellMatrix) {
   let value = getCellValue(r, c, d, "m");
   if (value == null) {
@@ -540,6 +553,7 @@ export function valueShowEs(r: number, c: number, d: CellMatrix) {
   } else {
     if (!Number.isNaN(fuzzynum(value))) {
       if (_.isString(value) && value.indexOf("%") > -1) {
+        value = editPercent(value, d[r]?.[c]?.v);
       } else {
         value = getCellValue(r, c, d, "v");
       }

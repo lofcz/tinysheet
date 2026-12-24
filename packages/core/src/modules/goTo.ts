@@ -27,6 +27,7 @@ import {
 } from "./navigation";
 import { normalizeSelection, scrollToHighlightCell } from "./selection";
 import { onSheetTabActivated } from "./sheet";
+import { canSelectRange } from "./navigation";
 import { valueIsError } from "./validation";
 
 // ---------------------------------------------------------------------------
@@ -83,6 +84,9 @@ export function selectRangesOnSheet(
   focus?: [number, number]
 ): boolean {
   if (ranges.length === 0) return false;
+  if (!ranges.every((range) => canSelectRange(ctx, range, sheetId))) {
+    return false;
+  }
   const switched = sheetId !== ctx.currentSheetId;
   if (!switchToSheet(ctx, sheetId)) return false;
   const [fr, fc] = focus ?? [ranges[0].row[0], ranges[0].column[0]];

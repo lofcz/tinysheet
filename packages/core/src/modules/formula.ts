@@ -462,6 +462,14 @@ export class FormulaCache {
       const n = Number(cell?.v);
       return Number.isNaN(n) ? cell?.v : n;
     }
+    // several lines or formats inside of a cell: its text is in the runs
+    if (cell?.ct?.t === "inlineStr" && cell.ct.s) {
+      const runs: { v?: unknown }[] = cell.ct.s;
+      return runs
+        .map((run) => run.v ?? "")
+        .join("")
+        .replace(/\r\n?/g, "\n");
+    }
     // a picture reads as an image value (=A1 shows the picture too)
     if (cell?.img) return cellImageValue(cell.img);
     return cell?.v;

@@ -38,7 +38,7 @@ import { columnCharToIndex, indexToColumnChar } from "../utils";
 import { peek } from "./dependencyGraph";
 import { execFunctionGroup, execfunction, groupValuesRefresh } from "./formula";
 import { invalidateDependencyGraph } from "./formulaHelper";
-import { setSelectionRange } from "./navigation";
+import { canSelectRange, setSelectionRange } from "./navigation";
 import { onSheetTabActivated } from "./sheet";
 import { extractStaticReferences } from "./formulaFunctions";
 import type { StructuredRefEnv } from "./tables";
@@ -1508,6 +1508,11 @@ export function selectionAsNameRange(ctx: Context): NameRange | null {
 export function goToNameRange(ctx: Context, range: NameRange): boolean {
   const idx = sheetArrayIndex(ctx, range.sheetId);
   if (idx < 0) return false;
+  const cells = {
+    row: [range.row[0], range.row[1]] as [number, number],
+    column: [range.column[0], range.column[1]] as [number, number],
+  };
+  if (!canSelectRange(ctx, cells, range.sheetId)) return false;
   const switching = range.sheetId !== ctx.currentSheetId;
   if (switching) {
     const sheet = ctx.luckysheetfile[idx];

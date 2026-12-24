@@ -401,18 +401,15 @@ export function activeCellRange(ctx: Context): Selection[] {
  * Whether every cell of `range` can be selected: a protected sheet may keep
  * its locked or its unlocked cells from being selected.
  */
-export function canSelectRange(ctx: Context, range: SimpleRange) {
-  if (checkProtectionAllSelected(ctx, ctx.currentSheetId)) return true;
+export function canSelectRange(
+  ctx: Context,
+  range: SimpleRange,
+  sheetId: string = ctx.currentSheetId
+) {
+  if (checkProtectionAllSelected(ctx, sheetId)) return true;
   for (let r = range.row[0]; r <= range.row[1]; r += 1) {
     for (let c = range.column[0]; c <= range.column[1]; c += 1) {
-      if (
-        !checkProtectionSelectLockedOrUnLockedCells(
-          ctx,
-          r,
-          c,
-          ctx.currentSheetId
-        )
-      ) {
+      if (!checkProtectionSelectLockedOrUnLockedCells(ctx, r, c, sheetId)) {
         return false;
       }
     }
