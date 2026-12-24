@@ -277,6 +277,11 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
         if (band >= b1 && band <= b2 && at >= s1) last = Math.max(last, at);
       })
     );
+    Object.keys(file.hyperlink ?? {}).forEach((key) => {
+      const [r, c] = key.split("_").map(Number);
+      const [band, at] = vertical ? [c, r] : [r, c];
+      if (band >= b1 && band <= b2 && at >= s1) last = Math.max(last, at);
+    });
     file.dataTables?.forEach(({ range: { row, column } }) => {
       const [band, along] = vertical ? [column, row] : [row, column];
       if (band[1] >= b1 && band[1] <= b2 && along[1] >= s1) {
@@ -297,6 +302,20 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
       expandRowsAndColumns(d, vertical ? need : 0, vertical ? 0 : need);
     }
   }
+
+  // rules without a cell to push further end at the edge of the sheet, unless
+  // they were made to reach beyond it (whole columns)
+  const alongKey = vertical ? "row" : "column";
+  const edge = (vertical ? d.length : d[0].length) - 1;
+  const cutAtEdge = <R extends { row: number[]; column: number[] }>(
+    to: R,
+    from: { row: number[]; column: number[] }
+  ): R | null => {
+    const last = Math.max(edge, from[alongKey][1]);
+    const [start, end] = to[alongKey];
+    if (!insert || end <= last) return to;
+    return start > last ? null : { ...to, [alongKey]: [start, last] };
+  };
 
   const placeCFFormulas = insert
     ? undefined
@@ -406,7 +425,17 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
     cfg.merge = merge;
   }
   if (file.dataVerification) {
-    const rules = remapKeys(file.dataVerification)!;
+    const rules = remapKeys(
+      _.pickBy(file.dataVerification, (_rule, key) => {
+        const [row, column] = key.split("_").map((k) => [+k, +k]);
+        const from = { row, column };
+        const to = map(row[0], column[0]);
+        return (
+          !to ||
+          cutAtEdge({ row: [to[0], to[0]], column: [to[1], to[1]] }, from)
+        );
+      })
+    )!;
     for (let b = b1; inherits && b <= b2; b += 1) {
       const rule = rules[before(b).join("_")];
       if (!rule) continue;
@@ -460,7 +489,9 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
       .map((rule: any) => ({
         ...rule,
         cellrange: (rule.cellrange || []).flatMap((rg: Rect) =>
-          shiftParts(rg, change, sheetId, spec).map(({ to }) => to)
+          shiftParts(rg, change, sheetId, spec).flatMap(
+            ({ to }) => cutAtEdge(to, rg) ?? []
+          )
         ),
       }))
       .filter((rule: any) => rule.cellrange.length > 0);
@@ -477,7 +508,8 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
         const key = vertical ? "column" : "row";
         const band = range[key];
         if (rg[key][0] < band[0] || rg[key][1] > band[1]) return item;
-        const next = adjustRangeForChange(rg, change, sheetId);
+        const moved = adjustRangeForChange(rg, change, sheetId);
+        const next = moved && cutAtEdge(moved, rg);
         return next ? { ...item, cellrange: next } : null;
       })
       .filter(Boolean);
