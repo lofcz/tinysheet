@@ -355,8 +355,10 @@ export async function mergePivotTables(
       const { found, gone } = pairs(own, now);
       for (const report of now) {
         const base = found.get(report);
-        // a new sheet has the parts of its reports already
-        const original = originalOf(base ?? report);
+        const original = originalOf(base);
+        // a new sheet has parts of its reports, with ids of another workbook
+        const copied = base ? undefined : originalOf(report);
+        if (copied) await writer.remove(copied.path, part);
         if (!original || base?.model !== report.model) {
           const parts = original
             ? await moveSlicers(zip, tabId, original, report)
