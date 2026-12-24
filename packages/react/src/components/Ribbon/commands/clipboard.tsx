@@ -20,6 +20,8 @@ import {
   SquarePercent,
 } from "lucide-react";
 import {
+  clipboardState,
+  Context,
   handleCopy,
   handleFormatPainter,
   handlePasteByClick,
@@ -39,15 +41,27 @@ import type { RibbonCommandProps } from "../registry";
 import { shortcutText } from "./helpers";
 import { useHome } from "./home/shared";
 
-/** The clipboard text (system clipboard, or the in-page fallback). */
+/**
+ * The clipboard text: the system clipboard's, or this page's last copy when
+ * that cannot be read. Null when the clipboard holds something else by now.
+ */
 async function readClipboardText() {
-  let text = "";
+  let text: string;
   try {
     text = await navigator.clipboard.readText();
   } catch {
-    // clipboard access blocked: the session copy below
+    return sessionStorage.getItem("localClipboard") || "";
   }
-  return text || sessionStorage.getItem("localClipboard") || "";
+  // a copy of blank cells has no text either
+  return text || clipboardState.text === "" ? text : null;
+}
+
+/** Cut: like Ctrl+X, one range that can be copied. */
+function cutSelection(ctx: Context) {
+  if ((ctx.luckysheet_select_save?.length ?? 0) !== 1) return;
+  const before = ctx.luckysheet_copy_save;
+  handleCopy(ctx);
+  if (ctx.luckysheet_copy_save !== before) ctx.luckysheet_paste_iscut = true;
 }
 
 export const PasteCommand: React.FC<RibbonCommandProps> = ({ size }) => {
@@ -56,7 +70,7 @@ export const PasteCommand: React.FC<RibbonCommandProps> = ({ size }) => {
   const hasCopy = !!h.context.luckysheet_copy_save?.copyRange?.length;
   const paste = async () => {
     const text = await readClipboardText();
-    home.run((ctx) => handlePasteByClick(ctx, text));
+    if (text != null) home.run((ctx) => handlePasteByClick(ctx, text));
   };
   const special = (options: PasteSpecialOptions) => () =>
     home.run((ctx) => {
@@ -153,12 +167,7 @@ export const CutCommand: React.FC<RibbonCommandProps> = () => {
       label={t.cut}
       shortcut={shortcutText(t.cutShortcut)}
       disabled={!home.editable}
-      onClick={() =>
-        home.run((ctx) => {
-          handleCopy(ctx);
-          ctx.luckysheet_paste_iscut = true;
-        })
-      }
+      onClick={() => home.run(cutSelection)}
     />
   );
 };
