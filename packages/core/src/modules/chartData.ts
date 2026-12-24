@@ -22,17 +22,22 @@ import {
   chartHasAxes,
   chartRangeAreas,
   chartRangeToText,
+  chartHasGrouping,
+  chartSupportsSecondaryAxis,
   chartSupportsTrendlines,
   detectChartSeries,
   findChart,
+  keepSeriesFormat,
   parseChartRange,
   readChartRange,
   splitChartArgs,
   stripChartParens,
 } from "./chart";
+import { chartGroupKey } from "./chartRender";
 import type {
   ChartDataLabelPosition,
   ChartErrorBarType,
+  ChartSeriesType,
   ChartTrendline,
 } from "./chartRender";
 
@@ -49,7 +54,8 @@ function parseArrayConstant(text: string): (string | number)[] | null {
   const body = t.slice(1, -1).trim();
   if (body === "") return [];
   // rows (;) and columns (,) both list points
-  return splitChartArgs(body.replace(/;/g, ",")).map((item) => {
+  const items = body.replace(/("(?:[^"]|"")*")|;/g, (_, text) => text ?? ",");
+  return splitChartArgs(items).map((item) => {
     if (item.startsWith('"') && item.endsWith('"') && item.length >= 2) {
       return item.slice(1, -1).replace(/""/g, '"');
     }
@@ -607,15 +613,7 @@ export function applyChartDataBlock(chart: Chart, block: ChartDataBlock) {
       ]);
     }
     if (old) {
-      if (old.color) s.color = old.color;
-      if (old.outline !== undefined) s.outline = old.outline;
-      if (old.effects) s.effects = old.effects;
-      if (old.shadow) s.shadow = true;
-      if (old.type) s.type = old.type;
-      if (old.secondary) s.secondary = true;
-      if (old.smooth) s.smooth = true;
-      if (old.trendlines) s.trendlines = old.trendlines;
-      if (old.errorBars) s.errorBars = old.errorBars;
+      keepSeriesFormat(s, old);
       if (old.filtered) s.filtered = true;
     } else if (chart.type === "combo") s.type = "line";
     out.push(s);
@@ -857,13 +855,7 @@ export function setChartDataRange(
       if (chart.type === "combo") s.type = i === 0 ? "column" : "line";
       return;
     }
-    if (old.color) s.color = old.color;
-    if (old.outline !== undefined) s.outline = old.outline;
-    if (old.type) s.type = old.type;
-    if (old.secondary) s.secondary = true;
-    if (old.smooth) s.smooth = true;
-    if (old.trendlines) s.trendlines = old.trendlines;
-    if (old.errorBars) s.errorBars = old.errorBars;
+    keepSeriesFormat(s, old);
   });
   chart.series = detected.series;
   chart.seriesInRows = detected.seriesInRows;
@@ -1019,6 +1011,18 @@ const LINE_LIKE = (chart: Chart) =>
   chart.type === "line" ||
   (chart.type === "combo" && chart.series.some((s) => s.type === "line"));
 
+/** Whether a series is part of a stack. */
+export function chartSeriesStacked(chart: Chart, index: number) {
+  const s = chart.series[index];
+  if (!s || !chartHasGrouping(chart.type)) return false;
+  let kind: ChartSeriesType = "column";
+  if (chart.type === "line" || chart.type === "area") kind = chart.type;
+  else if (chart.type === "combo") kind = s.type ?? "column";
+  const secondary = !!s.secondary && chartSupportsSecondaryAxis(chart.type);
+  const own = chart.groupings?.[chartGroupKey(kind, secondary)];
+  return (own ?? chart.grouping ?? "clustered") !== "clustered";
+}
+
 /** Elements a chart type offers (Excel greys the others). */
 export function chartElementAvailable(chart: Chart, el: ChartElementName) {
   const axes = chartHasAxes(chart.type) && chart.type !== "radar";
@@ -1036,8 +1040,7 @@ export function chartElementAvailable(chart: Chart, el: ChartElementName) {
     case "trendline":
       return (
         chartSupportsTrendlines(chart.type) &&
-        chart.grouping !== "stacked" &&
-        chart.grouping !== "percentStacked"
+        chart.series.some((_, i) => !chartSeriesStacked(chart, i))
       );
     case "lines":
       return LINE_LIKE(chart) || chart.type === "area";
@@ -1175,7 +1178,13 @@ export function applyChartElement(
   },
   series?: number[]
 ) {
-  const targets = series ?? chart.series.map((_, i) => i);
+  // Excel offers no trendlines or error bars for the series of a stack
+  const targets = (series ?? chart.series.map((_, i) => i)).filter(
+    (i) =>
+      option === "none" ||
+      (el !== "errorBars" && el !== "trendline") ||
+      !chartSeriesStacked(chart, i)
+  );
   switch (el) {
     case "axes":
     case "axisTitles":
@@ -1244,6 +1253,16 @@ export function applyChartElement(
       });
       return;
     case "legend":
+      // a legend that is added again has all its entries
+      if ((chart.legend ?? "right") === "none" || option === "none") {
+        delete chart.hiddenLegendPoints;
+        chart.series.forEach((s) => {
+          delete s.legendHidden;
+          s.trendlines?.forEach((t) => {
+            delete t.legendHidden;
+          });
+        });
+      }
       chart.legend = option as Chart["legend"];
       return;
     case "lines":

@@ -21,6 +21,7 @@ import {
   ChartDateAxisOptions,
   ChartTickLabelPosition,
   chartAxisFormats,
+  chartGroupKey,
   defaultTickLabelPosition,
   ChartElementFormat,
   legacyShadowEffects,
@@ -28,6 +29,7 @@ import {
   resolveChartModel,
   Sheet,
 } from "@lofcz/tinysheet-core";
+import { legendEntriesXml } from "./legendEntries";
 import { escapeXmlText as esc } from "./xml";
 import { effectsXml, textRunProps } from "./effectsXml";
 
@@ -601,7 +603,6 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
   const model = resolveChartModel(ctx, chart);
   const { type } = chart;
   const grouping = chart.grouping ?? "clustered";
-  const stacked = grouping !== "clustered";
   const pie = type === "pie" || type === "doughnut";
   const xy = type === "scatter" || type === "bubble";
   const vary = pie || !!chart.varyColors;
@@ -628,10 +629,10 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
     secondary
       ? `<c:axId val="${AX.cat2}"/><c:axId val="${AX.val2}"/>`
       : `<c:axId val="${AX.cat}"/><c:axId val="${AX.val}"/>`;
-  const xmlGrouping = (kind: GroupKind) =>
-    (kind === "line" || kind === "area") && grouping === "clustered"
-      ? "standard"
-      : grouping;
+  const groupingOf = (kind: "bar" | "line" | "area", secondary: boolean) =>
+    chart.groupings?.[chartGroupKey(kind, secondary)] ?? grouping;
+  /** 0–100%: nothing but 100% stacks stand on the axis. */
+  const percentAxis = { primary: false, secondary: false };
 
   let groups = "";
   let hasSecondary = false;
@@ -643,10 +644,14 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
     type === "combo"
   ) {
     // one chart group per (series type, axis), primary groups first
-    const keys: { kind: GroupKind; secondary: boolean; members: number[] }[] =
-      [];
+    type Group = {
+      kind: "bar" | "line" | "area";
+      secondary: boolean;
+      members: number[];
+    };
+    const keys: Group[] = [];
     chart.series.forEach((s, i) => {
-      let kind: GroupKind = "bar";
+      let kind: Group["kind"] = "bar";
       if (type === "line" || type === "area") kind = type;
       if (type === "combo")
         kind = s.type === "line" || s.type === "area" ? s.type : "bar";
@@ -661,8 +666,17 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
     if (keys.length === 0)
       keys.push({ kind: "bar", secondary: false, members: [] });
     keys.sort((a, b) => Number(a.secondary) - Number(b.secondary));
+    ([false, true] as const).forEach((secondary) => {
+      const own = keys.filter((g) => g.secondary === secondary);
+      percentAxis[secondary ? "secondary" : "primary"] =
+        own.length > 0 &&
+        own.every((g) => groupingOf(g.kind, secondary) === "percentStacked");
+    });
     keys.forEach((g) => {
       if (g.secondary) hasSecondary = true;
+      const own = groupingOf(g.kind, g.secondary);
+      const stacked = own !== "clustered";
+      const standard = stacked ? own : "standard";
       const { shown: series, ext } = groupSeries(chart, g.kind, g.members, ser);
       const dLbls = dLblsXml(chart, g.kind, stacked);
       if (g.kind === "bar") {
@@ -672,7 +686,7 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
           (stacked ? 100 : 0);
         groups +=
           `<c:barChart><c:barDir val="${type === "bar" ? "bar" : "col"}"/>` +
-          `<c:grouping val="${grouping}"/><c:varyColors val="${
+          `<c:grouping val="${own}"/><c:varyColors val="${
             vary ? 1 : 0
           }"/>${series}${dLbls}<c:gapWidth val="${percent(
             gap ?? 150,
@@ -684,17 +698,13 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
               : `<c:overlap val="${percent(overlap, -100, 100)}"/>`
           }${axIds(g.secondary)}${ext}</c:barChart>`;
       } else if (g.kind === "line") {
-        groups += `<c:lineChart><c:grouping val="${xmlGrouping(
-          "line"
-        )}"/><c:varyColors val="0"/>${series}${dLbls}${lines(
+        groups += `<c:lineChart><c:grouping val="${standard}"/><c:varyColors val="0"/>${series}${dLbls}${lines(
           "line"
         )}<c:marker val="${chart.markers === false ? 0 : 1}"/>${axIds(
           g.secondary
         )}${ext}</c:lineChart>`;
       } else {
-        groups += `<c:areaChart><c:grouping val="${xmlGrouping(
-          "area"
-        )}"/><c:varyColors val="0"/>${series}${dLbls}${lines("area")}${axIds(
+        groups += `<c:areaChart><c:grouping val="${standard}"/><c:varyColors val="0"/>${series}${dLbls}${lines("area")}${axIds(
           g.secondary
         )}${ext}</c:areaChart>`;
       }
@@ -869,9 +879,12 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
           options.numberFormat || "General"
         )}" sourceLinked="0"/>`
       : `<c:numFmt formatCode="${esc(source || fallback)}" sourceLinked="1"/>`;
-  const percentAxis = stacked && grouping === "percentStacked";
-  const valueNumFmt = (options: Chart["valueAxis"], source?: string) =>
-    percentAxis && options?.sourceLinked !== false
+  const valueNumFmt = (
+    options: Chart["valueAxis"],
+    source: string | undefined,
+    percent: boolean
+  ) =>
+    percent && options?.sourceLinked !== false
       ? '<c:numFmt formatCode="0%" sourceLinked="1"/>'
       : numFmt(options, source);
   const deleted = (axis: "category" | "value") =>
@@ -945,7 +958,7 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
       )}"/>${valueGrid}${axisTitle(
         chart.valueAxisTitle,
         "valueAxisTitle"
-      )}${valueNumFmt(chart.valueAxis, linked.value)}${common(
+      )}${valueNumFmt(chart.valueAxis, linked.value, percentAxis.primary)}${common(
         "valueAxis",
         valueLabels
       )}<c:crossAx val="${
@@ -968,7 +981,7 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
       )}"/><c:axPos val="${valPos}"/>${valueGrid}${axisTitle(
         chart.valueAxisTitle,
         "valueAxisTitle"
-      )}${valueNumFmt(chart.valueAxis, linked.value)}${common(
+      )}${valueNumFmt(chart.valueAxis, linked.value, percentAxis.primary)}${common(
         "valueAxis",
         valueLabels
       )}<c:crossAx val="${AX.cat}"/>${crosses(
@@ -989,7 +1002,7 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
         }"/>${axisTitle(
           chart.secondaryValueAxisTitle,
           "valueAxisTitle"
-        )}${valueNumFmt(chart.secondaryValueAxis, linked.secondary)}${common(
+        )}${valueNumFmt(chart.secondaryValueAxis, linked.secondary, percentAxis.secondary)}${common(
           "valueAxis",
           chart.secondaryValueAxis?.labelPosition
         )}<c:crossAx val="${AX.cat2}"/>${crosses(
@@ -1014,7 +1027,7 @@ export function chartToXml(ctx: SheetsCtx, chart: Chart): string {
       ? ""
       : `<c:legend><c:legendPos val="${
           legendPos[chart.legend ?? "right"]
-        }"/><c:overlay val="0"/>${shapeProps(formats.legend ?? {})}${textProps(
+        }"/>${legendEntriesXml(chart)}<c:overlay val="0"/>${shapeProps(formats.legend ?? {})}${textProps(
           formats.legend
         )}</c:legend>`;
   const title = chart.title?.trim();

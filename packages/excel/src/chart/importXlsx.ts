@@ -27,7 +27,8 @@ import type {
   ChartTickLabelPosition,
   ChartValueAxisOptions,
 } from "@lofcz/tinysheet-core";
-import { defaultTickLabelPosition } from "@lofcz/tinysheet-core";
+import { chartGroupKey, defaultTickLabelPosition } from "@lofcz/tinysheet-core";
+import { readLegendEntries } from "./legendEntries";
 import { child, children, find, findAll, parseXml, val, XmlNode } from "./xml";
 import { readEffects, readTextDecor } from "./effectsXml";
 import { colorIn, DEFAULT_THEME_COLORS, ThemeColors } from "../shapes/color";
@@ -677,7 +678,10 @@ export function importChartXml(
   if (combo) type = "combo";
 
   const out: ImportedChart = { type, series: [] };
-  const groupingRaw = val(first, "grouping");
+  const groupingOf = (g: XmlNode): ChartGrouping => {
+    const raw = val(g, "grouping");
+    return raw === "stacked" || raw === "percentStacked" ? raw : "clustered";
+  };
   if (
     type === "column" ||
     type === "bar" ||
@@ -685,11 +689,18 @@ export function importChartXml(
     type === "area" ||
     type === "combo"
   ) {
-    const grouping: ChartGrouping =
-      groupingRaw === "stacked" || groupingRaw === "percentStacked"
-        ? groupingRaw
-        : "clustered";
-    out.grouping = grouping;
+    out.grouping = groupingOf(first);
+    // the other groups of a combination stack for themselves
+    const groupings: NonNullable<Chart["groupings"]> = {};
+    if (combinable) {
+      const first = chartGroupKey(COMBINABLE[groups[0].name], false);
+      groups.forEach((g) => {
+        const key = chartGroupKey(COMBINABLE[g.name], isSecondary(g));
+        if (key !== first && groupingOf(g) !== out.grouping)
+          groupings[key] ??= groupingOf(g);
+      });
+    }
+    if (Object.keys(groupings).length) out.groupings = groupings;
   }
 
   const used = combinable ? groups : [first];
@@ -788,7 +799,7 @@ export function importChartXml(
   used.forEach((g) => {
     if (!/^bar(3D)?Chart$/.test(g.name)) return;
     const secondary = combinable && isSecondary(g);
-    const stacked = out.grouping !== "clustered";
+    const stacked = groupingOf(g) !== "clustered";
     const within = (v: number, least: number, most: number) =>
       Math.min(most, Math.max(least, v));
     const gap = within(numberVal(g, "gapWidth") ?? 150, 0, 500);
@@ -916,6 +927,7 @@ export function importChartXml(
     if (second) out.secondaryCategoryAxis = second;
   }
   out.legend = legendPosition(chart);
+  readLegendEntries(out, child(chart, "legend"));
   readElements(out, chart, plot, used, categoryAxis, valueAxis, opts.theme);
   const chartArea = readChartAreaFormat(root, opts.theme);
   if (chartArea) out.formats = { ...out.formats, chartArea };

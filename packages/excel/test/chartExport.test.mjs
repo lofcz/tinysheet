@@ -385,3 +385,88 @@ test("a date axis is written in schema order and read", () => {
   assert.match(axisXml(textual, "catAx"), /<c:auto val="0"\/>/);
   assert.deepEqual(read(textual).categoryAxisOptions, text);
 });
+
+const combo = (types) =>
+  types.map(([type, secondary]) => ({
+    name: "s",
+    values: range(1),
+    type,
+    secondary,
+  }));
+
+test("each group of a combination has its own grouping", () => {
+  const chartOf = {
+    type: "combo",
+    grouping: "stacked",
+    groupings: { line: "clustered", secondaryColumn: "percentStacked" },
+    series: combo([
+      ["column"],
+      ["column"],
+      ["line"],
+      ["line"],
+      ["column", true],
+    ]),
+  };
+  const xml = xmlOf(chartOf);
+  assert.deepEqual(
+    Array.from(xml.matchAll(/<c:grouping val="(\w+)"/g)).map((m) => m[1]),
+    ["stacked", "standard", "percentStacked"]
+  );
+  // stacked bars lie on each other, on either axis
+  assert.equal(xml.match(/<c:overlap val="100"\/>/g).length, 2);
+  assert.equal(xml.match(/formatCode="0%"/g).length, 1);
+  const back = read(xml);
+  assert.equal(back.grouping, "stacked");
+  assert.deepEqual(back.groupings, chartOf.groupings);
+  assert.equal(
+    read(xmlOf({ ...chartOf, groupings: undefined })).groupings,
+    undefined
+  );
+});
+
+test("deleted legend entries stay deleted", () => {
+  const xml = xmlOf({
+    type: "combo",
+    series: combo([["line"], ["column"], ["column", true], ["column"]]).map(
+      (s, i) => (i === 0 || i === 3 ? { ...s, legendHidden: true } : s)
+    ),
+  });
+  // columns on the primary axis, on the secondary one, then the line
+  assert.match(
+    xml,
+    /<c:legendPos val="r"\/><c:legendEntry><c:idx val="1"\/><c:delete val="1"\/><\/c:legendEntry><c:legendEntry><c:idx val="3"\/><c:delete val="1"\/><\/c:legendEntry><c:overlay/
+  );
+  const back = read(xml);
+  assert.deepEqual(
+    back.series
+      .filter((s) => s.legendHidden)
+      .map((s) => s.type)
+      .sort(),
+    ["column", "line"]
+  );
+  const trend = [{ type: "linear" }, { type: "linear", legendHidden: true }];
+  const lines = read(
+    xmlOf({
+      type: "line",
+      series: [{ name: "s", values: range(1), trendlines: trend }],
+    })
+  );
+  assert.deepEqual(
+    lines.series[0].trendlines.map((t) => !!t.legendHidden),
+    [false, true]
+  );
+  const pie = { type: "pie", series: [{ name: "s", values: range(1) }] };
+  assert.deepEqual(
+    read(xmlOf({ ...pie, hiddenLegendPoints: [0, 2] })).hiddenLegendPoints,
+    [0, 2]
+  );
+  assert.equal(read(xmlOf(pie)).hiddenLegendPoints, undefined);
+  // an entry that is only formatted is listed
+  const formatted = read(
+    xmlOf({ type: "line" }).replace(
+      "<c:overlay",
+      '<c:legendEntry><c:idx val="0"/></c:legendEntry><c:overlay'
+    )
+  );
+  assert.ok(formatted.series.every((s) => !s.legendHidden));
+});

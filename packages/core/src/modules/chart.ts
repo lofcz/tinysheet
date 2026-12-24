@@ -29,6 +29,7 @@ import {
   ChartDataLabelOptions,
   ChartErrorBars,
   ChartFormats,
+  ChartGroupKey,
   ChartGrouping,
   ChartHistogramBinning,
   ChartLegendPosition,
@@ -146,6 +147,8 @@ export type ChartSeries = {
   secondary?: boolean;
   /** Line and scatter charts: Format Data Series › Smoothed line. */
   smooth?: boolean;
+  /** Its legend entry was deleted (c:legendEntry). */
+  legendHidden?: boolean;
   /** Bubble charts: bubble sizes. */
   sizes?: ChartRange | null;
   trendlines?: ChartTrendline[];
@@ -170,6 +173,12 @@ export type Chart = {
   id: string;
   type: ChartType;
   grouping?: ChartGrouping;
+  /**
+   * Chart groups (the series of one type on one axis) that are grouped
+   * otherwise than `grouping` says: lines that are not stacked over stacked
+   * columns.
+   */
+  groupings?: Partial<Record<ChartGroupKey, ChartGrouping>>;
   /** Secondary value axis (series with `secondary`). */
   secondaryValueAxis?: ChartValueAxisOptions;
   secondaryValueAxisTitle?: string;
@@ -211,6 +220,8 @@ export type Chart = {
   categoryAxisTitle?: string;
   valueAxisTitle?: string;
   legend?: ChartLegendPosition;
+  /** Points whose entries were deleted from a legend of points (pies). */
+  hiddenLegendPoints?: number[];
   dataLabels?: boolean;
   gridlines?: boolean;
   markers?: boolean;
@@ -494,7 +505,11 @@ function parseChartRangeArea(
     if (name.startsWith("'") && name.endsWith("'")) {
       name = name.slice(1, -1).replace(/''/g, "'");
     }
-    const sheet = ctx.luckysheetfile.find((s) => s.name === name);
+    // Excel tells sheet names apart regardless of case
+    const lower = name.toLowerCase();
+    const sheet = ctx.luckysheetfile.find(
+      (s) => s.name?.toLowerCase() === lower
+    );
     if (!sheet?.id) return null;
     sheetId = sheet.id;
     t = t.slice(bang + 1).trim();
@@ -1199,6 +1214,28 @@ export function pasteChart(
   return copy;
 }
 
+/**
+ * Formatting and options a series keeps when its references are replaced
+ * (Excel keeps them by position).
+ */
+export function keepSeriesFormat(series: ChartSeries, old: ChartSeries) {
+  const keep = <K extends keyof ChartSeries>(key: K) => {
+    if (old[key] !== undefined) series[key] = old[key];
+  };
+  keep("color");
+  keep("outline");
+  keep("shadow");
+  keep("effects");
+  keep("pointColors");
+  keep("pointOutlines");
+  keep("type");
+  keep("secondary");
+  keep("smooth");
+  keep("trendlines");
+  keep("errorBars");
+  keep("legendHidden");
+}
+
 /** Re-read the series from the chart's source range. */
 export function setChartSource(
   ctx: Context,
@@ -1218,12 +1255,7 @@ export function setChartSource(
   detected.series.forEach((s, i) => {
     const old = chart.series[i];
     if (!old) return;
-    if (old.color) s.color = old.color;
-    if (old.type) s.type = old.type;
-    if (old.secondary) s.secondary = true;
-    if (old.smooth) s.smooth = true;
-    if (old.trendlines) s.trendlines = old.trendlines;
-    if (old.errorBars) s.errorBars = old.errorBars;
+    keepSeriesFormat(s, old);
   });
   chart.source = source;
   chart.seriesInRows = detected.seriesInRows;
@@ -1286,8 +1318,11 @@ export function setChartType(
   chart.type = type;
   if (chartHasGrouping(type)) {
     chart.grouping = grouping ?? chart.grouping ?? "clustered";
+    // a type chosen for the chart is that of all its groups
+    if (grouping || type !== "combo") delete chart.groupings;
   } else {
     delete chart.grouping;
+    delete chart.groupings;
   }
   if (
     (type === "line" || isXYType(type) || type === "combo") &&
@@ -1551,6 +1586,7 @@ export function resolveChartModel(
         ? { secondary: true }
         : {}),
       ...(s.smooth ? { smooth: true } : {}),
+      ...(s.legendHidden ? { legendHidden: true } : {}),
       ...(sizes ? { sizes } : {}),
       ...(s.trendlines?.length && chartSupportsTrendlines(chart.type)
         ? { trendlines: s.trendlines }
@@ -1589,6 +1625,12 @@ export function resolveChartModel(
   return {
     type: chart.type,
     grouping: chartHasGrouping(chart.type) ? chart.grouping : undefined,
+    ...(chart.groupings && chartHasGrouping(chart.type)
+      ? { groupings: chart.groupings }
+      : {}),
+    ...(chart.hiddenLegendPoints?.length
+      ? { hiddenLegendPoints: chart.hiddenLegendPoints }
+      : {}),
     title: chart.title,
     categoryAxisTitle: chart.categoryAxisTitle,
     valueAxisTitle: chart.valueAxisTitle,

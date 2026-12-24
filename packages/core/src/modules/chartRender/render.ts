@@ -60,6 +60,7 @@ import {
   widestText,
 } from "./svg";
 import { dateAxisOf, dateInBounds } from "./dateAxis";
+import { chartGroupKey } from "./groups";
 import { chartThemes } from "./theme";
 import {
   ChartReflection,
@@ -70,6 +71,7 @@ import {
 } from "./effects";
 import type {
   ChartElementFormat,
+  ChartGrouping,
   ChartFormatKey,
   ChartFormats,
   ChartRenderModel,
@@ -82,7 +84,13 @@ import type {
 export { estimateTextWidth, formatChartNumber };
 
 type LegendKind = "box" | "line" | "lineMarker" | "marker" | "dotted";
-type LegendItem = { label: string; color: string; kind: LegendKind };
+type LegendItem = {
+  label: string;
+  color: string;
+  kind: LegendKind;
+  /** The entry was deleted from the legend. */
+  hidden?: boolean;
+};
 
 const DOUGHNUT_HOLE = 0.5;
 
@@ -237,10 +245,15 @@ function trendLegendItems(model: ChartRenderModel): LegendItem[] {
         label: t.name || `${trendlineTypeLabel(t)} (${s.name})`,
         color: t.color || s.color,
         kind: "dotted",
+        hidden: t.legendHidden,
       });
     });
   });
   return out;
+}
+
+function seriesItem(s: ChartRenderSeries, kind: LegendKind): LegendItem {
+  return { label: s.name, color: s.color, kind, hidden: s.legendHidden };
 }
 
 function legendItems(model: ChartRenderModel): LegendItem[] {
@@ -255,6 +268,7 @@ function legendItems(model: ChartRenderModel): LegendItem[] {
         label: categoryLabel(model, i),
         color: pointColor(first, i),
         kind: "box",
+        hidden: model.hiddenLegendPoints?.includes(i),
       });
     }
     return items;
@@ -295,20 +309,21 @@ function legendItems(model: ChartRenderModel): LegendItem[] {
         label: s.name,
         color: s.color,
         kind: "marker" as LegendKind,
+        hidden: s.legendHidden,
       }));
     case "radar": {
       const style = model.radarStyle ?? "marker";
       let kind: LegendKind = "line";
       if (style === "filled") kind = "box";
       else if (style === "marker") kind = "lineMarker";
-      return model.series.map((s) => ({ label: s.name, color: s.color, kind }));
+      return model.series.map((s) => seriesItem(s, kind));
     }
     case "scatter": {
       let kind: LegendKind = "marker";
       if (model.scatterLines)
         kind = model.markers !== false ? "lineMarker" : "line";
       return [
-        ...model.series.map((s) => ({ label: s.name, color: s.color, kind })),
+        ...model.series.map((s) => seriesItem(s, kind)),
         ...trendLegendItems(model),
       ];
     }
@@ -320,7 +335,7 @@ function legendItems(model: ChartRenderModel): LegendItem[] {
       const k = seriesKind(model, s);
       let kind: LegendKind = "box";
       if (k === "line") kind = model.markers !== false ? "lineMarker" : "line";
-      return { label: s.name, color: s.color, kind };
+      return seriesItem(s, kind);
     }),
     ...trendLegendItems(model),
   ];
@@ -365,30 +380,41 @@ function byLayer(
   );
 }
 
+/** How the series of a chart type on an axis are grouped. */
+function groupingOf(
+  model: ChartRenderModel,
+  kind: Kind,
+  secondary: boolean
+): ChartGrouping {
+  const own = model.groupings?.[chartGroupKey(kind, secondary)];
+  return own ?? model.grouping ?? "clustered";
+}
+
 /**
- * The order the legend lists the series in, as Excel does: clustered bars
- * from the top of a group down; in a legend beside the chart stacked bars
- * from the left, and the other stacks from the top, each chart type and
- * axis for itself.
+ * The order the legend lists the series in, as Excel does: areas, columns,
+ * lines, those on the primary axis first. Beside the chart a stack is listed
+ * from its top. Clustered bars are listed from the top of a group down,
+ * stacked ones from the left.
  */
 function legendOrder(model: ChartRenderModel, beside: boolean): number[] {
   const order = model.series.map((_, i) => i);
-  const stacked = (model.grouping ?? "clustered") !== "clustered";
   if (model.type === "bar") {
-    const backwards = stacked
-      ? beside && !!model.valueAxis?.reversed
-      : !model.categoryAxisOptions?.reversed;
+    const backwards =
+      (model.grouping ?? "clustered") !== "clustered"
+        ? beside && !!model.valueAxis?.reversed
+        : !model.categoryAxisOptions?.reversed;
     return backwards ? order.reverse() : order;
   }
-  if (!beside || !stacked || !STACKS.includes(model.type)) return order;
-  const layer = (i: number) => ({
-    kind: seriesKind(model, model.series[i]),
-    secondary: onSecondary(model, model.series[i]),
+  const layers = model.series.map((s) => {
+    const kind = seriesKind(model, s);
+    const secondary = onSecondary(model, s);
+    const stacked = groupingOf(model, kind, secondary) !== "clustered";
+    return { kind, secondary, step: beside && stacked ? -1 : 1 };
   });
-  return order.sort((a, b) => byLayer(layer(a), layer(b)) || b - a);
+  return order.sort(
+    (a, b) => byLayer(layers[a], layers[b]) || (a - b) * layers[a].step
+  );
 }
-
-const STACKS: ChartType[] = ["column", "area", "combo"];
 
 /**
  * Lays out and draws the legend; returns the rectangle left for the plot.
@@ -400,7 +426,7 @@ function layoutLegend(
   out: string[]
 ): Rect {
   const position = model.legend ?? "right";
-  const items = legendItems(model);
+  let items = legendItems(model);
   if (isCategoryChart(model.type) && !usesPointLegend(model)) {
     const order = legendOrder(
       model,
@@ -408,6 +434,7 @@ function layoutLegend(
     );
     items.splice(0, order.length, ...order.map((i) => items[i]));
   }
+  items = items.filter((it) => !it.hidden);
   if (position === "none" || items.length === 0) return area;
   const rowH = 16;
   const format = model.formats?.legend;
@@ -542,6 +569,7 @@ type Spans = ([number, number] | null)[];
 type Group = {
   kind: Kind;
   secondary: boolean;
+  grouping: ChartGrouping;
   /** Series indices in the group. */
   members: number[];
   spans: Map<number, Spans>;
@@ -553,7 +581,7 @@ function stackGroup(
   count: number,
   track: (v: number, secondary: boolean) => void
 ) {
-  const grouping = model.grouping ?? "clustered";
+  const { grouping } = group;
   const bars = group.kind === "column" || group.kind === "bar";
   group.members.forEach((si) => group.spans.set(si, []));
   if (grouping === "clustered") {
@@ -627,9 +655,6 @@ function renderCategory(
       : model
   );
   const horizontal = model.type === "bar";
-  const grouping = model.grouping ?? "clustered";
-  const percent = grouping === "percentStacked";
-  const stacked = grouping !== "clustered";
 
   // Group series by how they are drawn and which axis they use.
   const groupMap = new Map<string, Group>();
@@ -639,7 +664,8 @@ function renderCategory(
     const key = `${kind}:${secondary ? 1 : 0}`;
     let g = groupMap.get(key);
     if (!g) {
-      g = { kind, secondary, members: [], spans: new Map() };
+      const own = groupingOf(model, kind, secondary);
+      g = { kind, secondary, grouping: own, members: [], spans: new Map() };
       groupMap.set(key, g);
     }
     g.members.push(si);
@@ -663,21 +689,29 @@ function renderCategory(
   groups.forEach((g) => stackGroup(model, g, countOf(g), track));
   // error bars extend the value axis
   model.series.forEach((s) => {
-    if (!s.errorBars || stacked) return;
+    const secondary = onSecondary(model, s);
+    const own = groupingOf(model, seriesKind(model, s), secondary);
+    if (!s.errorBars || own !== "clustered") return;
     computeErrorAmounts(s.errorBars, s.values).forEach((a) => {
       if (!a) return;
-      track(a.center + a.plus, onSecondary(model, s));
-      track(a.center - a.minus, onSecondary(model, s));
+      track(a.center + a.plus, secondary);
+      track(a.center - a.minus, secondary);
     });
   });
   const hasSecondary = groups.some((g) => g.secondary);
   const fixExt = (e: number[]) => (Number.isFinite(e[0]) ? e : [0, 1]);
   const [pmin, pmax] = fixExt(ext.p);
+  // 0–100% when nothing but 100% stacks stand on the axis
+  const percent = (side: boolean) =>
+    groups.some((g) => g.secondary === side) &&
+    groups.every(
+      (g) => g.secondary !== side || g.grouping === "percentStacked"
+    );
   const primary = makeValueAxis(
     pmin,
     pmax,
     model.valueAxis,
-    percent,
+    percent(false),
     model.axisFormats?.value
   );
   const secondary = hasSecondary
@@ -685,7 +719,7 @@ function renderCategory(
         fixExt(ext.s)[0],
         fixExt(ext.s)[1],
         model.secondaryValueAxis,
-        percent,
+        percent(true),
         model.axisFormats?.secondary
       )
     : undefined;
@@ -780,6 +814,7 @@ function renderCategory(
   const sorted = groups.slice().sort(byLayer);
 
   sorted.forEach((g) => {
+    const stacked = g.grouping !== "clustered";
     const cats = g.secondary ? frame.secondaryCategories : frame;
     const points = countOf(g);
     const backwards =
@@ -1527,6 +1562,9 @@ function pickPoints(
         }
       : {}),
     waterfallTotals: model.waterfallTotals
+      ?.map((i) => newIndex[i])
+      .filter((i) => i != null),
+    hiddenLegendPoints: model.hiddenLegendPoints
       ?.map((i) => newIndex[i])
       .filter((i) => i != null),
     series: model.series.map((s) =>

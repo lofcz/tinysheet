@@ -51,6 +51,8 @@ export type ChartTrendline = {
   /** Custom legend name. */
   name?: string;
   color?: string;
+  /** Its legend entry was deleted (c:legendEntry). */
+  legendHidden?: boolean;
 };
 
 export type ChartErrorBarType =
@@ -143,6 +145,15 @@ export type ChartStyleSpec = {
 
 /** Series grouping for column, bar, line and area charts. */
 export type ChartGrouping = "clustered" | "stacked" | "percentStacked";
+
+/** The series of one type on one axis. */
+export type ChartGroupKey =
+  | "column"
+  | "line"
+  | "area"
+  | "secondaryColumn"
+  | "secondaryLine"
+  | "secondaryArea";
 
 export type ChartLegendPosition = "right" | "left" | "top" | "bottom" | "none";
 
@@ -333,6 +344,8 @@ export type ChartRenderSeries = {
   secondary?: boolean;
   /** Line and scatter charts: a smoothed line (c:smooth). */
   smooth?: boolean;
+  /** Not listed in the legend. */
+  legendHidden?: boolean;
   /** Bubble sizes. */
   sizes?: (number | null)[];
   trendlines?: ChartTrendline[];
@@ -355,6 +368,10 @@ export type ChartRenderLabels = {
 export type ChartRenderModel = {
   type: ChartType;
   grouping?: ChartGrouping;
+  /** Grouping of the chart groups that differ from `grouping`. */
+  groupings?: Partial<Record<ChartGroupKey, ChartGrouping>>;
+  /** Points that are not listed in a legend of points. */
+  hiddenLegendPoints?: number[];
   title?: string;
   categoryAxisTitle?: string;
   valueAxisTitle?: string;

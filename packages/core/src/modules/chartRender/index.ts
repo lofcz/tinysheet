@@ -18,6 +18,7 @@ export {
   formatChartNumber,
 } from "./render";
 export { histogramBars } from "./special";
+export { chartGroupKey } from "./groups";
 export { formatWithCode } from "./svg";
 export {
   fitTrendline,

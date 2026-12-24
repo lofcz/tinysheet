@@ -88,6 +88,58 @@ test("each chart type and axis is a stack of its own", () => {
   ).toBe("dacb");
 });
 
+test("types that are not stacked are listed by type and axis", () => {
+  const combo = { type: "combo", grouping: "clustered" };
+  const each = { a: { type: "line" }, b: { type: "area" } };
+  ["right", "left", "top", "bottom"].forEach((position) =>
+    expect(legend({ ...combo, legend: position, each }, "abcd")).toBe("bcda")
+  );
+  const secondary = { a: { secondary: true } };
+  expect(legend({ type: "column", each: secondary })).toBe("bca");
+  // above a stack: by type as well, but from its first series on
+  expect(
+    legend({ ...combo, grouping: "stacked", legend: "top", each }, "abcd")
+  ).toBe("bcda");
+});
+
+test("a stacked line chart is listed from the top line down", () => {
+  STACKED.forEach((grouping) =>
+    expect(legend({ type: "line", grouping })).toBe("cba")
+  );
+  expect(legend({ type: "line", grouping: "stacked", legend: "top" })).toBe(
+    "abc"
+  );
+});
+
+test("only the groups that are stacked are listed backwards", () => {
+  const chart = {
+    type: "combo",
+    grouping: "stacked",
+    groupings: { line: "clustered" },
+    each: { c: { type: "line" }, d: { type: "line" } },
+  };
+  expect(legend(chart, "abcd")).toBe("bacd");
+});
+
+test("deleted entries are not listed", () => {
+  expect(legend({ type: "column", each: { b: { legendHidden: true } } })).toBe(
+    "ac"
+  );
+  const trendlines = [{ type: "linear", name: "t", legendHidden: true }];
+  expect(legend({ type: "line", each: { a: { trendlines } } })).toBe("abc");
+  const pie = {
+    type: "pie",
+    hiddenLegendPoints: [1],
+    categories: ["p", "q", "r"],
+    each: {
+      a: { values: [1, 2, 3], pointColors: ["#000001", "#000002", "#000003"] },
+    },
+  };
+  expect(legend(pie, "a")).toBe("pr");
+  // the points keep their entries when others are filtered
+  expect(legend({ ...pie, hiddenPoints: [true] }, "a")).toBe("r");
+});
+
 test("trendlines stay below the series, filtered series are left out", () => {
   const each = { a: { trendlines: [{ type: "linear", name: "t" }] } };
   expect(legend({ type: "column", each })).toBe("abct");
