@@ -142,6 +142,10 @@ function pasteHandlerOfCopyPaste(
   options: PasteSpecialOptions = {}
 ) {
   if (!isAllowEdit(ctx) || !copyRange) return false;
+  const setsWidths =
+    options.paste === "columnWidths" ||
+    options.paste === "allUsingSourceColumnWidths";
+  if (setsWidths && !checkProtection(ctx, "formatColumns")) return false;
   const target = getPasteTarget(ctx, options);
   if (!target || !canPasteInto(ctx, target)) return false;
   return pasteSpecial(ctx, options);

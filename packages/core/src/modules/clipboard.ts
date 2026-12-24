@@ -20,6 +20,7 @@ import type { Cell, CellMatrix } from "../types";
 import { locale } from "../locale";
 import { getSheetIndex } from "../utils";
 import { getBorderInfoCompute } from "./border";
+import { peek, peekCell } from "./dependencyGraph";
 import { genarate, update } from "./format";
 import { rowsHiddenByFilter } from "./filteredRows";
 import { formatHasDate, formatHasTime } from "./inputParse";
@@ -327,6 +328,28 @@ export function cellCss(cell: Cell, fontarray?: string[]) {
   return css.join(";");
 }
 
+/**
+ * The cell copied for (r, c): the first one copied of a merged area stands
+ * for the area when a filter hides its top row. `isCopied` tells the rows
+ * that are.
+ */
+export function copiedCell(
+  d: CellMatrix,
+  r: number,
+  c: number,
+  isCopied: (row: number) => boolean
+): Cell | null {
+  const cell = peekCell(d, r, c) ?? null;
+  const mc = cell?.mc;
+  if (!mc || mc.rs != null || mc.c !== c || mc.r >= r) return cell;
+  for (let above = mc.r; above < r; above += 1) {
+    if (isCopied(above)) return cell;
+  }
+  const main = peekCell(d, mc.r, mc.c);
+  if (main?.mc?.rs == null) return cell;
+  return { ...main, mc: { ...main.mc, r, rs: mc.r + main.mc.rs - r } };
+}
+
 export type ClipboardRange = { row: number[]; column: number[] };
 
 /**
@@ -343,7 +366,8 @@ export function rangeToClipboard(
   const idx = getSheetIndex(ctx, sheetId);
   if (idx == null) return null;
   const sheet = ctx.luckysheetfile[idx];
-  const d = sheet.data;
+  // read without drafting: a draft of every copied cell takes seconds
+  const d = peek(sheet.data);
   if (!d || !ranges || ranges.length === 0) return null;
   const cfg =
     (sheetId === ctx.currentSheetId ? ctx.config : sheet.config) || {};
@@ -387,7 +411,7 @@ export function rangeToClipboard(
     )}pt">`;
     const textRow: string[] = [];
     cols.forEach((c) => {
-      const cell = d[r]?.[c];
+      const cell = copiedCell(d, r, c, (row) => rowSet.has(row));
       const shown = cellDisplayText(cell);
       textRow.push(cell?.mc && cell.mc.rs == null ? "" : shown);
       // merged cells: the anchor spans, covered cells are omitted
@@ -1070,9 +1094,9 @@ export function parseClipboardHtml(
 
   // stylesheet rules; Google's generic `td { border: 1px solid #ccc }` is
   // its gridlines, not cell borders
-  let rules: Record<string, Record<string, string>> = {};
+  const rules: Record<string, Record<string, string>> = Object.create(null);
   doc.querySelectorAll("style").forEach((st) => {
-    rules = { ...rules, ...parseStyleSheet(st.textContent || "") };
+    Object.assign(rules, parseStyleSheet(st.textContent || ""));
   });
   if (source === "google" && rules.td) {
     rules.td = _.omitBy(rules.td, (_v, k) => k.startsWith("border"));

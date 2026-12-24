@@ -5,6 +5,7 @@ import { getSheetIndex, isAllowEdit } from "../utils";
 import { mergeBorder } from "./cell";
 import { clearRangeFormats } from "./clearFormat";
 import { peekCell } from "./dependencyGraph";
+import { checkEditGuards } from "./extensions";
 import {
   delFunctionGroup,
   execFunctionGroup,
@@ -84,6 +85,16 @@ export function saveHyperlink(
   const flowdata = getFlowdata(ctx);
   if (sheetIndex != null && flowdata != null && linkType && linkAddress) {
     const shown = linkTextOf(flowdata, r, c);
+    // an unchanged text keeps the number, formula or rich text behind it
+    const text = linkText || linkAddress;
+    const replaced = shown === "" || linkText !== shown;
+    const refused =
+      replaced &&
+      checkEditGuards(ctx, [{ row: [r, r], column: [c, c] }], "edit");
+    if (refused) {
+      ctx.warnDialog = refused;
+      return;
+    }
     let cell = flowdata[r][c];
     if (cell == null) cell = {};
     _.set(ctx.luckysheetfile[sheetIndex], ["hyperlink", `${r}_${c}`], {
@@ -92,9 +103,6 @@ export function saveHyperlink(
     });
     cell.fc = "rgb(0, 0, 255)";
     cell.un = 1;
-    // an unchanged text keeps the number, formula or rich text behind it
-    const text = linkText || linkAddress;
-    const replaced = shown === "" || linkText !== shown;
     if (replaced) {
       delFunctionGroup(ctx, r, c);
       cell = _.omit(cell, ["f", "img", "qp"]) as Cell;

@@ -24,6 +24,8 @@ import { jfrefreshgrid } from "./refresh";
 // eslint-disable-next-line import/no-cycle
 import { reconcileSpills } from "./spill";
 import { applyCellImage } from "./cellImage";
+import { copiedCell } from "./clipboard";
+import { peek, peekCell } from "./dependencyGraph";
 import { rowsHiddenByFilter } from "./filteredRows";
 import { expandRowsAndColumns } from "./sheet";
 import {
@@ -180,21 +182,30 @@ export function getCopyBlock(ctx: Context, visibleOnly = false): Block | null {
   const idx = getSheetIndex(ctx, sheetId);
   if (idx == null) return null;
   const file = ctx.luckysheetfile[idx];
-  const d = file.data;
+  // read without drafting: a draft of every copied cell takes seconds
+  const d = peek(file.data);
   if (!d) return null;
   const cfg = (sheetId === ctx.currentSheetId ? ctx.config : file.config) || {};
 
   const isFiltered = rowsHiddenByFilter(ctx, sheetId);
+  const isCopied = (r: number) =>
+    visibleOnly ? cfg.rowhidden?.[r] == null : !isFiltered(r);
   const copiedRows = (r1: number, r2: number) =>
-    _.range(r1, r2 + 1).filter((r) =>
-      visibleOnly ? cfg.rowhidden?.[r] == null : !isFiltered(r)
-    );
+    _.range(r1, r2 + 1).filter(isCopied);
   const copiedCols = (c1: number, c2: number) =>
     _.range(c1, c2 + 1).filter(
       (c) => !visibleOnly || cfg.colhidden?.[c] == null
     );
+  const cellAt = (r: number, c: number) => {
+    const cell = copiedCell(d, r, c, isCopied);
+    const top = peekCell(d, r, c)?.mc?.r ?? r;
+    // its formula is the one of the row it is copied from
+    return cell?.f && top !== r
+      ? { ...cell, f: offsetFormula(cell.f, r - top, 0) }
+      : cell;
+  };
   const grab = (rows: number[], cols: number[]) =>
-    rows.map((r) => cols.map((c) => ({ cell: d[r]?.[c] ?? null, r, c })));
+    rows.map((r) => cols.map((c) => ({ cell: cellAt(r, c), r, c })));
 
   const ranges = save.copyRange;
   if (ranges.length === 1) {
@@ -463,7 +474,7 @@ export function pasteSpecial(
           const s = srcCells[i][j];
           if (options.skipBlanks && isBlank(s) && !options.pasteLink) continue;
 
-          const t = d[R]?.[C] ?? null;
+          const t: Cell | null = peekCell(d, R, C) ?? null;
           // a merged cell that stays merged takes only its own content
           if (!parts.merges && t?.mc && (t.mc.r !== R || t.mc.c !== C)) {
             continue;
