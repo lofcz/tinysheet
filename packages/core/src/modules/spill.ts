@@ -582,14 +582,20 @@ function growSheet(
  * Called when a top-level recalculation ends: grows sheets for spills that
  * ran past their edge (up to Excel's 1,048,576 rows and 16,384 columns, in
  * chunks, through insertRowCol) and evaluates those anchors again. When a
- * sheet cannot grow, the anchor keeps showing #SPILL!.
+ * sheet cannot grow, the anchor keeps showing #SPILL!. `entered` is the cell
+ * whose new value is not in the sheet yet.
  */
-export function settleSpillGrowth(ctx: Context) {
+export function settleSpillGrowth(
+  ctx: Context,
+  entered?: { r: number; c: number; id: string }
+) {
   if (isRecalculating(ctx) || isGrowingSheet(ctx)) return;
   const requests = takeSpillGrowthRequests(ctx);
   if (!requests) return;
   // growing starts from the sheets, not from results still to be written
   groupValuesRefresh(ctx);
+  const fc = ctx.formulaCache;
+  const entry = entered && fc.getGlobalCell(entered.r, entered.c, entered.id);
   withoutSpillGrowth(ctx, () => {
     _.forEach(_.groupBy(requests, "id"), (all, id) => {
       const data = getFlowdata(ctx, id);
@@ -611,6 +617,7 @@ export function settleSpillGrowth(ctx: Context) {
         ok = growSheet(ctx, id, "column", cols, needCols);
       }
       if (!ok) return;
+      if (entry) fc.setGlobalCell(entered.r, entered.c, entered.id, entry);
       _.uniqBy(reqs, (q) => `${q.r}_${q.c}`).forEach((q) => {
         const cell = getFlowdata(ctx, id)?.[q.r]?.[q.c] as SpillCell | null;
         // the anchor may still be on its way into the cell (cell editor)

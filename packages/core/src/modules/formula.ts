@@ -1439,7 +1439,7 @@ export function execFunctionGroup(
     });
   }
   // spills that ran past the sheet edge: grow the sheet, spill again
-  settleSpillGrowth(ctx);
+  settleSpillGrowth(ctx, origin);
 }
 
 export function createFormulaRangeSelect(

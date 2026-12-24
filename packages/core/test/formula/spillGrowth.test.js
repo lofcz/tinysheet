@@ -11,3 +11,17 @@ test("an array that read a blank cell follows a spill the sheet grows for", () =
   expect(values(ctx, "B12", "B14")).toEqual([[0], [1], [2]]);
   expect(values(ctx, "D1", "E1")).toEqual([[0, 0]]);
 });
+
+test.each([
+  ["30", 30],
+  ["=10*3", 30],
+])("an array grows the sheet by the number just entered (%s)", (text, n) => {
+  const ctx = makeContext();
+  input(ctx, "A1", "2");
+  input(ctx, "D1", "=SEQUENCE(A1)");
+  input(ctx, "F1", "=SUM(D:D)");
+  input(ctx, "A1", text);
+  expect(values(ctx, "D1", "D2")).toEqual([[1], [2]]);
+  expect(values(ctx, "D30", "D31")).toEqual([[n], [undefined]]);
+  expect(values(ctx, "F1", "F1")).toEqual([[465]]);
+});
