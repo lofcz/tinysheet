@@ -25,7 +25,7 @@ import {
   ReferenceChange,
 } from "./refAdjust";
 import { expandRowsAndColumns } from "./sheet";
-import { shiftCellsBreaksTable } from "./tables";
+import { filterOwnedRows, shiftCellsBreaksTable } from "./tables";
 import "./modelSync";
 
 type Rect = { row: [number, number]; column: [number, number] };
@@ -375,7 +375,20 @@ function shiftCells(ctx: Context, sheetId: string, spec: ShiftSpec) {
       .filter(Boolean);
   }
 
+  const filtered = file.filter;
   shiftFilter(ctx, file, change, spec, map);
+  if (file.filter !== filtered) {
+    // the rows its filter hid are shown again, those it now hides are hidden
+    const released = Object.keys(
+      filterOwnedRows({ filter: filtered } as Sheet)
+    );
+    const { advancedFilter } = file;
+    const kept = filterOwnedRows(file);
+    advancedFilter?.hidden.forEach((r) => {
+      kept[r] = 0;
+    });
+    cfg.rowhidden = { ..._.omit(cfg.rowhidden, released), ...kept };
+  }
 
   if (file.calcChain) {
     file.calcChain = file.calcChain
