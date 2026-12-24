@@ -11,6 +11,7 @@ import {
   iscelldata,
   execFunctionGroup,
   groupValuesRefresh,
+  insertUpdateFunctionGroup,
   settleSpillGrowth,
 } from "..";
 import {
@@ -464,6 +465,57 @@ export function isInCalcChain(ctx: Context, r: number, c: number, id: string) {
   return !!entry?.cells.has(cellIndex(r, c));
 }
 
+/** Where each cell is in the calcChain, kept with its membership entry. */
+const chainPositions = new WeakMap<object, Map<number, number>>();
+
+function positionsInChain(entry: object, chain: readonly any[]) {
+  let positions = chainPositions.get(entry);
+  if (!positions) {
+    positions = new Map();
+    for (let i = 0; i < chain.length; i += 1) {
+      const item = peek(chain[i]);
+      if (item) positions.set(cellIndex(item.r, item.c), i);
+    }
+    chainPositions.set(entry, positions);
+  }
+  return positions;
+}
+
+/**
+ * Takes a cell out of the calcChain of its sheet; the last one takes its
+ * place (the order does not matter), so a column of formulas goes in linear
+ * time.
+ */
+function leaveCalcChain(ctx: Context, r: number, c: number, id: string) {
+  const entry = syncChain(ctx, getDependencyGraph(ctx), id);
+  const key = cellIndex(r, c);
+  if (!entry?.cells.has(key)) return;
+  const { calcChain } = ctx.luckysheetfile[getSheetIndexCached(ctx, id)!];
+  const chain = peek(calcChain)!;
+  const isAt = (i: number | undefined) => {
+    const item = i == null ? null : peek(chain[i]);
+    return item?.r === r && item?.c === c;
+  };
+  let at = positionsInChain(entry, chain).get(key);
+  if (!isAt(at)) {
+    // the chain was replaced by another one of the same length
+    chainPositions.delete(entry);
+    at = positionsInChain(entry, chain).get(key);
+  }
+  entry.cells.delete(key);
+  if (at == null) return;
+  const positions = positionsInChain(entry, chain);
+  const end = chain.length - 1;
+  if (at !== end) {
+    const last = peek(chain[end]);
+    calcChain![at] = last;
+    if (last) positions.set(cellIndex(last.r, last.c), at);
+  }
+  calcChain!.length = end;
+  positions.delete(key);
+  entry.length = end;
+}
+
 /** Record that (r, c) was appended to / removed from the sheet's calcChain. */
 export function noteCalcChainChange(
   ctx: Context,
@@ -477,9 +529,14 @@ export function noteCalcChainChange(
   if (!entry) return;
   const sheet = peekSheet(ctx, id);
   if (sheet == null) return;
-  if (added) entry.cells.add(cellIndex(r, c));
-  else entry.cells.delete(cellIndex(r, c));
   entry.length = peek(sheet.calcChain)?.length ?? 0;
+  if (added) {
+    entry.cells.add(cellIndex(r, c));
+    chainPositions.get(entry)?.set(cellIndex(r, c), entry.length - 1);
+  } else {
+    entry.cells.delete(cellIndex(r, c));
+    chainPositions.delete(entry);
+  }
 }
 
 /* ------------------------------------------------------------------------ */
@@ -625,6 +682,7 @@ export function removeFormulaNode(
   if (graph && graph.token === ctx.formulaCache.formulaCellInfoMap) {
     graph.removeNode(formulaKey(r, c, id));
   }
+  leaveCalcChain(ctx, r, c, id);
 }
 
 /** Formula cells found on a reference cycle during recalculation. */
@@ -751,6 +809,9 @@ export function executeAffectedFormulas(
 
 export type ChangedCell = { r: number; c: number; id: string };
 
+/** The cells changed so far in {@link recalculateOnce}, by formula cache. */
+const collectedChanges = new WeakMap<object, Map<string, ChangedCell>>();
+
 /** Numeric view of a computed cell value, for the iteration's change test. */
 function iterationNumber(cell: any) {
   const v = cell?.v;
@@ -875,6 +936,15 @@ export function recalculate(
   const { origin, originFormula, isForce, sheetIds } = options;
   const graph = getDependencyGraph(ctx);
 
+  // formulas that came to these cells some other way than by entering them
+  // (a sort): sheets are indexed from their calcChain
+  if (!origin) {
+    changed.forEach(({ r, c, id }) => {
+      const f = peekCell(sheetData(ctx, id, data), r, c)?.f;
+      if (isFormulaText(f)) insertUpdateFunctionGroup(ctx, r, c, id);
+    });
+  }
+
   const touched = new Set<string>();
   for (let i = 0; i < changed.length; i += 1) touched.add(changed[i].id);
   if (isForce) {
@@ -905,6 +975,15 @@ export function recalculate(
   // calculation mode gate (manual: dependents wait for F9)
   if (!isForce && shouldDeferRecalculation(ctx)) {
     deferRecalculation(ctx, changed);
+    return;
+  }
+  const collected = isForce
+    ? undefined
+    : collectedChanges.get(ctx.formulaCache);
+  if (collected) {
+    changed.forEach((cell) =>
+      collected.set(formulaKey(cell.r, cell.c, cell.id), cell)
+    );
     return;
   }
 
@@ -995,6 +1074,32 @@ export function applyQueuedResults(ctx: Context) {
   if (!ctx.groupValuesRefreshData?.length) return;
   groupValuesRefresh(ctx);
   ctx.formulaCache.execFunctionGlobalData = null;
+}
+
+/**
+ * Runs `enter`, which enters any number of cells, and recalculates what
+ * depends on them once at its end, not after every cell.
+ */
+export function recalculateOnce<T>(ctx: Context, enter: () => T): T {
+  const fc = ctx.formulaCache;
+  if (collectedChanges.has(fc)) return enter();
+  const changed = new Map<string, ChangedCell>();
+  collectedChanges.set(fc, changed);
+  try {
+    return enter();
+  } finally {
+    collectedChanges.delete(fc);
+    if (changed.size > 0) {
+      applyQueuedResults(ctx);
+      fc.execFunctionExist = Array.from(changed.values(), ({ r, c, id }) => ({
+        r,
+        c,
+        i: id,
+      }));
+      execFunctionGroup(ctx, null as any, null as any, null);
+      fc.execFunctionGlobalData = null;
+    }
+  }
 }
 
 const KEY_RE = /^r\d+c\d+i(.*)$/s;

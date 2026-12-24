@@ -56,6 +56,7 @@ import {
   setEditMode,
   toggleEditMode,
 } from "../modules/editMode";
+import { recalculateOnce } from "../modules/formulaHelper";
 import { finishEntry } from "../modules/openEdit";
 import { clearGroupedSheetsContents } from "../modules/sheet";
 import { checkProtection } from "../modules/protection";
@@ -228,7 +229,11 @@ function checkActiveCellEdit(ctx: Context) {
  * selection but the rows a filter hides (formulas get their relative
  * references adjusted per cell) and keeps the selection.
  */
-function commitToSelection(
+function commitToSelection(...args: Parameters<typeof enterInSelection>) {
+  recalculateOnce(args[0], () => enterInSelection(...args));
+}
+
+function enterInSelection(
   ctx: Context,
   cellInput: HTMLDivElement,
   origin: [number, number],

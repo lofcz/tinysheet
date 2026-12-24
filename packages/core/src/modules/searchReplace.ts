@@ -23,7 +23,11 @@ import { chatatABC, getSheetIndex, isAllowEdit, replaceHtml } from "../utils";
 import { dateEditText, updateCell } from "./cell";
 import { notePlainText } from "./comment";
 import { editNumber } from "./format";
-import { applyQueuedResults, recalculate } from "./formulaHelper";
+import {
+  applyQueuedResults,
+  recalculate,
+  recalculateOnce,
+} from "./formulaHelper";
 import { openSheet, selectRangesOnSheet } from "./goTo";
 import { isPercentFormat, resolveTypedInput } from "./inputParse";
 import { SimpleRange } from "./navigation";
@@ -641,10 +645,12 @@ export function replaceAllMatches(
   new Set(matches.map((m) => m.sheetId)).forEach((id) =>
     openSheet(ctx, ctx.luckysheetfile[getSheetIndex(ctx, id)!])
   );
-  matches.forEach((m) => {
-    if (!isCellEditable(ctx, m)) locked ??= m;
-    else if (replaceInCell(ctx, m, matcher, replaceText ?? "")) count += 1;
-  });
+  recalculateOnce(ctx, () =>
+    matches.forEach((m) => {
+      if (!isCellEditable(ctx, m)) locked ??= m;
+      else if (replaceInCell(ctx, m, matcher, replaceText ?? "")) count += 1;
+    })
+  );
   if (count === 0 && locked) reportLocked(ctx, locked);
   return count;
 }
